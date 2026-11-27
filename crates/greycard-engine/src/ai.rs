@@ -546,13 +546,18 @@ pub struct Ai {
     /// More fills of the open picture are queued behind the next one:
     /// the remove keeps its UNet open across them ([`Ai::fills_queued`]).
     fills_queued: bool,
-    /// What is free of unified memory beside the editor for the window's
-    /// fills now, as the worker reckons it ([`Ai::set_fill_room`]): the
-    /// remove's way is fitted to it. None off unified memory and outside
+    /// What is free of the machine's memory beside the editor for the
+    /// window's fills now, as the worker reckons it
+    /// ([`Ai::set_fill_room`]): on unified memory the remove's way is
+    /// fitted to it, and the shelf's bases let go for it. None outside a
+    /// round of the window's fills.
+    fill_room: Option<crate::memory::Beside>,
+    /// Lets the oldest bases of the shelf of frames left go, for so many
+    /// bytes at least: how many went and their bytes. The worker's, for
     /// a round of the window's fills.
-    fill_room: Option<u64>,
-    /// A removal ran since [`give_back_unified`] last looked: LaMa's
-    /// fills and fills kept do not count.
+    shelf_let_go: Option<ShelfLetGo>,
+    /// A removal ran since the remove's sessions were last let go
+    /// ([`give_back_unified`]): LaMa's fills and fills kept do not count.
     removes_ran: bool,
     /// The learned denoiser loaded, by its model's id: one at a time,
     /// since each holds the GPU's memory.
@@ -708,6 +713,14 @@ pub struct Ai {
     /// for a test.
     #[cfg(any(test, feature = "testing"))]
     pub(crate) rooms_by_test: Vec<Option<u64>>,
+    /// The way each removal begun was fitted to, where a remove was
+    /// loaded, for a test.
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) ways_by_test: Vec<greycard_ai::remove::Way>,
+    /// A session outside ONNX Runtime's WebGPU context (Core ML's, the
+    /// CPU's), as a test has it: held until every session is dropped.
+    #[cfg(any(test, feature = "testing"))]
+    pub core_ml_by_test: bool,
     /// A UNet held open for a queue, as a test has it: the side it runs
     /// at and the bytes it holds of the card, given back when it is let
     /// go ([`Ai::let_go_unet_by_test`]).
@@ -2288,111 +2301,174 @@ pub fn give_back_due(ais: &[&Ai]) -> bool {
         && ais.first().and_then(|a| a.free_memory()).is_some()
 }
 
-/// What a round of removals over, on unified memory, lets go
+/// What lets the oldest bases of the shelf of frames left go for so many
+/// bytes at least: how many went, and their bytes ([`Ai::set_shelf_let_go`]).
+pub type ShelfLetGo = Box<dyn FnMut(u64) -> (usize, u64) + Send>;
+
+/// When the remove's sessions are looked at on unified memory
+/// ([`give_back_unified`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Moment {
+    /// The user left the frame the fills were made on: another frame
+    /// opened, or the editor left for the grid or the cull.
+    Left,
+    /// A round of the window's fills is over, with so many bytes the
+    /// system says it could give without swapping
+    /// ([`greycard_ai::ram::available`]).
+    RoundOver(Option<u64>),
+}
+
+/// What is let go of the remove's on unified memory
 /// ([`unified_release`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Release {
-    /// No session lives: ONNX Runtime's context is gone, and with it
-    /// what the removals held.
+    /// No WebGPU session lives: ONNX Runtime's context is gone, and
+    /// with it what the removals held.
     Nothing,
-    /// The open frame's work has its room with what the removals left.
+    /// Not needed: the sessions are kept, the next fill paying no load.
     Keep,
-    /// The remove's sessions, the only ones: with none left the context
-    /// goes, and everything with it.
+    /// Needed, but another model's WebGPU session is open, beside which
+    /// letting the remove's go gives nothing back: kept, short of real
+    /// pressure.
+    Blocked,
+    /// The remove's sessions, the only WebGPU ones: with none left the
+    /// context goes, and everything with it.
     Remove,
-    /// Every model's session. ONNX Runtime's WebGPU provider keeps the
-    /// buffers a session lets go while any other lives: beside a kept
-    /// denoiser or mask model, letting the remove's go gives nothing
-    /// back.
-    All,
+    /// Under real pressure, the remove's and every other WebGPU session.
+    /// Sessions outside that context (Core ML's, the CPU's) are never
+    /// let go for it: they hold none of its buffers.
+    RemoveAndWebGpu,
 }
 
-/// What a round of removals over lets go on unified memory, with
-/// `beside` free of the allowance and wanted back by the open frame
-/// ([`crate::memory::Beside`]), `held` about what the removals left
-/// while any session lives (the last way's peak,
-/// [`greycard_ai::remove::Way::peak`]), and whether the remove's own
-/// sessions live and whether any other model's does.
+/// Room kept over what the open frame's work needs before the system's
+/// own figure counts as pressure: the window's textures can grow between
+/// the read and the next develop's landing, the same half GiB kept over
+/// a model's peak on a card ([`CARD_MARGIN`]).
+pub const PRESSURE_MARGIN: u64 = CARD_MARGIN;
+
+/// What is let go of the remove's on unified memory at `moment`, with
+/// `beside` free of the allowance and wanted by the open frame
+/// ([`crate::memory::Beside`]), `held` about what the removals hold
+/// while a WebGPU session lives (the last way's peak,
+/// [`greycard_ai::remove::Way::peak`]), whether the remove's own
+/// sessions live, and whether another model's WebGPU session does.
+///
+/// Left: let go where what is held leaves the next frame short of its
+/// work's room (`beside.room` less `held` under `beside.need`), and only
+/// where that returns memory. Over a round: only on real pressure, the
+/// system able to give less than that room and [`PRESSURE_MARGIN`];
+/// then the other WebGPU sessions go too. Otherwise kept: the next fill
+/// on the frame pays no load the machine's way would not.
 pub fn unified_release(
+    moment: Moment,
     beside: crate::memory::Beside,
     held: u64,
     remove_lives: bool,
-    others_live: bool,
+    webgpu_others: bool,
 ) -> Release {
-    if !remove_lives && !others_live {
-        Release::Nothing
-    } else if beside.room.saturating_sub(held) >= beside.need {
-        Release::Keep
-    } else if others_live {
-        Release::All
-    } else {
-        Release::Remove
+    if !remove_lives && !webgpu_others {
+        return Release::Nothing;
+    }
+    match moment {
+        Moment::Left => {
+            if beside.room.saturating_sub(held) >= beside.need {
+                Release::Keep
+            } else if webgpu_others {
+                Release::Blocked
+            } else {
+                Release::Remove
+            }
+        }
+        Moment::RoundOver(available) => {
+            let pressed =
+                available.is_some_and(|a| a < beside.need.saturating_add(PRESSURE_MARGIN));
+            if !pressed {
+                Release::Keep
+            } else if webgpu_others {
+                Release::RemoveAndWebGpu
+            } else {
+                Release::Remove
+            }
+        }
     }
 }
 
 /// On unified memory, where the card's free figure is never known and
-/// [`give_back_card`] lets nothing go: once a round of the window's
-/// removals is over, what they left let go when what is free of the
-/// allowance beside the editor (`beside`, none off unified memory) is
-/// short of what the open frame's work wants back ([`unified_release`]).
-/// The remove's sessions where they are the only ones; every model's
-/// where another lives, which costs each its load at its next use (the
-/// UNet about 16 s on a Mac, the learned denoiser and a mask's model
-/// about a second each). Between jobs on the worker, never while a
-/// merge runs, and only after a removal ran. True when anything went.
-pub fn give_back_unified(ais: &mut [&mut Ai], beside: Option<crate::memory::Beside>) -> bool {
+/// [`give_back_card`] lets nothing go: the remove's sessions let go at
+/// `moment` where [`unified_release`] says they are needed, with
+/// `beside` the room (none off unified memory). Between jobs on the
+/// worker, never while a merge runs, and only while what a removal
+/// left is held. True when anything went; each outcome logged.
+pub fn give_back_unified(
+    ais: &mut [&mut Ai],
+    beside: Option<crate::memory::Beside>,
+    moment: Moment,
+) -> bool {
     let Some(beside) = beside else {
         return false;
     };
+    if !ais.iter().any(|a| a.removes_ran) {
+        return false;
+    }
     let Some(_hold) = give_back_lock() else {
         return false;
     };
-    if !ais
-        .iter_mut()
-        .fold(false, |ran, ai| std::mem::take(&mut ai.removes_ran) | ran)
-    {
-        return false;
-    }
     let remove_lives = greycard_ai::remove::unet_open()
         || ais
             .iter()
             .any(|a| a.remove.as_ref().is_some_and(Remove::holds_vae));
     #[cfg(any(test, feature = "testing"))]
     let remove_lives = remove_lives || ais.iter().any(|a| a.unet_by_test.is_some());
-    let others_live = ais.iter().any(|a| a.holds_other_sessions());
+    let webgpu_others = ais.iter().any(|a| a.holds_other_webgpu_sessions());
     let held = ais
         .iter()
         .filter_map(|a| a.remove.as_ref())
         .map(|r| r.way().peak())
         .max()
         .unwrap_or(greycard_ai::remove::Way::FRUGAL.peak());
-    let release = unified_release(beside, held, remove_lives, others_live);
+    let release = unified_release(moment, beside, held, remove_lives, webgpu_others);
     let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+    let when = match moment {
+        Moment::Left => "the frame left".to_string(),
+        Moment::RoundOver(Some(a)) => {
+            format!("the fills over, the system able to give {:.1} GiB", gib(a))
+        }
+        Moment::RoundOver(None) => "the fills over".to_string(),
+    };
     let figures = format!(
         "{:.1} GiB free beside the editor, about {:.1} GiB of it held by the removals, {:.1} GiB wanted for the open frame's work",
         gib(beside.room),
         gib(held),
         gib(beside.need)
     );
+    let said = match release {
+        Release::Nothing => "no WebGPU session open, nothing held",
+        Release::Keep => "the remove's sessions kept",
+        Release::Blocked => {
+            "the remove's sessions kept: another model's WebGPU session is open, and letting them go would give nothing back"
+        }
+        Release::Remove => "the remove's sessions let go, the only WebGPU ones open",
+        Release::RemoveAndWebGpu => {
+            "the remove's sessions and every other WebGPU session let go (LaMa's, the learned denoiser's, the masks' where on WebGPU), none of Core ML's"
+        }
+    };
+    tracing::info!("unified memory, {when}: {said}; {figures}");
     match release {
         Release::Nothing => {
-            tracing::info!("unified memory after the fills: no model's session open, {figures}");
+            for ai in ais.iter_mut() {
+                ai.removes_ran = false;
+            }
             return false;
         }
-        Release::Keep => {
-            tracing::info!("unified memory after the fills: the models' sessions kept, {figures}");
-            return false;
-        }
-        Release::Remove => {
-            for ai in ais.iter_mut() {
-                ai.remove = None;
-            }
-        }
-        Release::All => {
-            for ai in ais.iter_mut() {
-                ai.drop_sessions();
-                ai.refused.clear();
-            }
+        Release::Keep | Release::Blocked => return false,
+        Release::Remove | Release::RemoveAndWebGpu => {}
+    }
+    for ai in ais.iter_mut() {
+        ai.remove = None;
+        ai.removes_ran = false;
+        if release == Release::RemoveAndWebGpu {
+            ai.drop_webgpu_sessions();
+            ai.refused.clear();
         }
     }
     greycard_ai::remove::let_go_unet();
@@ -2401,14 +2477,6 @@ pub fn give_back_unified(ais: &mut [&mut Ai], beside: Option<crate::memory::Besi
         ai.let_go_unet_by_test();
     }
     greycard_ai::runtime::trim_heap();
-    tracing::info!(
-        "unified memory after the fills: {}, {figures}",
-        match release {
-            Release::Remove => "the remove's sessions let go, the only ones open",
-            _ =>
-                "every model's session let go (the remove's, LaMa's, the learned denoiser's, and the masks'): ONNX Runtime keeps a session's buffers while any other is open",
-        }
-    );
     true
 }
 
@@ -2634,6 +2702,7 @@ impl Ai {
             remove: None,
             fills_queued: false,
             fill_room: None,
+            shelf_let_go: None,
             removes_ran: false,
             denoiser: None,
             fills: HashMap::new(),
@@ -2689,6 +2758,10 @@ impl Ai {
             ran_at_by_test: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             rooms_by_test: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            ways_by_test: Vec::new(),
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test: false,
             #[cfg(any(test, feature = "testing"))]
             unet_by_test: None,
             short: None,
@@ -2849,17 +2922,61 @@ impl Ai {
         self.fills_queued = more;
     }
 
-    /// What is free of unified memory beside the editor for the fills
-    /// about to be made ([`crate::memory::Beside`]), the remove's way
-    /// fitted to it ([`greycard_ai::remove::Remove::fit_to`]); none to
-    /// leave the machine's way, off unified memory and after the round.
-    pub fn set_fill_room(&mut self, room: Option<u64>) {
+    /// What is free of the machine's memory beside the editor for the
+    /// fills about to be made ([`crate::memory::Beside`]): on unified
+    /// memory the remove's way is fitted to it
+    /// ([`greycard_ai::remove::Remove::fit_to`]) and the shelf's bases
+    /// let go for it ([`Ai::set_shelf_let_go`]); none to leave the
+    /// machine's way, after the round.
+    pub fn set_fill_room(&mut self, room: Option<crate::memory::Beside>) {
         self.fill_room = room;
     }
 
-    /// Whether a removal ran since [`give_back_unified`] last looked.
+    /// What lets the oldest of the shelf's bases go for a removal short
+    /// of room on unified memory, for so many bytes at least: how many
+    /// went and their bytes. None after the round.
+    pub fn set_shelf_let_go(&mut self, let_go: Option<ShelfLetGo>) {
+        self.shelf_let_go = let_go;
+    }
+
+    /// Whether a removal ran since the remove's sessions were last let go.
     pub fn removes_ran(&self) -> bool {
         self.removes_ran
+    }
+
+    /// The remove, loaded for a removal about to run, fitted to the room
+    /// beside the editor on unified memory, and the shelf's oldest bases
+    /// let go where the way fitted, with what the open frame's work
+    /// takes meanwhile, is still past the room: as many as cover the
+    /// shortfall, no more. Off unified memory, or with no room known,
+    /// the remove is as it was and nothing goes.
+    fn fit_removal(&mut self, name: &str) {
+        let Some(remove) = self.remove.as_mut() else {
+            return;
+        };
+        let beside = self.fill_room;
+        remove.fit_to(beside.map(|b| b.room.saturating_sub(b.during)));
+        let way = remove.way();
+        let unified = remove.unified();
+        #[cfg(any(test, feature = "testing"))]
+        self.ways_by_test.push(way);
+        let Some(b) = beside.filter(|_| unified) else {
+            return;
+        };
+        let short = way.peak().saturating_add(b.during).saturating_sub(b.room);
+        if short == 0 {
+            return;
+        }
+        let Some(let_go) = self.shelf_let_go.as_mut() else {
+            return;
+        };
+        let (went, bytes) = let_go(short);
+        let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+        tracing::info!(
+            "fill {name}: {:.1} GiB short beside the editor on unified memory: {went} of the shelf's bases let go, {:.1} GiB",
+            gib(short),
+            gib(bytes)
+        );
     }
 
     /// Whether a test makes the fills with no model ([`Ai::fill_by_test`]).
@@ -4192,7 +4309,8 @@ impl Ai {
             remove,
             fills_queued: _,
             fill_room: _,
-            removes_ran: _,
+            shelf_let_go: _,
+            removes_ran,
             denoiser,
             denoiser_tiling: _,
             awaiting_fp16: _,
@@ -4245,6 +4363,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 rooms_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                ways_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test,
+            #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
             short: _,
             fills_ran: _,
@@ -4268,6 +4390,12 @@ impl Ai {
         *remove = None;
         *denoiser = None;
         *sam3 = None;
+        // With every session gone, nothing of the remove's is held.
+        *removes_ran = false;
+        #[cfg(any(test, feature = "testing"))]
+        {
+            *core_ml_by_test = false;
+        }
         // A test's card has what its sessions held back; on unified
         // memory, with no card's figure, they are gone all the same.
         #[cfg(any(test, feature = "testing"))]
@@ -4291,6 +4419,62 @@ impl Ai {
         self.sessions_held().0
     }
 
+    /// Whether this holds a session other than the remove's in ONNX
+    /// Runtime's one WebGPU context, whose buffer cache keeps what the
+    /// remove's let go: LaMa's, the learned denoiser's, or a mask's
+    /// model's, on WebGPU. Core ML's and the CPU's are not in it.
+    pub fn holds_other_webgpu_sessions(&self) -> bool {
+        let web = |p: Provider| p == Provider::WebGpu;
+        let pair = |(a, b): (Provider, Provider)| web(a) || web(b);
+        let held = self.subject.as_ref().is_some_and(|m| web(m.provider()))
+            || self.sky.as_ref().is_some_and(|m| web(m.provider()))
+            || self.fill.as_ref().is_some_and(|m| web(m.provider()))
+            || self
+                .denoiser
+                .as_ref()
+                .is_some_and(|(_, d)| web(d.provider()))
+            || self.sam.as_ref().is_some_and(|m| pair(m.providers()))
+            || self.sam3.as_ref().is_some_and(|m| pair(m.providers()));
+        // A test's sessions holding the card back are WebGPU's.
+        #[cfg(any(test, feature = "testing"))]
+        let held = held || self.freed_by_test > 0;
+        held
+    }
+
+    /// Every WebGPU session but the remove's dropped
+    /// ([`Ai::holds_other_webgpu_sessions`]); Core ML's and the CPU's
+    /// stay, and what any made is kept, as [`Ai::drop_sessions`] keeps it.
+    fn drop_webgpu_sessions(&mut self) {
+        let web = |p: Provider| p == Provider::WebGpu;
+        let pair = |(a, b): (Provider, Provider)| web(a) || web(b);
+        if self.subject.as_ref().is_some_and(|m| web(m.provider())) {
+            self.subject = None;
+        }
+        if self.sky.as_ref().is_some_and(|m| web(m.provider())) {
+            self.sky = None;
+        }
+        if self.fill.as_ref().is_some_and(|m| web(m.provider())) {
+            self.fill = None;
+        }
+        if self
+            .denoiser
+            .as_ref()
+            .is_some_and(|(_, d)| web(d.provider()))
+        {
+            self.denoiser = None;
+        }
+        if self.sam.as_ref().is_some_and(|m| pair(m.providers())) {
+            self.sam = None;
+        }
+        if self.sam3.as_ref().is_some_and(|m| pair(m.providers())) {
+            self.sam3 = None;
+        }
+        #[cfg(any(test, feature = "testing"))]
+        {
+            self.freed_by_test = 0;
+        }
+    }
+
     /// Whether this holds sessions other than the remove's, and the
     /// remove, every field named as in [`Ai::drop_sessions`].
     fn sessions_held(&self) -> (bool, bool) {
@@ -4308,7 +4492,8 @@ impl Ai {
             remove,
             fills_queued: _,
             fill_room: _,
-            removes_ran: _,
+            shelf_let_go: _,
+            removes_ran,
             denoiser,
             denoiser_tiling: _,
             awaiting_fp16: _,
@@ -4361,6 +4546,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
                 rooms_by_test: _,
             #[cfg(any(test, feature = "testing"))]
+                ways_by_test: _,
+            #[cfg(any(test, feature = "testing"))]
+            core_ml_by_test,
+            #[cfg(any(test, feature = "testing"))]
                 unet_by_test: _,
             short: _,
             fills_ran: _,
@@ -4384,7 +4573,8 @@ impl Ai {
             || sam3.is_some();
         // A test's sessions are what it says they hold back.
         #[cfg(any(test, feature = "testing"))]
-        let others = others || *freed_by_test > 0;
+        let others = others || *freed_by_test > 0 || *core_ml_by_test;
+        let _ = removes_ran;
         (others, remove.is_some())
     }
 
@@ -4531,11 +4721,12 @@ impl Ai {
         }
         // Sure to start, the card is asked: given back on a short, and
         // waited on as an export's [`Patience`] says ([`Ai::room`]).
-        let side = if self.held_to_card(patch, window, engine) {
+        let removal = self.held_to_card(patch, window, engine);
+        let side = if removal {
             let side = self.room_for_remove(patch, window)?;
             self.removes_ran = true;
             #[cfg(any(test, feature = "testing"))]
-            self.rooms_by_test.push(self.fill_room);
+            self.rooms_by_test.push(self.fill_room.map(|b| b.room));
             side
         } else {
             greycard_ai::remove::MAX
@@ -4546,6 +4737,35 @@ impl Ai {
         self.fills_ran = true;
         #[cfg(any(test, feature = "testing"))]
         self.ran_at_by_test.push((patch.name(), side));
+        // A removal about to run, its remove loaded and fitted to the
+        // room here; never for LaMa's fill, nor one kept, which were
+        // served above. A test's fills load no model.
+        if removal {
+            if !self.fills_by_test()
+                && self
+                    .remove
+                    .as_ref()
+                    .is_none_or(|r| patch.fast && !r.has_fast())
+            {
+                let store = self.store.clone().expect("a store, asked above");
+                if self.providers.is_empty() {
+                    self.providers = Provider::available();
+                }
+                // The card's memory, or the machine's on unified
+                // memory: the remove keeps more open on unified memory
+                // with more. Loaded again for a Fast fill when its files
+                // came after.
+                let machine = greycard_ai::remove::Machine::here();
+                match Remove::load_on(&store, &self.providers, Some(machine)) {
+                    Ok(r) => self.remove = Some(r),
+                    Err(e) => {
+                        tracing::debug!("remove model: {e}");
+                        return Err(NoFill::Failed(e.to_string()));
+                    }
+                }
+            }
+            self.fit_removal(&patch.name());
+        }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test {
             if v < 0.0 {
@@ -4568,24 +4788,7 @@ impl Ai {
                     return Err(NoFill::Failed(e.to_string()));
                 }
             },
-            // Loaded again for a Fast fill when its files came after.
-            Engine::Remove
-                if self
-                    .remove
-                    .as_ref()
-                    .is_none_or(|r| patch.fast && !r.has_fast()) =>
-            {
-                // The card's memory, or the machine's on unified
-                // memory: the remove keeps more open on unified memory with more.
-                let machine = greycard_ai::remove::Machine::here();
-                match Remove::load_on(&store, &self.providers, Some(machine)) {
-                    Ok(r) => self.remove = Some(r),
-                    Err(e) => {
-                        tracing::debug!("remove model: {e}");
-                        return Err(NoFill::Failed(e.to_string()));
-                    }
-                }
-            }
+            // The remove was loaded and fitted above.
             _ => {}
         }
         let Window {
@@ -4699,9 +4902,6 @@ impl Ai {
                 // A queue of fills keeps the UNet open across them, at
                 // the sizes the machine's memory allows.
                 let remove = self.remove.as_mut().expect("the remove, loaded above");
-                // Its way fitted to what is free beside the editor, on
-                // unified memory in a round of the window's fills.
-                remove.fit_to(self.fill_room);
                 remove.hold_unet(self.fills_queued);
                 if let Err(e) = remove.set_steps(steps_for(patch)) {
                     return Err(self.remember_failure(patch, window, size, e.to_string()));
@@ -13144,12 +13344,14 @@ mod tests {
         assert!(give_back_card(&mut [&mut ai], true));
     }
 
-    /// ONNX Runtime's one WebGPU context as the give-back meets it: the
-    /// sessions open and what each holds, and the buffers those let go
-    /// kept in its cache while any other lives, every byte returned
-    /// only when the last goes.
+    /// ONNX Runtime's one WebGPU context as the give-back meets it, and
+    /// the sessions outside it: the WebGPU sessions open and what each
+    /// holds, the buffers those let go kept in the context's cache while
+    /// any other WebGPU session lives, every byte of it returned only
+    /// when the last goes; a session outside the context (Core ML's)
+    /// returns its own bytes when dropped, and nothing of the cache.
     struct Context {
-        open: Vec<(&'static str, u64)>,
+        open: Vec<(&'static str, u64, bool)>,
         cached: u64,
     }
 
@@ -13157,94 +13359,175 @@ mod tests {
         /// The sessions whose name `going` picks dropped: the bytes the
         /// machine gets back.
         fn drop_where(&mut self, going: impl Fn(&str) -> bool) -> u64 {
-            let (gone, kept): (Vec<_>, Vec<_>) = self.open.iter().partition(|(n, _)| going(n));
-            self.cached += gone.iter().map(|(_, b)| b).sum::<u64>();
+            let (gone, kept): (Vec<_>, Vec<_>) = self.open.iter().partition(|(n, ..)| going(n));
             self.open = kept;
-            if self.open.is_empty() {
-                std::mem::take(&mut self.cached)
+            let outside: u64 = gone
+                .iter()
+                .filter(|(.., web)| !web)
+                .map(|(_, b, _)| b)
+                .sum();
+            self.cached += gone
+                .iter()
+                .filter(|(.., web)| *web)
+                .map(|(_, b, _)| b)
+                .sum::<u64>();
+            if self.open.iter().any(|(.., web)| *web) {
+                outside
             } else {
-                0
+                outside + std::mem::take(&mut self.cached)
             }
         }
     }
 
-    /// After a round of removals on unified memory: nothing where no
-    /// session lives; kept with room; short, the remove's alone where
-    /// they are the only ones, and every model's where another lives,
-    /// since letting the remove's go beside it gives nothing back. Each
-    /// release it chooses returns what the removals held, in a context
-    /// that keeps released buffers as ONNX Runtime's does.
+    /// The remove's sessions on unified memory: on leaving a frame let
+    /// go where what they hold leaves its work short, kept where another
+    /// WebGPU session would keep their buffers anyway; over a round let
+    /// go on the system's pressure alone, the other WebGPU sessions with
+    /// them, never Core ML's. Each release chosen returns what the
+    /// removals held, in a context that keeps released buffers as ONNX
+    /// Runtime's does, and drops no session outside it.
     #[test]
-    fn a_round_of_removals_lets_go_what_returns_memory() {
+    fn the_remove_lets_go_only_what_returns_memory() {
         use crate::memory::Beside;
         let held = 9 * GIB;
         let roomy = Beside {
             room: 12 * GIB,
+            during: GIB,
             need: GIB,
         };
         let short = Beside {
             room: 9 * GIB,
-            need: GIB,
+            ..roomy
         };
-        assert_eq!(unified_release(roomy, held, true, true), Release::Keep);
-        assert_eq!(unified_release(roomy, held, true, false), Release::Keep);
-        assert_eq!(unified_release(short, held, false, false), Release::Nothing);
-        assert_eq!(unified_release(short, held, true, false), Release::Remove);
-        assert_eq!(unified_release(short, held, true, true), Release::All);
-        assert_eq!(unified_release(short, held, false, true), Release::All);
-        for remove in [false, true] {
-            for others in [false, true] {
-                let mut open = Vec::new();
-                // The remove's held UNet, or the buffers its sessions
-                // let go cached beside another.
-                let cached = if remove {
-                    open.push(("unet", 5 * GIB));
-                    4 * GIB
-                } else if others {
-                    held
-                } else {
-                    0
-                };
-                if others {
-                    open.push(("denoiser", GIB));
-                }
-                let mut context = Context { open, cached };
-                let back = match unified_release(short, held, remove, others) {
-                    Release::Nothing | Release::Keep => 0,
-                    Release::Remove => context.drop_where(|n| n == "unet"),
-                    Release::All => context.drop_where(|_| true),
-                };
-                if remove || others {
-                    assert!(back >= held, "{remove} {others}: {back}");
-                } else {
-                    assert_eq!(back, 0);
+        let calm = Moment::RoundOver(Some(8 * GIB));
+        let pressed = Moment::RoundOver(Some(GIB));
+        let unknown = Moment::RoundOver(None);
+        let left = Moment::Left;
+        assert_eq!(
+            unified_release(left, roomy, held, true, true),
+            Release::Keep
+        );
+        assert_eq!(
+            unified_release(left, short, held, true, false),
+            Release::Remove
+        );
+        assert_eq!(
+            unified_release(left, short, held, true, true),
+            Release::Blocked
+        );
+        assert_eq!(
+            unified_release(left, short, held, false, true),
+            Release::Blocked
+        );
+        assert_eq!(
+            unified_release(left, short, held, false, false),
+            Release::Nothing
+        );
+        for moment in [calm, unknown] {
+            for beside in [roomy, short] {
+                assert_eq!(
+                    unified_release(moment, beside, held, true, true),
+                    Release::Keep
+                );
+            }
+        }
+        assert_eq!(
+            unified_release(pressed, roomy, held, true, false),
+            Release::Remove
+        );
+        assert_eq!(
+            unified_release(pressed, roomy, held, true, true),
+            Release::RemoveAndWebGpu
+        );
+        assert_eq!(
+            unified_release(pressed, roomy, held, false, true),
+            Release::RemoveAndWebGpu
+        );
+        // Pressure is what the room wants and the margin.
+        let edge = Moment::RoundOver(Some(roomy.need + PRESSURE_MARGIN));
+        assert_eq!(
+            unified_release(edge, roomy, held, true, false),
+            Release::Keep
+        );
+        for moment in [left, calm, pressed] {
+            for remove in [false, true] {
+                for others in [false, true] {
+                    for core_ml in [false, true] {
+                        let mut open = Vec::new();
+                        // The remove's held UNet, or the buffers its
+                        // sessions let go cached beside another.
+                        let cached = if remove {
+                            open.push(("unet", 5 * GIB, true));
+                            4 * GIB
+                        } else if others {
+                            held
+                        } else {
+                            0
+                        };
+                        if others {
+                            open.push(("lama", GIB, true));
+                        }
+                        if core_ml {
+                            open.push(("denoiser on Core ML", GIB, false));
+                        }
+                        let mut context = Context { open, cached };
+                        let release = unified_release(moment, short, held, remove, others);
+                        let back = match release {
+                            Release::Nothing | Release::Keep | Release::Blocked => 0,
+                            Release::Remove => context.drop_where(|n| n == "unet"),
+                            Release::RemoveAndWebGpu => {
+                                context.drop_where(|n| n == "unet" || n == "lama")
+                            }
+                        };
+                        let what = format!("{moment:?} {remove} {others} {core_ml}: {release:?}");
+                        if matches!(release, Release::Remove | Release::RemoveAndWebGpu) {
+                            assert!(back >= held, "{what}: {back}");
+                        }
+                        // Core ML's session is never let go.
+                        assert_eq!(
+                            context.open.iter().any(|(n, ..)| n.contains("Core ML")),
+                            core_ml,
+                            "{what}"
+                        );
+                    }
                 }
             }
         }
-        // The remove's alone beside a denoiser gives nothing back.
+        // The remove's alone beside another WebGPU session gives nothing
+        // back; beside a Core ML one, all of it.
         let mut beside = Context {
-            open: vec![("unet", 5 * GIB), ("denoiser", GIB)],
+            open: vec![("unet", 5 * GIB, true), ("lama", GIB, true)],
             cached: 4 * GIB,
         };
         assert_eq!(beside.drop_where(|n| n == "unet"), 0);
+        let mut apart = Context {
+            open: vec![("unet", 5 * GIB, true), ("denoiser", GIB, false)],
+            cached: 4 * GIB,
+        };
+        assert_eq!(apart.drop_where(|n| n == "unet"), 9 * GIB);
     }
 
     /// The give-back on unified memory: nothing off it (no room known),
     /// after a round with no removal (LaMa's, or fills kept), or while
-    /// a merge runs; with room the sessions are kept; short, the
-    /// remove's go where they are the only ones, and every model's
-    /// where another lives. It looks once a round.
+    /// a merge runs; on leaving, the remove's let go where short and
+    /// they are the only WebGPU ones, kept beside another; over a round,
+    /// kept without pressure, and under it the remove's and the other
+    /// WebGPU sessions let go, a Core ML session kept.
     #[test]
     fn the_give_back_on_unified_memory() {
         use crate::memory::Beside;
         let short = Some(Beside {
             room: 4 * GIB,
+            during: GIB,
             need: 2 * GIB,
         });
         let roomy = Some(Beside {
             room: 64 * GIB,
+            during: GIB,
             need: 2 * GIB,
         });
+        let calm = Moment::RoundOver(Some(16 * GIB));
+        let pressed = Moment::RoundOver(Some(GIB));
         let image = WorkingImage::new(200, 100);
         let unified = |freed: u64| {
             let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
@@ -13258,34 +13541,46 @@ mod tests {
             let region = patch.region(image.width, image.height).unwrap();
             ai.fill(&patch, &region, &image).expect("made");
         };
-        // Off unified memory nothing is looked at, and the round's
-        // removal is left for a look that has a room.
-        let mut ai = unified(GIB);
+        let mut ai = unified(0);
         made(&mut ai, 1);
         assert!(ai.removes_ran());
-        assert!(!give_back_unified(&mut [&mut ai], None));
-        assert!(ai.removes_ran() && ai.holds_sessions() && ai.unet_by_test.is_some());
-        // A merge holds it, the round still to look at.
+        assert!(!give_back_unified(&mut [&mut ai], None, Moment::Left));
+        assert!(ai.removes_ran() && ai.unet_by_test.is_some());
         let merge = MergeRunning::new();
-        assert!(!give_back_unified(&mut [&mut ai], short));
-        assert!(ai.removes_ran());
+        assert!(!give_back_unified(&mut [&mut ai], short, Moment::Left));
         drop(merge);
-        // With room, kept; looked at once.
-        assert!(!give_back_unified(&mut [&mut ai], roomy));
-        assert!(!ai.removes_ran() && ai.holds_sessions());
-        assert!(!give_back_unified(&mut [&mut ai], short));
-        assert!(ai.holds_sessions());
-        // Short beside another model's session: every model's goes.
-        made(&mut ai, 2);
+        assert!(ai.unet_by_test.is_some());
+        // Kept with room, and over a round without pressure however short.
+        assert!(!give_back_unified(&mut [&mut ai], roomy, Moment::Left));
+        assert!(!give_back_unified(&mut [&mut ai], short, calm));
+        assert!(ai.removes_ran() && ai.unet_by_test.is_some());
+        // Left short, the only WebGPU session: it goes.
+        assert!(give_back_unified(&mut [&mut ai], short, Moment::Left));
+        assert!(ai.unet_by_test.is_none() && ai.remove.is_none() && !ai.removes_ran());
+        assert!(!give_back_unified(&mut [&mut ai], short, pressed));
+
+        // Left short beside LaMa's WebGPU session: kept, as the drop
+        // would give nothing back.
+        let mut beside = unified(GIB);
+        made(&mut beside, 2);
+        assert!(!give_back_unified(&mut [&mut beside], short, Moment::Left));
+        assert!(beside.unet_by_test.is_some() && beside.freed_by_test == GIB);
+        // Under pressure the remove's and the WebGPU session go; the
+        // Core ML session stays.
+        beside.core_ml_by_test = true;
         let mut other = unified(0);
         other.unet_by_test = None;
-        assert!(give_back_unified(&mut [&mut ai, &mut other], short));
-        assert!(!ai.holds_sessions() && ai.unet_by_test.is_none());
-        // Short with the remove's the only ones: those alone go.
-        let mut alone = unified(0);
-        made(&mut alone, 3);
-        assert!(give_back_unified(&mut [&mut alone], short));
-        assert!(alone.unet_by_test.is_none() && alone.remove.is_none());
+        other.freed_by_test = GIB;
+        assert!(give_back_unified(
+            &mut [&mut beside, &mut other],
+            roomy,
+            pressed
+        ));
+        assert!(beside.unet_by_test.is_none() && beside.freed_by_test == 0);
+        assert_eq!(other.freed_by_test, 0);
+        assert!(beside.core_ml_by_test && beside.holds_sessions());
+        assert!(!beside.holds_other_webgpu_sessions());
+
         // LaMa's fills are not the remove's: nothing is looked at.
         let mut lama = unified(GIB);
         let patch = Patch {
@@ -13295,14 +13590,81 @@ mod tests {
         let region = patch.region(image.width, image.height).unwrap();
         lama.fill(&patch, &region, &image).expect("made");
         assert!(!lama.removes_ran());
-        assert!(!give_back_unified(&mut [&mut lama], short));
-        assert!(lama.holds_sessions() && lama.unet_by_test.is_some());
-        // A fill kept runs nothing.
-        let mut kept = unified(GIB);
-        made(&mut kept, 5);
-        give_back_unified(&mut [&mut kept], roomy);
-        made(&mut kept, 5);
-        assert!(!kept.removes_ran());
+        assert!(!give_back_unified(&mut [&mut lama], short, pressed));
+        assert!(lama.unet_by_test.is_some() && lama.freed_by_test == GIB);
+    }
+
+    /// A removal about to run has its remove fitted to the room, on
+    /// unified memory, and the shelf's bases let go for exactly what the
+    /// way fitted is still short of; with room, none. LaMa's fill, a
+    /// fill kept, and a discrete card's removal fit nothing and let none
+    /// go.
+    #[test]
+    fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
+        use crate::memory::Beside;
+        use greycard_ai::remove::{Machine as Here, Remove, Way};
+        let image = WorkingImage::new(200, 100);
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let with = |unified: bool, beside: Beside| {
+            let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
+            ai.fill_by_test = Some(0.25);
+            ai.remove = Some(Remove::for_test(Some(Here {
+                memory: Some(24 * GIB),
+                unified: Some(unified),
+                source: None,
+            })));
+            ai.set_fill_room(Some(beside));
+            let asked = asked.clone();
+            ai.set_shelf_let_go(Some(Box::new(move |bytes| {
+                asked.lock().unwrap().push(bytes);
+                (1, bytes)
+            })));
+            ai
+        };
+        let fill = |ai: &mut Ai, patch: &Patch| {
+            let region = patch.region(image.width, image.height).unwrap();
+            ai.fill(patch, &region, &image).expect("made");
+        };
+        let [_, whole, tiled, _] = Way::LADDER;
+        let short = Beside {
+            room: 5 * GIB,
+            during: 2 * GIB,
+            need: 4 * GIB,
+        };
+        // Short: fitted to the UNet kept in tiles, and the shelf asked
+        // for what it still lacks.
+        let mut ai = with(true, short);
+        fill(&mut ai, &remove_patch(1));
+        assert_eq!(ai.ways_by_test, [tiled]);
+        assert_eq!(*asked.lock().unwrap(), [tiled.peak() + 2 * GIB - 5 * GIB]);
+        // Kept: nothing fitted, nothing let go.
+        fill(&mut ai, &remove_patch(1));
+        assert_eq!(ai.ways_by_test, [tiled]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // LaMa's: neither.
+        let lama = Patch {
+            remove: false,
+            ..remove_patch(2)
+        };
+        fill(&mut ai, &lama);
+        assert_eq!(ai.ways_by_test, [tiled]);
+        assert_eq!(asked.lock().unwrap().len(), 1);
+        // With room: the machine's way, and the shelf kept.
+        asked.lock().unwrap().clear();
+        let roomy = Beside {
+            room: 16 * GIB,
+            ..short
+        };
+        let mut ai = with(true, roomy);
+        fill(&mut ai, &remove_patch(3));
+        assert_eq!(ai.ways_by_test, [whole]);
+        assert!(asked.lock().unwrap().is_empty());
+        // A discrete card's: its own way, and nothing let go.
+        let mut card = with(false, short);
+        let way = card.remove.as_ref().unwrap().way();
+        fill(&mut card, &remove_patch(4));
+        assert_eq!(card.ways_by_test, [way]);
+        assert!(asked.lock().unwrap().is_empty());
     }
 
     /// After a fill's model ran, the sessions are kept while the card

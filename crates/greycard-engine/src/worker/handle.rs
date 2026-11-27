@@ -896,6 +896,14 @@ impl Worker {
         lock.lock().expect("worker queue").rooms_by_test.clone()
     }
 
+    /// What the system could give without swapping, `bytes`, for a test.
+    #[cfg(test)]
+    pub(super) fn available_by_test(&self, bytes: u64) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").available_by_test = Some(bytes);
+        cv.notify_one();
+    }
+
     /// How many fills had begun at each give-back on unified memory
     /// that let anything go.
     #[cfg(test)]

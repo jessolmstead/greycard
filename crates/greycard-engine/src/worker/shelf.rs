@@ -386,6 +386,31 @@ impl Shelf {
         Ok(going)
     }
 
+    /// The least recently left bases let go until `bytes` have gone or
+    /// none is left to go, never a base of the file at `keep` (the open
+    /// frame's): how many went and their bytes. The budget stays, so a
+    /// prefetch at rest may make them again.
+    pub(super) fn let_go_oldest(
+        &mut self,
+        bytes: u64,
+        keep: Option<&std::path::Path>,
+    ) -> (usize, u64) {
+        let (mut went, mut freed) = (0, 0);
+        while freed < bytes {
+            let Some(at) = self
+                .held
+                .iter()
+                .rposition(|s| keep.is_none_or(|k| s.file.path != k))
+            else {
+                break;
+            };
+            let gone = self.held.remove(at).expect("found above");
+            freed += gone.bytes;
+            went += 1;
+        }
+        (went, freed)
+    }
+
     /// The bases on the shelf.
     #[cfg(test)]
     pub(super) fn len(&self) -> usize {
@@ -972,6 +997,47 @@ mod tests {
         );
     }
 
+    /// For a removal short of room the oldest bases go, as many as cover
+    /// the shortfall and no more, never one of the open frame's file;
+    /// nothing is asked, nothing goes.
+    #[test]
+    fn the_oldest_bases_go_for_a_shortfall() {
+        let edit = Edit::default();
+        let one = base(&edit, 0, 32, 24).bytes();
+        let full = || {
+            let mut shelf = Shelf::new(Budget::Bytes(8 * one));
+            for name in ["a", "b", "c", "d"] {
+                shelf.put(file(name), base(&edit, 0, 32, 24), false);
+            }
+            assert_eq!(shelf.fit(), 0);
+            shelf
+        };
+        let mut shelf = full();
+        assert_eq!(shelf.let_go_oldest(0, None), (0, 0));
+        assert_eq!(shelf.let_go_oldest(one + 1, None), (2, 2 * one));
+        assert_eq!(shelf.len(), 2);
+        assert!(
+            shelf
+                .take(&file("a"), &edit, 0, (true, false), None)
+                .is_none()
+        );
+        assert!(
+            shelf
+                .take(&file("c"), &edit, 0, (true, false), None)
+                .is_some()
+        );
+        // The open frame's own base stays, however short.
+        let mut shelf = full();
+        let open = file("a").path;
+        assert_eq!(shelf.let_go_oldest(64 * one, Some(&open)), (3, 3 * one));
+        assert_eq!(shelf.len(), 1);
+        assert!(
+            shelf
+                .take(&file("a"), &edit, 0, (true, false), None)
+                .is_some()
+        );
+    }
+
     /// What a put would push out is said before it is made: a base
     /// four times the open frame's size on a shelf for three of them
     /// pushes out the two before it, and names the first of them it is
@@ -1499,11 +1565,14 @@ mod tests {
     /// edit, against the machine's own way, which the remove took before
     /// the room was asked: a code a way (`R` all three kept, `W` the
     /// UNet kept and the decoder whole, `T` the UNet kept and the decoder
-    /// in tiles, `O` one at a time and in tiles). Best and Fast choose
-    /// alike: the room is all the choice reads, and the 4-step UNet is
-    /// the same graph's size. No cell is refused, no cell whose way fits
-    /// the room changes, and none is ever more than the machine's way.
-    /// A discrete card's way is the machine's whatever the room.
+    /// in tiles, `O` one at a time and in tiles), with how many of the
+    /// shelf's bases are let go for what it is still short of. Best and
+    /// Fast choose alike: the room is all the choice reads, and the
+    /// 4-step UNet is the same graph's size. No cell is refused, none
+    /// lets go of the UNet where the machine's way keeps it, no cell
+    /// whose way fits the room changes, and none is ever more than the
+    /// machine's way. A discrete card's way is the machine's whatever
+    /// the room.
     #[test]
     fn the_fill_s_way_per_machine_and_frame() {
         use greycard_ai::remove::{Machine as Ram, Memory, Vae, Way, fitted, policy};
@@ -1545,14 +1614,23 @@ mod tests {
                 shelf.size_for(pixels, Gpu::Unified, Uses::NONE);
                 let full = shelf.room_for(pixels * 12) * pixels * 12;
                 let beside = crate::memory::Beside::of(ram, pixels, Gpu::Unified, Uses::NONE, full);
-                let now = fitted(master, true, false, Some(beside.room));
+                let room = beside.room.saturating_sub(beside.during);
+                let now = fitted(master, true, false, Some(room));
                 assert!(Way::LADDER.contains(&now));
                 let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
                 assert!(at(now) >= at(master));
-                if master.peak() <= beside.room {
+                assert!(
+                    !master.memory.keeps_unet() || now.memory.keeps_unet(),
+                    "{gib} GB, {pixels} px"
+                );
+                if master.peak() <= room {
                     assert_eq!(now, master, "{gib} GB, {pixels} px");
                 }
-                row.push_str(&format!(" {}", code(now)));
+                // The shelf's oldest bases let go for what is still short.
+                let short = (now.peak() + beside.during).saturating_sub(beside.room);
+                let base = pixels * 12;
+                let went = short.div_ceil(base).min(full / base);
+                row.push_str(&format!(" {}{went}", code(now)));
                 // A discrete card's way stays its own.
                 let card = machine_way(ram, false);
                 assert_eq!(fitted(card, false, false, Some(beside.room)), card);
@@ -1563,12 +1641,12 @@ mod tests {
         assert_eq!(
             table,
             [
-                " 8 GB O: O O O O O",
-                "16 GB T: O O O O O",
-                "24 GB W: W W T O O",
-                "32 GB R: R R R R W",
-                "48 GB R: R R R R R",
-                "64 GB R: R R R R R",
+                " 8 GB O: O7 O3 O0 O0 O0",
+                "16 GB T: T22 T11 T5 T4 T0",
+                "24 GB W: T0 T1 T3 T4 T3",
+                "32 GB R: R0 R0 R0 R0 T0",
+                "48 GB R: R0 R0 R0 R0 R0",
+                "64 GB R: R0 R0 R0 R0 R0",
             ]
         );
     }

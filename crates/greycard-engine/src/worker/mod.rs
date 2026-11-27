@@ -882,6 +882,9 @@ struct Queue {
     /// the adapter's word and the machine's memory.
     #[cfg(test)]
     unified_by_test: Option<u64>,
+    /// What the system could give without swapping, as a test has it.
+    #[cfg(test)]
+    available_by_test: Option<u64>,
     /// How many fills had begun at each give-back on unified memory
     /// that let anything go, for a test.
     #[cfg(test)]
