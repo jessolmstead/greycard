@@ -365,7 +365,9 @@ impl Machine {
 /// edit runs it. A base's making is not in it: the worker makes no base
 /// while it fills, and a prefetch after asks for its own room. `need`
 /// is the larger of the two, as the shelf keeps it ([`Cost::charged`]).
-/// Off unified memory both are `need`. The run's own sessions are not
+/// Off unified memory both are `need`. `shelf` is what of the shelf
+/// may be let go for the run (its bases but the open frame's file's).
+/// The run's own sessions are not
 /// counted: each is charged once, by whoever asks of `room`. What the
 /// system and the other programs take is the third outside the
 /// allowance.
@@ -374,13 +376,15 @@ pub struct Beside {
     pub room: u64,
     pub during: u64,
     pub need: u64,
+    pub shelf: u64,
 }
 
 impl Beside {
     /// On a machine of `ram` bytes, an open frame of `pixels` under an
     /// edit that `uses` so much, its develop where `gpu` says, and
-    /// `shelf` bytes of bases kept.
-    pub fn of(ram: u64, pixels: u64, gpu: Gpu, uses: Uses, shelf: u64) -> Self {
+    /// `shelf` bytes of bases kept, `evictable` of them not the open
+    /// frame's file's.
+    pub fn of(ram: u64, pixels: u64, gpu: Gpu, uses: Uses, shelf: u64, evictable: u64) -> Self {
         let (held, need) = COST.charged(pixels, gpu, uses);
         let during = match gpu {
             Gpu::Unified => COST.sharpen(pixels).saturating_add(if uses.local_contrast {
@@ -397,6 +401,7 @@ impl Beside {
                 .saturating_sub(shelf),
             during,
             need,
+            shelf: evictable,
         }
     }
 }
@@ -413,7 +418,7 @@ mod tests {
     #[test]
     fn what_is_free_beside_the_editor() {
         let px = 100_000_000;
-        let beside = Beside::of(24 * G, px, Gpu::Unified, Uses::NONE, G);
+        let beside = Beside::of(24 * G, px, Gpu::Unified, Uses::NONE, G, G);
         let (held, need) = COST.charged(px, Gpu::Unified, Uses::NONE);
         assert_eq!(beside.room, 14 * G - held - G);
         assert_eq!(beside.need, need);
@@ -423,11 +428,14 @@ mod tests {
             local_contrast: true,
             ..Uses::NONE
         };
-        let detail = Beside::of(24 * G, px, Gpu::Unified, lc, G);
+        let detail = Beside::of(24 * G, px, Gpu::Unified, lc, G, G);
         assert_eq!(detail.during, COST.sharpen(px) + COST.local_contrast * px);
-        let card = Beside::of(24 * G, px, Gpu::Discrete, Uses::NONE, G);
+        let card = Beside::of(24 * G, px, Gpu::Discrete, Uses::NONE, G, G);
         assert_eq!(card.during, card.need);
-        assert_eq!(Beside::of(8 * G, px, Gpu::Unified, Uses::NONE, G).room, 0);
+        assert_eq!(
+            Beside::of(8 * G, px, Gpu::Unified, Uses::NONE, G, G).room,
+            0
+        );
     }
 
     /// The device's share counts against the machine only on unified

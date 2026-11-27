@@ -414,6 +414,7 @@ pub(super) fn run(
                     left_looked = true;
                     let beside = unified_beside(
                         unified_by_test,
+                        opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),
                         gpu.as_ref(),
@@ -424,7 +425,7 @@ pub(super) fn run(
                             &mut ai,
                             [&mut people_ai, &mut set_ai, &mut masks_ai],
                             beside,
-                            crate::ai::Moment::Left,
+                            crate::ai::Moment::Left(available_now(available_by_test)),
                             lock,
                         );
                         q = lock.lock().expect("worker queue");
@@ -483,6 +484,11 @@ pub(super) fn run(
                         super::shelf::Gpu::of(gpu.as_ref()),
                         super::shelf::Uses::of(edit),
                     );
+                }
+                // What the remove holds between fills on unified memory,
+                // which no base is made into.
+                if let Some(shelf) = shelf.as_mut() {
+                    shelf.set_beside(ai.held_beside(unified_ram(unified_by_test).is_some()));
                 }
                 let now = prefetch::Idle {
                     landed,
@@ -1434,31 +1440,9 @@ pub(super) fn run(
                             gpu.as_ref(),
                             lenses.as_deref(),
                         );
-                        // Another frame opened: on unified memory the
-                        // remove's sessions let go where what they hold
-                        // leaves this frame's work short; never while an
-                        // export is under way.
-                        if opened_path.as_ref() != Some(&path)
-                            && set_ai.is_none()
-                            && lock.lock().expect("worker queue").exports.is_empty()
-                        {
-                            let beside = unified_ram(unified_by_test).map(|ram| {
-                                crate::memory::Beside::of(
-                                    ram,
-                                    crate::memory::pixels(&opened.walked().facts(0)),
-                                    super::shelf::Gpu::of(gpu.as_ref()),
-                                    super::shelf::Uses::of(&edit),
-                                    on_shelf.bytes(),
-                                )
-                            });
-                            give_back_after_fills(
-                                &mut ai,
-                                [&mut people_ai, &mut set_ai, &mut masks_ai],
-                                beside,
-                                crate::ai::Moment::Left,
-                                lock,
-                            );
-                        }
+                        // Another frame: the remove's sessions are looked
+                        // at once its picture is delivered.
+                        let switched = opened_path.as_ref() != Some(&path);
                         ai.forget(Some(path.clone()));
                         // The file is the worker's before the develop, so
                         // a panic in the develop leaves the worker and the
@@ -1524,6 +1508,30 @@ pub(super) fn run(
                         // none), so none is refused here: the fills'
                         // own rounds ask the card.
                         deliver(outcome);
+                        // Another frame shown: on unified memory the
+                        // remove's sessions let go on real pressure, or
+                        // where what they hold leaves this frame's work
+                        // short even with the shelf let go; never while
+                        // an export is under way.
+                        if switched
+                            && set_ai.is_none()
+                            && lock.lock().expect("worker queue").exports.is_empty()
+                        {
+                            let beside = unified_beside(
+                                unified_by_test,
+                                opened_path.as_deref(),
+                                base.as_ref(),
+                                shelf.as_ref(),
+                                gpu.as_ref(),
+                            );
+                            give_back_after_fills(
+                                &mut ai,
+                                [&mut people_ai, &mut set_ai, &mut masks_ai],
+                                beside,
+                                crate::ai::Moment::Left(available_now(available_by_test)),
+                                lock,
+                            );
+                        }
                         // After the picture: the frames' heads are read
                         // (their whole files where two share a head).
                         if let (Some(tag), Some(path)) = (&recipe, &opened_path) {
@@ -1799,6 +1807,7 @@ pub(super) fn run(
                     // is fitted too.
                     ai.set_fill_room(beside_of(
                         fill_ram(unified_by_test),
+                        opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),
                         gpu.as_ref(),
@@ -1903,6 +1912,7 @@ pub(super) fn run(
                     // export is under way.
                     let beside = unified_beside(
                         unified_by_test,
+                        opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),
                         gpu.as_ref(),
@@ -2998,10 +3008,12 @@ fn available_now(by_test: Option<u64>) -> Option<u64> {
 
 /// What is free beside the editor on a machine of `ram` bytes
 /// ([`crate::memory::Beside`]): beside the open frame `base`, under the
-/// edit of its last develop, and the shelf's bases. None without the
-/// memory or a frame open.
+/// edit of its last develop, and the shelf's bases, those of the open
+/// file at `open` kept from what may be let go. None without the memory
+/// or a frame open.
 fn beside_of(
     ram: Option<u64>,
+    open: Option<&std::path::Path>,
     base: Option<&FrameKept>,
     shelf: Option<&Shelf>,
     gpu: Option<&greycard_gpu::Context>,
@@ -3015,17 +3027,19 @@ fn beside_of(
         super::shelf::Gpu::of(gpu),
         super::shelf::Uses::of(edit),
         shelf.map_or(0, Shelf::bytes),
+        shelf.map_or(0, |s| s.bytes_but(open)),
     ))
 }
 
 /// [`beside_of`] on unified memory alone ([`unified_ram`]).
 fn unified_beside(
     by_test: Option<u64>,
+    open: Option<&std::path::Path>,
     base: Option<&FrameKept>,
     shelf: Option<&Shelf>,
     gpu: Option<&greycard_gpu::Context>,
 ) -> Option<crate::memory::Beside> {
-    beside_of(unified_ram(by_test), base, shelf, gpu)
+    beside_of(unified_ram(by_test), open, base, shelf, gpu)
 }
 
 /// Whether [`give_back`] would let anything go now

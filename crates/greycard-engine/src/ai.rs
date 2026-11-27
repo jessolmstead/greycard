@@ -2309,9 +2309,11 @@ pub type ShelfLetGo = Box<dyn FnMut(u64) -> (usize, u64) + Send>;
 /// ([`give_back_unified`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moment {
-    /// The user left the frame the fills were made on: another frame
-    /// opened, or the editor left for the grid or the cull.
-    Left,
+    /// The user left the frame the fills were made on (another frame
+    /// opened and shown, or the editor left for the grid or the cull),
+    /// with so many bytes the system says it could give without
+    /// swapping.
+    Left(Option<u64>),
     /// A round of the window's fills is over, with so many bytes the
     /// system says it could give without swapping
     /// ([`greycard_ai::ram::available`]).
@@ -2353,12 +2355,14 @@ pub const PRESSURE_MARGIN: u64 = CARD_MARGIN;
 /// [`greycard_ai::remove::Way::peak`]), whether the remove's own
 /// sessions live, and whether another model's WebGPU session does.
 ///
-/// Left: let go where what is held leaves the next frame short of its
-/// work's room (`beside.room` less `held` under `beside.need`), and only
-/// where that returns memory. Over a round: only on real pressure, the
-/// system able to give less than that room and [`PRESSURE_MARGIN`];
-/// then the other WebGPU sessions go too. Otherwise kept: the next fill
-/// on the frame pays no load the machine's way would not.
+/// Real pressure is the system able to give less than the frame's work
+/// wants and [`PRESSURE_MARGIN`]: under it, at either moment, the
+/// remove's sessions go, and every other WebGPU session with them.
+/// Left without it: let go only where what is held leaves the frame's
+/// work short even were the whole shelf let go (`beside.room` and
+/// `beside.shelf` less `held` under `beside.need`), and only where that
+/// returns memory, no other WebGPU session open. Otherwise kept: the
+/// next fill pays no load the machine's way would not.
 pub fn unified_release(
     moment: Moment,
     beside: crate::memory::Beside,
@@ -2369,27 +2373,26 @@ pub fn unified_release(
     if !remove_lives && !webgpu_others {
         return Release::Nothing;
     }
-    match moment {
-        Moment::Left => {
-            if beside.room.saturating_sub(held) >= beside.need {
-                Release::Keep
-            } else if webgpu_others {
-                Release::Blocked
-            } else {
-                Release::Remove
-            }
+    let (Moment::Left(available) | Moment::RoundOver(available)) = moment;
+    let pressed = available.is_some_and(|a| a < beside.need.saturating_add(PRESSURE_MARGIN));
+    let short = matches!(moment, Moment::Left(_))
+        && beside
+            .room
+            .saturating_add(beside.shelf)
+            .saturating_sub(held)
+            < beside.need;
+    if pressed {
+        if webgpu_others {
+            Release::RemoveAndWebGpu
+        } else {
+            Release::Remove
         }
-        Moment::RoundOver(available) => {
-            let pressed =
-                available.is_some_and(|a| a < beside.need.saturating_add(PRESSURE_MARGIN));
-            if !pressed {
-                Release::Keep
-            } else if webgpu_others {
-                Release::RemoveAndWebGpu
-            } else {
-                Release::Remove
-            }
-        }
+    } else if !short {
+        Release::Keep
+    } else if webgpu_others {
+        Release::Blocked
+    } else {
+        Release::Remove
     }
 }
 
@@ -2429,7 +2432,10 @@ pub fn give_back_unified(
     let release = unified_release(moment, beside, held, remove_lives, webgpu_others);
     let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
     let when = match moment {
-        Moment::Left => "the frame left".to_string(),
+        Moment::Left(Some(a)) => {
+            format!("the frame left, the system able to give {:.1} GiB", gib(a))
+        }
+        Moment::Left(None) => "the frame left".to_string(),
         Moment::RoundOver(Some(a)) => {
             format!("the fills over, the system able to give {:.1} GiB", gib(a))
         }
@@ -2944,6 +2950,28 @@ impl Ai {
         self.removes_ran
     }
 
+    /// Whether a removal ran, as a test has it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_removes_ran_by_test(&mut self, ran: bool) {
+        self.removes_ran = ran;
+    }
+
+    /// What the remove holds of the machine's memory between fills, for
+    /// the prefetch's room on `unified` memory: its last way's peak while
+    /// what a removal left is held ([`greycard_ai::remove::Way::peak`]),
+    /// nothing once let go or off unified memory. A remove not loaded
+    /// with a removal run (a test's) counts as the UNet kept in tiles.
+    pub fn held_beside(&self, unified: bool) -> u64 {
+        if !unified || !self.removes_ran {
+            return 0;
+        }
+        self.remove
+            .as_ref()
+            .map_or(greycard_ai::remove::Way::LADDER[2].peak(), |r| {
+                if r.unified() { r.way().peak() } else { 0 }
+            })
+    }
+
     /// The remove, loaded for a removal about to run, fitted to the room
     /// beside the editor on unified memory, and the shelf's oldest bases
     /// let go where the way fitted, with what the open frame's work
@@ -2955,7 +2983,9 @@ impl Ai {
             return;
         };
         let beside = self.fill_room;
-        remove.fit_to(beside.map(|b| b.room.saturating_sub(b.during)));
+        // The shelf is let go before the way is stepped down: its bases
+        // are made again at rest, a way's picture is the edit's.
+        remove.fit_to(beside.map(|b| b.room.saturating_add(b.shelf).saturating_sub(b.during)));
         let way = remove.way();
         let unified = remove.unified();
         #[cfg(any(test, feature = "testing"))]
@@ -13394,6 +13424,7 @@ mod tests {
             room: 12 * GIB,
             during: GIB,
             need: GIB,
+            shelf: 0,
         };
         let short = Beside {
             room: 9 * GIB,
@@ -13402,7 +13433,7 @@ mod tests {
         let calm = Moment::RoundOver(Some(8 * GIB));
         let pressed = Moment::RoundOver(Some(GIB));
         let unknown = Moment::RoundOver(None);
-        let left = Moment::Left;
+        let left = Moment::Left(None);
         assert_eq!(
             unified_release(left, roomy, held, true, true),
             Release::Keep
@@ -13422,6 +13453,25 @@ mod tests {
         assert_eq!(
             unified_release(left, short, held, false, false),
             Release::Nothing
+        );
+        // A shelf that would cover the frame's work keeps them; pressure
+        // lets them go whatever the room.
+        let shelved = Beside {
+            shelf: 2 * GIB,
+            ..short
+        };
+        assert_eq!(
+            unified_release(left, shelved, held, true, false),
+            Release::Keep
+        );
+        let left_pressed = Moment::Left(Some(GIB));
+        assert_eq!(
+            unified_release(left_pressed, roomy, held, true, false),
+            Release::Remove
+        );
+        assert_eq!(
+            unified_release(left_pressed, roomy, held, true, true),
+            Release::RemoveAndWebGpu
         );
         for moment in [calm, unknown] {
             for beside in [roomy, short] {
@@ -13520,11 +13570,13 @@ mod tests {
             room: 4 * GIB,
             during: GIB,
             need: 2 * GIB,
+            shelf: 0,
         });
         let roomy = Some(Beside {
             room: 64 * GIB,
             during: GIB,
             need: 2 * GIB,
+            shelf: 0,
         });
         let calm = Moment::RoundOver(Some(16 * GIB));
         let pressed = Moment::RoundOver(Some(GIB));
@@ -13544,18 +13596,26 @@ mod tests {
         let mut ai = unified(0);
         made(&mut ai, 1);
         assert!(ai.removes_ran());
-        assert!(!give_back_unified(&mut [&mut ai], None, Moment::Left));
+        assert!(!give_back_unified(&mut [&mut ai], None, Moment::Left(None)));
         assert!(ai.removes_ran() && ai.unet_by_test.is_some());
         let merge = MergeRunning::new();
-        assert!(!give_back_unified(&mut [&mut ai], short, Moment::Left));
+        assert!(!give_back_unified(
+            &mut [&mut ai],
+            short,
+            Moment::Left(None)
+        ));
         drop(merge);
         assert!(ai.unet_by_test.is_some());
         // Kept with room, and over a round without pressure however short.
-        assert!(!give_back_unified(&mut [&mut ai], roomy, Moment::Left));
+        assert!(!give_back_unified(
+            &mut [&mut ai],
+            roomy,
+            Moment::Left(None)
+        ));
         assert!(!give_back_unified(&mut [&mut ai], short, calm));
         assert!(ai.removes_ran() && ai.unet_by_test.is_some());
         // Left short, the only WebGPU session: it goes.
-        assert!(give_back_unified(&mut [&mut ai], short, Moment::Left));
+        assert!(give_back_unified(&mut [&mut ai], short, Moment::Left(None)));
         assert!(ai.unet_by_test.is_none() && ai.remove.is_none() && !ai.removes_ran());
         assert!(!give_back_unified(&mut [&mut ai], short, pressed));
 
@@ -13563,7 +13623,11 @@ mod tests {
         // would give nothing back.
         let mut beside = unified(GIB);
         made(&mut beside, 2);
-        assert!(!give_back_unified(&mut [&mut beside], short, Moment::Left));
+        assert!(!give_back_unified(
+            &mut [&mut beside],
+            short,
+            Moment::Left(None)
+        ));
         assert!(beside.unet_by_test.is_some() && beside.freed_by_test == GIB);
         // Under pressure the remove's and the WebGPU session go; the
         // Core ML session stays.
@@ -13630,6 +13694,7 @@ mod tests {
             room: 5 * GIB,
             during: 2 * GIB,
             need: 4 * GIB,
+            shelf: 0,
         };
         // Short: fitted to the UNet kept in tiles, and the shelf asked
         // for what it still lacks.
@@ -13659,6 +13724,18 @@ mod tests {
         fill(&mut ai, &remove_patch(3));
         assert_eq!(ai.ways_by_test, [whole]);
         assert!(asked.lock().unwrap().is_empty());
+        // A shelf to let go: the machine's way kept, and the shelf asked
+        // for what that way lacks.
+        asked.lock().unwrap().clear();
+        let shelved = Beside {
+            shelf: 8 * GIB,
+            ..short
+        };
+        let mut ai = with(true, shelved);
+        fill(&mut ai, &remove_patch(5));
+        assert_eq!(ai.ways_by_test, [whole]);
+        assert_eq!(*asked.lock().unwrap(), [whole.peak() + 2 * GIB - 5 * GIB]);
+        asked.lock().unwrap().clear();
         // A discrete card's: its own way, and nothing let go.
         let mut card = with(false, short);
         let way = card.remove.as_ref().unwrap().way();
