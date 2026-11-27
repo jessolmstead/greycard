@@ -353,11 +353,54 @@ impl Machine {
     }
 }
 
+/// What is free of the editor's allowance beside what it is known to
+/// hold, for a model run between develops: the machine's allowance
+/// ([`Machine`]) less the open frame at rest and the shelf of frames
+/// left; and the room the open frame's ordinary work wants back once
+/// the run is over, one base's making or the adjustments' working sets
+/// ([`Cost::charged`]). The run's own sessions are not counted: each
+/// is charged once, by whoever asks of `room`. What the system and the
+/// other programs take is the third outside the allowance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Beside {
+    pub room: u64,
+    pub need: u64,
+}
+
+impl Beside {
+    /// On a machine of `ram` bytes, an open frame of `pixels` under an
+    /// edit that `uses` so much, its develop where `gpu` says, and
+    /// `shelf` bytes of bases kept.
+    pub fn of(ram: u64, pixels: u64, gpu: Gpu, uses: Uses, shelf: u64) -> Self {
+        let (held, need) = COST.charged(pixels, gpu, uses);
+        Self {
+            room: Machine::of(ram)
+                .allowance
+                .saturating_sub(held)
+                .saturating_sub(shelf),
+            need,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const G: u64 = 1 << 30;
+
+    /// What is free beside the editor is the allowance less the open
+    /// frame and the shelf, never under nothing; what the frame's work
+    /// wants back is its room beside it.
+    #[test]
+    fn what_is_free_beside_the_editor() {
+        let px = 100_000_000;
+        let beside = Beside::of(24 * G, px, Gpu::Unified, Uses::NONE, G);
+        let (held, need) = COST.charged(px, Gpu::Unified, Uses::NONE);
+        assert_eq!(beside.room, 14 * G - held - G);
+        assert_eq!(beside.need, need);
+        assert_eq!(Beside::of(8 * G, px, Gpu::Unified, Uses::NONE, G).room, 0);
+    }
 
     /// The device's share counts against the machine only on unified
     /// memory.

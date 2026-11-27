@@ -6732,6 +6732,65 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// On unified memory the worker lets what a queue of removals left go
+/// once the queue is over and the open frame is short of the room,
+/// never between its fills; with room, nothing goes. The remove's own
+/// sessions go alone here, no other model's being open. Off unified
+/// memory (a card with room) no removal is fitted and none is let go.
+#[test]
+fn on_unified_memory_the_removals_are_let_go_once_their_queue_is_over() {
+    const GIB: u64 = 1 << 30;
+    let removes = |path: &std::path::Path| {
+        let mut job = open_with_fills(path);
+        if let Job::Open { edit, .. } = &mut job {
+            for p in &mut edit.retouch.patches {
+                p.remove = true;
+            }
+        }
+        job
+    };
+    for (ram, gave) in [
+        (Some(4 * GIB), vec![3]),
+        (Some(64 * GIB), vec![]),
+        (None, vec![]),
+    ] {
+        let (worker, dir, path, rx, go) = fill_worker("unified-give-back", 0.9);
+        match ram {
+            Some(ram) => worker.unified_by_test(ram),
+            None => worker.free_by_test(64 * GIB, 0, 0),
+        }
+        worker.unet_by_test(1024, 5 * GIB);
+        go.send(()).unwrap();
+        worker.send(removes(&path));
+        let wait = std::time::Duration::from_secs(60);
+        let next = || rx.recv_timeout(wait).expect("the worker says");
+        while next() != "developed 1: []" {}
+        // A job behind the queue's end is answered after its give-back.
+        worker.send(Job::Mask {
+            key: (1, 0),
+            shape: Shape::Linear {
+                from: [0.2, 0.5],
+                to: [0.8, 0.5],
+            },
+            model: None,
+        });
+        assert_eq!(next(), "mask");
+        assert_eq!(worker.ran_at_by_test().len(), 3);
+        // Each removal's way was fitted to the room beside the editor.
+        let rooms = worker.rooms_by_test();
+        assert_eq!(rooms.len(), 3);
+        assert!(
+            rooms.iter().all(|r| r.is_some() == ram.is_some()),
+            "{rooms:?}"
+        );
+        assert_eq!(worker.unified_gave_by_test(), gave, "{ram:?}");
+        // Not the card's give-back: there is no card's figure.
+        assert_eq!(worker.gave_back_by_test(), 0);
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
 /// An export whose fill the card stays short of fails its item, the
 /// card asked its tries; with room it is written. The rest of the walk
 /// does not wait again.

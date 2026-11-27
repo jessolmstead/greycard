@@ -207,6 +207,11 @@ pub(super) fn run(
     // sets again.
     #[cfg(test)]
     let mut free_by_test_at: Option<u64> = None;
+    // A test's unified machine, its memory in bytes.
+    #[cfg(test)]
+    let mut unified_by_test: Option<u64> = None;
+    #[cfg(not(test))]
+    let unified_by_test: Option<u64> = None;
     loop {
         let mut device = None;
         let mut built = None;
@@ -290,6 +295,15 @@ pub(super) fn run(
                 if let Some(unet) = q.unet_by_test.take() {
                     ai.unet_by_test = Some(unet);
                 }
+                #[cfg(test)]
+                if let Some(ram) = q.unified_by_test.take() {
+                    unified_by_test = Some(ram);
+                    // Offered WebGPU, as the remove wants.
+                    ai.set_providers_by_test(vec![
+                        greycard_ai::Provider::WebGpu,
+                        greycard_ai::Provider::Cpu,
+                    ]);
+                }
                 if let Some(check) = q.remote_check.take() {
                     peeks.set_remote(check);
                 }
@@ -357,6 +371,32 @@ pub(super) fn run(
                         };
                     }
                     ai.release_fills();
+                    // On unified memory, what the removals left let
+                    // go off the lock where the open frame is short of
+                    // it; never while an export is under way.
+                    if ai.removes_ran() && set_ai.is_none() && q.exports.is_empty() {
+                        let beside = unified_beside(
+                            unified_by_test,
+                            base.as_ref(),
+                            shelf.as_ref(),
+                            gpu.as_ref(),
+                        );
+                        if beside.is_some() {
+                            drop(q);
+                            let gave = give_back_after_fills(
+                                &mut ai,
+                                [&mut people_ai, &mut set_ai, &mut masks_ai],
+                                beside,
+                                lock,
+                            );
+                            q = lock.lock().expect("worker queue");
+                            // Looked at once a round: a merge's hold
+                            // leaves it for the next wake.
+                            if gave {
+                                continue;
+                            }
+                        }
+                    }
                     // The card given back off the queue's lock: a
                     // drop and a trim take a few hundred milliseconds,
                     // and every send from the window waits on it.
@@ -1706,6 +1746,17 @@ pub(super) fn run(
                     turn = due.turn;
                     // The remove keeps its UNet for the fill after this.
                     ai.fills_queued(due.left > 1);
+                    // Its way fitted to what is free beside the editor,
+                    // on unified memory.
+                    ai.set_fill_room(
+                        unified_beside(
+                            unified_by_test,
+                            base.as_ref(),
+                            shelf.as_ref(),
+                            gpu.as_ref(),
+                        )
+                        .map(|b| b.room),
+                    );
                     let mut round = Round::next(due.round.ahead);
                     ai.clear_shorts();
                     // Asked again after the card was given back across
@@ -1736,11 +1787,13 @@ pub(super) fn run(
                     );
                     ai.set_card_release(None);
                     ai.set_fill_fallback(false);
+                    ai.set_fill_room(None);
                     #[cfg(test)]
-                    lock.lock()
-                        .expect("worker queue")
-                        .ran_at_by_test
-                        .append(&mut ai.ran_at_by_test);
+                    {
+                        let mut q = lock.lock().expect("worker queue");
+                        q.ran_at_by_test.append(&mut ai.ran_at_by_test);
+                        q.rooms_by_test.append(&mut ai.rooms_by_test);
+                    }
                     // Given way to a newer develop in the making of its
                     // highlight fill: nothing kept, nothing delivered,
                     // and the newer develop's rounds take over.
@@ -1791,6 +1844,24 @@ pub(super) fn run(
                             highlight: false,
                         },
                     );
+                    // On unified memory, what the removals left let go
+                    // once the round is over, where the open frame is
+                    // short of it; never while an export is under way.
+                    let beside = unified_beside(
+                        unified_by_test,
+                        base.as_ref(),
+                        shelf.as_ref(),
+                        gpu.as_ref(),
+                    )
+                    .filter(|_| ended && set_ai.is_none());
+                    if beside.is_some() && lock.lock().expect("worker queue").exports.is_empty() {
+                        give_back_after_fills(
+                            &mut ai,
+                            [&mut people_ai, &mut set_ai, &mut masks_ai],
+                            beside,
+                            lock,
+                        );
+                    }
                     if !gave && ended {
                         give_back(
                             &mut ai,
@@ -2776,6 +2847,62 @@ fn ask_fills_again(
         *fills_due = Some(again);
     }
     gave
+}
+
+/// [`crate::ai::give_back_unified`] over the worker's models, as
+/// [`give_back`] asks [`crate::ai::give_back_card`].
+fn give_back_after_fills(
+    ai: &mut Ai,
+    others: [&mut Option<Ai>; 3],
+    beside: Option<crate::memory::Beside>,
+    lock: &Mutex<Queue>,
+) -> bool {
+    let mut all: Vec<&mut Ai> = vec![ai];
+    all.extend(others.into_iter().filter_map(Option::as_mut));
+    let gave = crate::ai::give_back_unified(&mut all, beside);
+    #[cfg(test)]
+    if gave {
+        let mut q = lock.lock().expect("worker queue");
+        let begun = q.ran_at_by_test.len();
+        q.unified_gave_by_test.push(begun);
+    }
+    #[cfg(not(test))]
+    let _ = lock;
+    gave
+}
+
+/// What is free of unified memory beside the editor now
+/// ([`crate::memory::Beside`]): beside the open frame `base`, under the
+/// edit of its last develop, and the shelf's bases. None off unified
+/// memory as the remove reads it (`webgpu_unified`, once the adapter
+/// has been asked for), where the machine's memory is not known, and
+/// with no frame open. `by_test` is a test's unified machine's bytes; a
+/// test build's worker (the testing feature's too) is never on unified
+/// memory otherwise, whatever the machine running it, a Mac's included.
+fn unified_beside(
+    by_test: Option<u64>,
+    base: Option<&FrameKept>,
+    shelf: Option<&Shelf>,
+    gpu: Option<&greycard_gpu::Context>,
+) -> Option<crate::memory::Beside> {
+    let ram = match by_test {
+        Some(ram) => ram,
+        None if !cfg!(any(test, feature = "testing"))
+            && greycard_ai::runtime::webgpu_unified_if_probed() == Some(true) =>
+        {
+            greycard_ai::ram::physical()?
+        }
+        None => return None,
+    };
+    let b = base?;
+    let edit = b.developed_as.as_ref().map_or(&b.edit, |(e, _)| e);
+    Some(crate::memory::Beside::of(
+        ram,
+        crate::memory::pixels(&b.facts),
+        super::shelf::Gpu::of(gpu),
+        super::shelf::Uses::of(edit),
+        shelf.map_or(0, Shelf::bytes),
+    ))
 }
 
 /// Whether [`give_back`] would let anything go now

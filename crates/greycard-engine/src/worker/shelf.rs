@@ -1494,6 +1494,85 @@ mod tests {
         (shelf.room_for(base), today)
     }
 
+    /// The way a removal runs on a unified machine of each size beside a
+    /// frame of each size, the shelf full beside it under the default
+    /// edit, against the machine's own way, which the remove took before
+    /// the room was asked: a code a way (`R` all three kept, `W` the
+    /// UNet kept and the decoder whole, `T` the UNet kept and the decoder
+    /// in tiles, `O` one at a time and in tiles). Best and Fast choose
+    /// alike: the room is all the choice reads, and the 4-step UNet is
+    /// the same graph's size. No cell is refused, no cell whose way fits
+    /// the room changes, and none is ever more than the machine's way.
+    /// A discrete card's way is the machine's whatever the room.
+    #[test]
+    fn the_fill_s_way_per_machine_and_frame() {
+        use greycard_ai::remove::{Machine as Ram, Memory, Vae, Way, fitted, policy};
+        let code = |w: Way| match (w.memory, w.vae) {
+            (Memory::Resident, _) => 'R',
+            (Memory::UnetResident, Vae::Whole) => 'W',
+            (Memory::UnetResident, Vae::Tiled) => 'T',
+            (Memory::OneAtATime, _) => 'O',
+        };
+        let frames: [u64; 5] = [
+            4256 * 2832,
+            6000 * 4000,
+            8192 * 5464,
+            9504 * 6336,
+            8736 * 11648,
+        ];
+        let machine_way = |ram: u64, unified: bool| {
+            let p = policy(
+                Some(Ram {
+                    memory: Some(ram),
+                    unified: Some(unified),
+                    source: None,
+                }),
+                None,
+                None,
+            );
+            Way {
+                memory: p.memory,
+                vae: p.vae,
+            }
+        };
+        let mut table = Vec::new();
+        for gib in [8, 16, 24, 32, 48, 64] {
+            let ram = gib * G;
+            let master = machine_way(ram, true);
+            let mut row = format!("{gib:>2} GB {}:", code(master));
+            for pixels in frames {
+                let mut shelf = Shelf::on(Budget::of(ram), Machine::of(ram));
+                shelf.size_for(pixels, Gpu::Unified, Uses::NONE);
+                let full = shelf.room_for(pixels * 12) * pixels * 12;
+                let beside = crate::memory::Beside::of(ram, pixels, Gpu::Unified, Uses::NONE, full);
+                let now = fitted(master, true, false, Some(beside.room));
+                assert!(Way::LADDER.contains(&now));
+                let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
+                assert!(at(now) >= at(master));
+                if master.peak() <= beside.room {
+                    assert_eq!(now, master, "{gib} GB, {pixels} px");
+                }
+                row.push_str(&format!(" {}", code(now)));
+                // A discrete card's way stays its own.
+                let card = machine_way(ram, false);
+                assert_eq!(fitted(card, false, false, Some(beside.room)), card);
+            }
+            table.push(row);
+        }
+        // Columns: 12, 24, 45, 61, and 102 MP.
+        assert_eq!(
+            table,
+            [
+                " 8 GB O: O O O O O",
+                "16 GB T: O O O O O",
+                "24 GB W: W W T O O",
+                "32 GB R: R R R R W",
+                "48 GB R: R R R R R",
+                "64 GB R: R R R R R",
+            ]
+        );
+    }
+
     /// A frame that leaves the machine room keeps as many bases as the
     /// session's budget alone kept, on every kind of GPU: 24 MP on
     /// 16 GB, 45 MP on 32 GB, 102 MP on 64 GB beside a 16 GB card, and

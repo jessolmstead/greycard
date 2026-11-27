@@ -361,6 +361,11 @@ pub fn let_go_unet() -> bool {
     UNET.let_go_unless(|_| false)
 }
 
+/// Whether a UNet is held between removals, open, lent, or being opened.
+pub fn unet_open() -> bool {
+    UNET.holds_any()
+}
+
 /// The UNet's weights on the card, 5.1 GB.
 pub const UNET_ON_CARD: u64 = 47 * (1 << 30) / 10;
 
@@ -497,6 +502,96 @@ pub fn policy(machine: Option<Machine>, resident: Option<&str>, tiled: Option<&s
         None => vae,
     };
     Policy { memory, vae, why }
+}
+
+/// A way of running a removal: which sessions stay open, and how the
+/// decoder runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Way {
+    pub memory: Memory,
+    pub vae: Vae,
+}
+
+impl Way {
+    /// The ways a unified machine's [`policy`] picks among, the most
+    /// held first.
+    pub const LADDER: [Way; 4] = [
+        Way {
+            memory: Memory::Resident,
+            vae: Vae::Whole,
+        },
+        Way {
+            memory: Memory::UnetResident,
+            vae: Vae::Whole,
+        },
+        Way {
+            memory: Memory::UnetResident,
+            vae: Vae::Tiled,
+        },
+        Way::FRUGAL,
+    ];
+
+    /// The way that holds least: one session at a time, the decoder in
+    /// tiles.
+    pub const FRUGAL: Way = Way {
+        memory: Memory::OneAtATime,
+        vae: Vae::Tiled,
+    };
+
+    /// What a removal at 1024 this way takes of unified memory at its
+    /// peak, over the editor at rest with nothing of the remove's open;
+    /// and, since ONNX Runtime's WebGPU provider keeps the buffers a
+    /// session lets go while any other session lives, about what stays
+    /// after it while one does. All three open, 12.2 GB (§421); the UNet
+    /// kept with the decoder whole, 9.5 GB, the owner's 24 GB Mac with a
+    /// 102 MP frame open going from 13 to 22.5 GB in the decoder; the
+    /// decoder in tiles, a GB under that ([`Vae::Tiled`]); one at a
+    /// time, about 7 GB ([`Memory::OneAtATime`]), which the UNet's own
+    /// steps, 6.5 GB over rest on that Mac, set.
+    pub fn peak(self) -> u64 {
+        const GB: u64 = 100_000_000;
+        match (self.memory, self.vae) {
+            (Memory::Resident, _) => 122 * GB,
+            (Memory::UnetResident, Vae::Whole) => 95 * GB,
+            (Memory::UnetResident, Vae::Tiled) => 85 * GB,
+            (Memory::OneAtATime, _) => 70 * GB,
+        }
+    }
+
+    /// For the log.
+    pub fn words(self) -> &'static str {
+        match (self.memory, self.vae) {
+            (Memory::Resident, Vae::Whole) => "all three sessions kept open, the decoder whole",
+            (Memory::Resident, Vae::Tiled) => "all three sessions kept open, the decoder in tiles",
+            (Memory::UnetResident, Vae::Whole) => "the UNet kept open, the decoder whole",
+            (Memory::UnetResident, Vae::Tiled) => "the UNet kept open, the decoder in tiles",
+            (Memory::OneAtATime, Vae::Whole) => "one session at a time, the decoder whole",
+            (Memory::OneAtATime, Vae::Tiled) => "one session at a time, the decoder in tiles",
+        }
+    }
+}
+
+/// The way a removal runs on a unified machine with `room` bytes free
+/// beside the editor (the open frame, the shelf of frames left, and
+/// the rest the editor holds counted, the system's share kept out):
+/// the machine's own way, `machine`, where its [`Way::peak`] fits, else
+/// the first way down [`Way::LADDER`] from it that fits, else the most
+/// frugal, which runs whatever is short: nothing is refused for it.
+/// Never more than the machine's way. Off unified memory, with the room
+/// not known, or with the environment choosing (`forced`), the
+/// machine's way, untouched.
+pub fn fitted(machine: Way, unified: bool, forced: bool, room: Option<u64>) -> Way {
+    let Some(room) = room.filter(|_| unified && !forced) else {
+        return machine;
+    };
+    let Some(from) = Way::LADDER.iter().position(|&w| w == machine) else {
+        return machine;
+    };
+    Way::LADDER[from..]
+        .iter()
+        .copied()
+        .find(|w| w.peak() <= room)
+        .unwrap_or(Way::FRUGAL)
 }
 
 /// How the VAE's decoder runs on a square larger than [`TILE`]. The
@@ -1551,6 +1646,14 @@ pub struct Remove {
     /// `queued_up_to` ([`queued_up_to`]).
     queued: bool,
     queued_up_to: usize,
+    /// The way the machine chose at the load ([`policy`]), which
+    /// [`Remove::fit_to`] steps down from on unified memory short of
+    /// room, and the queue's bound with it.
+    chosen: Way,
+    chosen_up_to: usize,
+    /// The machine has unified memory, and the environment did not
+    /// choose the way.
+    fits: bool,
 }
 
 impl Remove {
@@ -1590,6 +1693,9 @@ impl Remove {
         let tiled = std::env::var("GREYCARD_REMOVE_TILED").ok();
         let Policy { memory, vae, why } = policy(machine, resident.as_deref(), tiled.as_deref());
         let queued_up_to = queued_up_to(machine);
+        let forced = Memory::from_env(resident.as_deref()).is_some()
+            || Vae::from_env(tiled.as_deref()).is_some();
+        let fits = machine.is_some_and(|m| m.unified == Some(true)) && !forced;
         log::info!(
             "remove: {why}: {}, the decoder {}{} (GREYCARD_REMOVE_RESIDENT=1, unet, or 0 and GREYCARD_REMOVE_TILED=1 or 0 choose)",
             match memory {
@@ -1622,7 +1728,75 @@ impl Remove {
             times: Times::default(),
             queued: false,
             queued_up_to,
+            chosen: Way { memory, vae },
+            chosen_up_to: queued_up_to,
+            fits,
         })
+    }
+
+    /// The way the next removal runs, for `room` bytes of unified memory
+    /// free beside the editor, or none known ([`fitted`]): the machine's
+    /// way where it fits, else a more frugal one. Where the machine's
+    /// way keeps the UNet open and a more frugal one does not, a queue
+    /// of fills still keeps it between them at every size, as the
+    /// machine's way would have, and lets it go after: its load, 16 s
+    /// on a Mac, is not paid a fill. Sessions the new way does not keep
+    /// go now. Nothing changes off unified memory or where the
+    /// environment chose; on unified memory each fill's room and way
+    /// are said in the log.
+    pub fn fit_to(&mut self, room: Option<u64>) {
+        if !self.fits {
+            return;
+        }
+        let way = fitted(self.chosen, true, false, room);
+        if way.vae != self.vae {
+            self.set_vae(way.vae);
+        }
+        if way.memory != self.memory {
+            if !way.memory.keeps(Part::Encoder) {
+                self.resident = None;
+            }
+            self.memory = way.memory;
+        }
+        self.queued_up_to = if way != self.chosen && self.chosen.memory.keeps(Part::Unet) {
+            MAX
+        } else {
+            self.chosen_up_to
+        };
+        if let Some(room) = room {
+            let gib = |b: u64| b as f64 / (1u64 << 30) as f64;
+            log::info!(
+                "remove: {:.1} GiB free beside the editor on unified memory: {}, {:.1} GiB at its peak{}",
+                gib(room),
+                way.words(),
+                gib(way.peak()),
+                if way == self.chosen {
+                    String::new()
+                } else {
+                    format!(
+                        " (the machine's way: {}, {:.1} GiB)",
+                        self.chosen.words(),
+                        gib(self.chosen.peak())
+                    )
+                }
+            );
+        }
+    }
+
+    /// The way the next removal runs.
+    pub fn way(&self) -> Way {
+        Way {
+            memory: self.memory,
+            vae: self.vae,
+        }
+    }
+
+    /// Whether the VAE's sessions are kept open (all three kept); the
+    /// UNet's is [`unet_open`].
+    pub fn holds_vae(&self) -> bool {
+        self.resident
+            .as_ref()
+            .is_some_and(|r| r.encoder.is_some() || r.decoder.is_some())
     }
 
     /// Which sampler the next removal runs: 25 Euler steps until
@@ -3099,6 +3273,140 @@ mod tests {
             source: None,
         });
         assert_eq!(queued_up_to(no_adapter), 0);
+    }
+
+    /// On unified memory the way steps down from the machine's to the
+    /// first that fits the room, the most frugal when none does, and
+    /// never above the machine's; off it, unknown, or chosen by the
+    /// environment, it is the machine's whatever the room.
+    #[test]
+    fn the_way_fits_the_room_on_unified_memory() {
+        const GIB: u64 = 1 << 30;
+        let [all, whole, tiled, one] = Way::LADDER;
+        assert_eq!(one, Way::FRUGAL);
+        // Each step down holds less at its peak.
+        for pair in Way::LADDER.windows(2) {
+            assert!(pair[0].peak() > pair[1].peak(), "{pair:?}");
+        }
+        for machine in Way::LADDER {
+            assert_eq!(fitted(machine, true, false, Some(64 * GIB)), machine);
+            assert_eq!(fitted(machine, true, false, Some(machine.peak())), machine);
+            assert_eq!(fitted(machine, true, false, Some(0)), one);
+            assert_eq!(fitted(machine, true, false, None), machine);
+            for room in [0, 7 * GIB, 9 * GIB, 64 * GIB] {
+                assert_eq!(fitted(machine, false, false, Some(room)), machine);
+                assert_eq!(fitted(machine, true, true, Some(room)), machine);
+                let way = fitted(machine, true, false, Some(room));
+                let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
+                assert!(at(way) >= at(machine), "{machine:?} at {room}: {way:?}");
+            }
+        }
+        assert_eq!(fitted(all, true, false, Some(all.peak() - 1)), whole);
+        assert_eq!(fitted(all, true, false, Some(whole.peak() - 1)), tiled);
+        assert_eq!(fitted(all, true, false, Some(tiled.peak() - 1)), one);
+        // A way the environment alone makes stays.
+        let odd = Way {
+            memory: Memory::OneAtATime,
+            vae: Vae::Whole,
+        };
+        assert_eq!(fitted(odd, true, false, Some(0)), odd);
+    }
+
+    /// A remove as a load on `machine` with the environment silent
+    /// would make it, without a store's files.
+    fn loaded(machine: Option<Machine>) -> Remove {
+        let Policy { memory, vae, .. } = policy(machine, None, None);
+        let up_to = queued_up_to(machine);
+        Remove {
+            store: Store::at("no-store"),
+            provider: Provider::WebGpu,
+            memory,
+            vae,
+            steps: Steps::Euler25,
+            fast: false,
+            prompt: Vec::new(),
+            pooled: Vec::new(),
+            time_ids: [0.0; 6],
+            resident: None,
+            times: Times::default(),
+            queued: false,
+            queued_up_to: up_to,
+            chosen: Way { memory, vae },
+            chosen_up_to: up_to,
+            fits: machine.is_some_and(|m| m.unified == Some(true)),
+        }
+    }
+
+    /// A fill's room sets the way on unified memory and nothing on a
+    /// discrete card or an unknown machine. Stepped down from a way that
+    /// keeps the UNet, a queue keeps it at every size; the room back,
+    /// the machine's way and its queue's bound return; the VAE's
+    /// sessions go where the new way does not keep them.
+    #[test]
+    fn a_fill_s_room_sets_the_way() {
+        const GIB: u64 = 1 << 30;
+        let mut mac = loaded(machine(24.0, true));
+        assert_eq!(mac.way(), Way::LADDER[1]);
+        mac.fit_to(Some(5 * GIB));
+        assert_eq!(mac.way(), Way::FRUGAL);
+        assert_eq!(mac.queued_up_to, MAX);
+        assert!(
+            mac.memory
+                .keeps_queued(Part::Unet, true, MAX, mac.queued_up_to)
+        );
+        assert!(
+            !mac.memory
+                .keeps_queued(Part::Unet, false, MAX, mac.queued_up_to)
+        );
+        mac.fit_to(Some(64 * GIB));
+        assert_eq!(mac.way(), Way::LADDER[1]);
+        assert_eq!(mac.queued_up_to, 1024);
+        mac.fit_to(Some(5 * GIB));
+        mac.fit_to(None);
+        assert_eq!(mac.way(), Way::LADDER[1]);
+
+        // A 16 GB Mac's queue held the UNet at 512 alone; stepped down
+        // from its UNet kept, at both sizes.
+        let mut small = loaded(machine(16.0, true));
+        assert_eq!(small.queued_up_to, 512);
+        small.fit_to(Some(GIB));
+        assert_eq!((small.way(), small.queued_up_to), (Way::FRUGAL, MAX));
+        // An 8 GB Mac's way is the frugal one: its queue's bound stays.
+        let mut least = loaded(machine(8.0, true));
+        least.fit_to(Some(0));
+        assert_eq!((least.way(), least.queued_up_to), (Way::FRUGAL, 0));
+
+        // All three kept: the VAE's go with a step down.
+        let mut big = loaded(machine(32.0, true));
+        big.resident = Some(Resident {
+            size: 1024,
+            encoder: None,
+            decoder: None,
+        });
+        big.fit_to(Some(Way::LADDER[0].peak()));
+        assert!(big.resident.is_some());
+        big.fit_to(Some(Way::LADDER[1].peak()));
+        assert_eq!(big.way(), Way::LADDER[1]);
+        assert!(big.resident.is_none());
+
+        // Off unified memory nothing moves, whatever the room.
+        for m in [machine(16.0, false), machine(64.0, false), None] {
+            let mut card = loaded(m);
+            let before = (card.way(), card.queued_up_to);
+            for room in [Some(0), Some(64 * GIB), None] {
+                card.fit_to(room);
+                assert_eq!((card.way(), card.queued_up_to), before, "{m:?}");
+            }
+        }
+        let no_adapter = Some(Machine {
+            memory: Some(64 << 30),
+            unified: None,
+            source: None,
+        });
+        let mut cpu = loaded(no_adapter);
+        cpu.fit_to(Some(0));
+        assert_eq!(cpu.way(), Way::FRUGAL);
+        assert_eq!(cpu.queued_up_to, 0);
     }
 
     /// A removal's progress counts the UNet calls its sampler makes.

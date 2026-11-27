@@ -881,6 +881,32 @@ impl Worker {
         lock.lock().expect("worker queue").gave_back_by_test
     }
 
+    /// The machine as unified memory of `ram` bytes, for a test.
+    #[cfg(test)]
+    pub(super) fn unified_by_test(&self, ram: u64) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").unified_by_test = Some(ram);
+        cv.notify_one();
+    }
+
+    /// The room each of the open frame's removals was fitted to.
+    #[cfg(test)]
+    pub(super) fn rooms_by_test(&self) -> Vec<Option<u64>> {
+        let (lock, _) = &*self.queue;
+        lock.lock().expect("worker queue").rooms_by_test.clone()
+    }
+
+    /// How many fills had begun at each give-back on unified memory
+    /// that let anything go.
+    #[cfg(test)]
+    pub(super) fn unified_gave_by_test(&self) -> Vec<usize> {
+        let (lock, _) = &*self.queue;
+        lock.lock()
+            .expect("worker queue")
+            .unified_gave_by_test
+            .clone()
+    }
+
     /// The open frame's fills let go of `bytes` of the card each time a
     /// removal is short of it, counted in `calls`, as the device's
     /// working sets would be.
