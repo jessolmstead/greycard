@@ -253,11 +253,11 @@ fn version_nine_branches_and_capped_chains_join_as_they_did() {
     }
 }
 
-/// A copy read at version 9 and its twin written at 10 (the same ids,
+/// A copy read at version 9 and its twin written at 11 (the same ids,
 /// each state now with `placed_under` and its parent) are one copy: the
 /// same states, and a join of the two is either.
 #[test]
-fn a_version_nine_copy_and_its_twin_written_at_ten_are_one() {
+fn a_version_nine_copy_and_its_twin_written_at_eleven_are_one() {
     let e = |stops: f32| exposed(stops);
     let nine = read(&version_nine(
         &[e(1.0), e(2.0), e(3.0), e(4.0)],
@@ -266,7 +266,7 @@ fn a_version_nine_copy_and_its_twin_written_at_ten_are_one() {
     ));
     let json = nine.to_json();
     let file: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(file["history"][0]["version"], 10);
+    assert_eq!(file["history"][0]["version"], 11);
     assert!(file["history"][1].get("parent").is_some());
     assert!(
         file["history"][2].get("parent").is_none(),

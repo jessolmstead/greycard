@@ -858,6 +858,7 @@ pub(crate) fn waiting_said(kind: &str) -> String {
         "Curve" => tr!("curve"),
         "Range" => tr!("color range"),
         "Defringe" => tr!("defringe"),
+        "Negative" => tr!("negative"),
         _ => tr!("color mixer"),
     };
     tr!("{what}: wait for the develop", what = what)
@@ -872,6 +873,7 @@ pub(crate) fn picking_hint(kind: &str) -> String {
         "Defringe" => {
             tr!("defringe is off while picking; zoom to 1:1 and click a fringe; Esc to finish")
         }
+        "Negative" => tr!("click clear unexposed film; Esc to finish"),
         _ => {
             tr!(
                 "click a color for its band, drag up or down for saturation, sideways for hue; Esc to finish"
@@ -879,6 +881,9 @@ pub(crate) fn picking_hint(kind: &str) -> String {
         }
     }
 }
+
+/// The history step a film base sample is recorded as.
+const SAMPLE_BASE_LABEL: &str = "Sample film base";
 
 /// Whether the open frame's size is known, which the view's mapping
 /// needs: until its first develop lands it has none, and the crop's
@@ -1820,8 +1825,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 let hint = picking_hint(kind.as_str());
                 crate::panel::deliver::show_hint(&app, &mut state.borrow_mut(), &hint);
                 // The defringe's dropper wants the pass's input on
-                // screen, not its output: see `edit_to_develop`.
-                if kind == "Defringe" {
+                // screen, not its output, and the negative's wants
+                // the scan with the conversion off: see
+                // `edit_to_develop`.
+                if kind == "Defringe" || kind == "Negative" {
                     app.invoke_develop_changed();
                 }
             }
@@ -1932,6 +1939,40 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // No word about it: the Center slider has moved,
                     // and it carries the number.
                     drop(st);
+                    app.invoke_develop_changed();
+                }
+                "Negative" => {
+                    // The base is the clear film's, read off the scan
+                    // with the conversion off: see `edit_to_develop`.
+                    // The sample is the 41x41 mean `sample_view_at`
+                    // reads at reach 20, not the median the conversion
+                    // would want: the viewport sampler reads a mean,
+                    // and a median needs an engine measurement that
+                    // does not exist yet.
+                    let Some(base) = sample_view_at(&st, &app, x, y, 20) else {
+                        return;
+                    };
+                    // A move on the panel the save has yet to record
+                    // is a step first, as a preset over it records
+                    // it; the sample itself is a step of its own,
+                    // under its name.
+                    crate::panel::edit::record_panel(&mut st, &app);
+                    app.set_negative_base_r(base[0]);
+                    app.set_negative_base_g(base[1]);
+                    app.set_negative_base_b(base[2]);
+                    app.set_negative_base_source("sampled".into());
+                    app.set_negative_base_color(
+                        crate::panel::edit::negative_base_swatch(base),
+                    );
+                    let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+                    if let Some(c) = st.current
+                        && let Some(edit) = crate::panel::edit::panel_state(&mut st, edit)
+                        && let Some(mut line) = st.line_mut(c)
+                    {
+                        line.record_as(edit, Some(SAMPLE_BASE_LABEL.to_string()));
+                    }
+                    drop(st);
+                    app.invoke_stop_placing();
                     app.invoke_develop_changed();
                 }
                 "Range" => {

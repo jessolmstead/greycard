@@ -170,6 +170,8 @@ Working with your photos:
 Editing:
 
 - [The Develop tab](guide/develop.md): every section of the panel
+- [Film negatives](guide/negative.md): converting a camera scan of
+  a negative into a positive
 - [Crop and retouch](guide/crop-and-retouch.md)
 - [Masks](guide/masks.md)
 - [Scopes and color](guide/scopes-and-color.md)

@@ -38,7 +38,9 @@ thread_local! {
 /// `f` with this thread's clock at `at`, its install id `install`, and
 /// its made ids counted from one, all put back after: what a fixture is
 /// written under, so no wall clock, no real id, and nothing at random
-/// lands in it.
+/// lands in it. The process is 1 too: a fixture's states are made under
+/// the first process, as the golden edits are, so a later build's
+/// process never lands in one.
 pub(crate) fn fixed<T>(at: u64, install: &str, f: impl FnOnce() -> T) -> T {
     struct Back;
     impl Drop for Back {
@@ -46,12 +48,14 @@ pub(crate) fn fixed<T>(at: u64, install: &str, f: impl FnOnce() -> T) -> T {
             CLOCK.set(None);
             INSTALL.set(None);
             IDS.set(None);
+            PROCESS.set(None);
         }
     }
     let _back = Back;
     CLOCK.set(Some(at));
     INSTALL.set(Some(install.to_string()));
     IDS.set(Some(1));
+    PROCESS.set(Some(1));
     f()
 }
 
@@ -60,6 +64,14 @@ pub(crate) fn fixed<T>(at: u64, install: &str, f: impl FnOnce() -> T) -> T {
 /// earlier build wrote, and their writers refuse. Kept, not deleted,
 /// so the next schema's goldens are made the same way.
 pub(crate) const SCHEMA_10_CUT: bool = true;
+
+/// Whether schema 11 has shipped (0.14.0). Set at the cut, and never
+/// back, as schema 10's was: from then the golden files
+/// (`fixtures/*-at-11.*`) are what an earlier build wrote, and their
+/// writers refuse. Not set yet: schema 11 is this build's, and its
+/// goldens are written by the ignored writer tests with
+/// `GREYCARD_WRITE_GOLDEN=1` until the cut.
+pub(crate) const SCHEMA_11_CUT: bool = false;
 
 /// The cut is not forgotten: from 0.13.0 on, [`SCHEMA_10_CUT`] is set.
 #[test]
@@ -74,11 +86,26 @@ fn schema_10_is_cut_by_0_13_0() {
     );
 }
 
-/// The golden writers' guard: see [`SCHEMA_10_CUT`].
+/// The cut is not forgotten either: from 0.14.0 on, [`SCHEMA_11_CUT`]
+/// is set.
+#[test]
+fn schema_11_is_cut_by_0_14_0() {
+    let mut parts = env!("CARGO_PKG_VERSION")
+        .split('.')
+        .map(|p| p.parse::<u32>().unwrap_or(0));
+    let (major, minor) = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+    assert!(
+        SCHEMA_11_CUT || (major, minor) < (0, 14),
+        "0.14.0 ships schema 11: set SCHEMA_11_CUT, so its golden files are never written again"
+    );
+}
+
+/// The golden writers' guard: see [`SCHEMA_11_CUT`]. Schema 10's
+/// files are cut forever; these writers write schema 11's.
 pub(crate) fn may_write_golden() -> bool {
-    if SCHEMA_10_CUT {
+    if SCHEMA_11_CUT {
         panic!(
-            "schema 10 is cut: its golden files are an earlier build's and are never written again"
+            "schema 11 is cut: its golden files are an earlier build's and are never written again"
         );
     }
     std::env::var_os("GREYCARD_WRITE_GOLDEN").is_some()

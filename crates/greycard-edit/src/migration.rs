@@ -144,6 +144,17 @@ impl Edit {
 /// one placed under the frame's, and show it a turn off, so it refuses
 /// the sidecar.
 ///
+/// Version 11 is the Negative section
+/// (docs/notes/negative-conversion.md). No existing field changes
+/// meaning and no existing picture moves, so the step is the
+/// identity; the bump is there so a build from before the section
+/// refuses a sidecar with the section on whole, instead of reading
+/// it as a normal positive edit and showing a negative as a
+/// negative, which is a wrong picture and not a broken file. A
+/// sidecar written before the feature reads as off, and a sidecar
+/// with the section off writes exactly what it wrote before, the
+/// `negative` field left out at its default.
+///
 /// [`brush`]: crate::brush
 /// [`Op::Lift`]: crate::brush::Op::Lift
 /// [`Patch::more`]: crate::retouch::Patch::more
@@ -711,6 +722,50 @@ mod tests {
     fn a_newer_schema_is_refused() {
         let err = Edit::from_json(r#"{"version": 99}"#).unwrap_err();
         assert!(matches!(err, Error::Newer(99)));
+    }
+
+    /// Version 11 is the Negative section: a sidecar written before
+    /// it migrates with its picture unchanged and the section off,
+    /// and one written with the section on reads back whole. The
+    /// refusal the other way is the version check above: a build
+    /// that only knows version 10 refuses version 11 whole, rather
+    /// than opening a negative as a positive.
+    #[test]
+    fn a_version_ten_sidecar_migrates_to_eleven_with_its_picture_unchanged() {
+        let before = Edit::from_json(
+            r#"{"version": 10, "light": {"exposure": 0.5}, "bw": {"enabled": true}}"#,
+        )
+        .unwrap();
+        assert_eq!(before.version, VERSION);
+        assert!(before.negative.is_off());
+        assert!(before.negative.is_default());
+        // Written back, it is version 11 and reads the same.
+        let again = Edit::from_json(&before.to_json()).unwrap();
+        assert_eq!(again, before);
+        // With the section off, the sidecar writes what it wrote
+        // before: no `negative` field, so its develop key is the
+        // one it had.
+        assert!(!before.to_json().contains("\"negative\""));
+        // With the section on, the round trip keeps the base, the
+        // film type, the points, and the stock.
+        let mut on = before.clone();
+        on.negative = crate::Negative {
+            enabled: true,
+            film_type: crate::FilmType::ColorNegative,
+            base: [0.72, 0.41, 0.26],
+            base_source: crate::BaseSource::Sampled,
+            exposure: 1.5,
+            balance: [0.1, 0.0, -0.2],
+            black: [0.05, 0.04, 0.06],
+            white: [1.9, 1.85, 1.95],
+            auto_black_white: false,
+            black_white_linked: false,
+            stock: Some("Portra 400".into()),
+            stock_version: Some(1),
+        };
+        let read = Edit::from_json(&on.to_json()).unwrap();
+        assert_eq!(read, on);
+        assert_eq!(read.negative.effective_base(), [0.72, 0.41, 0.26]);
     }
 
     #[test]

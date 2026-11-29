@@ -5,8 +5,8 @@ use greycard_edit::curve::Channel;
 use greycard_edit::grading::Range;
 use greycard_edit::mask::Shape;
 use greycard_edit::{
-    Color, Curves, Demosaic, Edit, Grain, Learned, Light, LocalWhite, Look, Mixer, Vignette,
-    WhiteBalance,
+    BaseSource, Color, Curves, Demosaic, Edit, FilmType, Grain, Learned, Light, LocalWhite, Look,
+    Mixer, Negative, Vignette, WhiteBalance,
 };
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -44,6 +44,14 @@ pub(crate) fn edit_to_develop(app: &App, edit: &Edit) -> Edit {
     let mut shown = edit.clone();
     if app.get_picking() == "Defringe" {
         shown.lens.defringe = false;
+    }
+    // The negative's dropper reads the clear film off the scan, so
+    // with the conversion on there is no clear film left to read:
+    // while it is out the picture is developed with the conversion
+    // off, which is both what the user needs to see to aim and what
+    // the conversion itself takes as its input.
+    if app.get_picking() == "Negative" {
+        shown.negative.enabled = false;
     }
     shown
 }
@@ -669,6 +677,69 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
             .get_bw_strength()
             .clamp(0.0, greycard_edit::bw::STRENGTH_MAX),
     };
+    // Global only, like the black and white: a picture is a negative
+    // or it is not.
+    let film_type = FilmType::from_name(app.get_negative_film_type().as_str())
+        .unwrap_or(FilmType::ColorNegative);
+    let mut exposure = app.get_negative_exposure();
+    // First turn-on: the base edit has the section off and the panel
+    // turns it on, a color negative at an exposure of zero: the
+    // conversion opens at +1.50 EV, as `Negative::on` opens it. A
+    // section already on keeps the exposure the panel holds, even at
+    // zero, and so does one turned on at another film type.
+    if !base.negative.enabled
+        && app.get_negative_enabled()
+        && film_type.known() == FilmType::ColorNegative
+        && exposure == 0.0
+    {
+        exposure = greycard_edit::negative::COLOR_EXPOSURE_DEFAULT;
+        // The panel shows what the edit holds: without the
+        // write-back the next read takes the slider's 0.0 and the
+        // 1.50 is gone on the very next panel move, sampling the
+        // base included.
+        app.set_negative_exposure(exposure);
+    }
+    let black = app
+        .get_negative_black()
+        .clamp(0.0, greycard_edit::negative::DENSITY_CEILING);
+    let white = app
+        .get_negative_white()
+        .clamp(0.0, greycard_edit::negative::DENSITY_CEILING);
+    edit.negative = Negative {
+        enabled: app.get_negative_enabled(),
+        film_type,
+        base: [
+            app.get_negative_base_r(),
+            app.get_negative_base_g(),
+            app.get_negative_base_b(),
+        ],
+        base_source: match app.get_negative_base_source().as_str() {
+            "sampled" => BaseSource::Sampled,
+            "manual" => BaseSource::Manual,
+            "from roll" => BaseSource::Roll,
+            _ => BaseSource::Fallback,
+        },
+        exposure,
+        balance: [
+            app.get_negative_balance_r(),
+            app.get_negative_balance_g(),
+            app.get_negative_balance_b(),
+        ],
+        black: [black; 3],
+        white: [white; 3],
+        auto_black_white: app.get_negative_auto_black_white(),
+        // The panel edits one black and one white point shared
+        // across the channels, so the link stays on.
+        black_white_linked: true,
+        // The stock is display only in Phase 1: the panel shows
+        // what the edit holds and never writes it.
+        stock: base.negative.stock.clone(),
+        stock_version: base.negative.stock_version,
+    };
+    // The swatch shows what the conversion subtracts, refreshed on
+    // every read, so a base typed by hand shows at once instead of
+    // waiting for the next frame.
+    app.set_negative_base_color(negative_base_swatch(edit.negative.effective_base()));
     // A picture's sliders are an offset, a raw's a light: the kind is
     // the open file's, by its name (`show_edit` sets it), never what the
     // last decode said, which is the last frame's until this one's
@@ -908,6 +979,21 @@ fn said_foreign_white(st: &State, wb: &WhiteBalance) {
     });
 }
 
+/// The film base as a swatch: the base in linear working space,
+/// encoded to sRGB for the panel.
+pub(crate) fn negative_base_swatch(base: [f32; 3]) -> slint::Color {
+    let encode = |v: f32| {
+        let v = v.clamp(0.0, 1.0);
+        let s = if v <= 0.0031308 {
+            12.92 * v
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        };
+        (s.clamp(0.0, 1.0) * 255.0).round() as u8
+    };
+    slint::Color::from_rgb_u8(encode(base[0]), encode(base[1]), encode(base[2]))
+}
+
 /// Put an edit on the panel, its look that of `target`. As-shot
 /// temperature and tint arrive with the frame and are filled in then.
 pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize>) {
@@ -1031,6 +1117,22 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_bw_weights(band_model(&edit.bw.weights));
     app.set_bw_strength(edit.bw.strength);
     show_bw_band(app);
+    app.set_negative_enabled(edit.negative.enabled);
+    app.set_negative_film_type(edit.negative.film_type.serialized().into());
+    app.set_negative_base_r(edit.negative.base[0]);
+    app.set_negative_base_g(edit.negative.base[1]);
+    app.set_negative_base_b(edit.negative.base[2]);
+    app.set_negative_base_source(edit.negative.base_source.name().into());
+    app.set_negative_base_color(negative_base_swatch(edit.negative.effective_base()));
+    app.set_negative_exposure(edit.negative.exposure);
+    app.set_negative_balance_r(edit.negative.balance[0]);
+    app.set_negative_balance_g(edit.negative.balance[1]);
+    app.set_negative_balance_b(edit.negative.balance[2]);
+    // One pair shared across the channels: the first, which is the
+    // pair the panel edits.
+    app.set_negative_black(edit.negative.black[0]);
+    app.set_negative_white(edit.negative.white[0]);
+    app.set_negative_auto_black_white(edit.negative.auto_black_white);
     app.set_grading_enabled(look.grading.enabled);
     app.set_grade_hues(grade_model(&Range::ALL.map(|r| look.grading.wheel(r).hue)));
     app.set_grade_saturations(grade_model(
@@ -1159,6 +1261,11 @@ pub(crate) const FOLDS: &[Fold] = &[
         "black-and-white",
         App::get_collapsed_bw,
         App::set_collapsed_bw,
+    ),
+    (
+        "negative",
+        App::get_collapsed_negative,
+        App::set_collapsed_negative,
     ),
     (
         "grading",

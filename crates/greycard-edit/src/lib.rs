@@ -31,6 +31,7 @@ pub mod look;
 pub mod mask;
 pub mod meta;
 pub mod mixer;
+pub mod negative;
 pub mod output_sharpen;
 pub mod preset;
 pub mod retouch;
@@ -68,6 +69,7 @@ pub use look::LookLut;
 pub use mask::Mask;
 pub use meta::Meta;
 pub use mixer::Mixer;
+pub use negative::{BaseSource, FilmType, Negative};
 pub use output_sharpen::OutputSharpen;
 pub use preset::{Preset, Section};
 pub use tint::Tint;
@@ -97,7 +99,14 @@ pub use sidecar::{
 pub use sidecar::{changed_reads, synced_writes};
 
 /// The schema version this build writes.
-pub const VERSION: u32 = 10;
+///
+/// 11: the Negative section (docs/notes/negative-conversion.md). No
+/// existing field changes meaning and no existing picture moves, so
+/// the step is the identity; the bump is there so a build from
+/// before the section, which would read a sidecar with the section
+/// on as a normal positive edit and show a negative as a negative,
+/// refuses the sidecar whole instead.
+pub const VERSION: u32 = 11;
 
 /// The rendering this build makes of a state: what a state the user
 /// makes is stamped with ([`Edit::process`]). Before 1.0 it only

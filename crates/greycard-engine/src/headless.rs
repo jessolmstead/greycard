@@ -1905,7 +1905,7 @@ mod tests {
         assert_eq!(finished.code(), WRITTEN, "{}", finished.line);
         let written: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&gcd).unwrap()).unwrap();
-        assert_eq!(written["current"]["version"], 10);
+        assert_eq!(written["current"]["version"], 11);
         assert_eq!(
             written["current"]["frame_pending"], true,
             "the step is the shown copies'"

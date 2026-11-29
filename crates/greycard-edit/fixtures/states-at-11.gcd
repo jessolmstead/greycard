@@ -1,0 +1,339 @@
+{
+  "floors": {
+    "read": 11,
+    "write": 11
+  },
+  "current": {
+    "light": {
+      "exposure": -0.1
+    },
+    "placed_under": 1,
+    "process": 1,
+    "retouch": {
+      "patches": [
+        {
+          "id": 1,
+          "points": [[0.099999964,0.6]],
+          "radius": 0.044999998
+        }
+      ]
+    },
+    "version": 11
+  },
+  "last_export": {
+    "file": "/out/frame.jpg",
+    "preset": "Web",
+    "at": 1800000000
+  },
+  "id": "6750d04098d596d3875f8164e04527c461c8df8802693a4b58e3913f88fdfd32",
+  "parent": "66e80b4d028a8d9abaf89f1fbbdad35577f50eafc0e96a4a3571876cd6f41dad",
+  "history": [
+    {
+      "process": 1,
+      "version": 11,
+      "id": "81c9e9d8376f2cc9d0daeafb0332119e6189420424ace915dae64283f8322665"
+    },
+    {
+      "light": {
+        "exposure": 0.4
+      },
+      "process": 1,
+      "version": 11,
+      "id": "c56c28e315601e27ec2faccab621690a5933f0a6b07da7376b6246f49edbd6a2",
+      "parent": "81c9e9d8376f2cc9d0daeafb0332119e6189420424ace915dae64283f8322665"
+    },
+    {
+      "adjustments": [
+        {
+          "id": 1,
+          "mask": {
+            "components": [
+              {
+                "shape": {
+                  "from": [0.1,0.2],
+                  "kind": "linear",
+                  "to": [0.4,0.9]
+                }
+              },
+              {
+                "shape": {
+                  "angle": 20.0,
+                  "center": [0.48,0.42],
+                  "feather": 0.5,
+                  "kind": "radial",
+                  "radius": [0.12,0.09]
+                }
+              },
+              {
+                "shape": {
+                  "kind": "brush",
+                  "strokes": [
+                    {
+                      "points": [[0.2,0.3],[0.25,0.31]],
+                      "radius": 0.03
+                    }
+                  ]
+                }
+              },
+              {
+                "shape": {
+                  "kind": "sky",
+                  "picks": [
+                    {
+                      "pos": [0.6,0.1],
+                      "positive": true
+                    }
+                  ]
+                }
+              },
+              {
+                "shape": {
+                  "boxes": [[[0.1,0.15],[0.3,0.4]]],
+                  "kind": "object",
+                  "picks": [
+                    {
+                      "pos": [0.3,0.5],
+                      "positive": false
+                    }
+                  ]
+                }
+              },
+              {
+                "shape": {
+                  "kind": "part",
+                  "person": {
+                    "at": [0.55,0.35],
+                    "signature": {
+                      "kind": "test",
+                      "values": [0.1,0.2]
+                    }
+                  },
+                  "phrase": "iris of the eye",
+                  "route": "eye"
+                }
+              },
+              {
+                "shape": {
+                  "kind": "subject"
+                }
+              },
+              {
+                "shape": {
+                  "high": 1.0,
+                  "high_feather": 0.0,
+                  "kind": "luminance",
+                  "low": 0.7,
+                  "low_feather": 0.1
+                }
+              }
+            ]
+          },
+          "name": "All"
+        }
+      ],
+      "geometry": {
+        "aspect": {
+          "h": 2.0,
+          "kind": "ratio",
+          "w": 3.0
+        },
+        "crop": {
+          "h": 0.6,
+          "w": 0.5,
+          "x": 0.1,
+          "y": 0.2
+        },
+        "horizontal": -2.5,
+        "portrait": true,
+        "vertical": 4.0
+      },
+      "light": {
+        "exposure": 0.3
+      },
+      "process": 1,
+      "retouch": {
+        "patches": [
+          {
+            "id": 1,
+            "more": [
+              {
+                "points": [[0.7,0.5],[0.72,0.52]],
+                "radius": 0.015
+              }
+            ],
+            "points": [[0.31,0.77]],
+            "source": [0.05,-0.03]
+          }
+        ]
+      },
+      "version": 11,
+      "id": "81fc316e531b1af79b652d3c3c6e1f8bef9ea35010ab400d30bc9dad3ac80c51",
+      "parent": "c56c28e315601e27ec2faccab621690a5933f0a6b07da7376b6246f49edbd6a2"
+    },
+    {
+      "light": {
+        "exposure": 0.5
+      },
+      "process": 1,
+      "version": 11,
+      "white_balance": {
+        "mode": "as_shot",
+        "offset": {
+          "mired": 10.0
+        }
+      },
+      "id": "29fa61d98cdcb9890c0a96ff342949be21826664c9b54766d4cf472135c1def1",
+      "parent": "81fc316e531b1af79b652d3c3c6e1f8bef9ea35010ab400d30bc9dad3ac80c51"
+    },
+    {
+      "light": {
+        "exposure": -0.2
+      },
+      "process": 1,
+      "version": 11,
+      "step": "Preset: Faded film",
+      "exported": [
+        {
+          "file": "/out/frame.jpg",
+          "preset": "Web",
+          "at": 1800000000
+        }
+      ],
+      "id": "3c10628e32fbcca3935a1f202fc769041bcaa06e94390fb840e6725dcf9785ab",
+      "parent": "29fa61d98cdcb9890c0a96ff342949be21826664c9b54766d4cf472135c1def1"
+    },
+    {
+      "light": {
+        "exposure": -0.2
+      },
+      "process": 1,
+      "retouch": {
+        "patches": [
+          {
+            "id": 1,
+            "points": [[0.4,0.6]],
+            "radius": 0.03
+          }
+        ]
+      },
+      "version": 11,
+      "id": "66e80b4d028a8d9abaf89f1fbbdad35577f50eafc0e96a4a3571876cd6f41dad",
+      "parent": "3c10628e32fbcca3935a1f202fc769041bcaa06e94390fb840e6725dcf9785ab"
+    }
+  ],
+  "undone": [
+    "6a39b8f01b169b023f0f7b24dd44c65cc16e442a91830af0961a8fc27cdd6b11"
+  ],
+  "line_id": "5173c44138e1e174",
+  "head_at": {
+    "at": 1800000150,
+    "install": "0123456789abcdef"
+  },
+  "snapshots": [
+    {
+      "id": "1c4ac5591f5ecfc26d18257eaf7e1b805120e9583529eaf406e5b36eb0979110",
+      "name": "Before the spot, kept",
+      "named": 1800000150,
+      "taken": 1800000100,
+      "edit": {
+        "light": {
+          "exposure": -0.2
+        },
+        "process": 1,
+        "version": 11
+      }
+    }
+  ],
+  "snapshots_removed": {
+    "cf6262df50d45c916f5e0fc59d0956a1b46612b5b9ae481821c354d4cbfa7bfa": 1800000150
+  },
+  "sources": {
+    "d2052541a493fbba3c7f6b189ac3a176": [0.03,0.075],
+    "f77b63e4a2bd4b0f95cbadf5f57ab5e1": [0.05,-0.02]
+  },
+  "meta": {
+    "rating": 4,
+    "flag": "none",
+    "label": "none",
+    "keywords": [
+      "kept"
+    ],
+    "title": "",
+    "caption": ""
+  },
+  "meta_at": {
+    "rating": "1800000200 5e35ae113490109bb154aa6d5aa1829f 4d067153",
+    "keywords": "1800000200 5e35ae113490109bb154aa6d5aa1829f d53d18c2",
+    "turn": "1800000200 5e35ae113490109bb154aa6d5aa1829f 4d067153"
+  },
+  "turn": 1,
+  "shape": {
+    "turn": 0,
+    "aspect": 1.5
+  },
+  "saved": 0,
+  "revisions": [
+    "5e35ae113490109bb154aa6d5aa1829f 1800000200 golden"
+  ],
+  "versions": [
+    {
+      "id": "9e3779b97f4a7c15",
+      "name": "Warm, kept",
+      "made": 1800000150,
+      "named": 1800000150,
+      "line": {
+        "current": {
+          "light": {
+            "exposure": 0.9
+          },
+          "placed_under": 1,
+          "process": 1,
+          "version": 11
+        },
+        "id": "36d98259606dac1999c6db37b28e94d3d23933bd2ba8885904a0e619abde98a1",
+        "parent": "ef339fdb4c6b4262a773209800f2b653964d4e6266492b9dad421cba13ae0e72",
+        "history": [
+          {
+            "light": {
+              "exposure": -0.1
+            },
+            "placed_under": 1,
+            "process": 1,
+            "retouch": {
+              "patches": [
+                {
+                  "id": 1,
+                  "points": [[0.099999964,0.6]],
+                  "radius": 0.044999998
+                }
+              ]
+            },
+            "version": 11,
+            "step": "From the original",
+            "id": "ef339fdb4c6b4262a773209800f2b653964d4e6266492b9dad421cba13ae0e72"
+          }
+        ],
+        "line_id": "9e3779b97f4a7c15",
+        "head_at": {
+          "at": 1800000150,
+          "install": "0123456789abcdef"
+        },
+        "snapshots": [],
+        "sources": {
+          "d2052541a493fbba3c7f6b189ac3a176": [0.03,0.075],
+          "f77b63e4a2bd4b0f95cbadf5f57ab5e1": [0.05,-0.02]
+        }
+      }
+    },
+    {
+      "id": "3c6ef372fe94f82a",
+      "name": "Plain",
+      "made": 1800000150,
+      "line": {}
+    }
+  ],
+  "removed": {
+    "daa66d2c7ddf743f": 1800000150
+  },
+  "original_at": 1800000151
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "id": "81c9e9d8376f2cc9d0daeafb0332119e6189420424ace915dae64283f8322665",
+    "name": "default",
+    "text": "{\"process\":1,\"version\":11}"
+  },
+  {
+    "id": "12921daa69934333b02c39023ae52240dcdd70539084db276c8f6dfd097feff1",
+    "name": "picture",
+    "text": "{\"lens\":{\"chromatic_aberration\":false,\"distortion\":false,\"vignetting\":false},\"process\":1,\"sharpen\":{\"enabled\":false},\"version\":11}"
+  },
+  {
+    "id": "34732b2eb7d6d7459a823cf138251c775d6b0e5345d45353c2696bd852eedd5c",
+    "name": "everything",
+    "text": "{\"adjustments\":[{\"id\":1,\"mask\":{\"components\":[{\"shape\":{\"from\":[0.1,0.2],\"kind\":\"linear\",\"to\":[0.4,0.9]}},{\"shape\":{\"angle\":20.0,\"center\":[0.48,0.42],\"feather\":0.5,\"kind\":\"radial\",\"radius\":[0.12,0.09]}},{\"shape\":{\"kind\":\"brush\",\"strokes\":[{\"points\":[[0.2,0.3],[0.25,0.31]],\"radius\":0.03}]}},{\"shape\":{\"kind\":\"sky\",\"picks\":[{\"pos\":[0.6,0.1],\"positive\":true}]}},{\"shape\":{\"boxes\":[[[0.1,0.15],[0.3,0.4]]],\"kind\":\"object\",\"picks\":[{\"pos\":[0.3,0.5],\"positive\":false}]}},{\"shape\":{\"kind\":\"part\",\"person\":{\"at\":[0.55,0.35],\"signature\":{\"kind\":\"test\",\"values\":[0.1,0.2]}},\"phrase\":\"iris of the eye\",\"route\":\"eye\"}},{\"shape\":{\"kind\":\"subject\"}},{\"shape\":{\"high\":1.0,\"high_feather\":0.0,\"kind\":\"luminance\",\"low\":0.7,\"low_feather\":0.1}}]},\"name\":\"All\"}],\"geometry\":{\"aspect\":{\"h\":2.0,\"kind\":\"ratio\",\"w\":3.0},\"crop\":{\"h\":0.6,\"w\":0.5,\"x\":0.1,\"y\":0.2},\"horizontal\":-2.5,\"portrait\":true,\"vertical\":4.0},\"light\":{\"exposure\":0.3},\"process\":1,\"retouch\":{\"patches\":[{\"id\":1,\"more\":[{\"points\":[[0.7,0.5],[0.72,0.52]],\"radius\":0.015}],\"points\":[[0.31,0.77]],\"source\":[0.05,-0.03]}]},\"version\":11}"
+  },
+  {
+    "id": "7ad8112bd444e1054fe96955d41ba837b8c2da6b56a3ccc7de52c8c48d840731",
+    "name": "custom white, original aspect",
+    "text": "{\"geometry\":{\"aspect\":{\"kind\":\"original\"},\"crop\":{\"h\":1.0,\"w\":1.0,\"x\":0.0,\"y\":0.0}},\"light\":{\"exposure\":0.25},\"process\":1,\"version\":11,\"white_balance\":{\"mode\":\"custom\",\"temperature\":4300.0,\"tint\":0.004}}"
+  },
+  {
+    "id": "76a23f140f4ea41ba924df808d8e9279b13c4cc7c8295147e0596d1eded0df64",
+    "name": "offset white, free aspect",
+    "text": "{\"geometry\":{\"crop\":{\"h\":1.0,\"w\":0.5,\"x\":0.25,\"y\":0.0}},\"light\":{\"exposure\":0.5},\"process\":1,\"version\":11,\"white_balance\":{\"mode\":\"as_shot\",\"offset\":{\"tint\":0.002}}}"
+  },
+  {
+    "id": "546e1e5ec60eb6503c12e36ccdb1615d15d67cb350558fd8acfa3270947b4caa",
+    "name": "local whites, the other shapes, a clone",
+    "text": "{\"adjustments\":[{\"id\":1,\"look\":{\"white_balance\":{\"mode\":\"absolute\"}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"sky\"}}]},\"name\":\"One\"},{\"id\":1,\"look\":{\"white_balance\":{\"mired\":-12.0,\"mode\":\"relative\"}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"part\",\"phrase\":\"hair\",\"route\":\"eye\"}}]},\"name\":\"One\"},{\"id\":1,\"look\":{\"white_balance\":{\"temperature\":3200.0,\"tint\":0.001}},\"mask\":{\"components\":[{\"shape\":{\"group\":\"water\",\"kind\":\"landscape\"}}]},\"name\":\"One\"},{\"id\":1,\"look\":{\"white_balance\":{\"mired\":5.0,\"mode\":\"kept_relative\"}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"background\"}}]},\"name\":\"One\"},{\"id\":1,\"mask\":{\"components\":[{\"shape\":{\"chroma\":0.05,\"chroma_feather\":0.02,\"hue\":200.0,\"hue_feather\":20.0,\"kind\":\"color\",\"width\":40.0}}]},\"name\":\"One\"}],\"light\":{\"exposure\":0.75},\"process\":1,\"retouch\":{\"patches\":[{\"id\":2,\"method\":\"clone\",\"points\":[[0.5,0.5]],\"radius\":0.05}]},\"version\":11}"
+  },
+  {
+    "id": "eeab7ce5fe20e87700eb4e2f5a307f713e743c3ddf9bfef0fd4df9c6038e73ed",
+    "name": "a mask's own output sharpen",
+    "text": "{\"adjustments\":[{\"id\":1,\"look\":{\"detail\":{\"clarity\":0.0,\"dehaze\":0.0,\"enabled\":true,\"output_sharpen\":1.5,\"output_sharpen_radius\":2.5,\"output_sharpen_threshold\":0.0,\"texture\":0.0}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"background\"}}]},\"name\":\"One\"},{\"id\":2,\"look\":{\"detail\":{\"clarity\":0.0,\"dehaze\":0.0,\"enabled\":true,\"output_sharpen\":0.4,\"output_sharpen_radius\":3.0,\"texture\":0.0}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"sky\"}}]},\"name\":\"One\"}],\"light\":{\"exposure\":0.1},\"process\":1,\"version\":11}"
+  },
+  {
+    "id": "07f51cc2b8a01a77a9a306b26df087378c1a4f59ae67bbddd77453efd3138ac8",
+    "name": "a mask's grain",
+    "text": "{\"adjustments\":[{\"id\":1,\"look\":{\"grain\":{\"amount\":-1.0,\"enabled\":true}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"background\"}}]},\"name\":\"One\"},{\"id\":2,\"look\":{\"grain\":{\"amount\":0.5,\"enabled\":false}},\"mask\":{\"components\":[{\"shape\":{\"kind\":\"sky\"}}]},\"name\":\"One\"}],\"grain\":{\"amount\":0.4},\"light\":{\"exposure\":0.1},\"process\":1,\"version\":11}"
+  }
+]

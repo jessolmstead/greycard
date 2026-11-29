@@ -1,13 +1,13 @@
-//! The census of a state's fields and variants at schema 10, and what
+//! The census of a state's fields and variants at schema 11, and what
 //! a reader fills for each field when its key is absent (§724).
 //!
 //! A state leaves out what is at its default, so a changed default
 //! re-renders every state an earlier build wrote while its id stays,
 //! and a field added later at its default changes no golden: a build
-//! at 10 reads the file, ignores the key, and on a write drops the field
+//! at 11 reads the file, ignores the key, and on a write drops the field
 //! from every state it keeps. A variant added later is as bad: one read
-//! through a `#[serde(other)]` catch-all at 10 is the catch-all there,
-//! and is written back as it. `defaults-at-10.json` holds the defaults
+//! through a `#[serde(other)]` catch-all at 11 is the catch-all there,
+//! and is written back as it. `defaults-at-11.json` holds the defaults
 //! as serde writes them, so a section left out whole at its default (an
 //! output sharpen, a mask's detail and grain) and a variant's fields
 //! were never in it. Here:
@@ -26,12 +26,12 @@
 //! - For each field of each, its key is taken out of the state as
 //!   written and the state read back: what the reader filled is that
 //!   field's default, with every other field the read moved
-//!   ([`filled_now`]). `filled-at-10.txt` holds each by path, and each
-//!   enum's variants: its keys are the census at 10, complete when
-//!   schema 10 was cut. A line `path ~ value` pins how a reader takes a
+//!   ([`filled_now`]). `filled-at-11.txt` holds each by path, and each
+//!   enum's variants: its keys are the census at 11, complete when
+//!   schema 11 was cut. A line `path ~ value` pins how a reader takes a
 //!   key no build leaves out (a hand-edited file's), not a default.
 //!
-//! To land a field or a variant after 10, in order (each step's test
+//! To land a field or a variant after 11, in order (each step's test
 //! names the next):
 //!
 //! 1. Enter it where the compiler stops: the field's name in its type's
@@ -51,6 +51,7 @@ use super::{SHAPE, canonical, full_value};
 use crate::brush::Stroke;
 use crate::geometry::{Aspect, Crop};
 use crate::mask::{Component, LandscapeGroup, Mask, Person, Pick, Route, Shape, Signature};
+use crate::negative::{BaseSource, FilmType, Negative};
 use crate::retouch::{self, Patch, Retouch};
 use crate::sections::{WhiteMode, WhiteOffset, WhiteWire};
 use crate::{
@@ -60,17 +61,24 @@ use crate::{
     camera::ProfileChoice, grading::Wheel, grain::Grain, look::LutChoice,
 };
 
-/// The fields and variants added since schema 10, each with the
+/// The fields and variants added since schema 11, each with the
 /// feature level a state that holds it raises its file's write floor
 /// to, and what a reader fills for it as [`filled_now`] prints it (a
 /// variant's is `variant`). One line each; its level is the one
 /// `levels.rs` hands it, never another. A section added whole takes one
 /// line, and its own fields none.
+///
+/// Empty since the census was re-cut at schema 11 (2026-11-29): the
+/// Negative section, added at schema 11, is schema 11's now, and its
+/// line and its enums' variants are in `filled-at-11.txt`, not here.
+/// The section's level was 12 while it was later, because the census
+/// requires a level past the build's schema; a file a build writes
+/// still carries the write floor `VERSION` (`Floors::OURS`).
 pub(crate) const LATER: &[(&str, u32, &str)] = &[];
 
-/// What a reader fills at 10, and the variants at 10: with their paths
-/// the census of a state at 10.
-const FILLED: &str = include_str!("../../fixtures/filled-at-10.txt");
+/// What a reader fills at 11, and the variants at 11: with their paths
+/// the census of a state at 11.
+const FILLED: &str = include_str!("../../fixtures/filled-at-11.txt");
 
 /// The values whose keys are taken from their tag: a tagged or a
 /// converted enum's object, by its path as `strip` names it, and the
@@ -397,6 +405,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         mixer => mixer_tree,
         color => color_tree,
         bw => bw_tree,
+        negative => negative_tree,
         grading => grading_tree,
         tint => tint_tree,
         look_lut as "look" => look_lut_tree,
@@ -564,6 +573,45 @@ fn bw_tree(b: &BlackWhite) -> Value {
             strength,
         }
     )
+}
+
+fn negative_tree(n: &Negative) -> Value {
+    take!(
+        n,
+        Negative {
+            enabled,
+            film_type => en_of(film_type_enum),
+            base,
+            base_source => en_of(base_source_enum),
+            exposure,
+            balance,
+            black,
+            white,
+            auto_black_white,
+            black_white_linked,
+            stock,
+            stock_version,
+        }
+    )
+}
+
+fn film_type_enum() -> Enum<FilmType> {
+    variants!("FilmType", FilmType {
+        FilmType::ColorNegative => "ColorNegative",
+        FilmType::BlackWhiteNegative => "BlackWhiteNegative",
+        FilmType::Slide => "Slide",
+        FilmType::Unknown => "Unknown",
+    })
+}
+
+fn base_source_enum() -> Enum<BaseSource> {
+    variants!("BaseSource", BaseSource {
+        BaseSource::Sampled => "Sampled",
+        BaseSource::Manual => "Manual",
+        BaseSource::Fallback => "Fallback",
+        BaseSource::Roll => "Roll",
+        BaseSource::Unknown => "Unknown",
+    })
 }
 
 fn grading_tree(g: &Grading) -> Value {
@@ -907,6 +955,20 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
+    e.negative = Negative {
+        enabled: true,
+        film_type: FilmType::BlackWhiteNegative,
+        base: [0.9, 0.8, 0.7],
+        base_source: BaseSource::Sampled,
+        exposure: 0.5,
+        balance: [0.1, 0.2, 0.3],
+        black: [0.05, 0.06, 0.07],
+        white: [0.9, 0.91, 0.92],
+        auto_black_white: false,
+        black_white_linked: false,
+        stock: Some("Portra 400".into()),
+        stock_version: Some(1),
+    };
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -1107,7 +1169,7 @@ pub(crate) struct Line {
 }
 
 /// What a reader fills at each path of a state when its key is absent,
-/// and each enum's variants (`enum Type::Variant`). The fields since 10
+/// and each enum's variants (`enum Type::Variant`). The fields since 11
 /// ([`LATER`]) are taken out of the values of the sections they are in,
 /// and of what a read moves.
 pub(crate) fn filled_now() -> BTreeMap<String, Line> {
@@ -1203,9 +1265,9 @@ pub(crate) fn filled_now() -> BTreeMap<String, Line> {
     out
 }
 
-/// The value at `at` without the fields under it that are since 10
+/// The value at `at` without the fields under it that are since 11
 /// ([`LATER`]): so a field given a level leaves its section's line as
-/// schema 10 has it.
+/// schema 11 has it.
 fn without_later(v: &mut Value, at: &Key) {
     let mut under = Vec::new();
     keys(v, &at.plain, &at.path, "", &mut under);
@@ -1232,7 +1294,7 @@ fn is_under(path: &str, under: &str) -> bool {
 }
 
 /// [`filled_now`] as the fixture holds it, a line a path, the fields
-/// since 10 ([`LATER`]) left out.
+/// since 11 ([`LATER`]) left out.
 pub(crate) fn filled_text() -> String {
     filled_now()
         .into_iter()
@@ -1265,7 +1327,7 @@ fn fixture() -> BTreeMap<String, Line> {
         .collect()
 }
 
-/// The paths written now that are neither schema 10's nor in [`LATER`].
+/// The paths written now that are neither schema 11's nor in [`LATER`].
 fn added(census: &BTreeMap<String, Line>, now: &BTreeMap<String, Line>) -> Vec<String> {
     now.iter()
         .filter(|(path, _)| {
@@ -1333,13 +1395,13 @@ fn the_tree_is_what_serde_writes_with_every_field_in() {
     );
 }
 
-/// No default a reader fills changes within schema 10, nor does a
-/// field or a variant of 10 go: each path of the fixture is filled as
+/// No default a reader fills changes within schema 11, nor does a
+/// field or a variant of 11 go: each path of the fixture is filled as
 /// it holds. A state leaves out what is at its default, so a changed
 /// default changes every picture an earlier build wrote, at the same
 /// id, and what an earlier build shows of this one's.
 #[test]
-fn no_default_a_reader_fills_changes_within_schema_10() {
+fn no_default_a_reader_fills_changes_within_schema_11() {
     let census = fixture();
     let now = filled_now();
     let added: Vec<String> = added(&census, &now)
@@ -1368,7 +1430,7 @@ fn no_default_a_reader_fills_changes_within_schema_10() {
     if !bad.is_empty() {
         why.push(format!(
             "A default a reader fills for a key left out has changed, or what the read \
-             moves with it, or a field or a variant of schema 10 has gone. Under schema 10 \
+             moves with it, or a field or a variant of schema 11 has gone. Under schema 11 \
              a field left out reads as its default (§724), so a change needs a schema bump \
              and a migration that writes the old value where it was left out (or a new \
              field in place of the old):\n{}",
@@ -1377,10 +1439,10 @@ fn no_default_a_reader_fills_changes_within_schema_10() {
     }
     if !new_field.is_empty() {
         why.push(format!(
-            "These lines of schema 10 moved with a field or a variant added under them or \
+            "These lines of schema 11 moved with a field or a variant added under them or \
              beside them: no schema bump. Give it its feature level and its line in \
-             census.rs's LATER (every_field_is_schema_10_s_or_has_a_feature_level names it), \
-             and they read as 10's again:\n{}",
+             census.rs's LATER (every_field_is_schema_11_s_or_has_a_feature_level names it), \
+             and they read as 11's again:\n{}",
             new_field.join("\n")
         ));
     }
@@ -1389,27 +1451,27 @@ fn no_default_a_reader_fills_changes_within_schema_10() {
             "These lines pin how a reader takes a key no build leaves out (`path ~ value`: \
              a hand-edited file's), and the reader has changed: no state a build wrote reads \
              otherwise, so no schema bump. If the change is meant (a required field made \
-             loose, say), write the line as it reads now in fixtures/filled-at-10.txt:\n{}",
+             loose, say), write the line as it reads now in fixtures/filled-at-11.txt:\n{}",
             by_hand.join("\n")
         ));
     }
     assert!(why.is_empty(), "{}", why.join("\n\n"));
 }
 
-/// Every field and variant a state writes is in schema 10's census or
+/// Every field and variant a state writes is in schema 11's census or
 /// has a feature level: one added since, written by this build and read
-/// by one at 10, is ignored there (a variant read as its catch-all) and
+/// by one at 11, is ignored there (a variant read as its catch-all) and
 /// dropped from every state on its write, while each state keeps its
 /// id.
 #[test]
-fn every_field_is_schema_10_s_or_has_a_feature_level() {
+fn every_field_is_schema_11_s_or_has_a_feature_level() {
     let census = fixture();
     let now = filled_now();
     let added = added(&census, &now);
     assert!(
         added.is_empty(),
-        "a field or a variant is written that schema 10's census does not hold \
-         (fixtures/filled-at-10.txt, complete when 10 was cut). A build at 10 would read a \
+        "a field or a variant is written that schema 11's census does not hold \
+         (fixtures/filled-at-11.txt, complete when 11 was cut). A build at 11 would read a \
          file with it, ignore it or read its catch-all, and drop it from every state it \
          writes back, keeping their ids. Give each a feature level in levels.rs, and its \
          line in census.rs's LATER as (path, level, what is filled), from below; a section \
@@ -1424,7 +1486,7 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
             "{path}: a feature level runs from the schema's next"
         );
         assert!(levels.insert(path), "{path} is in LATER twice");
-        assert!(!census.contains_key(*path), "{path} is schema 10's");
+        assert!(!census.contains_key(*path), "{path} is schema 11's");
         assert_eq!(
             now.get(*path).map(|l| l.value.as_str()),
             Some(*filled),
@@ -1434,13 +1496,13 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
     }
 }
 
-/// Writes the fixture again. Only before schema 10's cut.
+/// Writes the fixture again. Only before schema 11's cut.
 #[test]
 #[ignore]
 fn write_the_filled_defaults() {
     if !crate::testing::may_write_golden() {
         return;
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/filled-at-10.txt");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/filled-at-11.txt");
     std::fs::write(path, filled_text()).unwrap();
 }

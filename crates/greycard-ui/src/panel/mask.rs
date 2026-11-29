@@ -1254,13 +1254,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             st.develop.picking = None;
             let was_defringe = app.get_picking() == "Defringe";
+            let was_negative = app.get_picking() == "Negative";
             if !app.get_picking().is_empty() {
                 app.set_picking("".into());
                 crate::panel::deliver::drop_hint(&app, &mut st);
             }
             // The defringe's dropper had the pass switched off so it
-            // could see the fringes; putting it down puts it back.
-            if was_defringe {
+            // could see the fringes, and the negative's had the
+            // conversion off so it could see the clear film; putting
+            // either down puts it back.
+            if was_defringe || was_negative {
                 drop(st);
                 app.invoke_develop_changed();
             }

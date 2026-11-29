@@ -86,16 +86,23 @@ fn ours_alone() -> Vec<(&'static str, Sidecar)> {
 }
 
 /// A file with no state and nothing of ours but its floors (a rating, a
-/// flag, a turn) stays one a build at schema 9 reads and writes: it
-/// loses nothing there, and two machines on either build share it. So
-/// does one with copies set aside, which that build drops at no cost.
+/// flag, a turn) is refused at nine now: our write floor is past 10, so
+/// `lost_at_nine` holds for every file we write, the stop is written,
+/// and a build at schema 9 refuses the file whole. Two machines on
+/// either build no longer share it; that sharing ended with schema 11.
+/// So does one with copies set aside, which that build drops at no cost.
 #[test]
-fn a_rating_and_a_turn_alone_stay_writable_at_nine() {
+fn a_rating_and_a_turn_alone_are_refused_at_nine_once_the_write_floor_moves() {
     let mut s = rated();
     for _ in 0..2 {
         let json = s.to_json();
-        assert!(!refused_at_nine(&json), "{json}");
-        assert!(!json.contains("history"), "{json}");
+        assert!(refused_at_nine(&json), "{json}");
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["history"],
+            serde_json::json!([{"version": 10}]),
+            "{json}"
+        );
         s.set_aside = vec!["0123456789abcdef0123456789abcdef".into()];
     }
 }
@@ -174,13 +181,19 @@ fn a_file_with_a_state_is_refused_at_nine_by_its_states() {
 
 /// A version a build at schema 9 would lose part of: a key on the
 /// version it does not know, or one on the version's line. What it
-/// knows of either loses nothing.
+/// knows of either loses nothing. Since our write floor moved past 10,
+/// `lost_at_nine` holds for every file now, keys or no keys; the keys
+/// below are what a build whose floors stay at 10 judges by, and each
+/// is still lost there.
 #[test]
 fn a_version_s_keys_are_judged_as_the_file_s() {
     let file = |version: serde_json::Value| serde_json::json!({"floors": {"read": 10, "write": 10}, "versions": [version]});
     let known = serde_json::json!({"id": "v", "name": "Warm", "made": 1,
         "line": {"step": "Exposure", "exported": []}});
-    assert!(!lost_at_nine(&file(known.clone())));
+    assert!(
+        lost_at_nine(&file(known.clone())),
+        "our write floor moved past 10"
+    );
     let mut named = known.clone();
     named["named"] = 5.into();
     assert!(lost_at_nine(&file(named)), "a version's rename time");

@@ -384,9 +384,9 @@ fn golden_edits_now() -> Vec<(&'static str, Edit)> {
     out
 }
 
-/// Each of [`golden_edits`]' written text and id, as schema 10 makes
+/// Each of [`golden_edits`]' written text and id, as schema 11 makes
 /// them.
-const GOLDEN_IDS: &str = include_str!("../../fixtures/ids-at-10.json");
+const GOLDEN_IDS: &str = include_str!("../../fixtures/ids-at-11.json");
 
 fn ids_now() -> String {
     let rows: Vec<Value> = golden_edits()
@@ -403,7 +403,7 @@ fn ids_now() -> String {
 }
 
 /// A state's process is written as its own, and is in its text and its
-/// id at 10: the golden edits made at this build's process differ from
+/// id at 11: the golden edits made at this build's process differ from
 /// their process-1 texts in the process alone.
 #[test]
 fn process_written_is_the_states_own() {
@@ -427,12 +427,12 @@ fn process_written_is_the_states_own() {
     }
 }
 
-/// An id made at schema 10 is made the same by every later build: the
+/// An id made at schema 11 is made the same by every later build: the
 /// same state recorded on two builds is one state. Each golden edit's
 /// text and id are as the fixture has them, and its text reads back as
 /// the edit (so a default a reader fills, a variant's too, holds).
 #[test]
-fn ids_made_at_schema_10_are_made_alike_by_every_build() {
+fn ids_made_at_schema_11_are_made_alike_by_every_build() {
     let golden: Vec<Value> = serde_json::from_str(GOLDEN_IDS).unwrap();
     let edits = golden_edits();
     assert_eq!(
@@ -446,7 +446,7 @@ fn ids_made_at_schema_10_are_made_alike_by_every_build() {
         let text = row["text"].as_str().unwrap();
         assert!(
             written_text(edit) == text && state_id(ZERO_ID, edit, None) == row["id"],
-            "{name}: a state's id or written text has changed. Under schema 10 an \
+            "{name}: a state's id or written text has changed. Under schema 11 an \
              id is made from the written text (§724), so two builds would record one \
              state as two; a field added must be left out at its default, and a \
              change to a default needs a schema bump. Now:\n{}",
@@ -457,14 +457,14 @@ fn ids_made_at_schema_10_are_made_alike_by_every_build() {
     }
 }
 
-/// Writes the golden ids again. Only before schema 10's cut.
+/// Writes the golden ids again. Only before schema 11's cut.
 #[test]
 #[ignore]
 fn write_the_golden_ids() {
     if !crate::testing::may_write_golden() {
         return;
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/ids-at-10.json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/ids-at-11.json");
     std::fs::write(path, ids_now()).unwrap();
 }
 
@@ -1251,8 +1251,8 @@ fn a_current_or_a_snapshot_written_as_a_difference_refuses_the_file() {
     assert!(Sidecar::from_json(&snapshot, &Edit::default()).is_err());
 }
 
-/// The defaults a state is written against, as schema 10 has them.
-const GOLDEN_DEFAULTS: &str = include_str!("../../fixtures/defaults-at-10.json");
+/// The defaults a state is written against, as schema 11 has them.
+const GOLDEN_DEFAULTS: &str = include_str!("../../fixtures/defaults-at-11.json");
 
 /// Every default a state is written against, the edit's and each list
 /// element's, as one value.
@@ -1277,10 +1277,10 @@ fn defaults_now() -> String {
 /// is at its default, so a changed default changes every picture an
 /// earlier build wrote, and what an earlier build shows of this one's.
 #[test]
-fn no_default_changes_within_schema_10() {
+fn no_default_changes_within_schema_11() {
     assert!(
         defaults_now() == GOLDEN_DEFAULTS,
-        "a default a state is written against has changed. Under schema 10 a \
+        "a default a state is written against has changed. Under schema 11 a \
          field left out reads as its default (§724), so a change needs a schema \
          bump and a migration that writes the old value where it was left out \
          (or a new field in place of the old). The defaults now:\n{}",
@@ -1288,7 +1288,7 @@ fn no_default_changes_within_schema_10() {
     );
 }
 
-/// Writes the golden defaults again. Only before schema 10's cut.
+/// Writes the golden defaults again. Only before schema 11's cut.
 #[test]
 #[ignore]
 fn write_the_golden_defaults() {
@@ -1296,7 +1296,7 @@ fn write_the_golden_defaults() {
         return;
     }
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/defaults-at-10.json");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/defaults-at-11.json");
     std::fs::write(path, defaults_now()).unwrap();
 }
 

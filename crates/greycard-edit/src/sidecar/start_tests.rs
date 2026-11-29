@@ -47,8 +47,15 @@ fn a_seed_changes_the_start_and_the_first_step_records_it_as_the_root() {
     s.meta.rating = 2;
     assert!(!s.line.recorded());
     let written = keys(&s);
-    for key in ["current", "history", "snapshots", "id"] {
+    for key in ["current", "snapshots", "id"] {
         assert!(!written.contains(&key.to_string()), "{key}: {written:?}");
+    }
+    // No history but the stop: our write floor is past 10, so even a
+    // file with no state is refused at nine (§724), and the stop is
+    // its only history key. It is not a state.
+    if written.contains(&"history".to_string()) {
+        let file: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+        assert_eq!(file["history"], serde_json::json!([{"version": 10}]));
     }
     // The ISO's blend, as the open, the export, and a preset seed it.
     assert!(s.line.seed(|e| e.noise.learned_strength = 0.4));

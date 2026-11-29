@@ -41,3 +41,22 @@ gate as the other goldens, shut at the cut.
 
 **Left.** `LATER` is not yet checked against the feature-level table,
 which has not landed.
+
+## Schema 11, re-cut (2026-11-29)
+
+The census was re-cut at schema 11, the way the other goldens were:
+`defaults-at-11.json`, `ids-at-11.json`, and `states-at-11.gcd`
+already held schema 11, and the census was the one left at 10. The
+re-cut is `fixtures/filled-at-11.txt`, written by the census's own
+writer test (`write_the_filled_defaults`, with
+`GREYCARD_WRITE_GOLDEN=1`) before schema 11's cut, and
+`census.rs` now reads that fixture and names its tests for 11.
+`filled-at-10.txt` is untouched and stays frozen.
+
+What moved: `version = 10` became `version = 11`, and the Negative
+section joined the census as schema 11's own: its line and its
+twelve field lines, plus the five `BaseSource` and four `FilmType`
+variants, 22 lines. Nothing else in the fixture moved, so no other
+default a reader fills changed with the bump. `LATER` is empty again
+until a field lands after 11; the Negative section's level was 12
+while it was later, and it carries no level now that it is 11's.

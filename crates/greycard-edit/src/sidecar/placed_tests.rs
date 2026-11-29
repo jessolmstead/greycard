@@ -370,7 +370,7 @@ fn a_version_nine_sidecar_turned_in_place_shows_as_it_showed() {
         assert_eq!(read.snapshots[0].written().placed_under, 2);
         // Nothing is written at the upgrade.
         assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
-        // Saved, it is version 10, each state placed under 2, and reads
+        // Saved, it is version 11, each state placed under 2, and reads
         // back the same.
         let mut saved = read.clone();
         saved
@@ -379,7 +379,7 @@ fn a_version_nine_sidecar_turned_in_place_shows_as_it_showed() {
         let file: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(file["current"]["version"], VERSION);
-        assert_eq!(VERSION, 10);
+        assert_eq!(VERSION, 11);
         assert_eq!(file["current"]["placed_under"], 2);
         assert_eq!(file["history"][1]["placed_under"], 2);
         assert_eq!(file["snapshots"][0]["edit"]["placed_under"], 2);
@@ -399,23 +399,23 @@ fn a_version_nine_sidecar_turned_in_place_shows_as_it_showed() {
     }
 }
 
-/// Every state of a sidecar written now is at version 10: a build
+/// Every state of a sidecar written now is at version 11: a build
 /// before it refuses the file whole, by `migrate`'s newer schema, rather
 /// than show a state placed under another turn a turn off. An unturned
 /// frame's file says nothing of `placed_under`.
 #[test]
-fn a_file_written_now_is_version_ten_and_an_unturned_one_has_no_placed_under() {
+fn a_file_written_now_is_version_eleven_and_an_unturned_one_has_no_placed_under() {
     let mut s = Sidecar::default();
     s.record(everything());
     s.take_snapshot("kept", 1);
     let json = s.to_json();
     assert!(!json.contains("placed_under"), "{json}");
     let file: serde_json::Value = serde_json::from_str(&json).unwrap();
-    assert_eq!(file["current"]["version"], 10);
-    assert_eq!(file["history"][0]["version"], 10);
-    assert_eq!(file["snapshots"][0]["edit"]["version"], 10);
+    assert_eq!(file["current"]["version"], 11);
+    assert_eq!(file["history"][0]["version"], 11);
+    assert_eq!(file["snapshots"][0]["edit"]["version"], 11);
     // An edit at a version past this build's is refused, as a build at
-    // 9 refuses one at 10.
+    // 10 refuses one at 11.
     let mut newer = file.clone();
     newer["current"]["version"] = (VERSION + 1).into();
     assert!(matches!(

@@ -1,11 +1,11 @@
-//! States written at schema 10's cut are written back byte for byte by
+//! States written at schema 11's cut are written back byte for byte by
 //! every later build (§724): a field added to a state is skipped at its
 //! default, and none is renamed, so an earlier build's states keep
 //! their bytes and their ids. The golden file holds one of nearly
 //! everything a state can say, written by this build.
 //!
-//! It is written once at the cut (0.13.0) and never again (the
-//! writers refuse once `testing::SCHEMA_10_CUT` is set): a change
+//! It is written once at the cut (0.14.0) and never again (the
+//! writers refuse once `testing::SCHEMA_11_CUT` is set): a change
 //! that makes these tests fail is a change to how an earlier build's
 //! states are written, and is the bug. Before the cut, a step of §724
 //! that changes a state's shape writes it again by running the ignored
@@ -17,7 +17,7 @@ use crate::sync::{Stamp, state_id};
 use crate::testing::exposed;
 
 /// The golden file, as committed.
-const GOLDEN: &str = include_str!("../../fixtures/states-at-10.gcd");
+const GOLDEN: &str = include_str!("../../fixtures/states-at-11.gcd");
 
 /// The sidecar the golden file was written from: a root at the start,
 /// a step with every placed thing (`placed_tests::everything`), a white
@@ -99,7 +99,7 @@ fn golden_made() -> Sidecar {
 
 /// The golden file read and written again is the same bytes.
 #[test]
-fn states_written_at_schema_10_s_cut_write_back_byte_for_byte() {
+fn states_written_at_schema_11_s_cut_write_back_byte_for_byte() {
     let read = Sidecar::from_json(GOLDEN, &Edit::default()).unwrap();
     assert_eq!(
         read.to_json(),
@@ -161,14 +161,14 @@ fn the_golden_file_s_source_keys_are_their_patches_as_written() {
     assert!(kept.is_subset(&made), "{kept:?} not in {made:?}");
 }
 
-/// Writes the golden file again. Only before schema 10's cut.
+/// Writes the golden file again. Only before schema 11's cut.
 #[test]
 #[ignore]
 fn write_the_golden_file() {
     if !crate::testing::may_write_golden() {
         return;
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/states-at-10.gcd");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/states-at-11.gcd");
     std::fs::write(path, golden().to_json()).unwrap();
 }
 
