@@ -16,7 +16,8 @@
 //! the lens correction ([`Context::correct_lens`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
-//! the reference's on the CPU, and the Bayer demosaics: AMaZE
+//! the reference's on the CPU, the negative conversion
+//! ([`Context::negative`]), and the Bayer demosaics: AMaZE
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
 //! [`Context::demosaic_rcd_dual`]).
@@ -45,6 +46,7 @@ mod dehaze;
 mod demosaic;
 mod lens;
 mod local_contrast;
+mod negative;
 mod plumbing;
 mod sharpen;
 
@@ -307,6 +309,7 @@ pub struct Context {
     lens: lens::Pipelines,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
+    negative: negative::Pipelines,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
     /// the largest shader here, and a device that cannot build them
     /// still runs every other op.
@@ -406,6 +409,9 @@ impl Context {
         let dehaze = scoped(&device, "building the dehaze's pipelines", || {
             Ok(dehaze::Pipelines::new(&device))
         })?;
+        let negative = scoped(&device, "building the negative's pipelines", || {
+            Ok(negative::Pipelines::new(&device))
+        })?;
         log::info!("greycard-gpu on {name}, textures up to {max_dimension}");
         Ok(Self {
             device,
@@ -417,6 +423,7 @@ impl Context {
             lens,
             local_contrast,
             dehaze,
+            negative,
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),

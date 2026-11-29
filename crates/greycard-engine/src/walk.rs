@@ -2983,6 +2983,33 @@ fn device_run(
                 }
                 places.push(Place::Gpu);
             }
+            Step::Op(Stage::Negative(options)) => {
+                // The auto points are a histogram over the picture at
+                // this stage, which the CPU measures: the picture the
+                // run began at, or the device's read back where the
+                // run began on it. A walk that starts at a kept point
+                // past the conversion never reaches this stage, so
+                // the read back is the rare path, not the common one.
+                let cpu = match &st.buf {
+                    Buf::Working(picture) => (**picture).clone(),
+                    Buf::Device(image) => ctx.download(image)?,
+                    _ => unreachable!("a run on the device begins at a picture"),
+                };
+                let resolved = negative::resolve(&cpu, options);
+                match texture.as_ref().filter(|_| j == last) {
+                    Some(out) => {
+                        walked.negative = Some(ctx.negative_to_viewport(&image, &resolved, out)?);
+                        written = Some(out.clone());
+                    }
+                    None => {
+                        let (out, stats) = ctx.negative(&image, &resolved)?;
+                        walked.negative = Some(stats);
+                        image = Arc::new(out);
+                        unchanged = None;
+                    }
+                }
+                places.push(Place::Gpu);
+            }
             Step::Op(Stage::Sharpen(options, delta)) if texture.is_none() && download => {
                 let (radius, clip) = (st.meta.radius, st.meta.clip_level);
                 let guide = match st.taps.sharpen_guide.take() {

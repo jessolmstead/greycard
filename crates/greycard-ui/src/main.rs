@@ -1176,6 +1176,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::original::install(app, &state, &worker);
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
+    panel::roll::install(app, &state);
     panel::menu::install(app, &state, &worker);
     panel::edit_in::install(app, &state, &worker);
     panel::versions::install(app, &state, &worker);

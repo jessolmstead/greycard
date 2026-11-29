@@ -171,6 +171,10 @@ pub struct Developed {
     pub white: Option<greycard_edit::WhiteShift>,
     /// The masks' bands, of `image`.
     pub detail: Option<Arc<greycard_render::detail::DetailPlanes>>,
+    /// The shadow and highlight detail after the conversion, from
+    /// the working picture, where the film section is on and the
+    /// conversion ran.
+    pub negative: Option<greycard_core::develop::negative::NegativeStats>,
     /// The camera's frame on the picture (`Facts::camera`).
     pub camera: Option<greycard_edit::geometry::Crop>,
     /// How long each step took, seconds: the decode, the develop to
@@ -380,11 +384,86 @@ fn walk_reduced(
         kind: walked.meta.source,
         white,
         detail: walked.taps.planes,
+        negative: walked.negative,
         camera: facts.camera(),
         decode,
         develop,
         rest,
     })
+}
+
+/// The picture the Negative stage would read for `path` under
+/// `edit`: the walk up to the working space, and no further. The
+/// conversion reads the picture after the move into it and any
+/// learned blend, and nothing after that belongs in a measurement:
+/// the lens, the tone tools, and the finish would bend the
+/// transmittance the base and the points are read from. The caller
+/// turns the conversion and everything after the working picture
+/// off in the edit first ([`crate::roll::measurement_edit`]).
+///
+/// What "up to the working space" ends at depends on the input: a
+/// raw ends at its move into the working space and any learned
+/// blend after it; a picture input never moves into the working
+/// space at all, it ends at its white balance, its reduce, or its
+/// turn, whichever is last. A picture with none of those — no turn,
+/// no bin, as-shot white — has no pre-conversion op at all, and the
+/// walk is empty: the picture as decoded is the picture the
+/// conversion would read, since the walk starts from it. A raw
+/// with no working-space move cannot happen under this purpose, and
+/// is an error, not an empty picture.
+pub(crate) fn picture_before_negative(
+    path: &Path,
+    edit: &Edit,
+    turn: u8,
+    lenses: Option<&greycard_lens::Database>,
+) -> Result<WorkingImage, Why> {
+    let input = open(path).map_err(|e| Why::Failed(format!("{e:#}")))?;
+    let facts = input.facts(turn);
+    let mut steps = stages(edit, &Purpose::Reduced, &facts, lenses);
+    // Nothing is kept for a walk after this one: a kept point holds
+    // its picture, and the next stage would copy it rather than
+    // change it.
+    steps.steps.retain(|s| !matches!(s, Step::Keep(_)));
+    let at = steps.steps.iter().rposition(|s| {
+        matches!(
+            s,
+            Step::Op(
+                Stage::IntoWorking { .. }
+                    | Stage::Blend { .. }
+                    | Stage::White { .. }
+                    | Stage::Reduce(_)
+                    | Stage::Orient(_),
+            ),
+        )
+    });
+    match at {
+        Some(at) => steps.steps.truncate(at + 1),
+        None => {
+            // A picture input with no pre-conversion op: the walk
+            // is empty and returns the picture as decoded.
+            if !matches!(facts.input, crate::stages::InputKind::Picture { .. }) {
+                return Err(Why::Failed(
+                    "no move into the working space in the stage list".into(),
+                ));
+            }
+            steps.steps.clear();
+        }
+    }
+    let plan = plan(&steps, &Purpose::Reduced, false);
+    let walked = walk(
+        &steps,
+        &plan,
+        &input,
+        &mut Kept::new(),
+        &mut NoModels,
+        &mut None,
+        &NoHold,
+    )
+    .map_err(|e| Why::Failed(e.to_string()))?;
+    let Buf::Working(image) = walked.buf else {
+        unreachable!("a walk on the CPU ends at a picture in memory")
+    };
+    Ok(Arc::try_unwrap(image).unwrap_or_else(|a| (*a).clone()))
 }
 
 /// Whether the look the edit names is in the look directory: asked
@@ -989,6 +1068,51 @@ mod tests {
         assert!(r.pool.get().is_none());
         let _ = r.pool();
         assert!(r.pool.get().is_some());
+    }
+
+    /// A 16-bit TIFF picture input measures without a working-space
+    /// move: before the fix the truncation expected one and
+    /// panicked, wedging the roll sheet at "Measuring…". A picture
+    /// with no turn, no bin, and as-shot white has no pre-conversion
+    /// op at all, and the picture as decoded is the picture the
+    /// conversion would read.
+    #[test]
+    fn a_sixteen_bit_tiff_picture_measures_without_a_working_space_move() {
+        let dir = scratch("tiff-before-negative");
+        let path = dir.join("scan.tif");
+        crate::testing::tiff16(&path, 96, 64, [0.75, 0.55, 0.35]);
+        let image = picture_before_negative(&path, &Edit::for_picture(), 0, None)
+            .expect("a TIFF picture measures");
+        assert_eq!((image.width, image.height), (96, 64));
+        // The picture as decoded: red over green over blue, where
+        // the flat TIFF is.
+        let px = image.pixel(0, 0);
+        assert!(px[0] > px[1] && px[1] > px[2], "{px:?}");
+        assert!(px[0] > 0.3 && px[0] < 0.9, "{px:?}");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A panorama's file measures end to end: a merged DNG is a
+    /// raw, and its list has the working-space move, so it measures
+    /// like any raw under Purpose::Reduced — this pins the merged
+    /// file's own measurement, not a panic (it never panicked
+    /// there; the report came from the merge's own list,
+    /// Purpose::MergeInput, which has no such move).
+    #[test]
+    fn a_pano_file_measures() {
+        let dir = scratch("pano-before-negative");
+        let path = dir.join("frame-pano.dng");
+        crate::testing::pano_dng(&path, 96, 64);
+        // The file is read as a merge's, not as one frame of it.
+        let frame = greycard_core::decode::decode_path_unmapped(&path).expect("it decodes");
+        assert!(
+            frame.dng.merged.is_some_and(|m| m.kind == "pano"),
+            "a pano tag, not a plain linear DNG"
+        );
+        let image =
+            picture_before_negative(&path, &Edit::default(), 0, None).expect("a pano measures");
+        assert_eq!((image.width, image.height), (96, 64));
+        crate::testing::remove_dir_retry(&dir);
     }
     use super::*;
 

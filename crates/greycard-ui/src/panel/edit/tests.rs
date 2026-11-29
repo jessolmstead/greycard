@@ -1559,4 +1559,218 @@ fn negative_reads_and_shows_its_edit_and_opens_at_plus_one_fifty() {
     assert_eq!(read_edit(&app, &on, None).negative.exposure, 0.0);
     app.set_negative_film_type("slide".into());
     assert_eq!(read_edit(&app, &base, None).negative.exposure, 0.0);
+
+    // Per channel, unlinked: a color negative's spread survives a
+    // show and a read, and the shared pair is the median of it.
+    let mut color = Edit::default();
+    color.negative.enabled = true;
+    color.negative.film_type = greycard_edit::FilmType::ColorNegative;
+    color.negative.black = [0.1, 0.2, 0.3];
+    color.negative.white = [1.7, 1.8, 1.9];
+    color.negative.black_white_linked = false;
+    color.negative.auto_black_white = false;
+    show_edit(&state.borrow(), &color, &app, None);
+    assert!(!app.get_negative_black_white_linked());
+    assert_eq!(app.get_negative_black(), 0.2);
+    assert_eq!(app.get_negative_white(), 1.8);
+    assert_eq!(app.get_negative_black_r(), 0.1);
+    assert_eq!(app.get_negative_black_g(), 0.2);
+    assert_eq!(app.get_negative_black_b(), 0.3);
+    assert_eq!(app.get_negative_white_r(), 1.7);
+    assert_eq!(app.get_negative_white_g(), 1.8);
+    assert_eq!(app.get_negative_white_b(), 1.9);
+    assert_eq!(read_edit(&app, &color, None).negative, color.negative);
+    // Unlinking after moving the shared pair keeps the move: the
+    // toggle's else branch copies the shared pair into the
+    // per-channel sliders, so a read after the unlink returns the
+    // shared value on every channel. The test sets the sliders as
+    // the toggle's else branch does, since the Slint handler itself
+    // does not run when a test sets the property directly.
+    app.set_negative_black(0.3);
+    app.set_negative_white(1.7);
+    app.set_negative_black_r(0.3);
+    app.set_negative_black_g(0.3);
+    app.set_negative_black_b(0.3);
+    app.set_negative_white_r(1.7);
+    app.set_negative_white_g(1.7);
+    app.set_negative_white_b(1.7);
+    app.set_negative_black_white_linked(false);
+    let read = read_edit(&app, &color, None);
+    assert_eq!(read.negative.black, [0.3; 3]);
+    assert_eq!(read.negative.white, [1.7; 3]);
+    assert!(!read.negative.black_white_linked);
+    // Switching to black and white after moving the per-channel
+    // sliders keeps the move too: the film-type handler sets the
+    // shared pair to the median of the per-channel values before
+    // the read, which forces linked and takes the shared pair.
+    // The test sets the shared pair and the flag as the handler
+    // does, since the Slint handler itself does not run when a
+    // test sets the property directly.
+    app.set_negative_black_r(0.1);
+    app.set_negative_black_g(0.2);
+    app.set_negative_black_b(0.3);
+    app.set_negative_white_r(1.7);
+    app.set_negative_white_g(1.8);
+    app.set_negative_white_b(1.9);
+    app.set_negative_black(0.2);
+    app.set_negative_white(1.8);
+    app.set_negative_black_white_linked(true);
+    app.set_negative_film_type("black-white-negative".into());
+    let read = read_edit(&app, &color, None);
+    assert_eq!(read.negative.black, [0.2; 3]);
+    assert_eq!(read.negative.white, [1.8; 3]);
+    assert!(read.negative.black_white_linked);
+    // And switching back to color keeps the shared pair: the flag
+    // the handler set stays on, so the next read takes the shared
+    // pair instead of the stale per-channel sliders. Without the
+    // flag the read would return [0.1, 0.2, 0.3] and overwrite
+    // the [0.2; 3] the black-and-white read stored.
+    app.set_negative_film_type("color-negative".into());
+    let read = read_edit(&app, &color, None);
+    assert_eq!(read.negative.black, [0.2; 3]);
+    assert_eq!(read.negative.white, [1.8; 3]);
+    assert!(read.negative.black_white_linked);
+    // And the roll's points ride through a read untouched: the
+    // panel never writes them, a measurement lays them.
+    color.negative.roll_black = Some([0.04, 0.05, 0.06]);
+    color.negative.roll_white = Some([1.88, 1.9, 1.92]);
+    show_edit(&state.borrow(), &color, &app, None);
+    let read = read_edit(&app, &color, None);
+    assert_eq!(read.negative.roll_black, Some([0.04, 0.05, 0.06]));
+    assert_eq!(read.negative.roll_white, Some([1.88, 1.9, 1.92]));
+}
+
+/// A NaN base never reaches the edit, a NaN point never panics
+/// the panel, and the black point runs below zero: the three
+/// guards the fix round added, at the Rust level.
+#[test]
+fn negative_guards_a_nan_base_a_nan_point_and_a_negative_black() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.negative.enabled = true;
+    edit.negative.film_type = greycard_edit::FilmType::ColorNegative;
+    edit.negative.base = [0.7, 0.4, 0.25];
+    edit.negative.black = [0.05; 3];
+    edit.negative.white = [1.9; 3];
+    edit.negative.black_white_linked = true;
+    edit.negative.auto_black_white = false;
+    show_edit(&state.borrow(), &edit, &app, None);
+
+    // A NaN base on the panel keeps the stored base, per channel:
+    // the green the panel still holds goes through, the NaN red
+    // and blue do not.
+    app.set_negative_base_r(f32::NAN);
+    app.set_negative_base_g(0.5);
+    app.set_negative_base_b(f32::NAN);
+    let read = read_edit(&app, &edit, None);
+    assert_eq!(read.negative.base, [0.7, 0.5, 0.25]);
+
+    // A NaN point from a hand-edited sidecar does not panic the
+    // show: the median filters to the finite values first, so one
+    // NaN leaves the mean of the two finite survivors.
+    let mut nan = edit.clone();
+    nan.negative.black = [0.1, f32::NAN, 0.3];
+    show_edit(&state.borrow(), &nan, &app, None);
+    assert_eq!(app.get_negative_black(), 0.2);
+    // And two NaNs leave the single finite survivor as the shared
+    // point, not a NaN.
+    nan.negative.black = [f32::NAN, f32::NAN, 0.3];
+    nan.negative.white = [1.7, f32::NAN, f32::NAN];
+    show_edit(&state.borrow(), &nan, &app, None);
+    assert_eq!(app.get_negative_black(), 0.3);
+    assert_eq!(app.get_negative_white(), 1.7);
+
+    // Black runs to -0.5, for a mis-sampled base: -0.2 goes into
+    // the edit as it is, -0.6 clamps to the floor, and white still
+    // clamps at 0.
+    app.set_negative_black(-0.2);
+    assert_eq!(read_edit(&app, &edit, None).negative.black, [-0.2; 3]);
+    app.set_negative_black(-0.6);
+    assert_eq!(read_edit(&app, &edit, None).negative.black, [-0.5; 3]);
+    app.set_negative_black(0.05);
+    app.set_negative_white(-0.1);
+    assert_eq!(read_edit(&app, &edit, None).negative.white, [0.0; 3]);
+    // Unlinked, the per-channel black runs there too.
+    app.set_negative_black_white_linked(false);
+    app.set_negative_black_r(-0.2);
+    app.set_negative_black_g(0.05);
+    app.set_negative_black_b(0.1);
+    app.set_negative_white_r(1.9);
+    app.set_negative_white_g(1.9);
+    app.set_negative_white_b(1.9);
+    assert_eq!(
+        read_edit(&app, &edit, None).negative.black,
+        [-0.2, 0.05, 0.1]
+    );
+
+    // The Slint sliders agree: every black slider runs to -0.5,
+    // every white slider still from 0. The UI crate does not
+    // compile on this VM, so the range is pinned by reading the
+    // Slint source, as the denoise Strength test does.
+    let text =
+        std::fs::read_to_string(std::path::Path::new(greycard_slint::PANEL_DIR).join("edit.slint"))
+            .unwrap();
+    for label in ["Black", "Black red", "Black green", "Black blue"] {
+        let slider = text
+            .split("EditSlider {")
+            .find(|s| s.contains(&format!("label: @tr(\"{label}\");")))
+            .unwrap_or_else(|| panic!("the {label} slider"));
+        let at = slider.find("minimum: ").expect("a minimum") + "minimum: ".len();
+        let minimum: f32 = slider[at..]
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(minimum, -0.5, "{label}");
+    }
+    for label in ["White", "White red", "White green", "White blue"] {
+        let slider = text
+            .split("EditSlider {")
+            .find(|s| s.contains(&format!("label: @tr(\"{label}\");")))
+            .unwrap_or_else(|| panic!("the {label} slider"));
+        let at = slider.find("minimum: ").expect("a minimum") + "minimum: ".len();
+        let minimum: f32 = slider[at..]
+            .split(';')
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert_eq!(minimum, 0.0, "{label}");
+    }
+}
+
+/// The Negative section's stats reach the panel: the clipped count
+/// and the auto points in effect, from the roll where they came
+/// from it, and hidden with nothing to report.
+#[test]
+fn negative_stats_reach_the_panel() {
+    let app = window(1);
+    let stats = greycard_core::develop::negative::NegativeStats {
+        base: [0.8, 0.5, 0.3],
+        black: [0.1, 0.12, 0.09],
+        white: [1.85, 1.87, 1.83],
+        auto: true,
+        clipped: 12,
+        floor_channels: 30,
+    };
+    show_negative_stats(&app, Some(stats), true);
+    assert_eq!(app.get_negative_clipped(), 12);
+    assert!(app.get_negative_auto_known());
+    assert_eq!(app.get_negative_auto_black_r(), 0.1);
+    assert_eq!(app.get_negative_auto_black_g(), 0.12);
+    assert_eq!(app.get_negative_auto_black_b(), 0.09);
+    assert_eq!(app.get_negative_auto_white_r(), 1.85);
+    assert_eq!(app.get_negative_auto_white_g(), 1.87);
+    assert_eq!(app.get_negative_auto_white_b(), 1.83);
+    assert_eq!(app.get_negative_auto_source(), "from the roll");
+    show_negative_stats(&app, Some(stats), false);
+    assert_eq!(app.get_negative_auto_source(), "from this frame");
+    show_negative_stats(&app, None, false);
+    assert_eq!(app.get_negative_clipped(), 0);
+    assert!(!app.get_negative_auto_known());
 }

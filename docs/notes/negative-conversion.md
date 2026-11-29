@@ -308,6 +308,336 @@ outputs are recorded as numbers, not images: per-patch error
 after conversion, with the threshold set from the first
 measurement.
 
+## Phase 2
+
+### Roll measurement
+
+A roll is measured, not guessed frame by frame. The sheet lists
+the selection's loaded frames, each with a checkbox, and Measure
+develops each checked frame to the picture the conversion reads
+and takes the trimmed median of their bases and points: cut the
+lowest and highest quarters, median of what is left
+(`TRIM_FRACTION = 0.25`); fewer than four frames take the plain
+median; one frame is its own value. A single tinted frame does
+not pull the roll, and a frame left out of the measurement takes
+the same lay as one in it: exclusion is from the measurement, not
+from the roll. The measurement is laid on the open frame's edit
+and the Negative section is synced over the rest of the roll.
+
+A frame with no sampled base is estimated from its own picture:
+the 99th percentile of transmittance per channel
+(`BASE_ESTIMATE_PERCENTILE = 0.99`, a 2000-bin histogram), which
+lands in clear film where the frame holds a decent border. A
+frame with almost no border reads its brightest scene content
+instead and is wrong, and that wrong frame is what the trimmed
+median cuts. A roll with no border at all has no base to measure.
+
+The roll's points ride on the edit as `roll_black` and
+`roll_white`, optional per-channel triplets, so no schema bump:
+VERSION stays 11. `Negative::apply_roll` sets the base, the base
+source to Roll, and the roll points, and leaves the film type,
+exposure, balance, and stored manual points untouched.
+
+Re-measuring a roll measures it again, it does not feed the last
+measurement back in: a base laid by a roll is not a sampled base,
+so a frame carrying one measures its 99th-percentile estimate,
+and a frame whose base was sampled or typed since the lay
+measures with that. Before the fix round the laid base counted
+as sampled, the trimmed median returned the old base exactly,
+and re-measuring was a no-op (test
+`re_measuring_a_roll_moves_it`). The frame's own sampled base is
+still lost when a roll is laid on it — `apply_roll` overwrites
+it — so a re-measurement estimates that frame too, where the
+first measurement used its sampled base. Keeping the frame's own
+sampled base beside the roll's, so a re-measurement uses it, is
+follow-up work, not done here.
+
+The picture the measurement reads is the walk up to the working
+space, truncated after the last pre-conversion op for the input
+kind: the move into the working space and any learned blend for
+a raw, the white balance, reduce, or turn for a picture. A
+picture with none of those has an empty walk, and the picture as
+decoded is the picture the conversion would read. Before the fix
+round the truncation expected the working-space move always, so
+measuring a roll of 16-bit TIFF scans panicked in the worker
+thread and wedged the sheet at "Measuring…" (tests
+`a_sixteen_bit_tiff_picture_measures_without_a_working_space_move`
+and `a_pano_file_measures`).
+
+Two frames take the plain median, which of two is their mean: a
+single tinted frame pulls a two-frame roll halfway to itself,
+and only a longer roll cuts it (test
+`a_two_frame_roll_is_the_mean_of_its_frames`).
+
+### Auto points, and the link bug (the blue cast)
+
+Nick's report from the fork: the color conversion reverses the
+frame but mostly turns it blue, and black and white does the same.
+The +1.5 EV default is not the cause: it adds the same 0.45 of
+density to all three channels. The cause is a Phase 1 bug in how
+the auto points are shared, and the fix is in this phase.
+
+The spec's mapping is per-channel: step 6 of section 5.3 maps
+density to positive light "with per-channel black and white
+points", section 6.3 measures the black point per channel as the
+0.1th percentile of density in that channel and the white point
+per channel as the 99.9th, and the roll points are "the trimmed
+median of the per-frame auto points across the roll, per
+channel". The median-sharing is specified only for black and
+white film, where the three channels share one black and one
+white point "so the output is neutral". The link switch in
+section 4 is about the sliders ("two sliders, or one pair with a
+link switch"), not the measurement.
+
+Phase 1's `resolve()` applied the median link to the measured
+points too: auto points from the frame, and roll points, were
+shared as the median of the three channels whenever the link was
+on, which is the default. A shared black point cannot absorb a
+per-channel offset, so any per-channel difference in the measured
+black points comes out as a cast of (error_c - median error) /
+range on the whole frame. The per-channel differences are
+unavoidable: a base sampled a little off in one channel, a
+scan white-balance gain, and the black percentiles themselves,
+which come from different scene content per channel. The
+bright-pixel exclusion sharpens it: when a sampled base is darker
+than the true base, the clear film's densities against it go
+negative, below -0.1, and are excluded, so the black point lands
+on scene content instead of the clear film, and the linked median
+mixes the three channels' scene percentiles.
+
+Measured on a synthetic frame built from the parent's
+calibration of Nick's Portra scan: clear film [0.27, 0.11, 0.07]
+in linear working space, sampled base [0.18, 0.07, 0.03], a
+neutral midtone at density 0.5 above the true base, exposure
++1.5. With the link bug and the bright-pixel exclusion both in
+place, the linked midtone read [0.313, 0.299, 0.185] in linear
+output, a cast of about a tenth (here warm; the direction
+follows the error pattern, on Nick's frame it reads blue).
+Unlinked it read neutral, within 0.02. The fix: measured points,
+auto and roll, stay per-channel, and the link governs only the
+stored manual points. Black and white film keeps the shared
+points, as the spec asks. The test is
+`auto_points_stay_per_channel_so_a_base_error_casts_nothing`.
+
+Two hypotheses from the first diagnosis are dropped, with the
+reason. The sampled base is not 4x wrong: the parent measured
+the brightest orange in Nick's Portra frame at about 0.55, 0.36,
+0.29 in 8-bit sRGB, which linearizes to roughly 0.27, 0.11,
+0.07, and the sampled [0.18, 0.07, 0.03] is in that ballpark,
+not 4x off. The fallback [0.80, 0.50, 0.30] is therefore not a
+valid reference for his scan's exposure: it is a provisional
+typical value, and the scan's exposure places the clear film
+about 3x darker. Do not tell the user to type in the fallback;
+it would be wrong for his scan. The sampler is exonerated on
+this evidence: it reads the developed working image at the scan
+white balance with the conversion off, a 41x41 median with
+outlier rejection, and the numbers it returns are the clear
+film's as the scan holds it. The +1.5 EV interaction is settled
+the same way: with per-channel points the exposure lifts every
+channel equally, so it cannot cast; the cast needed the shared
+black point. A scan white balance set off the orange border
+would still be a mistake, and it would now be absorbed by the
+per-channel black points the way a base error is, instead of
+turning into a cast through the median.
+
+Real-frame numbers, on the Portra test frame A7R09388.ARW with
+the old code (release binary at 204d78f), exported full-res
+through `greycard export --cpu` and measured as 8-bit sRGB means
+over the whole frame. Fallback base, auto on, linked (P0): mean
+(202, 211, 209), B-R +7, and the frame washed out, every cell
+about 180-240, no dark border or ground. Nick's sampled base
+[0.18, 0.07, 0.03], auto on, linked (P1, his screenshot's
+settings): mean (225, 207, 189), B-R -36, a strong cast. The
+same base with manual points 0/2 (P2): mean (223, 191, 142),
+B-R -81, the base error unabsorbed. Fallback base with manual
+points (P3): mean (243, 245, 245), blown out to near white, the
+fallback too bright for this scan's exposure to hold with manual
+points. The same base as P1 with the channels unlinked (P4):
+mean (207, 210, 204), B-R -3, neutral. The progression P2 -81,
+P1 -36, P4 -3 is the mechanism in the open: the manual points
+absorb nothing, the linked median absorbs the median error, the
+per-channel points absorb each channel's own. The direction on
+this frame is red; on Nick's frame it reads blue. The direction
+follows the error pattern and the scene, and the fix removes
+the cast either way. With the fix in place (exports N0, N1):
+N0, fallback base, auto on, linked, reads (207, 210, 204),
+B-R -3, the same as P4; N1, Nick's sampled base, auto on,
+linked, reads (217, 193, 157), B-R -60 at first, which is how
+the bright-pixel exclusion below was caught and reverted. After
+the revert, N1 reads (207, 210, 204), B-R -3, identical to P4
+in every cell of the grid and within one byte of the file, the
+byte a header timestamp: the fixed linked-auto path produces
+the same pixels as the old unlinked-auto path. The cast is
+fixed, in both directions: the direction on this frame is red,
+on Nick's frame blue, and the fix removes it either way.
+
+### Black and white: channel averaging (finding 1)
+
+Phase 1 found the Tri-X frame carrying a blue tint in the
+midtones, about +15 on blue over red, because the scan's own
+channel imbalance survives the shared base and points and
+inversion flips it cool. The fix, in this phase, averages the
+three channels in transmittance before the density math: the
+three channels are three readings of the same silver, and their
+mean is the reading. The shared base, balance, and points alone
+did not do it. On the Tri-X test frame A7R09384.ARW with the old
+code (T0): mean (148, 161, 170), B-R +22 overall, and +46 in
+the darkest cell (75, 107, 121), the shadows blue. With the fix
+(NT): mean (161, 161, 161), B-R +0, and every cell of the grid
+exactly neutral, R=G=B throughout. Finding 1 is fixed.
+
+### Portra wash-out and the bright-pixel exclusion (finding 2)
+
+Phase 1 found the Portra full strip scan washing out: the auto
+black point sat about 0.45 of density below the base, because
+about 0.1% of the strip's pixels (sprocket holes, the panel
+shining through, frame edges) are brighter than clear film, so
+clear film mapped to about 0.3 of the range instead of 0 and the
+border rendered at luminance 188 instead of black. The fix
+tried in this phase was a bright-pixel exclusion in the auto
+points: a channel brighter than the base by more than 0.1 of
+density was not counted. It was reverted. It assumes the base is
+within 0.1 of the true clear film, and a sampled base can be
+further off than that: on the test frame a sampled base put the
+clear film at about -0.2 of density, the exclusion dropped it,
+the black point landed on scene content instead, and the
+conversion came out with a red cast of B-R -60 where the
+unlinked points without it read -3. And on the same frame with
+the fallback base it changed nothing at the dark end (the
+export with it and without it read the same: edge-strip minimum
+183, whole-frame first percentile 180). So the exclusion is
+gone, and the 0.1th percentile stands, with its known fragility
+to bright contamination at the 0.1 percent level: the answer for
+a strip scan is the roll measurement's trimmed median across
+frames, or a crop to the frame.
+
+The wash-out itself is still present on this frame, and its
+cause here is not the black-point contamination Phase 1
+measured. The frame is a night game, underexposed on Portra, a
+thin negative: the whole frame's luminance sits at 140-255 with
+no true blacks in any variant, the border (clear film) at about
+183-205, the field at about 193-208. Even with the black point
+at the clear film, the +1.5 EV default lifts the border by 0.45
+of density, and the frame's density range is small, so the
+border cannot read black at this exposure. The border being
+brighter than the field in these exports is the thin negative
+and the exposure, not the black point. The fix for a thin
+negative is a lower conversion exposure or manual black points,
+not a different percentile. That is a known limit, recorded
+here, not fixed in this phase.
+
+### Median sampler
+
+Phase 1 read a 41x41 mean. Phase 2 reads a median with outlier
+rejection, as the spec asks: per channel, the median of the patch,
+then values further than five median absolute deviations from it
+are not the film, they are a dust speck or a grain clump, and the
+median of what is left is read. Where the deviations are all zero,
+more than half the values are the median already, and it is the
+answer. Only the Negative dropper uses it; the defringe and white
+balance droppers keep the mean deliberately, because they read
+the color of the patch. The patch readback is one shared helper
+now (`read_patch`), so the mean and the median read the same
+pixels. The test is `the_median_rejects_a_speck`.
+
+### Stats to the panel
+
+The engine returns the conversion's stats with the develop
+(`Developed.negative`: the base, black and white points in
+effect, the clipped count, the floor-channel count), and the
+window shows them in the section: "Some shadow detail was too
+dense for this scan to read" when pixels clipped at the scan
+black level, and the auto black and white values in effect
+instead of the stored 0.0/2.0 defaults. With no stats, the
+clipped count is 0 and the auto values are hidden rather than
+shown as defaults. The refresh happens where the develop lands,
+not in `show_edit`, so the numbers are the ones the picture was
+developed with. The per-channel auto values are shown as three
+numbers per point, which is what the per-channel fix above
+needs: a shared pair would hide the spread that matters.
+
+### GPU twin
+
+The Negative stage has a GPU twin in `greycard-gpu`
+(`negative.rs`, `negative.wgsl`): the uniforms carry the base
+density, the precomputed balance density, the exposure density,
+the black and white points, the floor, and the film type, and
+the shader does the pure per-pixel math. The CPU resolves the
+options first and the GPU runs the resolved numbers, so the two
+agree by construction. Stats come back through an atomic counter
+buffer (clipped pixels, floor channels), zeroed by a queue write
+before dispatch. Black and white film averages its channels in
+transmittance in the shader, as the CPU does. A Slide is never
+dispatched. `negative_to_viewport` exists because Negative can
+be the last GPU op before `Finish::Shader` when the later stages
+are off.
+
+Parity is held to an f64 evaluation of the same model by a bound
+worked out from each pixel's own magnitudes, which the CPU f32
+apply must also meet: per-pixel bound counting f32 rounding
+(epsilon/2 per add, subtract, and multiply, five epsilon per
+division) plus a log allowance of 2^-11 relative per log10 call.
+Seven tests in `crates/greycard-gpu/tests/negative.rs` cover
+fixed pictures, edge sizes, Slide as a no-op, whole-op auto and
+roll resolution, the viewport texture, device error handling,
+and a 60-case random sweep (seed 0x67726579). Worst ratio to the
+bound about 0.002 on llvmpipe, CPU about 0.002, and the stats
+exactly equal in all cases. The one layout trap: WGSL vec4
+aligns to 16 bytes, so the Rust `Params` needs two padding words
+after the scalars, 96 bytes total, and a layout test pins the
+offsets.
+
+### greycard develop: dropped
+
+`greycard develop` does not apply the Negative conversion, and
+Phase 2 keeps it that way. Develop writes a linear DNG for
+another editor from flags, not from a sidecar: it has no edit to
+read the Negative section from, and the conversion is an edit
+stage, not a develop flag. A converted linear file comes from
+`greycard export` as a TIFF. The help text says so, and the
+guide repeats it. Worth revisiting only if develop grows an
+edit input, which is out of scope here.
+
+### Performance
+
+The target is missed, and the profile says why. The isolated
+timing test (`negative_timing_full_frame`, ignored, run in
+release) measures the stage, resolve with the auto points
+included plus the apply, on a flat 9504x6336 frame: 2.78 s,
+median of three runs. The export's own stage timing agrees in
+shape: `negative 4.43 s` of a 61.06 s export, against demosaic
+25.75 s and sharpen 19.56 s. The target is under 50 ms CPU for
+a full frame, so the stage is about 56 times over it. The cost
+is the per-pixel log10: `auto_points` takes three log10s per
+pixel in a single-threaded histogram pass, about 180 million of
+them, and the apply takes three more per pixel in parallel. No
+optimization was attempted in this phase: the fix is a density
+lookup, or a histogram built from transmittance without a log
+per pixel, and either changes the numerics the parity tests pin,
+so it is recorded here as follow-up work, not done silently.
+The GPU time was not measured on real hardware: the only
+adapter on this VM is llvmpipe, and a timing there says nothing
+about the under-10 ms GPU target. The parity tests pass on
+llvmpipe; the timing does not transfer.
+
+Decision (Phase 2 fix round): the 50 ms CPU target is unmet and
+ships as a known limit, pending maintainer sign-off at merge,
+not as something fixed in this round. The optimization — a
+density lookup table, or a log-free histogram — is follow-up
+work, because it changes the numerics the GPU parity tests pin
+and needs its own round. The guide promises nothing about the
+stage's speed, so it needs no correction on this point.
+
+### Export determinism, and the window-vs-CLI check
+
+`greycard export` converts a Negative edit deterministically:
+the same edit exported twice gives the same pixels (test
+`a_negative_edit_exports_the_same_pixels_twice`, which also
+checks the conversion is in the pixels at all). The
+window-vs-CLI pixel match — the same edit in the window and on
+the CLI giving the same pixels — remains a manual check: there
+is no headless window to compare against, so no test pins it.
+
 ## For the merge
 
 - Changelog lines, for the pull request description:
@@ -337,3 +667,25 @@ measurement.
   per-channel black and white panel (Phase 2); the measured
   fallback base (needs the Portra reference roll); `greycard
   develop` support (Phase 2 decision); stock curves (Phase 3).
+- Deferred from the Phase 2 fix round, with the reason: the
+  black slider's minimum of -0.5 was fixed in fix round 2 (the
+  Rust clamp in `read_edit`, the four Slint black sliders, and
+  the guide line), and still needs a UI check on a machine that
+  builds the UI crate; a roll-homogeneity check for mixed film
+  types (new behaviour, needs a design decision); the GPU path's
+  full CPU clone per develop in `walk.rs` (a performance
+  follow-up, as the density lookup is); the `from_roll` label in
+  `deliver.rs` deriving from the live edit (label-only, and
+  carrying it with the develop job is a bigger change); keeping a
+  frame's own sampled base beside the roll's so a re-measurement
+  uses it (see the roll section).
+
+- Deferred from fix round 2, with the reason: a per-channel
+  fallback for the all-or-nothing `measure_roll` None (new
+  behaviour, needs a design decision on what a partial roll
+  measurement means); a UI-side test for the Slint median
+  arithmetic in the film-type handler (the handler runs only in
+  the live UI, and the Rust-level round-trip test pins the
+  read side); a `land_roll` test pinning the caller's target
+  list (test-only, and the list is the caller's to pin); GPU
+  timing on real hardware (a follow-up, needs real hardware).

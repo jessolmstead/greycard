@@ -40,6 +40,7 @@ pub(crate) mod rawtherapee;
 pub(crate) mod recent;
 pub(crate) mod reset;
 pub(crate) mod retouch;
+pub(crate) mod roll;
 pub(crate) mod saves;
 pub(crate) mod section_reset;
 pub(crate) mod shares;

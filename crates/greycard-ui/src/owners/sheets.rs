@@ -108,4 +108,8 @@ pub(crate) struct Sheets {
     /// to add to the open frame or the selection. Apart from the
     /// settings clipboard, so neither copy takes the other's place.
     pub(crate) mask_clipboard: Option<clipboard::MaskClip>,
+    /// The roll sheet's frames and whether each is in the
+    /// measurement, and whether a measurement is out on its thread
+    /// (`panel::roll`).
+    pub(crate) roll: panel::roll::Roll,
 }

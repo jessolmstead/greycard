@@ -41,6 +41,7 @@ pub mod preset_fit;
 pub mod previews;
 pub mod queue;
 pub mod reduced;
+pub mod roll;
 pub mod settings;
 pub mod sheet;
 pub mod shown;

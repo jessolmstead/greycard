@@ -759,6 +759,8 @@ mod tests {
             black: [0.05, 0.04, 0.06],
             white: [1.9, 1.85, 1.95],
             auto_black_white: false,
+            roll_black: None,
+            roll_white: None,
             black_white_linked: false,
             stock: Some("Portra 400".into()),
             stock_version: Some(1),

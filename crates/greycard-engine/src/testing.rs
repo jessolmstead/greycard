@@ -29,6 +29,63 @@ pub fn scratch_dir(what: &str) -> std::path::PathBuf {
 /// the engine opens and names by its body, which no sample raw in the
 /// repository may stand in for.
 pub fn linear_dng(path: &std::path::Path, width: usize, height: usize, make: &str, model: &str) {
+    let (frame, image) = linear_frame(width, height, make, model);
+    let mut file = std::fs::File::create(path).unwrap();
+    greycard_core::dng::write_linear_dng(
+        &mut file,
+        &frame,
+        &image,
+        [2.0, 1.0, 1.6],
+        &Default::default(),
+    )
+    .unwrap();
+}
+
+/// A merged panorama's DNG of our own writing, from the same frame as
+/// [`linear_dng`]: a linear DNG carrying our merge tag, kind `pano`,
+/// its lens corrected in the merge, so the engine reads it as a
+/// panorama's file, not as one frame of it.
+pub fn pano_dng(path: &std::path::Path, width: usize, height: usize) {
+    let (frame, image) = linear_frame(width, height, "Test", "Cam");
+    let tag = greycard_core::merge::Tag {
+        kind: "pano".into(),
+        frames: vec!["frame-a.dng".into(), "frame-b.dng".into()],
+        reference: 0,
+        lens_corrected: true,
+        ..Default::default()
+    };
+    let mut file = std::fs::File::create(path).unwrap();
+    greycard_core::dng::write_linear_merged_dng(
+        &mut file,
+        &frame,
+        &image,
+        [2.0, 1.0, 1.6],
+        &Default::default(),
+        &greycard_core::dng::Merged {
+            noise_profile: [1.0, 0.0],
+            tag: &tag,
+        },
+    )
+    .unwrap();
+}
+
+/// A 16-bit TIFF of `width` by `height`, flat at `levels` per channel
+/// in the file's sRGB encoding: a picture input, not a raw, as a
+/// 16-bit TIFF scan of a negative is.
+pub fn tiff16(path: &std::path::Path, width: u32, height: u32, levels: [f32; 3]) {
+    let data: Vec<u16> = (0..width * height)
+        .flat_map(|_| levels.map(|l| (l.clamp(0.0, 1.0) * 65535.0).round() as u16))
+        .collect();
+    let mut file = std::fs::File::create(path).unwrap();
+    greycard_core::exif::write_rgb16_tiff(&mut file, width, height, &data, None, None).unwrap();
+}
+
+fn linear_frame(
+    width: usize,
+    height: usize,
+    make: &str,
+    model: &str,
+) -> (greycard_core::RawFrame, greycard_core::CameraImage) {
     use greycard_core::raw::{
         Calibration, CfaPattern, LevelPattern, Levels, Orientation, Samples, SensorLayout,
     };
@@ -72,15 +129,7 @@ pub fn linear_dng(path: &std::path::Path, width: usize, height: usize, make: &st
         }
     }
     let image = greycard_core::CameraImage::from_data(width, height, data).unwrap();
-    let mut file = std::fs::File::create(path).unwrap();
-    greycard_core::dng::write_linear_dng(
-        &mut file,
-        &frame,
-        &image,
-        [2.0, 1.0, 1.6],
-        &Default::default(),
-    )
-    .unwrap();
+    (frame, image)
 }
 
 /// A monochrome sensor's DNG of our own writing, `width` by `height`,

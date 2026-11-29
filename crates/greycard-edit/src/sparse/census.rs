@@ -74,7 +74,16 @@ use crate::{
 /// The section's level was 12 while it was later, because the census
 /// requires a level past the build's schema; a file a build writes
 /// still carries the write floor `VERSION` (`Floors::OURS`).
-pub(crate) const LATER: &[(&str, u32, &str)] = &[];
+///
+/// Since then, the roll's black and white points (Phase 2): a build
+/// at 11 reads a state holding them, ignores the keys, and drops them
+/// from every state it writes back, keeping their ids, so a frame
+/// measured at 12 converts at its own histogram there, not at the
+/// roll's points.
+pub(crate) const LATER: &[(&str, u32, &str)] = &[
+    ("negative.roll_black", 12, "null"),
+    ("negative.roll_white", 12, "null"),
+];
 
 /// What a reader fills at 11, and the variants at 11: with their paths
 /// the census of a state at 11.
@@ -588,6 +597,8 @@ fn negative_tree(n: &Negative) -> Value {
             black,
             white,
             auto_black_white,
+            roll_black,
+            roll_white,
             black_white_linked,
             stock,
             stock_version,
@@ -965,6 +976,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         black: [0.05, 0.06, 0.07],
         white: [0.9, 0.91, 0.92],
         auto_black_white: false,
+        roll_black: Some([0.04, 0.05, 0.06]),
+        roll_white: Some([1.88, 1.9, 1.92]),
         black_white_linked: false,
         stock: Some("Portra 400".into()),
         stock_version: Some(1),

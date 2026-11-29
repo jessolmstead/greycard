@@ -461,3 +461,75 @@ fn a_webp_is_written_by_its_extension_and_by_a_preset() {
     let file = set.join("frame.webp");
     assert_eq!(webp_canvas(&std::fs::read(&file).unwrap()), (96, 64));
 }
+
+/// A Negative edit exports deterministically on the CLI: the same
+/// settings twice give the same pixels, and the conversion is in
+/// them, not just the unconverted frame. The window-vs-CLI pixel
+/// match is still a manual check (design note); this pins the CLI
+/// half of it.
+#[test]
+fn a_negative_edit_exports_the_same_pixels_twice() {
+    let home = Scratch(Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "greycard-headless-negative-export-{}",
+        std::process::id()
+    )));
+    greycard_core::testing::remove_dir_retry(&home.0);
+    std::fs::create_dir_all(&home.0).unwrap();
+    let source = home.0.join("frame.dng");
+    dng(&source, 240, 160);
+    let mut sidecar = greycard_edit::Sidecar::default();
+    {
+        let mut e = sidecar.current().clone();
+        e.negative.enabled = true;
+        e.negative.film_type = greycard_edit::FilmType::ColorNegative;
+        e.negative.base = [0.30, 0.60, 0.36];
+        e.negative.base_source = greycard_edit::BaseSource::Sampled;
+        e.negative.exposure = 1.5;
+        sidecar.record(e);
+    }
+    sidecar
+        .save_unchecked(&source, greycard_edit::Placement::Beside)
+        .unwrap();
+    let pixels = |path: &Path| image::open(path).unwrap().to_rgb8().into_raw();
+    let run = |out: &Path| {
+        export(
+            &home.0,
+            &[source.as_os_str(), "--cpu".as_ref(), out.as_os_str()],
+        )
+    };
+    let a = home.0.join("a.tif");
+    let ran = run(&a);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    let b = home.0.join("b.tif");
+    let ran = run(&b);
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    assert_eq!(pixels(&a), pixels(&b), "the same edit, twice");
+    // And the conversion is in the pixels: the same frame without
+    // the section exports differently.
+    let plain = home.0.join("plain.tif");
+    let ran = export(
+        &home.0,
+        &[
+            source.as_os_str(),
+            "--cpu".as_ref(),
+            "--no-sidecars".as_ref(),
+            plain.as_os_str(),
+        ],
+    );
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{said}");
+    let (converted, unconverted) = (pixels(&a), pixels(&plain));
+    assert_eq!(converted.len(), unconverted.len());
+    let mean_diff: f64 = converted
+        .iter()
+        .zip(&unconverted)
+        .map(|(a, b)| a.abs_diff(*b) as f64)
+        .sum::<f64>()
+        / converted.len() as f64;
+    assert!(
+        mean_diff > 5.0,
+        "the conversion moved the pixels: mean difference {mean_diff}"
+    );
+}

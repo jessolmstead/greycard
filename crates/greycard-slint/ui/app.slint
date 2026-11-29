@@ -45,6 +45,7 @@ import { PresetReportSheet } from "panel/preset-report-sheet.slint";
 import { LightroomSheet } from "panel/lightroom-sheet.slint";
 import { RawTherapeeSheet } from "panel/rawtherapee-sheet.slint";
 import { SyncSheet } from "panel/sync-sheet.slint";
+import { RollSheet } from "panel/roll-sheet.slint";
 import { ExportSheet } from "panel/deliver.slint";
 import { ImportSheet } from "panel/import-sheet.slint";
 import { SettingsSheet } from "panel/settings-sheet.slint";
@@ -174,6 +175,17 @@ export component App inherits Window {
     /// The sync sheet opened by a paste: the clipboard's sections
     /// over the whole selection, the frame copied from left out.
     in-out property <bool> sync-paste: false;
+    // The roll sheet: the frames of the roll, checked, to measure
+    // the film base and the black and white points from.
+    callback roll-open-asked();
+    in-out property <bool> roll-open: false;
+    in property <string> roll-text: "";
+    in property <[CarryRow]> roll-rows: [];
+    in property <int> roll-lines: 0;
+    in property <bool> roll-measuring: false;
+    callback roll-row-toggled(int);
+    callback roll-all(bool);
+    callback roll-measured();
     // The frame menu, on a right-click over a frame in the strip, the
     // grid or the viewport (`panel::menu`).
     /// The row right-clicked, -1 for the frame on screen: Rust makes
@@ -2064,8 +2076,25 @@ export component App inherits Window {
     in-out property <float> negative-balance-b: 0;
     in-out property <float> negative-black: 0;
     in-out property <float> negative-white: 2;
+    in-out property <float> negative-black-r: 0;
+    in-out property <float> negative-black-g: 0;
+    in-out property <float> negative-black-b: 0;
+    in-out property <float> negative-white-r: 2;
+    in-out property <float> negative-white-g: 2;
+    in-out property <float> negative-white-b: 2;
+    in-out property <bool> negative-black-white-linked: true;
     in-out property <bool> negative-auto-black-white: true;
+    in property <int> negative-clipped: 0;
+    in property <bool> negative-auto-known: false;
+    in property <float> negative-auto-black-r: 0;
+    in property <float> negative-auto-black-g: 0;
+    in property <float> negative-auto-black-b: 0;
+    in property <float> negative-auto-white-r: 2;
+    in property <float> negative-auto-white-g: 2;
+    in property <float> negative-auto-white-b: 2;
+    in property <string> negative-auto-source: "";
     callback negative-apply-to-roll();
+    callback negative-auto-base-from-roll();
     // Color grading: three wheels, shadows, mid-tones and highlights,
     // their hues (degrees) and strengths, the sliders' wheel, balance.
     in-out property <bool> grading-enabled: true;
@@ -3326,7 +3355,7 @@ export component App inherits Window {
         return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
             || root.delete-open || root.look-remove-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
             || root.time-shift-open
-            || root.settings-open || root.sync-open || root.import-open || root.match-open
+            || root.settings-open || root.sync-open || root.roll-open || root.import-open || root.match-open
             || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
             || root.lr-open || root.rt-open || root.keys-open;
     }
@@ -3418,7 +3447,7 @@ export component App inherits Window {
         + (root.look-remove-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
         + (root.overwrite-open ? 1 : 0) + (root.archive-open ? 1 : 0)
         + (root.archive-rejects-open ? 1 : 0) + (root.time-shift-open ? 1 : 0)
-        + (root.settings-open ? 1 : 0) + (root.sync-open ? 1 : 0) + (root.import-open ? 1 : 0)
+        + (root.settings-open ? 1 : 0) + (root.sync-open ? 1 : 0) + (root.roll-open ? 1 : 0) + (root.import-open ? 1 : 0)
         + (root.match-open ? 1 : 0) + (root.root-sheet-open ? 1 : 0)
         + (root.collection-picker-open ? 1 : 0) + (root.choice-sheet-open ? 1 : 0)
         + (root.collection-sheet-open ? 1 : 0) + (root.preset-group-sheet-open ? 1 : 0)
@@ -3561,6 +3590,7 @@ export component App inherits Window {
             if (chord == "Esc" && root.archive-rejects-open) { root.archive-rejects-answered(0); return accept; }
             if (chord == "Esc" && root.match-open && !root.match-running) { root.match-close(); return accept; }
             if (chord == "Esc" && root.sync-open) { root.sync-open = false; return accept; }
+            if (chord == "Esc" && root.roll-open && !root.roll-measuring) { root.roll-open = false; return accept; }
             if (chord == "Esc" && (root.placing != "" || root.picking != "")) { root.stop-placing(); return accept; }
             // A preset's removal asked and not answered: Esc is its
             // Cancel.
@@ -4794,9 +4824,26 @@ export component App inherits Window {
                                     negative-balance-b <=> root.negative-balance-b;
                                     negative-black <=> root.negative-black;
                                     negative-white <=> root.negative-white;
+                                    negative-black-r <=> root.negative-black-r;
+                                    negative-black-g <=> root.negative-black-g;
+                                    negative-black-b <=> root.negative-black-b;
+                                    negative-white-r <=> root.negative-white-r;
+                                    negative-white-g <=> root.negative-white-g;
+                                    negative-white-b <=> root.negative-white-b;
+                                    negative-black-white-linked <=> root.negative-black-white-linked;
                                     negative-auto-black-white <=> root.negative-auto-black-white;
+                                    negative-clipped: root.negative-clipped;
+                                    negative-auto-known: root.negative-auto-known;
+                                    negative-auto-black-r: root.negative-auto-black-r;
+                                    negative-auto-black-g: root.negative-auto-black-g;
+                                    negative-auto-black-b: root.negative-auto-black-b;
+                                    negative-auto-white-r: root.negative-auto-white-r;
+                                    negative-auto-white-g: root.negative-auto-white-g;
+                                    negative-auto-white-b: root.negative-auto-white-b;
+                                    negative-auto-source: root.negative-auto-source;
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
+                                    auto-base-from-roll => { root.negative-auto-base-from-roll(); }
                                 }
                                 if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
@@ -7089,6 +7136,19 @@ export component App inherits Window {
         shift-light: root.sync-shift-light;
         shift-words: root.sync-shift-words;
         shift-changed => { root.sync-shift-changed(); }
+    }
+
+    // The roll sheet: the roll's frames, checked, to measure the
+    // film base and the black and white points from.
+    if root.roll-open: RollSheet {
+        roll-open <=> root.roll-open;
+        roll-text: root.roll-text;
+        roll-rows: root.roll-rows;
+        roll-lines: root.roll-lines;
+        roll-measuring: root.roll-measuring;
+        roll-row-toggled(i) => { root.roll-row-toggled(i); }
+        roll-all(on) => { root.roll-all(on); }
+        roll-measured => { root.roll-measured(); }
     }
 
     // The export sheet, over everything, until a choice is made.

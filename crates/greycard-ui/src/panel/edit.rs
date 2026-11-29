@@ -699,20 +699,62 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         // base included.
         app.set_negative_exposure(exposure);
     }
-    let black = app
-        .get_negative_black()
-        .clamp(0.0, greycard_edit::negative::DENSITY_CEILING);
+    let black = app.get_negative_black().clamp(
+        greycard_edit::negative::BLACK_MIN,
+        greycard_edit::negative::DENSITY_CEILING,
+    );
     let white = app
         .get_negative_white()
         .clamp(0.0, greycard_edit::negative::DENSITY_CEILING);
+    // The points: one pair shared across the channels where the
+    // link is on, a pair a channel where it is off. Black and
+    // white film shares them always, so the link reads on for it
+    // whatever the panel holds.
+    let linked =
+        app.get_negative_black_white_linked() || film_type.known() == FilmType::BlackWhiteNegative;
+    let (black, white) = if linked {
+        ([black; 3], [white; 3])
+    } else {
+        let clamp_black = |v: f32| {
+            v.clamp(
+                greycard_edit::negative::BLACK_MIN,
+                greycard_edit::negative::DENSITY_CEILING,
+            )
+        };
+        let clamp_white = |v: f32| v.clamp(0.0, greycard_edit::negative::DENSITY_CEILING);
+        (
+            [
+                clamp_black(app.get_negative_black_r()),
+                clamp_black(app.get_negative_black_g()),
+                clamp_black(app.get_negative_black_b()),
+            ],
+            [
+                clamp_white(app.get_negative_white_r()),
+                clamp_white(app.get_negative_white_g()),
+                clamp_white(app.get_negative_white_b()),
+            ],
+        )
+    };
+    // A base the panel holds that is not finite — a bad sample
+    // the dropper let through, or a hand edit — never reaches the
+    // edit: the stored base stands, per channel, so the conversion
+    // keeps converting at the base it had.
+    let panel_base = [
+        app.get_negative_base_r(),
+        app.get_negative_base_g(),
+        app.get_negative_base_b(),
+    ];
+    let base_values = std::array::from_fn(|c| {
+        if panel_base[c].is_finite() {
+            panel_base[c]
+        } else {
+            base.negative.base[c]
+        }
+    });
     edit.negative = Negative {
         enabled: app.get_negative_enabled(),
         film_type,
-        base: [
-            app.get_negative_base_r(),
-            app.get_negative_base_g(),
-            app.get_negative_base_b(),
-        ],
+        base: base_values,
         base_source: match app.get_negative_base_source().as_str() {
             "sampled" => BaseSource::Sampled,
             "manual" => BaseSource::Manual,
@@ -725,12 +767,14 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
             app.get_negative_balance_g(),
             app.get_negative_balance_b(),
         ],
-        black: [black; 3],
-        white: [white; 3],
+        black,
+        white,
         auto_black_white: app.get_negative_auto_black_white(),
-        // The panel edits one black and one white point shared
-        // across the channels, so the link stays on.
-        black_white_linked: true,
+        // The panel never writes the roll's points: a measurement
+        // lays them, and the panel carries what it laid.
+        roll_black: base.negative.roll_black,
+        roll_white: base.negative.roll_white,
+        black_white_linked: linked,
         // The stock is display only in Phase 1: the panel shows
         // what the edit holds and never writes it.
         stock: base.negative.stock.clone(),
@@ -994,6 +1038,62 @@ pub(crate) fn negative_base_swatch(base: [f32; 3]) -> slint::Color {
     slint::Color::from_rgb_u8(encode(base[0]), encode(base[1]), encode(base[2]))
 }
 
+/// The median of three values: the shared point when the channels
+/// are linked, or for black and white film. Values that are not
+/// finite are not points, and are left out before the sort, as the
+/// core's own median does: the median of the finite survivors,
+/// the mean of the two middles for an even survivor count. None
+/// finite falls back to `default` — 0.0 for black, 2.0 for white,
+/// the core's own defaults — so a NaN point from a hand-edited or
+/// corrupt sidecar never reaches the panel as a NaN.
+fn median3(v: [f32; 3], default: f32) -> f32 {
+    let mut finite: Vec<f32> = v.iter().copied().filter(|x| x.is_finite()).collect();
+    if finite.is_empty() {
+        return default;
+    }
+    finite.sort_by(|a, b| a.total_cmp(b));
+    let mid = finite.len() / 2;
+    if finite.len() % 2 == 1 {
+        finite[mid]
+    } else {
+        (finite[mid - 1] + finite[mid]) / 2.0
+    }
+}
+
+/// The Negative section's stats, from the develop that ran: the
+/// clipped warning and the auto points in effect, for the panel.
+/// `from_roll` says the auto points came from the roll. With no
+/// stats the section ran nothing to report, and the auto values
+/// stay hidden rather than showing the stored defaults.
+pub(crate) fn show_negative_stats(
+    app: &App,
+    stats: Option<greycard_core::develop::negative::NegativeStats>,
+    from_roll: bool,
+) {
+    match stats {
+        Some(stats) => {
+            app.set_negative_clipped(stats.clipped.min(i32::MAX as usize) as i32);
+            app.set_negative_auto_known(true);
+            app.set_negative_auto_black_r(stats.black[0]);
+            app.set_negative_auto_black_g(stats.black[1]);
+            app.set_negative_auto_black_b(stats.black[2]);
+            app.set_negative_auto_white_r(stats.white[0]);
+            app.set_negative_auto_white_g(stats.white[1]);
+            app.set_negative_auto_white_b(stats.white[2]);
+            app.set_negative_auto_source(if from_roll {
+                "from the roll".into()
+            } else {
+                "from this frame".into()
+            });
+        }
+        None => {
+            app.set_negative_clipped(0);
+            app.set_negative_auto_known(false);
+            app.set_negative_auto_source("".into());
+        }
+    }
+}
+
 /// Put an edit on the panel, its look that of `target`. As-shot
 /// temperature and tint arrive with the frame and are filled in then.
 pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize>) {
@@ -1128,10 +1228,21 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_negative_balance_r(edit.negative.balance[0]);
     app.set_negative_balance_g(edit.negative.balance[1]);
     app.set_negative_balance_b(edit.negative.balance[2]);
-    // One pair shared across the channels: the first, which is the
-    // pair the panel edits.
-    app.set_negative_black(edit.negative.black[0]);
-    app.set_negative_white(edit.negative.white[0]);
+    // The points: one pair shared across the channels where the
+    // link is on, or the film shares them, else a pair a channel.
+    // The shared pair is the median of the three, as the
+    // conversion takes it; the per-channel sliders keep the stored
+    // values, so unlinking shows what was there.
+    let linked = edit.negative.shares_points();
+    app.set_negative_black_white_linked(linked);
+    app.set_negative_black(median3(edit.negative.black, 0.0));
+    app.set_negative_white(median3(edit.negative.white, 2.0));
+    app.set_negative_black_r(edit.negative.black[0]);
+    app.set_negative_black_g(edit.negative.black[1]);
+    app.set_negative_black_b(edit.negative.black[2]);
+    app.set_negative_white_r(edit.negative.white[0]);
+    app.set_negative_white_g(edit.negative.white[1]);
+    app.set_negative_white_b(edit.negative.white[2]);
     app.set_negative_auto_black_white(edit.negative.auto_black_white);
     app.set_grading_enabled(look.grading.enabled);
     app.set_grade_hues(grade_model(&Range::ALL.map(|r| look.grading.wheel(r).hue)));

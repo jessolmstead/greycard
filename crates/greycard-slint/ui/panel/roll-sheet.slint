@@ -1,0 +1,110 @@
+// The roll sheet: the frames of the roll, each with a checkbox,
+// to measure the film base and the black and white points from.
+// A frame left out is not measured, but still takes the roll's
+// base and points when they are laid, since exclusion is from the
+// measurement, not from the roll. The measurement runs on a thread
+// (a roll of 36 raw scans takes a while to develop), and the sheet
+// stays up with its progress until it lands or fails.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "../controls.slint";
+import { CarryList } from "carry-list.slint";
+import { CarryRow } from "../structs.slint";
+
+export component RollSheet inherits Rectangle {
+    in-out property <bool> roll-open;
+    /// What the measurement will do, in words: how many frames,
+    /// and how many of them are in.
+    in property <string> roll-text;
+    in property <[CarryRow]> roll-rows;
+    in property <int> roll-lines;
+    /// The measurement out on its thread: the list rests and the
+    /// Measure button says so.
+    in property <bool> roll-measuring;
+    callback roll-row-toggled(int);
+    callback roll-all(bool);
+    callback roll-measured();
+
+    background: #000000a0;
+    TouchArea { clicked => { if (!root.roll-measuring) { root.roll-open = false; } } }
+    Rectangle {
+        width: min(680px, root.width - 2 * Theme.space-5);
+        height: roll-sheet.preferred-height;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        // A check has the focus, and a key goes up from it and never
+        // reaches the window's keys: Escape is taken here, on the card,
+        // so a click beside it still reaches the scrim. Tab goes round
+        // the card's controls as round every sheet's (`sheet-before`).
+        FocusScope {
+            focus-on-tab-navigation: false;
+            key-pressed(e) => {
+                if (e.text == Key.Escape && !root.roll-measuring) {
+                    root.roll-open = false;
+                    return accept;
+                }
+                // Enter on a check: Measure, as on Measure itself.
+                if (e.text == Key.Return && !e.repeat && !root.roll-measuring) {
+                    root.roll-measured();
+                    return accept;
+                }
+                return reject;
+            }
+            roll-sheet := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                Text {
+                    text: @tr("Auto base from roll");
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                }
+                Text {
+                    text: root.roll-text;
+                    font-size: Theme.font-sm;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("The base and the black and white points are the trimmed median across the frames in the measurement, so one tinted frame does not pull the roll. A frame left out is not measured, but still converts with the roll's base.");
+                    font-size: Theme.font-xs;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                list := CarryList {
+                    rows: root.roll-rows;
+                    lines: root.roll-lines;
+                    // The window less the sheet's words and buttons.
+                    max-list-height: root.height - 300px;
+                    toggled(i) => { root.roll-row-toggled(i); }
+                    all(on) => { root.roll-all(on); }
+                    join-chosen(join) => { }
+                }
+                Rectangle { height: Theme.space-2; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    cancel := PanelButton {
+                        text: @tr("Cancel");
+                        enabled: !root.roll-measuring;
+                        clicked => { root.roll-open = false; }
+                    }
+                    // The keys start here: Enter takes the checks as
+                    // they stand.
+                    go := PanelButton {
+                        init => { self.focus(); }
+                        text: root.roll-measuring ? @tr("Measuring…") : @tr("Measure");
+                        icon: @image-url("../icons/layers.svg");
+                        primary: true;
+                        enabled: !root.roll-measuring;
+                        clicked => { root.roll-measured(); }
+                    }
+                }
+            }
+        }
+    }
+}

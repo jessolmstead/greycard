@@ -13,6 +13,7 @@
 //! does not carry a Negative look. A picture is a negative or it
 //! is not, for the whole frame.
 
+use greycard_core::develop::roll::RollMeasurement;
 use serde::{Deserialize, Serialize};
 
 /// The density a scan can hold before the pipeline calls it the
@@ -20,6 +21,14 @@ use serde::{Deserialize, Serialize};
 /// panel's sliders read in the same units. The op's is the
 /// authority; this one is only the panel's range.
 pub const DENSITY_CEILING: f32 = 4.0;
+
+/// The black point's lowest, in density: a black point below the
+/// base is a real correction, not a mistake — a sampled base a
+/// little off puts the clear film at about -0.2 of density, and
+/// the manual black point is the fallback that takes it back to
+/// black. The panel's black sliders run to this floor; the white
+/// point's floor stays 0.
+pub const BLACK_MIN: f32 = -0.5;
 
 /// The white point's default, in density: the densest scene
 /// content a normal negative holds, relative to its base. The auto
@@ -211,6 +220,16 @@ pub struct Negative {
     /// Without this flag there is no way to tell a manual 0.0
     /// from an auto one.
     pub auto_black_white: bool,
+    /// The roll's black point, in density, per channel, where a roll
+    /// measurement laid one here (Phase 2): the auto points while
+    /// [`Self::auto_black_white`] is on, instead of the frame's own
+    /// histogram. None where no roll measurement has been laid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_black: Option<[f32; 3]>,
+    /// The roll's white point, in density, per channel: beside
+    /// [`Self::roll_black`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roll_white: Option<[f32; 3]>,
     /// Whether the three channels share one black and one white
     /// point, taken as the median of the three. The panel edits the
     /// points shared in Phase 1; black and white film shares them
@@ -246,6 +265,8 @@ impl Negative {
         black: [BLACK_DEFAULT; 3],
         white: [WHITE_DEFAULT; 3],
         auto_black_white: true,
+        roll_black: None,
+        roll_white: None,
         black_white_linked: true,
         stock: None,
         stock_version: None,
@@ -312,6 +333,32 @@ impl Negative {
         }
     }
 
+    /// The roll's points, where a roll measurement laid them: both
+    /// or neither, since a measurement lays the pair together.
+    pub fn roll_points(&self) -> Option<([f32; 3], [f32; 3])> {
+        match (self.roll_black, self.roll_white) {
+            (Some(black), Some(white)) => Some((black, white)),
+            _ => None,
+        }
+    }
+
+    /// Lay a roll measurement on this frame: its base becomes the
+    /// frame's base, marked from the roll, and its black and white
+    /// points become the auto points while the auto toggle is on.
+    /// The film type, exposure, balance, and the stored manual
+    /// points are left as they were: a frame left out of the
+    /// measurement takes the same lay as one in it, since exclusion
+    /// is from the measurement, not from the roll. The frame's own
+    /// sampled base is overwritten here, so a later re-measurement
+    /// estimates the frame again instead of using it; keeping the
+    /// frame's own sampled base beside the roll's is follow-up work.
+    pub fn apply_roll(&mut self, measurement: &RollMeasurement) {
+        self.base = measurement.base;
+        self.base_source = BaseSource::Roll;
+        self.roll_black = Some(measurement.black);
+        self.roll_white = Some(measurement.white);
+    }
+
     /// Whether the conversion shares one black and one white point
     /// across the channels: always for black and white film, and
     /// for color when the link is on.
@@ -338,6 +385,9 @@ mod tests {
         assert_eq!(n.white, [WHITE_DEFAULT; 3]);
         assert!(n.auto_black_white);
         assert!(n.black_white_linked);
+        assert_eq!(n.roll_black, None);
+        assert_eq!(n.roll_white, None);
+        assert_eq!(n.roll_points(), None);
         assert_eq!(n.stock, None);
         assert_eq!(n.stock_version, None);
         assert_eq!(n.effective(), Negative::OFF);
@@ -446,6 +496,8 @@ mod tests {
             black: [0.05, 0.04, 0.06],
             white: [1.9, 1.85, 1.95],
             auto_black_white: false,
+            roll_black: Some([0.04, 0.05, 0.06]),
+            roll_white: Some([1.88, 1.9, 1.92]),
             black_white_linked: false,
             stock: Some("Portra 400".into()),
             stock_version: Some(1),
@@ -460,6 +512,40 @@ mod tests {
         let read: Negative = serde_json::from_str(unknown_stock).unwrap();
         assert_eq!(read.stock.as_deref(), Some("Gold 200"));
         assert_eq!(read.stock_version, Some(3));
+    }
+
+    #[test]
+    fn a_roll_measurement_lays_its_base_and_points_on_a_frame() {
+        let mut n = Negative::on(FilmType::ColorNegative);
+        let measurement = RollMeasurement {
+            base: [0.78, 0.49, 0.29],
+            black: [0.04, 0.05, 0.06],
+            white: [1.88, 1.9, 1.92],
+            frames: 36,
+        };
+        n.apply_roll(&measurement);
+        assert_eq!(n.base, [0.78, 0.49, 0.29]);
+        assert_eq!(n.base_source, BaseSource::Roll);
+        assert_eq!(
+            n.roll_points(),
+            Some(([0.04, 0.05, 0.06], [1.88, 1.9, 1.92]))
+        );
+        // The film type, exposure, balance, and stored manual points
+        // are left as they were.
+        assert_eq!(n.film_type, FilmType::ColorNegative);
+        assert_eq!(n.exposure, 1.5);
+        assert_eq!(n.balance, [0.0; 3]);
+        assert_eq!(n.black, [BLACK_DEFAULT; 3]);
+        assert_eq!(n.white, [WHITE_DEFAULT; 3]);
+        // And the lay round trips, roll points included.
+        let json = serde_json::to_string(&n).expect("serializes");
+        assert!(json.contains("roll_black"), "{json}");
+        let read: Negative = serde_json::from_str(&json).expect("round trips");
+        assert_eq!(read, n);
+        // A sidecar from before the roll fields reads as none.
+        let old: Negative = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        assert_eq!(old.roll_black, None);
+        assert_eq!(old.roll_white, None);
     }
 
     #[test]

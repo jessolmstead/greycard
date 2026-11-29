@@ -646,10 +646,14 @@ impl PartialEq for ProfileRef {
 impl Stage {
     /// Whether the stage has a device version a plan can place on the
     /// GPU: the CA, the lens when it moves a pixel, the local
-    /// contrast, the dehaze, and the sharpen.
+    /// contrast, the dehaze, the negative conversion, and the sharpen.
     pub fn device(&self) -> bool {
         match self {
-            Stage::Ca(_) | Stage::LocalContrast(_) | Stage::Dehaze(_) | Stage::Sharpen(..) => true,
+            Stage::Ca(_)
+            | Stage::LocalContrast(_)
+            | Stage::Dehaze(_)
+            | Stage::Negative(_)
+            | Stage::Sharpen(..) => true,
             Stage::Lens(c) => c.iter().any(LensCorrection::moves),
             _ => false,
         }
@@ -1469,6 +1473,10 @@ fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
         black: neg.black,
         white: neg.white,
         auto_black_white: neg.auto_black_white,
+        // A roll measurement laid here: the auto points while the
+        // auto toggle is on, instead of the frame's own histogram.
+        roll_black: neg.roll_black,
+        roll_white: neg.roll_white,
         black_white_linked: neg.black_white_linked,
     }));
 }
@@ -2196,8 +2204,55 @@ mod tests {
         }
         let stage = Stage::Negative(NegativeOptions::default());
         assert!(stage.commutes_with_turn());
-        assert!(!stage.device() && !stage.in_memory_on_device());
+        // Phase 2: the conversion has a device version, so a plan
+        // places it on the GPU; it is not an in-memory stage.
+        assert!(stage.device() && !stage.in_memory_on_device());
         assert_eq!(stage.name(), "negative");
+    }
+
+    /// A roll measurement laid on a frame flows into the stage's
+    /// options: its base, and its black and white points beside the
+    /// frame's own.
+    #[test]
+    fn a_roll_measurement_flows_into_the_negative_stage() {
+        use greycard_core::develop::roll::RollMeasurement;
+        let mut on = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        on.negative.apply_roll(&RollMeasurement {
+            base: [0.78, 0.49, 0.29],
+            black: [0.04, 0.05, 0.06],
+            white: [1.88, 1.9, 1.92],
+            frames: 36,
+        });
+        let s = stages(&on, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert_eq!(options.base, [0.78, 0.49, 0.29]);
+        assert_eq!(options.roll_black, Some([0.04, 0.05, 0.06]));
+        assert_eq!(options.roll_white, Some([1.88, 1.9, 1.92]));
+        assert!(options.auto_black_white);
+        // And a frame with no roll measurement carries none.
+        let plain = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        let s = stages(&plain, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert_eq!(options.roll_black, None);
+        assert_eq!(options.roll_white, None);
     }
 
     /// An 8-bit picture with a Negative edit: no stage, and the skip

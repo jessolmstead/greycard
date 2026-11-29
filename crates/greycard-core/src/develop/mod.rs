@@ -30,6 +30,7 @@ pub mod reduced;
 pub mod refine_edge;
 pub mod remap;
 pub mod retouch;
+pub mod roll;
 pub mod segments;
 pub mod sharpen;
 pub mod sites;

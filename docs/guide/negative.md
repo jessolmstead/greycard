@@ -72,12 +72,23 @@ roll to another by hand.
   the darkroom printing direction, where adding filtration holds a
   channel back, so the sign is stated here on purpose: plus
   brightens.
-- **Black** and **White**, in density, 0 to 4. Where the thinnest
-  and the densest scene content land. By default they are auto,
+- **Black** and **White**, in density: Black −0.5 to 4, White 0
+  to 4. Where the thinnest and the densest scene content land.
+  Black runs below zero on purpose: a base sampled a little off
+  puts the clear film at about −0.2 of density, and the manual
+  black point is what takes it back to black. By default they are auto,
   from the frame's histogram: the black point is the 0.1th
-  percentile of density, the white point the 99.9th. Turn **Auto
-  black and white** off, then move a slider; the toggle puts the
-  auto values back.
+  percentile of density, the white point the 99.9th, measured
+  separately in each channel, so a base sampled a little off in
+  one channel does not pull the whole frame with it. The link
+  switch joins the two sliders for hand setting only; it does
+  not join the auto measurement. Turn **Auto black and white**
+  off, then move a slider; the toggle puts the auto values back.
+  The auto values in effect are shown under the sliders, with
+  whether they came from this frame or from the roll. When the
+  channels are unlinked there is a pair of sliders per channel,
+  for color negative only; black and white film always shares
+  one pair, since its channels are one silver.
 - **Stock**: "None (neutral)". Stock curves arrive in Phase 3;
   the neutral conversion is the whole conversion in Phase 1.
 
@@ -91,8 +102,16 @@ confirm there to copy it. Select the frames in the library first,
 then click it in the section. Each frame then owns its copy;
 re-sampling one frame does not move the others.
 
-**Auto base from roll** arrives in Phase 2 and is disabled until
-then.
+**Auto base from roll** measures the roll instead of copying one
+frame's numbers. Select the roll's frames, click it, and the
+sheet lists them with a checkbox each. Measure develops each
+checked frame and takes the trimmed median of their bases and
+black and white points, so one tinted frame does not pull the
+roll. Uncheck a frame to leave it out of the measurement; it
+still converts with the roll base applied to it. The measured
+base is marked "from roll" in the section, and the auto black
+and white values in effect come from the roll while it is laid
+on. Re-measuring replaces them.
 
 ## What the camera white balance is, and is not
 
@@ -121,7 +140,9 @@ section is on.
 If a channel is clipped at the scan black level, that pixel reads
 as the densest the scan can hold and maps to white, the brightest
 the positive gets, with the detail lost. No detail is
-invented, and Phase 1 shows no warning for it. The highlight reconstruction in Prepare
+invented, and the section says so when it happens: "Some shadow
+detail was too dense for this scan to read", with the count of
+clipped pixels. The highlight reconstruction in Prepare
 runs before the inversion, on the mosaic, which is where it
 belongs: a saturated sensor channel in the negative is a clipped
 shadow in the positive after inversion.

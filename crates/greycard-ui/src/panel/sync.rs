@@ -696,7 +696,7 @@ fn mosaics_unread(
 /// A frame that had the sections already moves nothing, but what the
 /// panel held and the save timer had yet to write is the frame's
 /// newest state, recorded here, so it is written here too.
-fn sync_now(
+pub(crate) fn sync_now(
     state: &Rc<Shared>,
     app: &App,
     worker: &Worker,

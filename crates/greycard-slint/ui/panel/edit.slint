@@ -864,11 +864,31 @@ export component NegativeSection inherits Section {
     in-out property <float> negative-balance-b;
     in-out property <float> negative-black;
     in-out property <float> negative-white;
+    in-out property <float> negative-black-r;
+    in-out property <float> negative-black-g;
+    in-out property <float> negative-black-b;
+    in-out property <float> negative-white-r;
+    in-out property <float> negative-white-g;
+    in-out property <float> negative-white-b;
+    in-out property <bool> negative-black-white-linked;
     in-out property <bool> negative-auto-black-white;
+    /// The conversion that ran: how many pixels it clipped, and
+    /// the auto points in effect, so the panel shows the run's own
+    /// numbers and never the stored defaults.
+    in property <int> negative-clipped;
+    in property <bool> negative-auto-known;
+    in property <float> negative-auto-black-r;
+    in property <float> negative-auto-black-g;
+    in property <float> negative-auto-black-b;
+    in property <float> negative-auto-white-r;
+    in property <float> negative-auto-white-g;
+    in property <float> negative-auto-white-b;
+    in property <string> negative-auto-source;
     in-out property <string> picking;
     callback pick-started(string);
     callback develop-changed();
     callback apply-to-roll();
+    callback auto-base-from-roll();
 
     title: @tr("NEGATIVE");
     icon: @image-url("../icons/film.svg");
@@ -884,7 +904,26 @@ export component NegativeSection inherits Section {
         labels: [@tr("Color Negative"), @tr("Black and White Negative"), @tr("Slide")];
         enabled: root.negative-enabled;
         current <=> root.negative-film-type;
-        selected(v) => { root.develop-changed(); }
+        selected(v) => {
+            // Switching to black and white shares the points: where
+            // the channels were unlinked, the shared pair takes the
+            // median of the per-channel values, as the conversion
+            // does, so a move just made is not lost when the read
+            // takes the shared pair. Linked, the shared pair is
+            // already the live one and the per-channel sliders are
+            // the stale ones, so it is left alone.
+            if v == "black-white-negative" && !root.negative-black-white-linked {
+                root.negative-black = (root.negative-black-r + root.negative-black-g + root.negative-black-b) - min(min(root.negative-black-r, root.negative-black-g), root.negative-black-b) - max(max(root.negative-black-r, root.negative-black-g), root.negative-black-b);
+                root.negative-white = (root.negative-white-r + root.negative-white-g + root.negative-white-b) - min(min(root.negative-white-r, root.negative-white-g), root.negative-white-b) - max(max(root.negative-white-r, root.negative-white-g), root.negative-white-b);
+                // The read treats black and white film as linked
+                // whatever the panel holds, so the flag is set here
+                // too: without it the switch back to color reads the
+                // stale per-channel sliders and overwrites the
+                // shared pair this branch just laid.
+                root.negative-black-white-linked = true;
+            }
+            root.develop-changed();
+        }
     }
     if root.negative-film-type == "slide": Text {
         text: @tr("A slide renders as-is with the section on.");
@@ -1047,11 +1086,17 @@ export component NegativeSection inherits Section {
         changed(v) => { root.develop-changed(); }
     }
     // The points in density; the frame measures them while Auto is
-    // on, so the sliders rest then.
+    // on, so the sliders rest then. Linked, one pair moves all
+    // three channels; unlinked, each channel has its own. Black
+    // and white film shares its points always, so the link is the
+    // panel's only for color. Black runs to -0.5, below the base,
+    // so a mis-sampled base can be corrected by hand; white runs
+    // from 0.
     black-slider := EditSlider {
+        visible: root.negative-black-white-linked;
         label: @tr("Black");
         enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
-        minimum: 0;
+        minimum: -0.5;
         maximum: 4;
         default: 0;
         step: 0.05;
@@ -1061,6 +1106,7 @@ export component NegativeSection inherits Section {
         changed(v) => { root.develop-changed(); }
     }
     white-slider := EditSlider {
+        visible: root.negative-black-white-linked;
         label: @tr("White");
         enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
         minimum: 0;
@@ -1072,11 +1118,138 @@ export component NegativeSection inherits Section {
         text: round(root.negative-white * 100) / 100;
         changed(v) => { root.develop-changed(); }
     }
+    black-r-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("Black red");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: -0.5;
+        maximum: 4;
+        default: 0;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-black-r;
+        text: round(root.negative-black-r * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    black-g-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("Black green");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: -0.5;
+        maximum: 4;
+        default: 0;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-black-g;
+        text: round(root.negative-black-g * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    black-b-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("Black blue");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: -0.5;
+        maximum: 4;
+        default: 0;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-black-b;
+        text: round(root.negative-black-b * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    white-r-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("White red");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 4;
+        default: 2;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-white-r;
+        text: round(root.negative-white-r * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    white-g-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("White green");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 4;
+        default: 2;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-white-g;
+        text: round(root.negative-white-g * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    white-b-slider := EditSlider {
+        visible: !root.negative-black-white-linked;
+        label: @tr("White blue");
+        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
+        minimum: 0;
+        maximum: 4;
+        default: 2;
+        step: 0.05;
+        steps: Steps.twentieths;
+        value <=> root.negative-white-b;
+        text: round(root.negative-white-b * 100) / 100;
+        changed(v) => { root.develop-changed(); }
+    }
+    Toggle {
+        visible: root.negative-film-type == "color-negative";
+        label: @tr("Link black and white across channels");
+        enabled: root.negative-enabled && root.negative-film-type != "slide";
+        checked <=> root.negative-black-white-linked;
+        toggled => {
+            // Linking takes the median of the three, as the
+            // conversion does: the sum less the least and the most.
+            if root.negative-black-white-linked {
+                root.negative-black = (root.negative-black-r + root.negative-black-g + root.negative-black-b) - min(min(root.negative-black-r, root.negative-black-g), root.negative-black-b) - max(max(root.negative-black-r, root.negative-black-g), root.negative-black-b);
+                root.negative-white = (root.negative-white-r + root.negative-white-g + root.negative-white-b) - min(min(root.negative-white-r, root.negative-white-g), root.negative-white-b) - max(max(root.negative-white-r, root.negative-white-g), root.negative-white-b);
+            } else {
+                // Unlinking gives each channel the shared pair, so
+                // a move just made on it is not lost when the read
+                // takes the per-channel sliders.
+                root.negative-black-r = root.negative-black;
+                root.negative-black-g = root.negative-black;
+                root.negative-black-b = root.negative-black;
+                root.negative-white-r = root.negative-white;
+                root.negative-white-g = root.negative-white;
+                root.negative-white-b = root.negative-white;
+            }
+            root.develop-changed();
+        }
+    }
     Toggle {
         label: @tr("Auto black and white");
         enabled: root.negative-enabled && root.negative-film-type != "slide";
         checked <=> root.negative-auto-black-white;
         toggled => { root.develop-changed(); }
+    }
+    // The auto points in effect, from the develop that ran: never
+    // the stored defaults, and where they came from. The auto
+    // points stay per-channel even when the link is on, so the
+    // three-number form shows whenever the channels differ, and
+    // the one-number form only where they agree.
+    if root.negative-enabled && root.negative-auto-black-white && root.negative-auto-known && root.negative-film-type != "slide" && root.negative-auto-black-r == root.negative-auto-black-g && root.negative-auto-black-r == root.negative-auto-black-b && root.negative-auto-white-r == root.negative-auto-white-g && root.negative-auto-white-r == root.negative-auto-white-b: Text {
+        text: @tr("Auto black {}, white {} ({})", round(root.negative-auto-black-r * 100) / 100, round(root.negative-auto-white-r * 100) / 100, root.negative-auto-source);
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if root.negative-enabled && root.negative-auto-black-white && root.negative-auto-known && root.negative-film-type != "slide" && (root.negative-auto-black-r != root.negative-auto-black-g || root.negative-auto-black-r != root.negative-auto-black-b || root.negative-auto-white-r != root.negative-auto-white-g || root.negative-auto-white-r != root.negative-auto-white-b): Text {
+        text: @tr("Auto black R {}, G {}, B {}; white R {}, G {}, B {} ({})", round(root.negative-auto-black-r * 100) / 100, round(root.negative-auto-black-g * 100) / 100, round(root.negative-auto-black-b * 100) / 100, round(root.negative-auto-white-r * 100) / 100, round(root.negative-auto-white-g * 100) / 100, round(root.negative-auto-white-b * 100) / 100, root.negative-auto-source);
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    // Shadow detail too dense for the scan to read.
+    if root.negative-enabled && root.negative-clipped > 0 && root.negative-film-type != "slide": Text {
+        text: @tr("Some shadow detail was too dense for this scan to read.");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
     }
     Text {
         text: @tr("Stock: None (neutral)");
@@ -1098,14 +1271,9 @@ export component NegativeSection inherits Section {
         }
         PanelButton {
             text: @tr("Auto base from roll");
-            enabled: false;
+            enabled: root.negative-enabled && root.negative-film-type != "slide";
+            clicked => { root.auto-base-from-roll(); }
         }
-    }
-    Text {
-        text: @tr("Auto base from roll arrives in Phase 2.");
-        color: Theme.text-secondary;
-        font-size: Theme.font-sm;
-        wrap: word-wrap;
     }
     // The 8-bit limit, stated in the section: an 8-bit picture
     // is not converted, and the frame stays a negative.

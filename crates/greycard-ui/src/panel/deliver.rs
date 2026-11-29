@@ -1046,6 +1046,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if !original && !settles {
                 crate::panel::mask::failed_ask_again(&mut st);
             }
+            // The Negative section's stats, from the develop that
+            // ran: the clipped warning and the auto points in
+            // effect, for the panel. The edit the develop ran
+            // under says whether the auto points came from the
+            // roll.
+            let negative_stats = image.negative;
+            let negative_from_roll = st.develop.edit.negative.roll_points().is_some()
+                && st.develop.edit.negative.auto_black_white;
             st.develop.pending = Some(Landed {
                 image,
                 kind,
@@ -1055,6 +1063,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 generation,
                 full: None,
             });
+            crate::panel::edit::show_negative_stats(app, negative_stats, negative_from_roll);
             remember_last_file(&mut st);
             app.set_busy(false);
             app.window().request_redraw();

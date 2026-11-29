@@ -1316,6 +1316,41 @@ pub(crate) fn sample_view_at(
     }
 }
 
+/// The developed picture under a point of the view (logical pixels):
+/// the median of the square of `reach` pixels each way about it,
+/// with outliers rejected, in the working space at the white it was
+/// developed at; `None` off the picture or without one, or where
+/// the patch has no finite median to read. The Negative dropper
+/// reads the clear film's base this way, where a dust speck would
+/// pull a mean; the other droppers read the mean
+/// ([`sample_view_at`]). A `None` here leaves the stored base
+/// untouched, so a bad read never persists a NaN base.
+pub(crate) fn sample_median_view_at(
+    st: &State,
+    app: &App,
+    x: f32,
+    y: f32,
+    reach: u32,
+) -> Option<[f32; 3]> {
+    let (u, v) = view_to_source(st, app, x, y);
+    let sw = st.develop.source_size.0 as f32;
+    let (px, py) = ((u * sw).round() as i64, (v * sw).round() as i64);
+    let (size, lag) = drawn_picture(st);
+    if px < 0 || py < 0 || px >= i64::from(size.0) || py >= i64::from(size.1) {
+        return None;
+    }
+    // The texture may still be the develop at the turn before; the
+    // pixel is read where it holds this one.
+    let (px, py) = placeholder::texel_of((px, py), size, lag);
+    match st.develop.renderer.as_ref()?.sample_median(px, py, reach) {
+        Ok(sample) => sample,
+        Err(e) => {
+            tracing::warn!("pick: {e:#}");
+            None
+        }
+    }
+}
+
 /// A sampled pixel taken to the panel's white and through the
 /// panel's look to the stages the droppers read.
 pub(crate) fn pick_stages(st: &mut State, app: &App, px: [f32; 3]) -> finish::Picked {
@@ -1944,12 +1979,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 "Negative" => {
                     // The base is the clear film's, read off the scan
                     // with the conversion off: see `edit_to_develop`.
-                    // The sample is the 41x41 mean `sample_view_at`
-                    // reads at reach 20, not the median the conversion
-                    // would want: the viewport sampler reads a mean,
-                    // and a median needs an engine measurement that
-                    // does not exist yet.
-                    let Some(base) = sample_view_at(&st, &app, x, y, 20) else {
+                    // The sample is the 41x41 median
+                    // `sample_median_view_at` reads at reach 20, its
+                    // outliers rejected, so a dust speck on the clear
+                    // film does not pull the base.
+                    let Some(base) = sample_median_view_at(&st, &app, x, y, 20) else {
                         return;
                     };
                     // A move on the panel the save has yet to record

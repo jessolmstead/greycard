@@ -142,6 +142,16 @@ pub struct NegativeOptions {
     /// Whether the black and white points are measured from the
     /// frame's histogram rather than the stored values above.
     pub auto_black_white: bool,
+    /// The roll's black point, in density, per channel, where a roll
+    /// measurement laid one here: the auto points when
+    /// [`Self::auto_black_white`] is on and this and
+    /// [`Self::roll_white`] are both set, instead of measuring the
+    /// frame's own histogram. The per-frame auto is what a frame
+    /// converts at otherwise.
+    pub roll_black: Option<[f32; 3]>,
+    /// The roll's white point, in density, per channel: beside
+    /// [`Self::roll_black`].
+    pub roll_white: Option<[f32; 3]>,
     /// Whether the three channels share one black and one white
     /// point, taken as the median of the three.
     pub black_white_linked: bool,
@@ -157,6 +167,8 @@ impl Default for NegativeOptions {
             black: [DEFAULT_BLACK; 3],
             white: [DEFAULT_WHITE; 3],
             auto_black_white: false,
+            roll_black: None,
+            roll_white: None,
             black_white_linked: true,
         }
     }
@@ -188,11 +200,25 @@ fn relative_density(transmittance: f32, base: f32) -> f32 {
 }
 
 /// The median of three values: the shared point when the channels
-/// are linked, or for black and white film.
-fn median3(v: [f32; 3]) -> f32 {
-    let mut v = v;
-    v.sort_by(|a, b| a.partial_cmp(b).expect("a density is finite"));
-    v[1]
+/// are linked, or for black and white film. Values that are not
+/// finite are not points, and are left out before the sort, as the
+/// trimmed median already does: the median of the finite
+/// survivors, the mean of the two middles for an even survivor
+/// count. None finite falls back to `default`, so a NaN point from
+/// a hand-edited or corrupt sidecar never flows through resolve
+/// into a NaN pixel.
+fn median3(v: [f32; 3], default: f32) -> f32 {
+    let mut finite: Vec<f32> = v.iter().copied().filter(|x| x.is_finite()).collect();
+    if finite.is_empty() {
+        return default;
+    }
+    finite.sort_by(|a, b| a.total_cmp(b));
+    let mid = finite.len() / 2;
+    if finite.len() % 2 == 1 {
+        finite[mid]
+    } else {
+        (finite[mid - 1] + finite[mid]) / 2.0
+    }
 }
 
 /// The frame's auto black and white points, per channel: the
@@ -201,8 +227,23 @@ fn median3(v: [f32; 3]) -> f32 {
 /// frame: one pass and three small histograms, so the cost does
 /// not grow with the frame beyond the pass itself. The working
 /// picture as it stands is the cropped frame, so the film border
-/// is excluded when a crop is set. An empty picture takes the
-/// defaults.
+/// is excluded when a crop is set. There is deliberately no
+/// bright-pixel exclusion here: one was tried (a channel brighter
+/// than the base by more than 0.1 of density was not counted, to
+/// keep the light panel and sprocket holes out of the black
+/// point), and it was reverted. It assumes the base is within 0.1
+/// of the true clear film, and a sampled base can be further off
+/// than that: on the Portra test frame a sampled base put the
+/// clear film at about -0.2 of density, the exclusion dropped it,
+/// the black point landed on scene content instead, and the
+/// conversion came out with a red cast of B-R -60 where the
+/// unlinked points without it read -3. And on the same frame with
+/// the fallback base it changed nothing at the dark end. So the
+/// 0.1th percentile stands as the black point, with its known
+/// fragility: bright contamination at about the 0.1 percent level
+/// moves it, and the answer for a strip scan is the roll
+/// measurement's trimmed median across frames, or a crop to the
+/// frame. An empty picture takes the defaults.
 pub fn auto_points(image: &WorkingImage, base: [f32; 3]) -> ([f32; 3], [f32; 3]) {
     let n = image.width * image.height;
     if n == 0 {
@@ -232,63 +273,107 @@ pub fn auto_points(image: &WorkingImage, base: [f32; 3]) -> ([f32; 3], [f32; 3])
     (black, white)
 }
 
+/// The options as the conversion runs them, so the GPU twin and the
+/// CPU reference run the same numbers: a black and white negative's
+/// base and balance shared as their means, and the points measured
+/// from the frame, or taken from the roll where the auto toggle is
+/// on and the roll laid points here, or the stored ones. Measured
+/// points stay per-channel: the spec's mapping (§5.3 step 6, §6.3)
+/// is per-channel, and the measurement is per-channel. The link
+/// switch governs only the stored manual points. Black and white
+/// film keeps the shared points, as the spec asks: its channels are
+/// one silver, and the shared points are what keep it neutral. The
+/// auto toggle is left as it was: the points in the result are the
+/// points in effect, and the caller reads whether they are auto
+/// from the toggle. A Slide resolves only its base and balance; its
+/// points are never measured, since the op is a no-op for it.
+pub fn resolve(image: &WorkingImage, options: &NegativeOptions) -> NegativeOptions {
+    let mut resolved = *options;
+    if options.film_type == FilmType::BlackWhiteNegative {
+        let mean = (options.base[0] + options.base[1] + options.base[2]) / 3.0;
+        resolved.base = [mean; 3];
+        let mean = (options.balance[0] + options.balance[1] + options.balance[2]) / 3.0;
+        resolved.balance = [mean; 3];
+    }
+    if options.film_type == FilmType::Slide {
+        return resolved;
+    }
+    if options.auto_black_white {
+        let (black, white) = match (options.roll_black, options.roll_white) {
+            (Some(black), Some(white)) => (black, white),
+            _ => auto_points(image, resolved.base),
+        };
+        resolved.black = black;
+        resolved.white = white;
+    }
+    // Sharing measured points through the median turns any
+    // per-channel difference into a cast: the shared black point
+    // cannot absorb a per-channel offset, so a base sampled a
+    // little off in one channel, or a white-balance gain, comes out
+    // as (error_c - median error) / range on the whole frame. The
+    // link is a manual-points convenience, so it applies only to
+    // the stored points; black and white film keeps the shared
+    // points either way, as the spec asks.
+    if options.film_type == FilmType::BlackWhiteNegative
+        || (!options.auto_black_white && options.black_white_linked)
+    {
+        resolved.black = [median3(resolved.black, DEFAULT_BLACK); 3];
+        resolved.white = [median3(resolved.white, DEFAULT_WHITE); 3];
+    }
+    resolved
+}
+
 /// Convert `image` in place, from a negative to a positive, and
 /// say what was used and what was clipped. Pure and deterministic:
 /// the same image and options give the same output, bit for bit.
 /// A Slide is a no-op, and the image is left untouched.
+///
+/// A black and white negative is neutral by construction: its three
+/// channels are averaged in transmittance before the density math,
+/// so the output is one density per pixel, not three. The shared
+/// base, balance, and points alone did not do that: a scan's own
+/// channel imbalance survives them, since each channel still maps
+/// its own transmittance, and inversion flips the imbalance into a
+/// cool tint in the midtones. Averaging first is the fix: the three
+/// channels are three readings of the same silver, and their mean
+/// is the reading. Color film keeps its channels apart: its
+/// imbalance is color information, not a cast to remove.
 pub fn negative(image: &mut WorkingImage, options: &NegativeOptions) -> NegativeStats {
-    // A black and white negative is neutral by construction: one
-    // base, one balance, and one pair of points for all three
-    // channels, so a tinted sampled base or a per-channel balance
-    // cannot put a color cast on a mono conversion.
-    let base = match options.film_type {
-        FilmType::BlackWhiteNegative => {
-            let mean = (options.base[0] + options.base[1] + options.base[2]) / 3.0;
-            [mean; 3]
-        }
-        _ => options.base,
-    };
-    let balance = match options.film_type {
-        FilmType::BlackWhiteNegative => {
-            let mean = (options.balance[0] + options.balance[1] + options.balance[2]) / 3.0;
-            [mean; 3]
-        }
-        _ => options.balance,
-    };
+    let resolved = resolve(image, options);
     let stats =
         |black: [f32; 3], white: [f32; 3], clipped: usize, floor_channels: usize| NegativeStats {
-            base,
+            base: resolved.base,
             black,
             white,
             auto: options.auto_black_white,
             clipped,
             floor_channels,
         };
-    if options.film_type == FilmType::Slide {
+    if resolved.film_type == FilmType::Slide {
         return stats(options.black, options.white, 0, 0);
     }
-    let (mut black, mut white) = if options.auto_black_white {
-        auto_points(image, base)
-    } else {
-        (options.black, options.white)
-    };
-    if options.black_white_linked || options.film_type == FilmType::BlackWhiteNegative {
-        let shared_black = median3(black);
-        let shared_white = median3(white);
-        black = [shared_black; 3];
-        white = [shared_white; 3];
-    }
-    let base_density = base.map(|b| -b.max(FLOOR).log10());
-    let exposure = options.exposure * DENSITY_PER_STOP;
+    let base_density = resolved.base.map(|b| -b.max(FLOOR).log10());
+    let exposure = resolved.exposure * DENSITY_PER_STOP;
+    let black = resolved.black;
+    let white = resolved.white;
+    let balance = resolved.balance;
+    let black_white = resolved.film_type == FilmType::BlackWhiteNegative;
     let clipped = AtomicUsize::new(0);
     let floor_channels = AtomicUsize::new(0);
     image.data.par_chunks_mut(3).for_each(|px| {
+        // A mono pixel's transmittance is its channels' mean: see
+        // the doc comment above.
+        let t = if black_white {
+            [(px[0] + px[1] + px[2]) / 3.0; 3]
+        } else {
+            [px[0], px[1], px[2]]
+        };
         let mut floor_here = 0;
         for c in 0..3 {
-            if px[c] <= FLOOR {
+            if t[c] <= FLOOR {
                 floor_here += 1;
             }
-            let mut d = -px[c].max(FLOOR).log10() - base_density[c];
+            let mut d = -t[c].max(FLOOR).log10() - base_density[c];
             d += balance[c] * DENSITY_PER_STOP;
             d += exposure;
             let range = (white[c] - black[c]).max(0.001);
@@ -623,6 +708,100 @@ mod tests {
     }
 
     #[test]
+    fn auto_points_stay_per_channel_so_a_base_error_casts_nothing() {
+        // Nick's Portra scan, as the parent calibrated it: the clear
+        // film reads about [0.27, 0.11, 0.07] in linear working
+        // space, and the sampled base he shot with was [0.18, 0.07,
+        // 0.03]. The sample is in the right ballpark, but its error
+        // is uneven across the channels, and it is darker than the
+        // true base, so the clear film's densities against it are
+        // negative, about [-0.18, -0.20, -0.37]. Those densities
+        // are counted: the black point lands on the clear film, and
+        // each channel's own black point takes its own error. A
+        // neutral midtone at density 0.5 above the true base, with
+        // the clear film and a dense patch to anchor the auto
+        // points, is the frame. Before the fix the shared black
+        // point turned the uneven per-channel densities into a cast
+        // of about a tenth in linear output. Measured points stay
+        // per-channel now, so each channel's own black point takes
+        // its own error, and the midtone stays neutral, linked or
+        // not: the link governs only the stored manual points.
+        let true_base = [0.27, 0.11, 0.07];
+        let frame = || {
+            let mut pixels = Vec::with_capacity(10_000);
+            for _ in 0..8_980 {
+                pixels.push([
+                    transmittance(true_base[0], 0.5),
+                    transmittance(true_base[1], 0.5),
+                    transmittance(true_base[2], 0.5),
+                ]);
+            }
+            for _ in 0..1_000 {
+                pixels.push(true_base);
+            }
+            for _ in 0..20 {
+                pixels.push([
+                    transmittance(true_base[0], 2.0),
+                    transmittance(true_base[1], 2.0),
+                    transmittance(true_base[2], 2.0),
+                ]);
+            }
+            WorkingImage::from_data(100, 100, pixels.concat()).expect("a frame")
+        };
+        for linked in [true, false] {
+            let options = NegativeOptions {
+                base: [0.18, 0.07, 0.03],
+                auto_black_white: true,
+                exposure: 1.5,
+                black_white_linked: linked,
+                ..NegativeOptions::default()
+            };
+            let mut image = frame();
+            negative(&mut image, &options);
+            let midtone = image.pixel(0, 0);
+            assert!(
+                (midtone[2] - midtone[0]).abs() < 0.02,
+                "linked={linked} midtone {midtone:?} should stay neutral"
+            );
+        }
+    }
+
+    /// The conversion's time on a full 61 MP A7R V frame, CPU: an
+    /// ignored timing test, not part of the suite, run as
+    /// `cargo test -p greycard-core --lib -- negative_timing
+    /// --ignored --nocapture`. The target is under 50 ms for the
+    /// stage, excluding demosaic and export. It measures the
+    /// resolve (auto points included) and the apply together, on a
+    /// flat midtone frame, and prints the median of three runs.
+    /// The runs after the first re-convert the converted frame;
+    /// the work is the same either way, since the stage's cost does
+    /// not depend on the values. Run it in release: debug numbers
+    /// are an order of magnitude off and say nothing about the
+    /// target.
+    #[test]
+    #[ignore]
+    fn negative_timing_full_frame() {
+        use std::time::Instant;
+        let (w, h) = (9504, 6336);
+        let data = vec![0.35f32; w * h * 3];
+        let mut image = WorkingImage::from_data(w, h, data).expect("a 61 MP frame");
+        let options = NegativeOptions {
+            base: [0.8, 0.5, 0.3],
+            auto_black_white: true,
+            exposure: 1.5,
+            ..NegativeOptions::default()
+        };
+        let mut times = Vec::with_capacity(3);
+        for _ in 0..3 {
+            let start = Instant::now();
+            negative(&mut image, &options);
+            times.push(start.elapsed());
+        }
+        times.sort();
+        println!("negative 9504x6336 CPU: {:?} (median of 3)", times[1]);
+    }
+
+    #[test]
     fn slide_leaves_the_picture_alone() {
         let mut image = image_of(&[[0.1, 0.5, 0.9]]);
         let options = NegativeOptions {
@@ -633,5 +812,227 @@ mod tests {
         assert_eq!(image.pixel(0, 0), [0.1, 0.5, 0.9]);
         assert_eq!(stats.clipped, 0);
         assert_eq!(stats.floor_channels, 0);
+    }
+
+    #[test]
+    fn black_and_white_averages_a_tinted_scan_to_neutral() {
+        // The Phase 1 finding: a Tri-X scan is not neutral, its
+        // channels read apart (a sky at R=231 G=232 B=234 in the
+        // positive, midtones +15 blue), and the shared points alone
+        // did not fix it, since each channel still mapped its own
+        // transmittance. A tinted scan pixel now converts at its
+        // channels' mean: [0.5, 0.4, 0.3] reads as 0.4, and the
+        // output is neutral at the mean's value. By hand, base mean
+        // 0.7, density of 0.4 is 0.39794, base density 0.15490, so d
+        // is 0.24304; over black 0.2 and white 1.8 that is 0.02690.
+        let base = [0.9, 0.7, 0.5];
+        let mut image = image_of(&[[0.5, 0.4, 0.3]]);
+        let options = NegativeOptions {
+            film_type: FilmType::BlackWhiteNegative,
+            base,
+            black: [0.1, 0.2, 0.3],
+            white: [1.7, 1.8, 1.9],
+            ..NegativeOptions::default()
+        };
+        let stats = negative(&mut image, &options);
+        let px = image.pixel(0, 0);
+        assert_eq!(px[0], px[1]);
+        assert_eq!(px[1], px[2]);
+        assert_close(px, [0.0269; 3]);
+        assert_eq!(stats.base, [0.7; 3]);
+        // And a color conversion of the same pixel keeps its tint:
+        // the averaging is the mono path's only.
+        let mut image = image_of(&[[0.5, 0.4, 0.3]]);
+        let options = NegativeOptions {
+            film_type: FilmType::ColorNegative,
+            base,
+            black: [0.0; 3],
+            white: [2.0; 3],
+            black_white_linked: false,
+            ..NegativeOptions::default()
+        };
+        negative(&mut image, &options);
+        let px = image.pixel(0, 0);
+        assert!(px[0] != px[1] && px[1] != px[2], "{px:?}");
+    }
+
+    #[test]
+    fn a_single_bright_pixel_moves_the_auto_black_point() {
+        // The 0.1th percentile is fragile to bright contamination
+        // at the 0.1 percent level, and there is no exclusion to
+        // save it: one was tried and reverted (see `auto_points`),
+        // because it assumed the base within 0.1 of the true clear
+        // film and a sampled base can be further off than that. A
+        // thousand pixels, 999 of them scene densities 0 to 2 and
+        // one of them panel at 0.45 below the base: the black point
+        // is the panel's -0.45, not the scene's thinnest near 0.
+        // The answer for a strip scan is the roll measurement's
+        // trimmed median across frames, or a crop to the frame.
+        let base = [0.5; 3];
+        let mut pixels: Vec<[f32; 3]> = (0..999)
+            .map(|i| [transmittance(0.5, 2.0 * i as f32 / 998.0); 3])
+            .collect();
+        pixels.push([transmittance(0.5, -0.45); 3]);
+        let image = image_of(&pixels);
+        let (black, white) = auto_points(&image, base);
+        assert!((black[0] + 0.45).abs() < 0.02, "{black:?}");
+        assert!((white[0] - 1.998).abs() < 0.02, "{white:?}");
+        // Without the bright pixel the black point is the scene's
+        // thinnest, near 0: the single pixel is what moved it.
+        let image = image_of(&pixels[..999]);
+        let (clean_black, clean_white) = auto_points(&image, base);
+        assert!((clean_black[0] - 0.002).abs() < 0.02, "{clean_black:?}");
+        assert!((clean_white[0] - 1.998).abs() < 0.02, "{clean_white:?}");
+    }
+
+    #[test]
+    fn resolve_takes_the_roll_points_when_auto_and_laid() {
+        // A frame with roll points laid and auto on converts at the
+        // roll's points, not at its own histogram's; the stats say
+        // auto, and the resolved options carry the roll's points
+        // with the toggle off.
+        let base = [0.8, 0.5, 0.3];
+        let pixels: Vec<[f32; 3]> = (0..1000)
+            .map(|i| [transmittance(0.5, 2.0 * i as f32 / 999.0); 3])
+            .collect();
+        let mut image = image_of(&pixels);
+        let options = NegativeOptions {
+            base,
+            auto_black_white: true,
+            roll_black: Some([0.10; 3]),
+            roll_white: Some([1.80; 3]),
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image, &options);
+        assert!(
+            resolved.auto_black_white,
+            "the toggle stays: the points are the auto ones"
+        );
+        assert_eq!(resolved.black, [0.10; 3]);
+        assert_eq!(resolved.white, [1.80; 3]);
+        let stats = negative(&mut image, &options);
+        assert!(stats.auto);
+        assert_eq!(stats.black, [0.10; 3]);
+        assert_eq!(stats.white, [1.80; 3]);
+        // Without roll points the same frame measures its own.
+        // The pixels are the same in every channel, but the base
+        // is not, so the densities differ per channel by
+        // log10(base_c): black [0.205, 0.005, -0.225], white
+        // [2.205, 1.995, 1.775]. The points stay per-channel; the
+        // old test read the shared median here and asserted only
+        // the middle channel.
+        let options = NegativeOptions {
+            base,
+            auto_black_white: true,
+            ..NegativeOptions::default()
+        };
+        let mut image = image_of(&pixels);
+        let stats = negative(&mut image, &options);
+        assert!(stats.auto);
+        assert!((stats.black[0] - 0.205).abs() < 0.02, "{:?}", stats.black);
+        assert!((stats.black[1] - 0.005).abs() < 0.02, "{:?}", stats.black);
+        assert!((stats.black[2] + 0.225).abs() < 0.02, "{:?}", stats.black);
+        assert!((stats.white[0] - 2.205).abs() < 0.02, "{:?}", stats.white);
+        assert!((stats.white[1] - 1.995).abs() < 0.02, "{:?}", stats.white);
+        assert!((stats.white[2] - 1.775).abs() < 0.02, "{:?}", stats.white);
+    }
+
+    #[test]
+    fn resolve_keeps_the_roll_points_per_channel() {
+        // Roll points with a spread stay per-channel, linked or
+        // not: they are measured, and sharing them through the
+        // median would turn their per-channel spread into a cast,
+        // as the per-frame auto's would. The link governs only the
+        // stored manual points.
+        let image = image_of(&[[0.5; 3]]);
+        let options = NegativeOptions {
+            auto_black_white: true,
+            black_white_linked: true,
+            roll_black: Some([0.05, 0.10, 0.15]),
+            roll_white: Some([1.70, 1.80, 1.90]),
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image, &options);
+        assert_eq!(resolved.black, [0.05, 0.10, 0.15]);
+        assert_eq!(resolved.white, [1.70, 1.80, 1.90]);
+        // Unlinked keeps the spread too.
+        let options = NegativeOptions {
+            black_white_linked: false,
+            ..options
+        };
+        let resolved = resolve(&image, &options);
+        assert_eq!(resolved.black, [0.05, 0.10, 0.15]);
+        assert_eq!(resolved.white, [1.70, 1.80, 1.90]);
+    }
+
+    #[test]
+    fn resolve_does_not_panic_on_a_nan_manual_point() {
+        // A NaN manual point from a hand-edited or corrupt sidecar
+        // reaches resolve with the link on, which takes the median:
+        // the median filters to the finite values first, so one
+        // NaN leaves the mean of the two finite survivors as the
+        // shared point, instead of the sort panicking the worker
+        // or the render path.
+        let image = image_of(&[[0.5; 3]]);
+        let options = NegativeOptions {
+            black: [0.1, f32::NAN, 0.3],
+            white: [1.7, 1.8, f32::NAN],
+            auto_black_white: false,
+            black_white_linked: true,
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image, &options);
+        assert_eq!(resolved.black, [0.2; 3]);
+        assert_eq!(resolved.white, [1.75; 3]);
+        // And the conversion itself runs on those points.
+        let mut image = image_of(&[[0.5; 3]]);
+        let stats = negative(&mut image, &options);
+        assert_eq!(stats.black, [0.2; 3]);
+        assert_eq!(stats.white, [1.75; 3]);
+    }
+
+    #[test]
+    fn resolve_takes_the_single_finite_point_with_two_nans() {
+        // Two NaNs leave one finite survivor, and that survivor
+        // is the shared point: sorting NaN to the end would have
+        // read NaN as the median instead.
+        let image = image_of(&[[0.5; 3]]);
+        let options = NegativeOptions {
+            black: [f32::NAN, f32::NAN, 0.3],
+            white: [1.7, f32::NAN, f32::NAN],
+            auto_black_white: false,
+            black_white_linked: true,
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image, &options);
+        assert_eq!(resolved.black, [0.3; 3]);
+        assert_eq!(resolved.white, [1.7; 3]);
+    }
+
+    #[test]
+    fn resolve_falls_back_to_the_defaults_when_every_point_is_nan() {
+        // No finite survivor at all: the shared points fall back
+        // to the defaults, and the conversion on those points
+        // leaves finite pixels, not a silent NaN frame.
+        let image = image_of(&[[0.5; 3]]);
+        let options = NegativeOptions {
+            black: [f32::NAN; 3],
+            white: [f32::NAN; 3],
+            auto_black_white: false,
+            black_white_linked: true,
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image, &options);
+        assert_eq!(resolved.black, [DEFAULT_BLACK; 3]);
+        assert_eq!(resolved.white, [DEFAULT_WHITE; 3]);
+        let mut image = image_of(&[[0.5; 3]]);
+        let stats = negative(&mut image, &options);
+        assert_eq!(stats.black, [DEFAULT_BLACK; 3]);
+        assert_eq!(stats.white, [DEFAULT_WHITE; 3]);
+        assert!(
+            image.pixels().flatten().all(|v| v.is_finite()),
+            "pixels after an all-NaN resolve: {:?}",
+            image.data
+        );
     }
 }
