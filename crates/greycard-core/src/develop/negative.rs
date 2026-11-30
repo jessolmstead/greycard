@@ -20,6 +20,7 @@
 //! density = -log10(max(t, FLOOR))
 //! d = density - base_density + (balance + exposure) * 0.3
 //! positive = clamp((d - black) / (white - black), 0, 1)
+//! positive = stock_curve(positive)          // Phase 3 only, None is neutral
 //! ```
 //!
 //! The sign rule, fixed for the whole feature: density is high
@@ -53,6 +54,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use rayon::prelude::*;
 
 use crate::image::WorkingImage;
+
+use super::stock::StockCurve;
 
 /// The density a scan can hold: `-log10(transmittance)` past this
 /// reads as the ceiling, not as infinity. 4.0 is 10,000 to 1 in
@@ -155,6 +158,14 @@ pub struct NegativeOptions {
     /// Whether the three channels share one black and one white
     /// point, taken as the median of the three.
     pub black_white_linked: bool,
+    /// The stock curve, resolved from the stock the edit names, or
+    /// None for the neutral conversion. Applied after the mapping,
+    /// in positive linear space, per channel; it does not change
+    /// the base, the black and white points, or the exposure. A
+    /// black and white conversion runs with the curve's channel
+    /// mean, so no stock curve can put a color cast on a mono
+    /// picture (see [`resolve`]).
+    pub stock_curve: Option<StockCurve>,
 }
 
 impl Default for NegativeOptions {
@@ -170,6 +181,7 @@ impl Default for NegativeOptions {
             roll_black: None,
             roll_white: None,
             black_white_linked: true,
+            stock_curve: None,
         }
     }
 }
@@ -273,7 +285,87 @@ pub fn auto_points(image: &WorkingImage, base: [f32; 3]) -> ([f32; 3], [f32; 3])
     (black, white)
 }
 
-/// The options as the conversion runs them, so the GPU twin and the
+/// The auto color balance for a frame: the per-channel filtration,
+/// in stops, that brings the frame's midtones to neutral, from the
+/// frame's own histogram. The median density relative to `base`,
+/// per channel, is the frame's midtone in density space; the balance
+/// is the distance from each channel's median to the mean of the
+/// three, in stops, so adding it puts all three medians on the same
+/// density. It is a button the user presses, never an automatic
+/// step: nothing about a negative is decided on import, per Open
+/// Negative Initiative's rule, and this is the Phase 3 auto, not
+/// the Phase 1 manual balance. It is distinct from the manual
+/// balance in one more way: it is measured, not set, and pressing
+/// it again measures again from the frame as it stands, not from
+/// the balance already laid, so it does not drift.
+///
+/// The medians are measured on the un-balanced densities, the same
+/// densities [`auto_points`] measures: the auto black and white
+/// points are measured on them too, so the balance shifts the
+/// picture against fixed points, and a balance that equalizes the
+/// medians moves the midtones toward neutral instead of cancelling
+/// itself out. The balance is clamped to the sliders' range, -2 to
+/// +2 stops: a frame further out than that is a frame to balance by
+/// hand, not one to force.
+///
+/// A strip scan biases the medians toward the clear film, which
+/// reads as density 0 in every channel after the base subtraction:
+/// the border dilutes the cast estimate toward zero, it does not
+/// invent one. On a cropped frame the medians are the scene's. An
+/// empty picture balances nothing.
+pub fn auto_color_balance(image: &WorkingImage, base: [f32; 3]) -> [f32; 3] {
+    let n = image.width * image.height;
+    if n == 0 {
+        return [0.0; 3];
+    }
+    let mut histogram = [[0u32; HISTOGRAM_BINS]; 3];
+    for px in image.pixels() {
+        for c in 0..3 {
+            let d = relative_density(px[c], base[c]);
+            let bin = ((d - HISTOGRAM_LOW) / HISTOGRAM_STEP) as usize;
+            histogram[c][bin.min(HISTOGRAM_BINS - 1)] += 1;
+        }
+    }
+    let median = |channel: usize| -> f32 {
+        let want = (0.5 * n as f32).ceil().max(1.0) as u32;
+        let mut seen = 0u32;
+        for (bin, count) in histogram[channel].iter().enumerate() {
+            seen += count;
+            if seen >= want {
+                return HISTOGRAM_LOW + (bin as f32 + 0.5) * HISTOGRAM_STEP;
+            }
+        }
+        HISTOGRAM_HIGH
+    };
+    let medians = [0, 1, 2].map(median);
+    let mean = (medians[0] + medians[1] + medians[2]) / 3.0;
+    medians.map(|m| ((mean - m) / DENSITY_PER_STOP).clamp(-2.0, 2.0))
+}
+
+/// The roll's auto color: the per-channel median of the frames'
+/// balances, so one frame's balance does not set the roll. The
+/// median of an even count is the mean of the two middles; an
+/// empty roll balances nothing. Non-finite balances are not
+/// measurements and are left out before the sort.
+pub fn median_balance(balances: &[[f32; 3]]) -> [f32; 3] {
+    [0, 1, 2].map(|c| {
+        let mut values: Vec<f32> = balances
+            .iter()
+            .map(|b| b[c])
+            .filter(|v| v.is_finite())
+            .collect();
+        if values.is_empty() {
+            return 0.0;
+        }
+        values.sort_by(|a, b| a.total_cmp(b));
+        let mid = values.len() / 2;
+        if values.len() % 2 == 1 {
+            values[mid]
+        } else {
+            (values[mid - 1] + values[mid]) / 2.0
+        }
+    })
+}
 /// CPU reference run the same numbers: a black and white negative's
 /// base and balance shared as their means, and the points measured
 /// from the frame, or taken from the roll where the auto toggle is
@@ -294,6 +386,12 @@ pub fn resolve(image: &WorkingImage, options: &NegativeOptions) -> NegativeOptio
         resolved.base = [mean; 3];
         let mean = (options.balance[0] + options.balance[1] + options.balance[2]) / 3.0;
         resolved.balance = [mean; 3];
+        // A stock curve on a mono conversion is its channel mean:
+        // the three channels are one silver after the averaging
+        // below, so a per-channel curve would tint the picture.
+        // A mono stock's file already carries the same points on
+        // all three channels, so the mean is its own curve.
+        resolved.stock_curve = resolved.stock_curve.map(|curve| curve.mono());
     }
     if options.film_type == FilmType::Slide {
         return resolved;
@@ -357,6 +455,7 @@ pub fn negative(image: &mut WorkingImage, options: &NegativeOptions) -> Negative
     let black = resolved.black;
     let white = resolved.white;
     let balance = resolved.balance;
+    let stock_curve = resolved.stock_curve;
     let black_white = resolved.film_type == FilmType::BlackWhiteNegative;
     let clipped = AtomicUsize::new(0);
     let floor_channels = AtomicUsize::new(0);
@@ -377,7 +476,16 @@ pub fn negative(image: &mut WorkingImage, options: &NegativeOptions) -> Negative
             d += balance[c] * DENSITY_PER_STOP;
             d += exposure;
             let range = (white[c] - black[c]).max(0.001);
-            px[c] = ((d - black[c]) / range).clamp(0.0, 1.0);
+            let mut p = ((d - black[c]) / range).clamp(0.0, 1.0);
+            // The stock curve, after the mapping: a gentle
+            // per-channel adjustment in positive linear space. It
+            // does not move the base, the points, or the exposure,
+            // and it never re-opens a clamped value: the mapping
+            // already put the pixel in 0 to 1.
+            if let Some(curve) = &stock_curve {
+                p = curve.sample(c, p);
+            }
+            px[c] = p;
         }
         if floor_here > 0 {
             clipped.fetch_add(1, Ordering::Relaxed);
@@ -1007,6 +1115,207 @@ mod tests {
         let resolved = resolve(&image, &options);
         assert_eq!(resolved.black, [0.3; 3]);
         assert_eq!(resolved.white, [1.7; 3]);
+    }
+
+    #[test]
+    fn a_stock_curve_adjusts_the_positive_after_the_mapping() {
+        // A curve that lifts the quarter: at input 0.25 it reads
+        // 0.35. A pixel mapping to 0.25 without a curve maps to
+        // 0.35 with it, and the endpoints stay put: 0 stays 0 and
+        // 1 stays 1, so the curve does not move the black or the
+        // white point, only the tones between them. By hand, base
+        // 0.5, density 0.5 above base over black 0 and white 2 is
+        // 0.25.
+        let mut points = [Vec::new(), Vec::new(), Vec::new()];
+        for channel in points.iter_mut() {
+            *channel = vec![
+                [0.0, 0.0],
+                [0.25, 0.35],
+                [0.5, 0.5],
+                [0.75, 0.75],
+                [1.0, 1.0],
+            ];
+        }
+        let curve = StockCurve::from_points(&points).expect("a curve");
+        let options = NegativeOptions {
+            stock_curve: Some(curve),
+            ..manual([0.5; 3], [0.0; 3], [2.0; 3])
+        };
+        let mut image = image_of(&[
+            [transmittance(0.5, 0.5); 3],
+            [0.5; 3],
+            [transmittance(0.5, 2.0); 3],
+        ]);
+        negative(&mut image, &options);
+        assert!(
+            (image.pixel(0, 0)[0] - 0.35).abs() < 1e-5,
+            "{:?}",
+            image.pixel(0, 0)
+        );
+        assert_eq!(image.pixel(1, 0), [0.0; 3], "clear film stays black");
+        // The densest pixel maps to 1 through f32 log10 rounding,
+        // so it reads 1 within rounding, not exactly 1.
+        assert_close(image.pixel(2, 0), [1.0; 3]);
+        // And without the curve the same pixel reads 0.25.
+        let mut image = image_of(&[[transmittance(0.5, 0.5); 3]]);
+        negative(&mut image, &manual([0.5; 3], [0.0; 3], [2.0; 3]));
+        assert!((image.pixel(0, 0)[0] - 0.25).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_stock_curve_does_not_change_the_base_or_the_points() {
+        // The same curve, two bases: the stats carry the base and
+        // the points the conversion ran with, and the curve is not
+        // in them. The curve's lift is visible in the pixels, and
+        // the base and points are the options' own.
+        let mut points = [Vec::new(), Vec::new(), Vec::new()];
+        for channel in points.iter_mut() {
+            *channel = vec![
+                [0.0, 0.0],
+                [0.25, 0.35],
+                [0.5, 0.5],
+                [0.75, 0.75],
+                [1.0, 1.0],
+            ];
+        }
+        let curve = StockCurve::from_points(&points).expect("a curve");
+        let options = NegativeOptions {
+            stock_curve: Some(curve),
+            ..manual([0.5; 3], [0.0; 3], [2.0; 3])
+        };
+        let mut image = image_of(&[[0.5; 3]]);
+        let stats = negative(&mut image, &options);
+        assert_eq!(stats.base, [0.5; 3]);
+        assert_eq!(stats.black, [0.0; 3]);
+        assert_eq!(stats.white, [2.0; 3]);
+        assert_eq!(image.pixel(0, 0), [0.0; 3], "the curve reads 0 at 0");
+    }
+
+    #[test]
+    fn a_color_curve_on_a_mono_frame_is_its_mean_not_a_cast() {
+        // A color curve laid on a black and white frame: resolve
+        // takes the channels' mean, so the mono output stays
+        // neutral, at the mean curve's value. The mean of the
+        // three lifts at the quarter (0.35, 0.25, 0.25) is
+        // 0.28333, and the pixel maps to 0.25 without a curve.
+        let points: [Vec<[f32; 2]>; 3] = [
+            vec![
+                [0.0, 0.0],
+                [0.25, 0.35],
+                [0.5, 0.5],
+                [0.75, 0.75],
+                [1.0, 1.0],
+            ],
+            vec![
+                [0.0, 0.0],
+                [0.25, 0.25],
+                [0.5, 0.5],
+                [0.75, 0.75],
+                [1.0, 1.0],
+            ],
+            vec![
+                [0.0, 0.0],
+                [0.25, 0.25],
+                [0.5, 0.5],
+                [0.75, 0.75],
+                [1.0, 1.0],
+            ],
+        ];
+        let curve = StockCurve::from_points(&points).expect("a curve");
+        let options = NegativeOptions {
+            film_type: FilmType::BlackWhiteNegative,
+            stock_curve: Some(curve),
+            base: [0.5; 3],
+            black: [0.0; 3],
+            white: [2.0; 3],
+            ..NegativeOptions::default()
+        };
+        let resolved = resolve(&image_of(&[[0.5; 3]]), &options);
+        let mean = resolved.stock_curve.expect("a curve");
+        assert_eq!(mean.points[0][4], mean.points[1][4]);
+        assert_eq!(mean.points[1][4], mean.points[2][4]);
+        let mut image = image_of(&[[transmittance(0.5, 0.5); 3]]);
+        negative(&mut image, &options);
+        let px = image.pixel(0, 0);
+        assert_eq!(px[0], px[1]);
+        assert_eq!(px[1], px[2]);
+        assert!((px[0] - 0.28333).abs() < 1e-4, "{px:?}");
+    }
+
+    #[test]
+    fn auto_color_neutralizes_a_cast_frame_and_leaves_a_neutral_one_alone() {
+        // A frame whose midtones sit 0.3 of density high in red
+        // and 0.3 low in blue, against a neutral base: the medians
+        // are [0.8, 0.5, 0.2] around a mean of 0.5, so the balance
+        // is [-1, 0, +1] stops, and applying it brings the
+        // midtones to the same density in every channel.
+        let base = [0.5; 3];
+        let pixels: Vec<[f32; 3]> = (0..1000)
+            .map(|i| {
+                let d = 2.0 * i as f32 / 999.0;
+                [
+                    transmittance(base[0], d + 0.3),
+                    transmittance(base[1], d),
+                    transmittance(base[2], d - 0.3),
+                ]
+            })
+            .collect();
+        let image = image_of(&pixels);
+        let balance = auto_color_balance(&image, base);
+        assert!((balance[0] + 1.0).abs() < 0.05, "{balance:?}");
+        assert!(balance[1].abs() < 0.05, "{balance:?}");
+        assert!((balance[2] - 1.0).abs() < 0.05, "{balance:?}");
+        // A neutral frame balances nothing.
+        let neutral: Vec<[f32; 3]> = (0..1000)
+            .map(|i| [transmittance(0.5, 2.0 * i as f32 / 999.0); 3])
+            .collect();
+        let image = image_of(&neutral);
+        let balance = auto_color_balance(&image, base);
+        assert!(balance.iter().all(|b| b.abs() < 0.05), "{balance:?}");
+        // An empty picture balances nothing.
+        let empty = WorkingImage::from_data(0, 0, vec![]).expect("empty");
+        assert_eq!(auto_color_balance(&empty, base), [0.0; 3]);
+    }
+
+    #[test]
+    fn auto_color_clamps_to_the_sliders_range() {
+        // A frame 0.9 of density apart per channel would ask for
+        // 3 stops; the sliders run to 2, so the balance stops
+        // there instead of forcing the frame.
+        let base = [0.5; 3];
+        let pixels: Vec<[f32; 3]> = (0..1000)
+            .map(|i| {
+                let d = 2.0 * i as f32 / 999.0;
+                [
+                    transmittance(base[0], d + 0.9),
+                    transmittance(base[1], d),
+                    transmittance(base[2], d - 0.9),
+                ]
+            })
+            .collect();
+        let image = image_of(&pixels);
+        let balance = auto_color_balance(&image, base);
+        assert!(balance.iter().all(|b| b.abs() <= 2.0), "{balance:?}");
+        assert!((balance[0] + 2.0).abs() < 0.05, "{balance:?}");
+        assert!((balance[2] - 2.0).abs() < 0.05, "{balance:?}");
+    }
+
+    #[test]
+    fn the_roll_auto_color_is_the_median_of_the_frames() {
+        assert_eq!(
+            median_balance(&[[1.0, 0.0, -1.0], [0.5, 0.2, -0.5], [2.0, -0.4, 0.0]]),
+            [1.0, 0.0, -0.5]
+        );
+        assert_eq!(
+            median_balance(&[[1.0, 0.0, 0.0], [3.0, 0.0, 0.0]]),
+            [2.0, 0.0, 0.0]
+        );
+        assert_eq!(median_balance(&[]), [0.0; 3]);
+        // A non-finite balance is not a measurement.
+        assert_eq!(
+            median_balance(&[[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            [1.0, 0.0, 0.0]
+        );
     }
 
     #[test]

@@ -89,8 +89,36 @@ roll to another by hand.
   channels are unlinked there is a pair of sliders per channel,
   for color negative only; black and white film always shares
   one pair, since its channels are one silver.
-- **Stock**: "None (neutral)". Stock curves arrive in Phase 3;
-  the neutral conversion is the whole conversion in Phase 1.
+- **Stock**: a film stock's curve, after the neutral conversion.
+  The menu shows "None (neutral)" first, then the measured stocks
+  for this film type, each with its version: "Tri-X 400 v1". A
+  stock curve is a gentle per-channel adjustment in positive
+  linear space: it nudges the neutral conversion toward the named
+  stock, and it does not change the base, the black and white
+  points, or the exposure. It is not a look and not a LUT. The
+  "Warm Negative" preset is a look for a positive picture, not a
+  stock curve, and must not be used as one.
+  Neutral is the default and is always there. An edit keeps the
+  version it names: a later version of a stock's curve never
+  silently moves an old edit. If the stock is later removed, the
+  edit renders neutral and the section says so: "Stock Portra 400
+  v1 not found. Using neutral conversion." It does not fail to
+  open.
+  A stock with no curve yet is not in the menu. The section names
+  it under the menu instead, with the frame it needs: a ColorChecker
+  and a grey card shot on the stock, daylight and tungsten, at box
+  speed, developed normally, camera scanned on the A7R V with the
+  film base border in frame.
+- **Auto color**: a button, not an automatic step. It sets the
+  per-channel balance from the frame's histogram, or from the roll
+  median where the selection holds more than one frame, in stops,
+  with undo. Nothing about a negative is decided on import, so
+  the button only runs when you press it. It measures the
+  midtones: the balance that brings the frame's median density to
+  the same value in every channel. It works best on a cropped
+  frame; on a strip scan the clear film border dilutes the
+  measurement toward zero, it does not invent a cast. For color
+  negatives only.
 
 ## A roll
 
@@ -112,6 +140,25 @@ still converts with the roll base applied to it. The measured
 base is marked "from roll" in the section, and the auto black
 and white values in effect come from the roll while it is laid
 on. Re-measuring replaces them.
+
+## Your own stocks
+
+A stock is one JSON file. The shipped stocks live in the repo
+under `assets/negative-stocks/`; your own go in the
+configuration directory, under `negative-stocks/` beside the
+`looks/` and `profiles/` directories, in the same format: a name,
+an integer version, a film type (`color-negative` or
+`black-white-negative`), a manufacturer, a `measured_from`
+naming the reference roll, camera, light panel, and date, a
+`curve` of per-channel `[input, output]` points in positive
+linear space 0 to 1, monotone, 5 to 33 points a channel, and
+notes saying what the curve is for and what it is not for. The
+menu shows the shipped stocks first, then yours, with the
+version beside the name. A file that will not parse is passed
+over, and an edit naming it renders neutral. No stock is added
+without reference frames: measure the curve from a ColorChecker
+and a grey card shot on the stock, as above, and record the
+residual error per patch in the file's notes.
 
 ## What the camera white balance is, and is not
 

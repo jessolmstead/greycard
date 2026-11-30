@@ -689,3 +689,350 @@ is no headless window to compare against, so no test pins it.
   read side); a `land_roll` test pinning the caller's target
   list (test-only, and the list is the caller's to pin); GPU
   timing on real hardware (a follow-up, needs real hardware).
+
+## Phase 3
+
+### Stock file format and storage
+
+A stock is one JSON file, in the repo under
+`assets/negative-stocks/`, or in the user's configuration
+directory under `negative-stocks/` beside `looks/` and
+`profiles/`, following the look and profile store pattern
+(`greycard-edit-io/src/stocks.rs`). The fields are the spec's
+section 7.2: `name`, `version` (integer, raised when the curve
+changes), `film_type` (`color-negative` or
+`black-white-negative`), `manufacturer`, `measured_from`
+(free text naming the roll, camera, light panel, and date),
+`curve` (per channel, an array of `[input, output]` points in
+positive linear space 0 to 1, monotone, 5 to 33 points), and
+`notes` (what the curve is for, what it is not for, and the
+verification). The curve is an array of three arrays, red,
+green, blue, in that order.
+
+The repo's stocks are embedded in the binary at build time
+(`crates/greycard-edit-io/build.rs` reads the assets directory
+into `REPO_STOCKS`): there is no runtime lookup of the repo
+tree, so an installed app carries its stocks wherever it runs.
+A build from a tree without the assets directory ships none.
+User stocks are read from the configuration directory at
+runtime, so a user file appears without a rebuild. The menu
+shows repo stocks first, then user stocks, with the version
+beside the name and "(user)" after a user stock's label.
+
+### Resolution, versioning, and the missing stock
+
+The engine resolves a stock by name and version together
+(`stages.rs`, `negative_stage`), repo first, then the user's
+directory, through the same `Stores` the stage list already
+reads its profiles and looks through. A later curve version
+never silently moves an old edit: the old edit keeps its version
+number and renders with the old curve if it is still present,
+and the tests pin this with two versions of one user stock in a
+directory. Where both the repo and the user directory hold the
+same name and version, the repo's wins, with a word in the log:
+the shipped curve is the truth.
+
+A stock that is gone renders neutral and does not fail to open:
+the stage is still there, with no curve, and the list carries
+the skip "the stock curve" with the static reason
+`STOCK_NOT_FOUND`. The exact sentence the spec asks for,
+"Stock Portra 400 v1 not found. Using neutral conversion.", is
+what the panel shows, from the same name and version, and what
+the log carries for the export: the skip itself holds a static
+reason, as every other skip does, because `Skip::Unavailable`
+is a `&'static str` and a dynamic string leaked per develop
+would be a leak, not a message. The panel computes the note in
+`show_edit` from the edit and the catalog, so it says the same
+thing whether the stock is gone or of the other film type: a
+mono stock named on a color frame, or the other way round,
+renders neutral with its own sentence, and the engine refuses
+it the same way. The panel only ever offers the matching
+stocks, and switching film type resets the choice to neutral,
+so the mismatch can only arrive from a hand-edited sidecar.
+
+A stock file that will not parse, or whose curve will not
+validate, is passed over with a word in the log, and an edit
+naming it renders neutral. Validation is in
+`StockCurve::from_points` (`greycard-core/src/develop/stock.rs`)
+and in `StockFile::curve`: 5 to 33 points a channel, inputs
+strictly rising in 0 to 1, first at 0.0 and last at 1.0, outputs
+in 0 to 1 and never falling, the ends pinned in output too
+(0.0 out at input 0.0, 1.0 out at input 1.0), so no curve can
+lift black or drop white, and a black and white stock's
+channels identical, since a mono curve is one adjustment and a
+file whose channels differ would tint a mono picture. The
+menu still lists an invalid file, and the panel shows no
+warning for it until the render comes back neutral; only the
+engine passes it over. That gap is known, and it is reachable
+only with a hand-broken user file.
+
+### The resolved curve
+
+The file's points resample onto a uniform 17-point grid per
+channel, inputs 0, 1/16, ..., 1, in
+`greycard_core::develop::stock::StockCurve`. The grid is what
+the CPU reference, the GPU twin, and the develop key all carry,
+so the three cannot drift: the file's shape is the store's, the
+grid's is the pipeline's. A gentle curve resamples onto it with
+linear interpolation to well under a percent; a file point that
+falls between grid points is read by the same linear
+interpolation on both paths. The curve is `Copy`, so it rides in
+`NegativeOptions` beside the other numbers, and the GPU uniform
+carries the same grid packed five vec4s a channel.
+
+The curve applies after the mapping, in positive linear space,
+per channel (`negative.rs`, step 7 of the spec's section 5.3):
+it does not change the base, the black and white points, or the
+exposure, and it never re-opens a clamped value, since the
+mapping already put the pixel in 0 to 1. The endpoints stay put
+because validation pins them in output (0 stays 0, 1 stays 1),
+so the curve does not move the black or the white point, only the
+tones between them. For black and white film the conversion
+runs with the curve's channel mean (`resolve`), so no stock
+curve, not even a color one laid on a mono frame, can put a
+color cast on a mono picture. The Warm Negative preset is not a
+stock curve and is not used as one: it is a look for a positive
+picture, not a conversion for a negative.
+
+### The GPU twin
+
+The curve stage runs on the GPU, not on the CPU after the GPU
+run: the uniform carries the grid (`has_curve` and fifteen
+vec4s, 352 bytes total, the layout pinned by a test), and the
+shader applies the same interpolation after the same mapping.
+A CPU-after-GPU curve would have meant the viewport showed the
+neutral conversion while the export showed the stock, or a
+download and re-upload per develop, and neither is acceptable
+for a stage whose whole point is the picture on screen. The
+parity tests hold the GPU to the same f64 model as the CPU, with
+the curve's own error bound: the input's error through the
+segment's slope, plus the interpolation's roundings. Eight
+tests in `crates/greycard-gpu/tests/negative.rs` pass on
+llvmpipe, including a dedicated curve case (a color curve, the
+same curve on a mono frame, and the identity) and the 60-case
+random sweep, which now draws a stock curve in a third of its
+cases. Worst ratio to the bound about 0.002 on llvmpipe, as
+before.
+
+### Auto color
+
+An "Auto color" button in the Negative section, for color
+negatives only, that sets the per-channel balance from the
+frame's histogram, or from the roll median where the selection
+holds more than one frame. It is a button the user presses,
+never an automatic step on import, following Open Negative
+Initiative's rule that nothing decides on its own, and it is
+distinct from the Phase 1 manual balance: it is measured, not
+set. The measurement is the frame's median density relative to
+its base, per channel, and the balance is the distance from
+each channel's median to the mean of the three, in stops
+(`auto_color_balance` in `negative.rs`), clamped to the
+sliders' range of -2 to +2. Pressing it again measures again
+from the frame as it stands, not from the balance already laid,
+so it does not drift.
+
+Two things make the measurement mean what it says. First, the
+medians are measured on the un-balanced densities, the same
+densities the auto black and white points are measured on, so
+the balance shifts the picture against fixed points: a balance
+that equalizes the medians moves the midtones toward neutral
+instead of cancelling itself out against points measured after
+it. Second, a strip scan biases the medians toward the clear
+film, which reads as density 0 in every channel after the base
+subtraction: the border dilutes the cast estimate toward zero,
+it does not invent one. On a cropped frame the medians are the
+scene's. The roll median is the per-channel median of the
+frames' balances (`median_balance`), so one frame's balance
+does not set the roll, and a frame left out of the measurement
+is not developed at all.
+
+The button runs out on its own thread, like the roll
+measurement, and lands the same way: the balance on the open
+frame's edit, recorded for undo, and the Negative section
+synced over the rest of the roll (`panel/roll.rs`,
+`land_auto_color`). The status names the balance it set, in
+stops. Nothing measured is a status line, not a silent no-op.
+
+### The selector
+
+The panel's stock menu is a ComboBox, neutral first, then the
+catalog's stocks for the film type, each with its version. The
+Rust side maps the index to a name and version in `read_edit`
+and rebuilds the menu in `show_edit`, so the menu is always the
+catalog's for the film type on screen. A stock with no curve
+yet is not in the menu: the section names it under the menu
+instead, with the frame it needs. Switching film type resets
+the choice to neutral, since a stock of one type does not carry
+to the other.
+
+The UI crate cannot compile on this VM (greycard-slint
+OOM-kills cargo check on greycard-ui), so the panel and the
+Slint changes rest on careful reading plus the review loop, as
+before. `cargo test -p greycard-ui` on Nick's MacBook remains
+the un-run merge gate, as before.
+
+### Stocks shipped, and the measurement reality
+
+No ColorChecker frame exists for any stock, and no Portra 160,
+Gold 200, or HP5 Plus frame exists at all. The spec's
+measurement method (section 7.4) needs a ColorChecker and a
+grey card shot on each stock, daylight and tungsten, camera
+scanned on the A7R V with the film base border in frame, and
+none of that has been shot yet. So the framework ships complete
+and only one stock ships with a curve, and the rest ship as
+unavailable, listed but unselectable, with the frame each needs.
+No curve was fabricated for a stock with no reference frame:
+a made-up curve would be a claim of a measurement that does
+not exist, and the menu would be lying about it.
+
+Shipped with a curve:
+
+- Tri-X 400 v1, black and white, the identity curve,
+  provisional. The measurement found no per-channel correction:
+  the neutral conversion of the reference frame
+  (A7R09384.ARW, MIT Kresge Auditorium, 35mm, A7R V camera
+  scan) is already neutral, full-frame 8-bit sRGB mean
+  (161, 161, 161), B-R 0, every cell of the measurement grid
+  R=G=B exactly, including the darkest cell. A mono curve that
+  is not the identity would put a cast on that frame, so the
+  identity ships and the residual error is zero by construction
+  on this frame. What would change this curve: a grey card shot
+  on Tri-X, daylight and tungsten, camera scanned on the A7R V
+  with the film base border in frame, showing a residual tone
+  error the neutral conversion leaves behind. Until that frame
+  exists this stock stays provisional at v1. Its
+  `measured_from` says so.
+
+Unavailable, listed but unselectable, with the reference frame
+each needs (a ColorChecker and a grey card on the stock,
+daylight and tungsten, at box speed, developed normally,
+camera scanned on the A7R V with the base border in frame):
+
+- Portra 400, Ektar 100, Portra 160, Gold 200, Superia 400,
+  Cinestill 800T (color), HP5 Plus, Delta 3200 (black and
+  white). Portra 400 and Ektar 100 have frames on hand
+  (A7R09388.ARW, a night baseball strip on Portra 400;
+  A7R09319.ARW, the Wildwood crow sculpture on Ektar 100) but no
+  ColorChecker or grey card frame for either, so neither ships
+  with a curve: a curve fitted to one scene's guessed neutrals
+  would be a white-balance correction wearing a stock's name, not
+  a measured stock curve. The other six have no frame at all.
+
+### Hand-measured bases, and what they do and do not support
+
+A base is only as good as its measurement, and the Phase 2
+sampler returned a base for Ektar that does not exist anywhere
+in the file, so the Phase 3 bases were measured by hand from
+linear develops, not from the sampler. The tool was `greycard
+develop --demosaic bilinear -o <name>-linear.tif`, a 16-bit
+linear Rec.2020 TIFF of the negative as scanned: the Negative
+conversion does not run in `develop`, so the TIFF is the
+working image the stage reads. Bilinear, not the default
+amaze-vng4, because the rebate is flat and the demosaic does
+not move a flat region's median, and the debug build takes ten
+minutes a frame at the default. One trap on the way: PIL
+mis-decodes this TIFF, a predictor-2 LZW file, and returns the
+differences, values 0 to 67, instead of the samples. The true
+values came from tifffile 2023.4.12 with imagecodecs, max
+17163 on Ektar against a raw peak of 2596 out of a 16383 white
+level: the scan itself sits at about 16 percent of full scale,
+which is why the numbers look small. Any base measured from
+the PIL read would have been wrong; the numbers below are the
+tifffile ones.
+
+Ektar 100, A7R09319.ARW (Wildwood crow sculpture): the rebate
+is the pale band at columns 900 to 1400, flat within 1.5
+percent in the clean middle rows. Hand-measured linear base,
+rows 2000 to 5000 by columns 950 to 1400, median: [0.220,
+0.126, 0.076], R 2.9 times B, G 1.66 times B. Orange, as a
+C-41 base should be. The pre-fix sampler's [0.19, 0.21, 0.33],
+blue highest, does not exist in the file: no region of it
+reads blue highest. The sidecar's sampled [0.15, 0.17, 0.25]
+is the same wrong value and is not to be trusted. The fixed
+sampler in 51da6ff was verified by reading the code and its
+tests, not by running the UI, which cannot run here: the
+dropper sends its develop at once and a pick waits until that
+develop is the picture on screen, so a pick reads the
+converted picture's clear film, not a stale one. The
+hand-measured base is what a fixed sampler should return on
+this frame, within sampling noise.
+
+Portra 400, A7R09388.ARW (night baseball strip): the rebate
+is not flat. It rises about 30 percent across its width, from
+[0.159, 0.080, 0.045] at columns 600 to 700 to [0.210, 0.123,
+0.080] at columns 1900 to 2100, and the rows vary too, so no
+single number is the base to better than about 15 percent.
+The flattest part reads [0.19 to 0.21, 0.11 to 0.12, 0.07 to
+0.08]. That brackets the Phase 2 numbers rather than
+overturning them: the sampled [0.18, 0.07, 0.03] reads low in
+green and blue, the "true clear film" [0.27, 0.11, 0.07]
+reads high in red. The gradient is light falloff across the
+strip, and it is why this frame cannot pin a Portra base, let
+alone a Portra curve. The sidecar keeps the fallback base
+[0.80, 0.50, 0.30], which is provisional and says so.
+
+Neither base supports a curve. A base is the film's zero of
+density; a curve is the film's color through the tones, and
+that needs a neutral reference in the scene, which neither
+frame has. The crow sculpture has no grey card, the baseball
+strip has no grey card, and guessing neutrals from a sculpture
+or a night game would be a white-balance correction wearing a
+stock's name. So Portra 400 and Ektar 100 ship unavailable,
+and the shot list below is what unblocks them.
+
+### Tri-X verification, criterion 3
+
+The shipped Tri-X 400 v1 is the identity curve, and the
+verification is the neutral conversion's own: on A7R09384.ARW
+(MIT Kresge Auditorium), the neutral export's full-frame
+8-bit sRGB mean is (161, 161, 161), B-R 0, every cell of the
+measurement grid R=G=B exactly, including the darkest cell.
+A mono curve that was not the identity would put a cast on
+that frame, so the identity ships and the residual error is
+zero by construction on this frame. Re-verified with the
+Phase 3 build: the export through the stock Tri-X v1, from
+the same edit (base [1, 1, 1] manual, exposure 0, auto black
+and white on), gives the same numbers, full-frame mean (161,
+161, 161), B-R 0, every grid cell R=G=B exactly. The older
+`out/A7R09384.jpg` measures (147, 161, 169) instead, but it
+was exported seven minutes before the current sidecar was
+written, from an earlier edit state, so it is stale, not a
+contradiction: the sidecar on disk now and the neg-on snapshot
+are identical, and the fresh export from that edit is neutral.
+
+### Acceptance criteria, and the shot list
+
+1. Portra 400 closer than neutral on a different roll by
+   per-patch error: BLOCKED. No ColorChecker frame exists for
+   Portra 400, and no Portra curve ships, so there is nothing
+   to compare and no second roll to compare it on.
+2. Gold 200 closer than neutral on a different roll by
+   per-patch error: BLOCKED, the same way. No Gold frame
+   exists at all.
+3. Tri-X neutral within tolerance, mono curve introduces no
+   cast: VERIFIED, on A7R09384.ARW, as above.
+4. A removed stock renders neutral with the exact message and
+   does not fail to open: VERIFIED, by test
+   (`a_removed_stock_renders_neutral_with_a_skip` in
+   `stages.rs`), which asserts the stage is present, the curve
+   is None, the skip is present, and the message is the
+   spec's sentence.
+5. No regression in the Phase 1 and 2 criteria: VERIFIED by
+   scoped tests. The core develop suite passes (434 passed,
+   8 ignored), the edit-io stock suite passes (7 passed), the
+   engine stock and roll suites pass (2 and 5), and the GPU
+   parity suite passes on llvmpipe (8 passed, including the
+   new curve case and the sweep with curves in a third of its
+   cases). The UI crate's tests are the un-run merge gate, on
+   Nick's MacBook, as before.
+
+The shot list, per stock, so criteria 1 and 2 can be measured
+and the unavailable stocks can ship: a ColorChecker and a grey
+card shot on the stock, daylight and tungsten, at box speed,
+developed normally, camera scanned on the A7R V with the film
+base border in frame. That is the reference frame each
+unavailable stock's note names. For Portra 400 and Ektar 100
+the frame is the same, on a roll of that stock; for Portra
+160, Gold 200, Superia 400, Cinestill 800T, HP5 Plus, and
+Delta 3200 it is the first frame of that stock. Until those
+frames exist, the curves stay unshipped rather than invented.

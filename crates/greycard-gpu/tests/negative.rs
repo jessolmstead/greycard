@@ -13,6 +13,7 @@ use common::{Rng, Sweep};
 use greycard_core::develop::negative::{
     DENSITY_PER_STOP, FLOOR, FilmType, NegativeOptions, NegativeStats, negative, resolve,
 };
+use greycard_core::develop::stock::{GRID_POINTS, StockCurve};
 use greycard_core::image::WorkingImage;
 use greycard_gpu::{Context, wgpu};
 
@@ -113,7 +114,33 @@ fn f64_apply(image: &WorkingImage, options: &NegativeOptions) -> (Vec<f64>, Vec<
             if out < -err || out > 1.0 + err {
                 err = 0.0;
             }
-            exact[i * 3 + c] = out.clamp(0.0, 1.0);
+            let mut out = out.clamp(0.0, 1.0);
+            // The stock curve, after the mapping: the grid's
+            // interpolation, in f64 from the same f32 grid values
+            // both paths read. Its error is the input's error
+            // through the segment's slope, plus the interpolation's
+            // own roundings: the scale, the fraction, the two
+            // products, and the sum. The curve never re-opens a
+            // clamped value: its grid is monotone in 0 to 1, so the
+            // sample stays in 0 to 1.
+            if let Some(curve) = &options.stock_curve {
+                let grid = curve.points[c];
+                let x = out * (GRID_POINTS as f64 - 1.0);
+                let i = (x.floor() as usize).min(GRID_POINTS - 2);
+                let f = x - i as f64;
+                let g0 = f64::from(grid[i]);
+                let g1 = f64::from(grid[i + 1]);
+                let slope = (g1 - g0) * (GRID_POINTS as f64 - 1.0);
+                let curved = g0 * (1.0 - f) + g1 * f;
+                err = slope.abs() * err
+                    + e * (x.abs()
+                        + f.abs()
+                        + (g0 * (1.0 - f)).abs()
+                        + (g1 * f).abs()
+                        + curved.abs());
+                out = curved;
+            }
+            exact[i * 3 + c] = out;
             bound[i * 3 + c] = err;
         }
     }
@@ -361,6 +388,67 @@ fn a_negative_picture_matches_the_reference() {
         let (moved, _) = compare(&ctx, &what, &image, &options);
         assert!(moved > 1e-2, "{what}: the op did nothing worth checking");
     }
+}
+
+/// A stock curve on the GPU is the reference's curve: the same
+/// grid, the same interpolation, after the same mapping. A color
+/// curve lifts red's quarter and drops blue's, a mono curve is its
+/// channels' mean, and the identity changes nothing.
+#[test]
+fn a_stock_curve_matches_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let base = [0.8, 0.5, 0.3];
+    let image = strip(200, 120, base, 7);
+    let points: [Vec<[f32; 2]>; 3] = [
+        vec![
+            [0.0, 0.0],
+            [0.25, 0.35],
+            [0.5, 0.5],
+            [0.75, 0.75],
+            [1.0, 1.0],
+        ],
+        vec![
+            [0.0, 0.0],
+            [0.25, 0.25],
+            [0.5, 0.5],
+            [0.75, 0.75],
+            [1.0, 1.0],
+        ],
+        vec![
+            [0.0, 0.0],
+            [0.25, 0.15],
+            [0.5, 0.5],
+            [0.75, 0.75],
+            [1.0, 1.0],
+        ],
+    ];
+    let curve = StockCurve::from_points(&points).expect("a curve");
+    let options = NegativeOptions {
+        stock_curve: Some(curve),
+        ..manual(base, [0.0; 3], [2.0; 3])
+    };
+    let (moved, _) = compare(&ctx, "a color stock curve", &image, &options);
+    assert!(moved > 1e-2, "the curve moved the picture");
+    // The same curve on a mono frame: resolve takes its mean, so
+    // the GPU and the CPU agree there too, and the picture stays
+    // neutral.
+    let options = NegativeOptions {
+        film_type: FilmType::BlackWhiteNegative,
+        base: [0.9, 0.7, 0.5],
+        stock_curve: Some(curve),
+        ..manual(base, [0.0; 3], [2.0; 3])
+    };
+    let (moved, _) = compare(&ctx, "a stock curve on a mono frame", &image, &options);
+    assert!(moved > 1e-2, "the curve moved the picture");
+    // And the identity curve is the neutral conversion, on the
+    // GPU as on the CPU.
+    let options = NegativeOptions {
+        stock_curve: Some(StockCurve::identity()),
+        ..manual(base, [0.0; 3], [2.0; 3])
+    };
+    compare(&ctx, "the identity stock curve", &image, &options);
 }
 
 /// The sizes at the edges of the dispatch: a single pixel, sides
@@ -627,6 +715,30 @@ struct Drawn {
     auto_black_white: bool,
     black_white_linked: bool,
     roll_points: bool,
+    /// A stock curve, or none for the neutral conversion.
+    stock_curve: Option<StockCurve>,
+}
+
+/// A gentle random stock curve: five points a channel, each
+/// channel's outputs monotone, lifted or dropped by up to 0.1 at
+/// the quarter and the half, identity at the ends.
+fn drawn_curve(r: &mut Rng) -> StockCurve {
+    let channel = |r: &mut Rng| {
+        let lift = |r: &mut Rng| r.range(-0.1, 0.1);
+        let mut q = 0.25 + lift(r);
+        let mut h = 0.5 + lift(r);
+        if q < 0.0 {
+            q = 0.0;
+        }
+        if h < q {
+            h = q;
+        }
+        if h > 1.0 {
+            h = 1.0;
+        }
+        vec![[0.0, 0.0], [0.25, q], [0.5, h], [0.75, 0.75], [1.0, 1.0]]
+    };
+    StockCurve::from_points(&[channel(r), channel(r), channel(r)]).expect("a curve")
 }
 
 fn draw(r: &mut Rng) -> Drawn {
@@ -697,6 +809,7 @@ fn draw(r: &mut Rng) -> Drawn {
         auto_black_white: r.chance(0.4),
         black_white_linked: linked,
         roll_points: r.chance(0.3),
+        stock_curve: r.chance(0.3).then(|| drawn_curve(r)),
     }
 }
 
@@ -705,10 +818,11 @@ fn draw(r: &mut Rng) -> Drawn {
 /// (the fallback, no mask, or a drawn one), the exposure and the
 /// balance over their ranges with their ends, the points manual
 /// (linked or per channel, a narrow range among them) or auto, or
-/// laid by a roll; the picture's size (sides that are not a multiple
-/// of the workgroup, tiny pictures, a long edge) and kind (a strip
-/// scan with a rebate and sprocket holes, noise, flat from black to
-/// clipped, density steps, saturated blocks). Held to [`compare`].
+/// laid by a roll, and a stock curve in a third of the cases; the
+/// picture's size (sides that are not a multiple of the workgroup,
+/// tiny pictures, a long edge) and kind (a strip scan with a rebate
+/// and sprocket holes, noise, flat from black to clipped, density
+/// steps, saturated blocks). Held to [`compare`].
 #[test]
 fn the_gpu_negative_is_the_reference_over_random_settings() {
     let Some(ctx) = context() else {
@@ -734,6 +848,7 @@ fn the_gpu_negative_is_the_reference_over_random_settings() {
             roll_black,
             roll_white,
             black_white_linked: d.black_white_linked,
+            stock_curve: d.stock_curve,
         };
         let (_, ratio) = compare(&ctx, what, &image, &options);
         worst = worst.max(ratio);

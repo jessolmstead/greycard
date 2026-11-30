@@ -258,6 +258,90 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             });
         });
     }
+    // The Negative section's "Auto color" button: the balance from
+    // the frame's histogram, or from the roll median where the
+    // selection holds more than one frame. A button the user
+    // presses, never an automatic step on import: nothing about a
+    // negative is decided on its own. The measurement runs out on
+    // its thread, like the roll's, and lands the same way: on the
+    // open frame's edit, recorded for undo, and the Negative
+    // section synced over the rest of the roll.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_negative_auto_color(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if crate::panel::queue_view::refused(&st, "auto color") {
+                return;
+            }
+            if tool_in_hand(&app) {
+                app.set_status(tr!("put the tool down first (Esc), then set auto color").into());
+                return;
+            }
+            let Some(from) = st.current else {
+                return;
+            };
+            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            if !edit.negative.enabled {
+                app.set_status(tr!("turn the Negative section on first").into());
+                return;
+            }
+            if edit.negative.film_type.known() != greycard_edit::FilmType::ColorNegative {
+                app.set_status(tr!("auto color is for color negatives").into());
+                return;
+            }
+            // The selection, the open frame among it: one frame
+            // measures its own histogram, more take the roll median.
+            // A frame whose sidecar is not in cannot be measured,
+            // so the open frame alone is the floor.
+            let (rows, _) = roll_frames(&st);
+            let targets: Vec<usize> = rows
+                .iter()
+                .map(|&(c, _)| c)
+                .filter(|&c| c != from)
+                .collect();
+            let mut frames: Vec<(PathBuf, Edit, bool)> = rows
+                .iter()
+                .filter_map(|&(c, on)| {
+                    let path = st.path_at(c)?.clone();
+                    let edit = st.line(c).map(|l| l.current().clone())?;
+                    Some((path, edit, on))
+                })
+                .collect();
+            if frames.is_empty() {
+                let Some(path) = st.path_at(from).cloned() else {
+                    return;
+                };
+                frames = vec![(path, edit.clone(), true)];
+            }
+            app.set_status(tr!("measuring auto color…").into());
+            drop(st);
+            let app_weak = app_weak.clone();
+            std::thread::spawn(move || {
+                let inputs: Vec<greycard_engine::roll::RollFrameInput<'_>> = frames
+                    .iter()
+                    .map(|(path, edit, on)| greycard_engine::roll::RollFrameInput {
+                        path,
+                        edit,
+                        included: *on,
+                    })
+                    .collect();
+                let balance = greycard_engine::roll::auto_color_roll(&inputs, 0, None);
+                let _ = slint::invoke_from_event_loop(move || {
+                    let (Some(app), Some(state), Some(worker)) = (
+                        app_weak.upgrade(),
+                        crate::STATE.with(|s| s.borrow().clone()),
+                        crate::WORKER.with(|w| w.borrow().clone()),
+                    ) else {
+                        return;
+                    };
+                    land_auto_color(&state, &app, worker.as_ref(), from, targets, balance);
+                });
+            });
+        });
+    }
 }
 
 /// Where a measurement lands, on the window's thread: on the open
@@ -317,9 +401,106 @@ fn land_roll(
     );
 }
 
+/// Where an auto color lands, on the window's thread: the balance
+/// on the open frame's edit, recorded for undo, and the Negative
+/// section synced over the rest of the roll, as a roll measurement
+/// lands. Nothing measured is a status line, not a silent no-op.
+fn land_auto_color(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Worker,
+    from: usize,
+    targets: Vec<usize>,
+    balance: Option<[f32; 3]>,
+) {
+    let Some(balance) = balance else {
+        app.set_status(tr!("nothing measured: no frame of the roll developed").into());
+        return;
+    };
+    let mut st = state.borrow_mut();
+    // Lay the balance on the open frame's edit, and record it: the
+    // sync below reads the panel's edit as its source, and the
+    // record is what undo takes back.
+    let target = st.develop.target;
+    let mut edit = read_edit(app, &st.develop.edit, target);
+    edit.negative.balance = balance;
+    st.develop.edit = edit.clone();
+    show_edit(&st, &edit, app, target);
+    let _ = record_panel(&mut st, app);
+    drop(st);
+    sync_now(
+        state,
+        app,
+        worker,
+        from,
+        &targets,
+        &Choice::whole(&[Section::Negative]),
+        SyncShift::default(),
+    );
+    app.set_status(
+        format!(
+            "Auto color: balance {:+.2}, {:+.2}, {:+.2} EV.",
+            balance[0], balance[1], balance[2]
+        )
+        .into(),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Auto color lands the balance on the open frame's edit and
+    /// syncs the Negative section over the roll, and the status
+    /// names the balance it set.
+    #[test]
+    fn auto_color_lands_the_balance_and_syncs_the_roll() {
+        let app = crate::testing::window(3);
+        let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+        app.invoke_select(0);
+        let mut open = Edit::default();
+        open.negative.enabled = true;
+        open.negative.film_type = greycard_edit::FilmType::ColorNegative;
+        open.negative.base = [0.70, 0.40, 0.25];
+        open.negative.base_source = greycard_edit::BaseSource::Sampled;
+        open.negative.exposure = 1.5;
+        show_edit(&state.borrow(), &open, &app, None);
+        state.borrow_mut().develop.edit = open.clone();
+        land_auto_color(&state, &app, &worker, 0, vec![1, 2], Some([0.5, 0.0, -0.3]));
+        let st = state.borrow();
+        assert_eq!(
+            st.develop.edit.negative.balance,
+            [0.5, 0.0, -0.3],
+            "the open frame"
+        );
+        for c in [1, 2] {
+            assert_eq!(
+                st.line(c).unwrap().current().negative.balance,
+                [0.5, 0.0, -0.3],
+                "frame {c}"
+            );
+        }
+        assert!(
+            app.get_status()
+                .contains("Auto color: balance +0.50, +0.00, -0.30 EV."),
+            "{}",
+            app.get_status()
+        );
+        // And nothing measured is a status line, with the balance
+        // left as it was.
+        drop(st);
+        land_auto_color(&state, &app, &worker, 0, vec![1, 2], None);
+        assert!(
+            app.get_status().contains("nothing measured"),
+            "{}",
+            app.get_status()
+        );
+        assert_eq!(
+            state.borrow().develop.edit.negative.balance,
+            [0.5, 0.0, -0.3],
+            "no measurement leaves the balance alone"
+        );
+    }
 
     /// A frame left out of the measurement still takes the roll's
     /// lay: the sheet's targets are every frame but the open one,

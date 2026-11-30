@@ -29,6 +29,123 @@ use crate::panel::retouch::show_patches;
 use crate::worker::{Job, Worker};
 use crate::{App, STATE, Shared, State, WORKER};
 
+/// The stock menu for a film type: the catalog's stocks of that
+/// type, repo first, then user. A slide takes none: it is not
+/// converted at all.
+fn negative_stocks(film_type: FilmType) -> Vec<greycard_edit_io::stocks::CatalogEntry> {
+    use greycard_edit_io::stocks::StockFilmType;
+    let wanted = match film_type.known() {
+        FilmType::BlackWhiteNegative => StockFilmType::BlackWhiteNegative,
+        _ => StockFilmType::ColorNegative,
+    };
+    greycard_edit_io::stocks::catalog(greycard_edit_io::stocks::store_dir().as_deref())
+        .into_iter()
+        .filter(|e| e.file.film_type == wanted)
+        .collect()
+}
+
+/// The menu's labels for a film type: neutral first, then each
+/// stock's name and version, with "(user)" where the stock came
+/// from the user's directory rather than the repo.
+fn negative_stock_options(film_type: FilmType) -> Vec<slint::SharedString> {
+    use greycard_edit_io::stocks::StockSource;
+    let mut options = vec!["None (neutral)".into()];
+    for entry in negative_stocks(film_type) {
+        let label = match entry.source {
+            StockSource::User => format!("{} (user)", entry.file.label()),
+            StockSource::Repo => entry.file.label(),
+        };
+        options.push(label.into());
+    }
+    options
+}
+
+/// The stock the menu's `index` names for a film type: neutral at
+/// 0, the catalog's entry after it. An index past the menu is
+/// neutral: the menu is rebuilt for the film type, and a stale
+/// index must not name a stock it does not point at.
+fn negative_stock_choice(film_type: FilmType, index: i32) -> (Option<String>, Option<u32>) {
+    if index <= 0 {
+        return (None, None);
+    }
+    negative_stocks(film_type)
+        .into_iter()
+        .nth(index as usize - 1)
+        .map(|e| (Some(e.file.name), Some(e.file.version)))
+        .unwrap_or((None, None))
+}
+
+/// The stock's note for `edit`, what the section shows under the
+/// menu: nothing where the stock is there, the spec's exact
+/// sentence where it is not, and a sentence of its own where the
+/// stock is there but of the other film type. The index beside it
+/// is the menu's, neutral where the stock is not in the menu.
+fn negative_stock_note(edit: &Edit) -> (i32, String) {
+    use greycard_edit_io::stocks::StockFilmType;
+    let wanted = match edit.negative.film_type.known() {
+        FilmType::BlackWhiteNegative => StockFilmType::BlackWhiteNegative,
+        _ => StockFilmType::ColorNegative,
+    };
+    let catalog =
+        greycard_edit_io::stocks::catalog(greycard_edit_io::stocks::store_dir().as_deref());
+    let stocks: Vec<&greycard_edit_io::stocks::CatalogEntry> = catalog
+        .iter()
+        .filter(|e| e.file.film_type == wanted)
+        .collect();
+    match (&edit.negative.stock, edit.negative.stock_version) {
+        (Some(name), Some(version)) => {
+            match stocks
+                .iter()
+                .position(|e| e.file.name == *name && e.file.version == version)
+            {
+                Some(i) => (i as i32 + 1, String::new()),
+                None => match catalog
+                    .iter()
+                    .find(|e| e.file.name == *name && e.file.version == version)
+                {
+                    Some(file) => (
+                        0,
+                        format!(
+                            "Stock {} is a {} stock. Using neutral conversion.",
+                            file.label(),
+                            file.film_type.name()
+                        ),
+                    ),
+                    None => (
+                        0,
+                        greycard_edit_io::stocks::missing_message(name, Some(version)),
+                    ),
+                },
+            }
+        }
+        (Some(name), None) => (0, greycard_edit_io::stocks::missing_message(name, None)),
+        (None, _) => (0, String::new()),
+    }
+}
+
+/// The stocks in scope with no curve yet, for a film type, as the
+/// section names them: each needs its reference frame before a
+/// curve can be measured for it.
+fn negative_stock_unavailable(film_type: FilmType) -> String {
+    use greycard_edit_io::stocks::StockFilmType;
+    let wanted = match film_type.known() {
+        FilmType::BlackWhiteNegative => StockFilmType::BlackWhiteNegative,
+        _ => StockFilmType::ColorNegative,
+    };
+    let names: Vec<&str> = greycard_edit_io::stocks::UNAVAILABLE
+        .iter()
+        .filter(|s| s.film_type == wanted)
+        .map(|s| s.name)
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Not yet measured: {}. Each needs its reference frame; see the guide.",
+        names.join(", ")
+    )
+}
+
 /// The edit the worker should develop right now. Normally the edit
 /// itself; but a tool in hand may need the picture to show something
 /// else while it is out, and the defringe's dropper does. It reads
@@ -751,6 +868,11 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
             base.negative.base[c]
         }
     });
+    // The stock: the menu's index into the catalog for this film
+    // type, neutral at 0. An index past the menu is neutral, and a
+    // stock of the other film type is not in the menu at all.
+    let (stock, stock_version) =
+        negative_stock_choice(film_type.known(), app.get_negative_stock_index());
     edit.negative = Negative {
         enabled: app.get_negative_enabled(),
         film_type,
@@ -775,10 +897,8 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         roll_black: base.negative.roll_black,
         roll_white: base.negative.roll_white,
         black_white_linked: linked,
-        // The stock is display only in Phase 1: the panel shows
-        // what the edit holds and never writes it.
-        stock: base.negative.stock.clone(),
-        stock_version: base.negative.stock_version,
+        stock,
+        stock_version,
     };
     // The swatch shows what the conversion subtracts, refreshed on
     // every read, so a base typed by hand shows at once instead of
@@ -1244,6 +1364,19 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_negative_white_g(edit.negative.white[1]);
     app.set_negative_white_b(edit.negative.white[2]);
     app.set_negative_auto_black_white(edit.negative.auto_black_white);
+    // The stock menu, for this film type: neutral first, then the
+    // catalog's stocks. The index is the edit's stock in the menu,
+    // neutral where the edit names a stock that is not there, and
+    // the note says so in the spec's exact sentence.
+    app.set_negative_stock_options(ModelRc::new(VecModel::from(negative_stock_options(
+        edit.negative.film_type.known(),
+    ))));
+    let (index, note) = negative_stock_note(edit);
+    app.set_negative_stock_index(index);
+    app.set_negative_stock_note(note.into());
+    app.set_negative_stock_unavailable(
+        negative_stock_unavailable(edit.negative.film_type.known()).into(),
+    );
     app.set_grading_enabled(look.grading.enabled);
     app.set_grade_hues(grade_model(&Range::ALL.map(|r| look.grading.wheel(r).hue)));
     app.set_grade_saturations(grade_model(

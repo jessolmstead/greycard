@@ -34,6 +34,7 @@ pub mod roll;
 pub mod segments;
 pub mod sharpen;
 pub mod sites;
+pub mod stock;
 pub(crate) mod sum;
 pub mod vng4;
 pub mod warp;

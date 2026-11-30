@@ -851,6 +851,11 @@ pub enum Keep {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+// An op holds the stage's options, 296 bytes against the next
+// variant's 24, since the Negative stage's options now carry a
+// stock curve; a list is built once per develop, so the size is
+// not worth an indirection.
+#[allow(clippy::large_enum_variant)]
 pub enum Step {
     Op(Stage),
     Tap(Tap),
@@ -859,7 +864,6 @@ pub enum Step {
 
 /// The name a list's skips give the learned denoiser.
 pub const LEARNED_DENOISER: &str = "the learned denoiser";
-
 /// Why the learned denoiser is skipped on a card it lost
 /// (`greycard_ai::runtime::denoisers_off_card`): the status line's
 /// "no denoise: …" and an export's "the denoise: …; none ran". The
@@ -874,6 +878,12 @@ pub const HIGHLIGHT_FILL: &str = "the highlight fill";
 /// Why the highlight fill is skipped for an edit naming a version this
 /// build does not have, a newer build's; the edit keeps the name.
 pub const NO_SUCH_FILL: &str = "this build has no such version of the highlight fill";
+
+/// The stock curve an edit names is not in the repo or the user's
+/// directory: the conversion runs neutral, and the panel shows the
+/// exact sentence, with the stock's name and version, from the
+/// same name and version. The log carries the sentence too.
+pub const STOCK_NOT_FOUND: &str = "the stock is not there; using the neutral conversion";
 
 /// Why a stage the edit asks for is not in a list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1462,6 +1472,73 @@ fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
         );
         return;
     }
+    // The stock curve, by the name and version the edit holds: a
+    // later curve version never silently moves an old edit, and a
+    // stock that is gone renders neutral, with the spec's exact
+    // sentence in the log, and does not fail to open. The
+    // resolution is by name and version together, repo stocks
+    // first, then the user's directory, through the stores this
+    // list already reads its profiles and looks through. A stock
+    // whose film type is not the edit's is the same as a stock
+    // that is not there: a mono curve on a color frame, or a color
+    // curve on a mono one, is a sidecar hand edit or a film-type
+    // switch, and the panel only ever offers the matching stocks,
+    // so the two agree. The skip carries a static reason, as every
+    // other skip does; the exact sentence is what the panel shows,
+    // from the same name and version, and the log carries it here
+    // for the export.
+    let stock_curve = match (&neg.stock, neg.stock_version) {
+        (Some(name), Some(version)) => {
+            let found = greycard_edit_io::stocks::find_in(
+                &greycard_edit_io::stocks::repo_stocks(),
+                stores().stocks.as_deref(),
+                name,
+                version,
+            );
+            let wanted = match neg.film_type.known() {
+                greycard_edit::FilmType::BlackWhiteNegative => {
+                    greycard_edit_io::stocks::StockFilmType::BlackWhiteNegative
+                }
+                _ => greycard_edit_io::stocks::StockFilmType::ColorNegative,
+            };
+            match found {
+                Some(file) if file.film_type == wanted => match file.curve() {
+                    Ok(curve) => Some(curve),
+                    Err(e) => {
+                        log::warn!("stock {name} v{version}: {e}");
+                        s.skip("the stock curve", Skip::Unavailable(STOCK_NOT_FOUND));
+                        None
+                    }
+                },
+                Some(_) => {
+                    log::warn!(
+                        "stock {name} v{version} is not a {} stock",
+                        match wanted {
+                            greycard_edit_io::stocks::StockFilmType::BlackWhiteNegative =>
+                                "black and white",
+                            greycard_edit_io::stocks::StockFilmType::ColorNegative => "color",
+                        }
+                    );
+                    s.skip("the stock curve", Skip::Unavailable(STOCK_NOT_FOUND));
+                    None
+                }
+                None => {
+                    log::warn!(
+                        "{}",
+                        greycard_edit_io::stocks::missing_message(name, Some(version))
+                    );
+                    s.skip("the stock curve", Skip::Unavailable(STOCK_NOT_FOUND));
+                    None
+                }
+            }
+        }
+        (Some(name), None) => {
+            log::warn!("{}", greycard_edit_io::stocks::missing_message(name, None));
+            s.skip("the stock curve", Skip::Unavailable(STOCK_NOT_FOUND));
+            None
+        }
+        (None, _) => None,
+    };
     s.op(Stage::Negative(NegativeOptions {
         film_type: match neg.film_type.known() {
             greycard_edit::FilmType::BlackWhiteNegative => negative::FilmType::BlackWhiteNegative,
@@ -1478,6 +1555,7 @@ fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
         roll_black: neg.roll_black,
         roll_white: neg.roll_white,
         black_white_linked: neg.black_white_linked,
+        stock_curve,
     }));
 }
 
@@ -2253,6 +2331,174 @@ mod tests {
         };
         assert_eq!(options.roll_black, None);
         assert_eq!(options.roll_white, None);
+    }
+
+    /// A stock the edit names resolves into the stage's options, by
+    /// name and version together: the shipped Tri-X v1 is the
+    /// identity curve, and no stock is no curve.
+    #[test]
+    fn a_named_stock_resolves_into_the_negative_stage() {
+        TEST_STORES.with(|s| *s.borrow_mut() = Some(greycard_edit_io::Stores::default()));
+        let mut tri_x = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::BlackWhiteNegative),
+            ..Default::default()
+        };
+        tri_x.negative.stock = Some("Tri-X 400".into());
+        tri_x.negative.stock_version = Some(1);
+        let s = stages(&tri_x, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert!(
+            options.stock_curve.is_some_and(|c| c.is_identity()),
+            "Tri-X v1 ships as the identity"
+        );
+        assert!(
+            !s.skipped.iter().any(|(n, _)| *n == "the stock curve"),
+            "a stock that is there is no skip"
+        );
+        // And a stock of the other film type is not there either:
+        // Tri-X on a color frame renders neutral, with the skip.
+        let mut wrong_type = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        wrong_type.negative.stock = Some("Tri-X 400".into());
+        wrong_type.negative.stock_version = Some(1);
+        let s = stages(&wrong_type, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert_eq!(options.stock_curve, None, "a mono stock on a color frame");
+        assert!(
+            s.skipped.iter().any(|(n, _)| *n == "the stock curve"),
+            "the wrong film type is a skip"
+        );
+        // And no stock is no curve and no skip.
+        let plain = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        let s = stages(&plain, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert_eq!(options.stock_curve, None);
+        assert!(
+            !s.skipped.iter().any(|(n, _)| *n == "the stock curve"),
+            "no stock is no skip"
+        );
+    }
+
+    /// A stock that is later removed renders neutral, with the skip
+    /// saying why, and does not fail to open: the stage is still
+    /// there, with no curve. A user stock at two versions pins the
+    /// old edit to its old curve.
+    #[test]
+    fn a_removed_stock_renders_neutral_with_a_skip() {
+        TEST_STORES.with(|s| *s.borrow_mut() = Some(greycard_edit_io::Stores::default()));
+        let mut gone = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        gone.negative.stock = Some("Portra 400".into());
+        gone.negative.stock_version = Some(1);
+        let s = stages(&gone, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("the stage is still there")
+        else {
+            unreachable!()
+        };
+        assert_eq!(options.stock_curve, None, "neutral, not failed");
+        assert!(
+            s.skipped.iter().any(|(n, why)| *n == "the stock curve"
+                && matches!(why, Skip::Unavailable(STOCK_NOT_FOUND))),
+            "the skip says why: {s:?}"
+        );
+        // And the message the panel shows for it is the spec's
+        // exact sentence.
+        assert_eq!(
+            greycard_edit_io::stocks::missing_message("Portra 400", Some(1)),
+            "Stock Portra 400 v1 not found. Using neutral conversion."
+        );
+        // Two versions of a user stock: the old edit keeps v1.
+        let dir =
+            std::env::temp_dir().join(format!("greycard-engine-stock-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let points = "[0.0, 0.0], [0.25, 0.25], [0.5, 0.5], [0.75, 0.75], [1.0, 1.0]";
+        let file = |version: u32, red: &str| {
+            format!(
+                r#"{{"name": "Gold 200", "version": {version}, "film_type": "color-negative",
+                "manufacturer": "Kodak", "measured_from": "test",
+                "curve": [[{red}], [{points}], [{points}]], "notes": "test"}}"#
+            )
+        };
+        std::fs::write(dir.join("gold-v1.json"), file(1, points)).unwrap();
+        std::fs::write(
+            dir.join("gold-v2.json"),
+            file(
+                2,
+                "[0.0, 0.0], [0.25, 0.35], [0.5, 0.5], [0.75, 0.75], [1.0, 1.0]",
+            ),
+        )
+        .unwrap();
+        TEST_STORES.with(|s| {
+            *s.borrow_mut() = Some(greycard_edit_io::Stores {
+                profiles: None,
+                looks: None,
+                stocks: Some(dir.clone()),
+            })
+        });
+        let mut old = Edit {
+            negative: greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative),
+            ..Default::default()
+        };
+        old.negative.stock = Some("Gold 200".into());
+        old.negative.stock_version = Some(1);
+        let s = stages(&old, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert!(
+            options.stock_curve.is_some_and(|c| c.is_identity()),
+            "v1 is the identity"
+        );
+        old.negative.stock_version = Some(2);
+        let s = stages(&old, &Purpose::Reduced, &raw(0), None);
+        let Stage::Negative(options) = s
+            .ops()
+            .find(|o| matches!(o, Stage::Negative(_)))
+            .expect("a Negative edit has the stage")
+        else {
+            unreachable!()
+        };
+        assert!(
+            options
+                .stock_curve
+                .is_some_and(|c| (c.sample(0, 0.25) - 0.35).abs() < 1e-6),
+            "v2 lifts the quarter"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        TEST_STORES.with(|s| *s.borrow_mut() = Some(greycard_edit_io::Stores::default()));
     }
 
     /// An 8-bit picture with a Negative edit: no stage, and the skip

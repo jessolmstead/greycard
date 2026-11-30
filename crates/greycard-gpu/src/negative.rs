@@ -24,6 +24,7 @@ use std::sync::OnceLock;
 use greycard_core::develop::negative::{
     self as reference, FilmType, NegativeOptions, NegativeStats,
 };
+use greycard_core::develop::stock::{GRID_POINTS, StockCurve};
 use greycard_core::image::WorkingImage;
 
 use crate::plumbing::{
@@ -49,9 +50,18 @@ struct Params {
     balance: [f32; 4],
     black: [f32; 4],
     white: [f32; 4],
+    /// Whether a stock curve rides along: 0 is the neutral
+    /// conversion, 1 applies the curve after the mapping.
+    has_curve: u32,
+    _pad3: [u32; 3],
+    // The stock curve's grid, 17 points a channel at inputs 0,
+    // 1/16, ..., 1, packed five vec4s a channel (the last vec4's
+    // tail is padding): the shader indexes it as
+    // `curve[c * 5 + i / 4][i % 4]`.
+    curve: [[f32; 4]; 15],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 96);
+const _: () = assert!(std::mem::size_of::<Params>() == 352);
 
 /// The film types, as the shader reads them.
 const COLOR: u32 = 0;
@@ -247,6 +257,14 @@ impl Context {
         // cannot drift apart: the base's density, and the balance
         // and the exposure in density.
         let base_density = base.map(|b| -b.max(reference::FLOOR).log10());
+        // The stock curve's grid, packed five vec4s a channel: the
+        // shader reads the same grid the reference samples, so a
+        // curve lands identically on both paths. None is the
+        // neutral conversion, and the packed grid stays zero.
+        let (has_curve, curve) = match options.stock_curve {
+            Some(curve) => (1, pack_curve(&curve)),
+            None => (0, [[0.0; 4]; 15]),
+        };
         let params = Params {
             size: [w, h],
             floor: reference::FLOOR,
@@ -271,6 +289,9 @@ impl Context {
             ],
             black: [options.black[0], options.black[1], options.black[2], 0.0],
             white: [options.white[0], options.white[1], options.white[2], 0.0],
+            has_curve,
+            _pad3: [0; 3],
+            curve,
         };
         let params = self.negative_params(params);
         // The counts, zeroed before the dispatch: a fresh buffer is
@@ -342,6 +363,20 @@ impl Context {
     }
 }
 
+/// The stock curve's grid as the shader packs it: five vec4s a
+/// channel, 17 grid points and three padding slots a channel, so
+/// the shader reads grid point `i` of channel `c` at
+/// `curve[c * 5 + i / 4][i % 4]`.
+fn pack_curve(curve: &StockCurve) -> [[f32; 4]; 15] {
+    let mut packed = [[0.0; 4]; 15];
+    for c in 0..3 {
+        for i in 0..GRID_POINTS {
+            packed[c * 5 + i / 4][i % 4] = curve.points[c][i];
+        }
+    }
+    packed
+}
+
 #[cfg(test)]
 mod tests {
     /// The shader parses and validates without a device, so a typo is
@@ -372,7 +407,9 @@ mod tests {
         assert_eq!(offset_of!(Params, balance), 48);
         assert_eq!(offset_of!(Params, black), 64);
         assert_eq!(offset_of!(Params, white), 80);
-        assert_eq!(std::mem::size_of::<Params>(), 96);
+        assert_eq!(offset_of!(Params, has_curve), 96);
+        assert_eq!(offset_of!(Params, curve), 112);
+        assert_eq!(std::mem::size_of::<Params>(), 352);
         // And the shader's struct is the same size.
         let source = with_halves!("negative.wgsl");
         let module = naga::front::wgsl::parse_str(source).expect("the shader parses");

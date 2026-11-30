@@ -10,8 +10,11 @@
 // math: the density, the base subtracted, the balance and the
 // exposure in density, and the map to positive linear light with the
 // points. For black and white the channels are averaged in
-// transmittance first, as the reference does. A Slide is never
-// dispatched: the stage list has no stage for it.
+// transmittance first, as the reference does. A stock curve, where
+// the edit names one, applies after the map, in positive linear
+// space, per channel: the uniform carries its 17-point grid, and
+// the kernel interpolates it the same way the reference does.
+// A Slide is never dispatched: the stage list has no stage for it.
 //
 // The kernel also counts what the reference counts: pixels with any
 // channel at or below the pedestal floor, and how many channels
@@ -44,6 +47,20 @@ struct Params {
     // The black and white points, in density per channel.
     black: vec4<f32>,
     white: vec4<f32>,
+    // Whether a stock curve rides along: 0 is the neutral
+    // conversion, 1 applies the curve after the mapping.
+    has_curve: u32,
+    // Three scalar pads, not a vec3: a vec3 aligns to 16 and would
+    // push the curve to 128, while three u32s end at 112, where the
+    // Rust uniform puts it.
+    pad_a: u32,
+    pad_b: u32,
+    pad_c: u32,
+    // The stock curve's grid, 17 points a channel at inputs 0,
+    // 1/16, ..., 1, packed five vec4s a channel: grid point `i`
+    // of channel `c` is `curve[c * 5u + i / 4u][i % 4u]`. The last
+    // vec4's tail is padding.
+    curve: array<vec4<f32>, 15>,
 }
 
 const COLOR: u32 = 0u;
@@ -72,6 +89,20 @@ fn pixel(at: vec2<i32>) -> vec3<f32> {
     );
 }
 
+// One grid point of the stock curve: channel `c`, grid index `i`.
+fn curve_at(c: u32, i: u32) -> f32 {
+    return p.curve[c * 5u + i / 4u][i % 4u];
+}
+
+// The stock curve at `x` in channel `c`, linear between grid
+// points, the same interpolation the reference does.
+fn curve_sample(c: u32, x: f32) -> f32 {
+    let scaled = clamp(x, 0.0, 1.0) * 16.0;
+    let i = min(u32(scaled), 15u);
+    let f = scaled - f32(i);
+    return mix(curve_at(c, i), curve_at(c, i + 1u), f);
+}
+
 // The conversion of one pixel, in the reference's order, counting
 // its floor channels as it goes.
 fn converted(at: vec2<i32>) -> vec3<f32> {
@@ -90,6 +121,11 @@ fn converted(at: vec2<i32>) -> vec3<f32> {
         let d = -log10_(max(tc, p.floor)) - p.base_density[c] + p.balance[c] + p.exposure;
         let range = max(p.white[c] - p.black[c], 0.001);
         out[c] = clamp((d - p.black[c]) / range, 0.0, 1.0);
+        // The stock curve, after the mapping, as the reference
+        // does it: it never re-opens a clamped value.
+        if p.has_curve == 1u {
+            out[c] = curve_sample(u32(c), out[c]);
+        }
     }
     if floor_here > 0u {
         atomicAdd(&counts[0], 1u);

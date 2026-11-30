@@ -12,6 +12,7 @@ pub mod on_disk;
 pub mod pp3;
 pub mod preset;
 pub mod profiles;
+pub mod stocks;
 mod stores;
 // XMP interop for the meta section (§72): read and write the
 // standard fields in an `.xmp` beside the frame.

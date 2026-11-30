@@ -2082,6 +2082,8 @@ dependencies = [
  "log",
  "rawcolor",
  "roxmltree",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 

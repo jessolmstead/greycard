@@ -13,6 +13,8 @@ workspace = true
 
 [dependencies]
 log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 greycard-core = { path = "../greycard-core" }
 greycard-edit = { path = "../greycard-edit" }
 thiserror.workspace = true

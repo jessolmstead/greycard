@@ -3189,6 +3189,7 @@ fn profiles_in(dir: Option<&std::path::Path>) {
         *s.borrow_mut() = dir.map(|d| greycard_edit_io::Stores {
             profiles: Some(d.to_path_buf()),
             looks: None,
+            stocks: None,
         })
     });
 }

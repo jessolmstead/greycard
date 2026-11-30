@@ -1045,6 +1045,7 @@ mod tests {
         let stores = greycard_edit_io::Stores {
             profiles: Some(profiles),
             looks: Some(looks),
+            stocks: None,
         };
         let mut edit = Edit::default();
         edit.camera.choose(ProfileChoice::Named("Curved".into()));

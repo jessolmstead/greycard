@@ -905,6 +905,7 @@ mod tests {
         let stores = crate::stores::Stores {
             profiles: Some(dir.clone()),
             looks: None,
+            stocks: None,
         };
         use greycard_edit::Loader;
         let nikon = stores.profile("Camera/Nikon Z 8/Adobe Standard").unwrap();
@@ -1040,6 +1041,7 @@ mod tests {
         let stores = crate::stores::Stores {
             profiles: Some(dir.clone()),
             looks: None,
+            stocks: None,
         };
         let real = stores.profile("folder.dcp/Real").expect("Real.DCP loads");
         assert_eq!(real.name.as_deref(), Some("Real"));

@@ -593,6 +593,7 @@ fn render(case: &Case, edit: &Edit, gpu: &mut Option<greycard_gpu::Context>) -> 
         *s.borrow_mut() = Some(greycard_edit_io::Stores {
             profiles: None,
             looks: Some(looks().to_path_buf()),
+            stocks: None,
         })
     });
     let input = Input::Raw(Arc::new(frame(case.sensor)));

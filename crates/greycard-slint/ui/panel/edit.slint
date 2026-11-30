@@ -4,6 +4,7 @@
 
 import { Theme } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { ComboBox } from "std-widgets.slint";
 
 export component LightSection inherits Section {
     in-out property <float> exposure;
@@ -884,11 +885,23 @@ export component NegativeSection inherits Section {
     in property <float> negative-auto-white-g;
     in property <float> negative-auto-white-b;
     in property <string> negative-auto-source;
+    /// The stock curve's menu: the options the Rust side lists
+    /// for this film type, neutral first, and the chosen index.
+    /// A stock with no curve yet is not in the menu: the note
+    /// below names it instead, with the frame it needs.
+    in property <[string]> negative-stock-options;
+    in-out property <int> negative-stock-index;
+    /// Where the edit names a stock that is not there, the exact
+    /// sentence the conversion runs neutral with.
+    in property <string> negative-stock-note;
+    /// The stocks in scope with no curve yet, for this film type.
+    in property <string> negative-stock-unavailable;
     in-out property <string> picking;
     callback pick-started(string);
     callback develop-changed();
     callback apply-to-roll();
     callback auto-base-from-roll();
+    callback auto-color();
 
     title: @tr("NEGATIVE");
     icon: @image-url("../icons/film.svg");
@@ -922,6 +935,10 @@ export component NegativeSection inherits Section {
                 // shared pair this branch just laid.
                 root.negative-black-white-linked = true;
             }
+            // A stock of one film type does not carry to the
+            // other: the menu is rebuilt for the new type, and the
+            // choice goes back to neutral.
+            root.negative-stock-index = 0;
             root.develop-changed();
         }
     }
@@ -1251,15 +1268,39 @@ export component NegativeSection inherits Section {
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
-    Text {
-        text: @tr("Stock: None (neutral)");
-        color: Theme.text;
-        font-size: Theme.font-sm;
+    // The stock curve: a gentle per-channel adjustment after the
+    // neutral conversion, in positive linear space. It does not
+    // change the base, the black and white points, or the exposure,
+    // and it is not a look. Neutral is the default and is always
+    // there; a stock with no curve yet is not in the menu, and the
+    // note below names it with the frame it needs.
+    stock-row := HorizontalLayout {
+        spacing: Theme.space-2;
+        padding-top: Theme.space-1;
+        Text {
+            text: @tr("Stock");
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+        }
+        stock-box := ComboBox {
+            model: root.negative-stock-options;
+            current-index <=> root.negative-stock-index;
+            enabled: root.negative-enabled && root.negative-film-type != "slide";
+            selected(v) => { root.develop-changed(); }
+        }
     }
-    Text {
-        text: @tr("Stock curves arrive in Phase 3.");
+    if root.negative-stock-note != "": Text {
+        text: root.negative-stock-note;
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
+        wrap: word-wrap;
+    }
+    if root.negative-stock-unavailable != "": Text {
+        text: root.negative-stock-unavailable;
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+        wrap: word-wrap;
     }
     roll-buttons := VerticalLayout {
         spacing: Theme.space-2;
@@ -1273,6 +1314,12 @@ export component NegativeSection inherits Section {
             text: @tr("Auto base from roll");
             enabled: root.negative-enabled && root.negative-film-type != "slide";
             clicked => { root.auto-base-from-roll(); }
+        }
+        PanelButton {
+            visible: root.negative-film-type == "color-negative";
+            text: @tr("Auto color");
+            enabled: root.negative-enabled;
+            clicked => { root.auto-color(); }
         }
     }
     // The 8-bit limit, stated in the section: an 8-bit picture
