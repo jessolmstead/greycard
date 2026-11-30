@@ -232,6 +232,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             app.set_roll_measuring(true);
             app.set_status(tr!("measuring the roll…").into());
             drop(st);
+            // The callback may run again, so the thread gets a clone
+            // of the weak handle, not the one it captured.
+            let app_weak = app_weak.clone();
             std::thread::spawn(move || {
                 let inputs: Vec<greycard_engine::roll::RollFrameInput<'_>> = frames
                     .iter()
