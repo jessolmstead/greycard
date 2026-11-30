@@ -272,7 +272,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let mut st = state.borrow_mut();
+            let st = state.borrow_mut();
             if crate::panel::queue_view::refused(&st, "auto color") {
                 return;
             }
