@@ -77,15 +77,35 @@ pub(super) fn is_heif(head: &[u8]) -> bool {
     const BRANDS: [&[u8; 4]; 9] = [
         b"mif1", b"msf1", b"mif2", b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx",
     ];
-    if head.len() < 16 || &head[4..8] != b"ftyp" {
+    let be32 = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?))
+    };
+    if head.get(4..8) != Some(b"ftyp".as_slice()) {
         return false;
     }
-    let size = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
-    // The box is the major brand, the minor version, and then the
-    // compatible brands, as far as it runs and the head holds.
-    let end = size.clamp(16, head.len());
-    let major = <&[u8; 4]>::try_from(&head[8..12]).ok();
-    let compatible = head[16..end].as_chunks::<4>().0;
+    // The box's size and where its body starts: a size of 1 puts a
+    // 64-bit size after the type, and a size of 0 runs the box to the
+    // end of the file.
+    let (size, body) = match be32(0) {
+        Some(0) => (head.len() as u64, 8),
+        Some(1) => match head.get(8..16) {
+            Some(b) => (u64::from_be_bytes(b.try_into().expect("eight bytes")), 16),
+            None => return false,
+        },
+        Some(size) => (u64::from(size), 8),
+        None => return false,
+    };
+    // The body is the major brand, the minor version, and then the
+    // compatible brands. A box that says it runs past the bytes at
+    // hand is not read: its brands cannot be told from the next box's.
+    let Ok(end) = usize::try_from(size) else {
+        return false;
+    };
+    if end < body + 8 || end > head.len() {
+        return false;
+    }
+    let major = <&[u8; 4]>::try_from(&head[body..body + 4]).ok();
+    let compatible = head[body + 8..end].as_chunks::<4>().0;
     major
         .into_iter()
         .chain(compatible)
@@ -270,7 +290,8 @@ fn gps_of(gps: &Value) -> ExifGPS {
         gps_dest_distance_ref: text("DestDistanceRef"),
         gps_dest_distance: unsigned("DestDistance"),
         gps_date_stamp: text("DateStamp"),
-        gps_differential: num("Differential").and_then(whole::<u16>),
+        // Apple's spelling (kCGImagePropertyGPSDifferental), not ours.
+        gps_differential: num("Differental").and_then(whole::<u16>),
         gps_h_positioning_error: unsigned("HPositioningError"),
         ..ExifGPS::default()
     }
@@ -368,6 +389,61 @@ fn reduced(n: u64, d: u64) -> Rational {
     };
     let g = gcd(n, d);
     Rational::new((n / g) as u32, (d / g) as u32)
+}
+
+/// A sample of a bitmap Core Graphics draws: an 8- or 16-bit integer,
+/// or a float, whose full scale is [`Sample::ONE`].
+pub(super) trait Sample: Copy {
+    const ONE: f32;
+    fn value(self) -> f32;
+    fn of(v: f32) -> Self;
+}
+
+impl Sample for u8 {
+    const ONE: f32 = 255.0;
+    fn value(self) -> f32 {
+        f32::from(self)
+    }
+    fn of(v: f32) -> Self {
+        v.round().clamp(0.0, Self::ONE) as u8
+    }
+}
+
+impl Sample for u16 {
+    const ONE: f32 = 65535.0;
+    fn value(self) -> f32 {
+        f32::from(self)
+    }
+    fn of(v: f32) -> Self {
+        v.round().clamp(0.0, Self::ONE) as u16
+    }
+}
+
+impl Sample for f32 {
+    const ONE: f32 = 1.0;
+    fn value(self) -> f32 {
+        self
+    }
+    fn of(v: f32) -> Self {
+        v
+    }
+}
+
+/// Four samples a pixel, the fourth an alpha the colors are multiplied
+/// by (the only alpha Core Graphics draws into), made straight in
+/// place: each color divided by its alpha, as a PNG's colors are stored
+/// and as the picture path takes them before it drops the alpha. Where
+/// the alpha is nothing the colors are too, and stay so: what was
+/// under a pixel wholly transparent is not in the bitmap to recover.
+pub(super) fn unpremultiply<T: Sample>(samples: &mut [T]) {
+    for px in samples.as_chunks_mut::<4>().0 {
+        let alpha = px[3].value();
+        if alpha > 0.0 && alpha < T::ONE {
+            for c in &mut px[..3] {
+                *c = T::of(c.value() * T::ONE / alpha);
+            }
+        }
+    }
 }
 
 /// The samples of a bitmap of four channels a pixel, `row` samples to a
@@ -677,6 +753,62 @@ mod tests {
         let mut short = ftyp(b"isom", &[]);
         short.extend(b"heic");
         assert!(!is_heif(&short));
+
+        // A size of 0 runs the box to the end: its compatible brands
+        // are read.
+        let mut to_end = 0u32.to_be_bytes().to_vec();
+        to_end.extend(b"ftypisom\0\0\0\0mif1");
+        assert!(is_heif(&to_end));
+        // A size of 1 puts a 64-bit size first; the brands follow it.
+        let mut large = 1u32.to_be_bytes().to_vec();
+        large.extend(b"ftyp");
+        large.extend(28u64.to_be_bytes());
+        large.extend(b"heic\0\0\0\0mif1");
+        assert!(is_heif(&large));
+        let mut large_mp4 = 1u32.to_be_bytes().to_vec();
+        large_mp4.extend(b"ftyp");
+        large_mp4.extend(28u64.to_be_bytes());
+        large_mp4.extend(b"isom\0\0\0\0mp41");
+        assert!(!is_heif(&large_mp4));
+        // An MP4 whose box says it is larger than the bytes at hand is
+        // not read into the next box's bytes.
+        let mut huge = 0xFFFF_FFFFu32.to_be_bytes().to_vec();
+        huge.extend(b"ftypisom\0\0\0\0");
+        huge.extend(b"\0\0\0\x0cheic\0\0\0\0");
+        assert!(!is_heif(&huge));
+        // Every cut of a good head is read without a panic, and none
+        // short of the whole box says HEIF.
+        let full = [&24u32.to_be_bytes()[..], b"ftypheic\0\0\0\0mif1heic"].concat();
+        for n in 0..full.len() {
+            assert!(!is_heif(&full[..n]), "{n}");
+        }
+        assert!(is_heif(&full));
+    }
+
+    /// Colors multiplied by their alpha come back straight, as a PNG
+    /// keeps them, at each depth Core Graphics draws; an opaque pixel
+    /// and a transparent one are left as they are.
+    #[test]
+    fn premultiplied_colors_come_back_straight() {
+        let mut eight = [64u8, 32, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0];
+        unpremultiply(&mut eight);
+        assert_eq!(eight, [128, 64, 0, 128, 10, 20, 30, 255, 0, 0, 0, 0]);
+        // A straight color round trips through its premultiplied one to
+        // within the rounding of the depth.
+        for (color, alpha) in [(40000u16, 30000u16), (65535, 1000), (123, 65535)] {
+            let pre = (f32::from(color) * f32::from(alpha) / 65535.0).round() as u16;
+            let mut px = [pre, pre, pre, alpha];
+            unpremultiply(&mut px);
+            let off = (f32::from(px[0]) - f32::from(color)).abs();
+            assert!(off <= 65535.0 / f32::from(alpha), "{color} {alpha}: {px:?}");
+        }
+        let mut float = [0.25f32, 0.5, 1.5, 0.5];
+        unpremultiply(&mut float);
+        assert_eq!(float, [0.5, 1.0, 3.0, 0.5]);
+        // A buffer short of a whole pixel leaves the rest alone.
+        let mut ragged = [1u8, 2, 3];
+        unpremultiply(&mut ragged);
+        assert_eq!(ragged, [1, 2, 3]);
     }
 
     /// Four samples a pixel, a padded row, to three a pixel end to end;

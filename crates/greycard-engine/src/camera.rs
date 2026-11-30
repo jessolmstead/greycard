@@ -46,10 +46,24 @@ fn camera_picture_sized(
         // about which way up a multi-directory TIFF stands. Its
         // profile too, so a file in a wider space than sRGB shows here
         // as it develops.
+        // A HEIF is the system decoder's, read once for its samples,
+        // profile, and tag alike.
+        #[cfg(target_os = "macos")]
+        if greycard_core::picture::is_heif_path(path) {
+            let (decoded, icc, orientation) = greycard_core::picture::heif_samples_path(path)?;
+            let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
+            return Ok((to_srgb.rgb8(&decoded), orientation));
+        }
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let (decoded, icc) = greycard_core::picture::samples_path(path)?;
+        let mut decoder = image::ImageReader::open(path)?
+            .with_guessed_format()?
+            .into_decoder()?;
+        let icc = image::ImageDecoder::icc_profile(&mut decoder)
+            .ok()
+            .flatten();
         let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
-        return Ok((to_srgb.rgb8(&decoded), orientation));
+        let rgb = to_srgb.rgb8(&image::DynamicImage::from_decoder(decoder)?);
+        return Ok((rgb, orientation));
     }
     let preview = match long_edge {
         Some(edge) => greycard_core::decode::preview_path_at_least(path, edge)?,

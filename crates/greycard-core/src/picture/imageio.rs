@@ -26,9 +26,14 @@
 //! iPhone's 10-bit HEIC), so the system converts nothing and quantizes
 //! nothing twice: the picture path then reads the space's ICC profile
 //! as it reads a JPEG's. A space whose profile that path does not read
-//! (not a matrix one, an HDR transfer, a gray one) is drawn instead as
+//! (not a matrix one, an HDR transfer, a grey one) is drawn instead as
 //! floats in extended linear sRGB, the system doing the conversion, and
 //! taken as linear floats are.
+//!
+//! ImageIO reads the file's bytes where the caller holds them, not a
+//! copy: the data handed to it borrows them, and every object made from
+//! it is released, and the autorelease pool around the read drained,
+//! before the read returns and the borrow ends.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -37,15 +42,18 @@ use std::ptr::NonNull;
 use image::{DynamicImage, ImageBuffer, Pixel, Rgb};
 use objc2_core_foundation::{
     CFArray, CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGFloat,
-    CGPoint, CGRect, CGSize,
+    CGPoint, CGRect, CGSize, kCFAllocatorNull,
 };
+
+/// The alpha bits of a bitmap's layout (`kCGBitmapAlphaInfoMask`).
+const ALPHA_MASK: u32 = 0x1F;
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGColorSpaceModel, CGContext, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo, CGImageComponentInfo, kCGColorSpaceExtendedLinearSRGB,
 };
 
 use super::MatrixTrc;
-use super::imageio_map::{Value, three_of_four};
+use super::imageio_map::{Sample, Value, three_of_four, unpremultiply};
 use crate::error::{Error, Result};
 
 #[link(name = "ImageIO", kind = "framework")]
@@ -86,7 +94,7 @@ pub(super) struct Decoded {
 /// The primary image's properties, without decoding a sample.
 pub(super) fn properties(bytes: &[u8]) -> Result<Value> {
     objc2::rc::autoreleasepool(|_| {
-        let (source, index) = open(bytes)?;
+        let (_data, source, index) = open(bytes)?;
         properties_at(&source, index)
     })
 }
@@ -96,7 +104,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
     // ImageIO may autorelease objects of its own; a worker thread has
     // no pool to drain them, so each read brings its own.
     objc2::rc::autoreleasepool(|_| {
-        let (source, index) = open(bytes)?;
+        let (_data, source, index) = open(bytes)?;
         let properties = properties_at(&source, index)?;
         // SAFETY: the key is an immutable string ImageIO exports for
         // the life of the process.
@@ -129,14 +137,29 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
                 && !s.uses_itur_2100_tf()
                 && icc.as_deref().and_then(MatrixTrc::parse).is_some()
         });
-        let skip = CGImageAlphaInfo::NoneSkipLast.0;
+        // An image with alpha is drawn with it (Core Graphics draws an
+        // alpha only premultiplied) and its colors made straight after,
+        // so that it comes to the picture path as a PNG with alpha does:
+        // straight colors, whose alpha is then dropped. It is drawn at 16
+        // bits at least, so the division loses little.
+        let alpha = !matches!(
+            CGImage::alpha_info(Some(&image)),
+            CGImageAlphaInfo::None
+                | CGImageAlphaInfo::NoneSkipLast
+                | CGImageAlphaInfo::NoneSkipFirst
+        );
+        let fourth = if alpha {
+            CGImageAlphaInfo::PremultipliedLast.0
+        } else {
+            CGImageAlphaInfo::NoneSkipLast.0
+        };
         let (samples, icc, converted_from) = match own {
-            Some(space) if CGImage::bits_per_component(Some(&image)) <= 8 => {
-                let px = draw::<u8>(&image, size, space, skip)?;
+            Some(space) if CGImage::bits_per_component(Some(&image)) <= 8 && !alpha => {
+                let px = draw::<u8>(&image, size, space, fourth)?;
                 (DynamicImage::ImageRgb8(buffer(px, size)?), icc, None)
             }
             Some(space) => {
-                let info = skip | CGImageByteOrderInfo::Order16Little.0;
+                let info = fourth | CGImageByteOrderInfo::Order16Little.0;
                 let px = draw::<u16>(&image, size, space, info)?;
                 (DynamicImage::ImageRgb16(buffer(px, size)?), icc, None)
             }
@@ -147,7 +170,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
                 let linear = CGColorSpace::with_name(Some(name))
                     .ok_or_else(|| refused("has no extended linear sRGB"))?;
                 let info =
-                    skip | CGImageComponentInfo::Float.0 | CGImageByteOrderInfo::Order32Little.0;
+                    fourth | CGImageComponentInfo::Float.0 | CGImageByteOrderInfo::Order32Little.0;
                 let px = draw::<f32>(&image, size, &linear, info)?;
                 let from = space
                     .as_deref()
@@ -170,14 +193,18 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
     })
 }
 
-/// An image source over a copy of the file's bytes, and the index of
-/// its primary image.
-fn open(bytes: &[u8]) -> Result<(CFRetained<CFType>, usize)> {
+/// The file's bytes as data that borrows them, an image source over
+/// it, and the index of its primary image. The caller drops all three,
+/// and drains its autorelease pool, while `bytes` is still borrowed.
+fn open(bytes: &[u8]) -> Result<(CFRetained<CFData>, CFRetained<CFType>, usize)> {
     let len = isize::try_from(bytes.len()).map_err(|_| refused("cannot hold a file this long"))?;
-    // SAFETY: the pointer and length are the slice's own; CFDataCreate
-    // copies them, so the data does not borrow `bytes`.
-    let data = unsafe { CFData::new(None, bytes.as_ptr(), len) }
-        .ok_or_else(|| refused("could not copy the file"))?;
+    // SAFETY: the pointer and length are the slice's own, and the null
+    // deallocator leaves the bytes ours. The data borrows them: it and
+    // everything ImageIO makes from it are released inside the caller's
+    // autorelease pool, which drains before the caller returns, so no
+    // object reads the bytes after the borrow ends.
+    let data = unsafe { CFData::with_bytes_no_copy(None, bytes.as_ptr(), len, kCFAllocatorNull) }
+        .ok_or_else(|| refused("could not wrap the file"))?;
     // SAFETY: a live CFData and no options. The source retains the data
     // for as long as it needs it.
     let source = unsafe { CGImageSourceCreateWithData(&data, None) }
@@ -191,7 +218,7 @@ fn open(bytes: &[u8]) -> Result<(CFRetained<CFType>, usize)> {
     }
     // SAFETY: a live image source.
     let primary = unsafe { CGImageSourceGetPrimaryImageIndex(&source) };
-    Ok((source, if primary < count { primary } else { 0 }))
+    Ok((data, source, if primary < count { primary } else { 0 }))
 }
 
 /// The properties of the image at `index`, copied out of Core
@@ -251,10 +278,13 @@ fn value_of(value: &CFType, depth: usize) -> Option<Value> {
     }
 }
 
-/// The image drawn whole into a bitmap of ours: four `T` a pixel (the
-/// fourth skipped), in `space`, laid out as `info` says. A bitmap too
-/// large to hold is an error, not an abort.
-fn draw<T: Copy + Default>(
+/// The image drawn whole into a bitmap of ours: four `T` a pixel, in
+/// `space`, laid out as `info` says, the fourth skipped or, for an
+/// image with alpha, its alpha, which then leaves the colors straight
+/// ([`unpremultiply`]). A bitmap past the image crate's own allocation
+/// limit (512 MiB, what every other picture's read is held to) is
+/// refused before a byte of it is allocated.
+fn draw<T: Sample + Default>(
     image: &CGImage,
     (w, h): (usize, usize),
     space: &CGColorSpace,
@@ -264,6 +294,12 @@ fn draw<T: Copy + Default>(
     let row = w.checked_mul(4).ok_or_else(too_large)?;
     let len = row.checked_mul(h).ok_or_else(too_large)?;
     let bytes_per_row = row.checked_mul(size_of::<T>()).ok_or_else(too_large)?;
+    let bytes = bytes_per_row.checked_mul(h).ok_or_else(too_large)?;
+    if let Some(limit) = image::Limits::default().max_alloc
+        && bytes as u64 > limit
+    {
+        return Err(too_large());
+    }
     let mut samples: Vec<T> = Vec::new();
     samples.try_reserve_exact(len).map_err(|_| too_large())?;
     samples.resize(len, T::default());
@@ -290,6 +326,9 @@ fn draw<T: Copy + Default>(
     );
     CGContext::draw_image(Some(&context), whole, Some(image));
     drop(context);
+    if info & ALPHA_MASK == CGImageAlphaInfo::PremultipliedLast.0 {
+        unpremultiply(&mut samples);
+    }
     three_of_four(samples, w, h, row).ok_or_else(too_large)
 }
 
@@ -464,9 +503,7 @@ mod tests {
         };
         let picture = super::super::decode_picture(&bytes).unwrap();
         assert_eq!((picture.image.width, picture.image.height), (H, W));
-        let dir = std::env::temp_dir().join(format!("greycard-heic-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("portrait.heic");
+        let path = super::super::tests::scratch("portrait.heic");
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(
             super::super::stance_path(&path).unwrap(),
@@ -474,10 +511,11 @@ mod tests {
         );
         let probe = super::super::probe_path(&path).unwrap();
         assert_eq!(probe.orientation, Orientation::Rotate90);
-        let (samples, icc) = super::super::samples_path(&path).unwrap();
+        let (samples, icc, orientation) = super::super::heif_samples_path(&path).unwrap();
         assert_eq!((samples.width(), samples.height()), (W as u32, H as u32));
+        assert_eq!(orientation, Orientation::Rotate90);
         assert!(icc.is_some());
         assert!(crate::decode::is_frame_path(&path));
-        crate::testing::remove_dir_retry(&dir);
+        crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 }

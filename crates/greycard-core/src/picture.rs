@@ -541,37 +541,35 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
     picture_of(decoded, icc.as_deref(), tags)
 }
 
-/// A picture's samples as its file holds them, before its orientation
-/// turns them, and its embedded profile: what [`decode_picture`] takes
-/// into the working space, for a small picture of the file that has to
-/// agree with its develop (a thumbnail, the loupe's), made with
-/// [`ToSrgb`]. A JPEG, PNG, or TIFF is read as it streams in; a HEIF
-/// whole, by the system's decoder.
-pub fn samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
-    #[cfg(target_os = "macos")]
-    if is_heif_file(path)? {
-        let heif = imageio::decode(&std::fs::read(path)?)
-            .inspect_err(|e| log::warn!("{}: {e}", path.display()))?;
-        return Ok((heif.samples, heif.icc));
+/// A file named a HEIF's ([`is_heif_path`]) as its samples are stored,
+/// before its orientation turns them, with its embedded profile and
+/// that orientation: what [`decode_picture`] takes into the working
+/// space, for a small picture of the file that has to agree with its
+/// develop (a thumbnail, the loupe's, a burst's look), made with
+/// [`ToSrgb`]. The file is opened and read once; the image crate's
+/// readers of the other pictures stream theirs. A file named so that
+/// is not a HEIF within is read as [`decode_picture`] reads it, held to
+/// the image crate's own allocation limit as a HEIF's bitmap is.
+#[cfg(target_os = "macos")]
+pub fn heif_samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>, Orientation)> {
+    let bytes = std::fs::read(path)?;
+    if imageio_map::is_heif(&bytes) {
+        let heif =
+            imageio::decode(&bytes).inspect_err(|e| log::warn!("{}: {e}", path.display()))?;
+        let (orientation, _) = imageio_map::stance_of(&heif.properties);
+        return Ok((heif.samples, heif.icc, orientation));
     }
-    let mut decoder = image::ImageReader::open(path)?
+    let orientation = stance_of(&bytes)?.0;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
         .with_guessed_format()?
         .into_decoder()
         .map_err(decode_error)?;
+    image::Limits::default()
+        .reserve(decoder.total_bytes())
+        .map_err(decode_error)?;
     let icc = decoder.icc_profile().ok().flatten();
     let decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-    Ok((decoded, icc))
-}
-
-/// Whether the file at `path` is a HEIF by its head.
-#[cfg(target_os = "macos")]
-fn is_heif_file(path: &Path) -> Result<bool> {
-    use std::io::Read;
-    let mut head = Vec::with_capacity(256);
-    std::fs::File::open(path)?
-        .take(256)
-        .read_to_end(&mut head)?;
-    Ok(imageio_map::is_heif(&head))
+    Ok((decoded, icc, orientation))
 }
 
 /// The picture of decoded samples, as the file stores them, with their
@@ -1813,7 +1811,8 @@ mod tests {
         assert!(decode_picture_path(&path).is_err());
         assert!(probe_path(&path).is_err());
         assert!(stance_path(&path).is_err());
-        assert!(samples_path(&path).is_err());
+        #[cfg(target_os = "macos")]
+        assert!(heif_samples_path(&path).is_err());
         crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 
@@ -1849,7 +1848,7 @@ mod tests {
         .unwrap()
     }
 
-    fn scratch(name: &str) -> std::path::PathBuf {
+    pub(super) fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "greycard-probe-{}-{}",
             std::process::id(),
