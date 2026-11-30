@@ -772,6 +772,7 @@ fn develop_with(
         #[cfg(test)]
         detail: walked.detail.zip(detail_ran),
         sharpen: walked.sharpen,
+        negative: walked.negative,
         #[cfg(test)]
         dehaze: walked.dehaze,
         sources: walked.sources,

@@ -505,6 +505,10 @@ pub enum Outcome {
         /// What the sharpen did, when it ran: its measure, for the
         /// sharpen section.
         sharpen: Option<SharpenStats>,
+        /// What the negative conversion did, when it ran: its base
+        /// and the black and white points it used, for the Negative
+        /// section's stats.
+        negative: Option<greycard_core::develop::negative::NegativeStats>,
         /// What the dehaze did, when it ran. For the tests, as
         /// `detail` is.
         #[cfg(test)]

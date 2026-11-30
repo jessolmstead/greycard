@@ -856,6 +856,7 @@ impl State {
                 sync_source: None,
                 clipboard: None,
                 mask_clipboard: None,
+                roll: Default::default(),
             },
             work: owners::Work {
                 exporting: None,

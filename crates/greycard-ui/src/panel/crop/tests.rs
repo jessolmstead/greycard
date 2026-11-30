@@ -916,6 +916,7 @@ fn a_tall_develop_shows_a_tall_crop_outline_on_screen() {
             learned: crate::worker::LearnedReport::Off,
             fills: crate::worker::FillReport::default(),
             settles: false,
+            negative: None,
         },
     );
     // What the render does with a develop that has landed.
@@ -1065,6 +1066,7 @@ fn the_switch_is_off_and_still_under_free() {
             learned: crate::worker::LearnedReport::Off,
             fills: crate::worker::FillReport::default(),
             settles: false,
+            negative: None,
         },
     );
     {

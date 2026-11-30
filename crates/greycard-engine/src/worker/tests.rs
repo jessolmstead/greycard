@@ -2798,6 +2798,7 @@ fn a_develop_without_its_model_says_what_was_left_out() {
         seconds: 0.0,
         detail: None,
         sharpen: None,
+        negative: None,
         dehaze: None,
         sources: Vec::new(),
         learned,

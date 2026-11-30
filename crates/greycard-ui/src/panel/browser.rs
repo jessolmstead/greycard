@@ -2493,6 +2493,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 sync_asked: _,
                 paste_asked: _,
                 frame_sync_waiting: _,
+                roll: _,
             },
         work:
             Work {

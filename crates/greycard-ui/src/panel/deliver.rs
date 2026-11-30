@@ -769,6 +769,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             white,
             seconds,
             sharpen,
+            negative,
             sources,
             learned,
             fills,
@@ -1051,7 +1052,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // effect, for the panel. The edit the develop ran
             // under says whether the auto points came from the
             // roll.
-            let negative_stats = image.negative;
+            let negative_stats = negative;
             let negative_from_roll = st.develop.edit.negative.roll_points().is_some()
                 && st.develop.edit.negative.auto_black_white;
             st.develop.pending = Some(Landed {

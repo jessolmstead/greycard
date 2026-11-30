@@ -2466,6 +2466,7 @@ fn developed(generation: u64, size: (u32, u32)) -> Outcome {
         learned: crate::worker::LearnedReport::Off,
         fills: crate::worker::FillReport::default(),
         settles: false,
+        negative: None,
     }
 }
 

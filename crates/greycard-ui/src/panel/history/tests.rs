@@ -1507,6 +1507,7 @@ fn land(app: &App, state: &Rc<Shared>, sources: Vec<greycard_edit::retouch::Patc
             learned: crate::worker::LearnedReport::Off,
             fills: crate::worker::FillReport::default(),
             settles: false,
+            negative: None,
         },
     );
 }

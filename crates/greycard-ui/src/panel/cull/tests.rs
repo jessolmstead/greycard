@@ -187,6 +187,7 @@ impl Kept {
                 learned: crate::worker::LearnedReport::Off,
                 fills: crate::worker::FillReport::default(),
                 settles: false,
+                negative: None,
             },
         );
     }
@@ -2326,6 +2327,7 @@ fn developed_as(
         learned: crate::worker::LearnedReport::Off,
         fills: crate::worker::FillReport::default(),
         settles: false,
+        negative: None,
     }
 }
 

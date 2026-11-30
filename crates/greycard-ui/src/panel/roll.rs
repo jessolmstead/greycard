@@ -17,6 +17,7 @@ use std::rc::Rc;
 use greycard_core::develop::roll::RollMeasurement;
 use greycard_edit::Edit;
 use greycard_edit::preset::{Choice, Section};
+use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 
 use crate::panel::browser::chosen_frames;
