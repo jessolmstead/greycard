@@ -220,7 +220,7 @@ fn send_move(st: &mut State, app: &App, which: Timed, low: bool) {
     st.develop.generation += 1;
     app.set_busy(true);
     let job = Job::Develop {
-        edit: st.develop.edit.clone(),
+        edit: edit_to_develop(app, &st.develop.edit),
         generation: st.develop.generation,
         turn: current_turn(st),
         of: develop_of(st),
@@ -1510,6 +1510,31 @@ pub(crate) fn read_folds(app: &App) -> Vec<String> {
         .collect()
 }
 
+/// Send the open frame's develop now: the generation rises, the
+/// status says so, and the worker is told the edit as the panel has
+/// it for a develop (`edit_to_develop`). What the debounced ask runs
+/// after the sliders rest, and what a dropper in hand runs at once,
+/// so its pick reads the develop it asked for rather than the
+/// picture on screen.
+fn send_develop(state: Rc<Shared>, worker: Rc<Worker>, app_weak: slint::Weak<App>) {
+    let Some(app) = app_weak.upgrade() else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    if !develops_here(&st) {
+        return;
+    }
+    st.develop.generation += 1;
+    app.set_status(tr!("developing...").into());
+    app.set_busy(true);
+    worker.send(Job::Develop {
+        edit: edit_to_develop(&app, &st.develop.edit),
+        generation: st.develop.generation,
+        turn: current_turn(&st),
+        of: develop_of(&st),
+    });
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Try again on a card the learned denoiser lost: this card's record
     // taken off, the tiers back in this process, and the frame
@@ -1571,29 +1596,28 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());
+            // A dropper in hand reads the develop its own edit asks
+            // for: that develop goes at once, not after the sliders'
+            // rest, so a pick a moment later does not read the
+            // picture on screen. The timer is stopped first, so a
+            // slider's develop still waiting on it does not go
+            // again behind this one; its change rides in this
+            // develop, the panel read above.
+            let send_now = std::mem::take(&mut st.develop.send_now);
+            if send_now {
+                st.develop.debounce.stop();
+            }
             let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-            st.develop.debounce.start(
-                slint::TimerMode::SingleShot,
-                std::time::Duration::from_millis(DEBOUNCE_MS),
-                move || {
-                    let Some(app) = app_weak.upgrade() else {
-                        return;
-                    };
-                    let mut st = state.borrow_mut();
-                    if !develops_here(&st) {
-                        return;
-                    }
-                    st.develop.generation += 1;
-                    app.set_status(tr!("developing...").into());
-                    app.set_busy(true);
-                    worker.send(Job::Develop {
-                        edit: edit_to_develop(&app, &st.develop.edit),
-                        generation: st.develop.generation,
-                        turn: current_turn(&st),
-                        of: develop_of(&st),
-                    });
-                },
-            );
+            drop(st);
+            if send_now {
+                send_develop(state, worker, app_weak);
+            } else {
+                state.borrow_mut().develop.debounce.start(
+                    slint::TimerMode::SingleShot,
+                    std::time::Duration::from_millis(DEBOUNCE_MS),
+                    move || send_develop(state, worker, app_weak),
+                );
+            }
         });
     }
 }

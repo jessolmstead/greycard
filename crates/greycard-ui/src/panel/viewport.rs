@@ -848,6 +848,29 @@ pub(crate) fn dropper_reads_develop(st: &State) -> bool {
         && crate::panel::cull::standing_in(st).is_none()
 }
 
+/// Whether a dropper whose read needs its own develop may sample
+/// now: the picture on the GPU is the develop the open frame's edit
+/// currently asks for, not an earlier one. The Negative and
+/// Defringe droppers read the scan with the conversion off, which
+/// the pick asked for when it was taken up; until that develop
+/// lands, the texture is the converted picture the dropper must
+/// not read — a pick in that window is how a C-41 base came back
+/// blue-highest. Nor while another develop is still asked for and
+/// not yet sent: the debounce holds it back, and the generation
+/// has not risen for it yet. Nor where no develop could be asked
+/// for at all, which would leave the gate open on a picture no
+/// dropper's develop ever made. The other droppers read the
+/// picture on screen, so any develop of the frame is the right one
+/// for them.
+pub(crate) fn dropper_develop_current(st: &State, kind: &str) -> bool {
+    if kind != "Negative" && kind != "Defringe" {
+        return true;
+    }
+    st.develop.drawn_generation == st.develop.generation
+        && !st.develop.debounce.running()
+        && crate::panel::edit::develops_here(st)
+}
+
 /// What the status line says to a dropper pressed before the open
 /// frame's develop is up; the Neutral dropper's words are its
 /// [`NeutralMiss::Waiting`]'s.
@@ -1864,6 +1887,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // the scan with the conversion off: see
                 // `edit_to_develop`.
                 if kind == "Defringe" || kind == "Negative" {
+                    // That develop goes at once, not after the
+                    // sliders' rest: the pick a moment later must
+                    // read it, not the picture on screen.
+                    state.borrow_mut().develop.send_now = true;
                     app.invoke_develop_changed();
                 }
             }
@@ -1881,7 +1908,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if picking == "White" && crate::panel::color::white_refused(&st, &app) {
                 return;
             }
-            if !dropper_reads_develop(&st) {
+            if !dropper_reads_develop(&st) || !dropper_develop_current(&st, picking.as_str()) {
                 crate::panel::deliver::show_hint(&app, &mut st, &waiting_said(picking.as_str()));
                 return;
             }
@@ -1972,9 +1999,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         app.set_lens_defringe_green_center(hue);
                     }
                     // No word about it: the Center slider has moved,
-                    // and it carries the number.
-                    drop(st);
-                    app.invoke_develop_changed();
+                    // and it carries the number. The move changes no
+                    // pixel — the pass is off while this dropper is
+                    // out — so it asks for no develop: a pick after
+                    // this one reads the same picture, and a develop
+                    // in between would only make it wait for the
+                    // same pixels. The move is still recorded, so
+                    // the sidecar keeps it.
+                    crate::panel::edit::schedule_save(&mut st, app.as_weak());
                 }
                 "Negative" => {
                     // The base is the clear film's, read off the scan
