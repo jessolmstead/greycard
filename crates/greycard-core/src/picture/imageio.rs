@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! A HEIF read through the Mac's own decoder, ImageIO, so that nothing
+//! of ours carries an HEVC decoder: the codec is the system's, licensed
+//! with it.
+//!
+//! Only the primary image is read. An image sequence's other frames, a
+//! Live Photo's video, the depth and matte auxiliary images, and the
+//! HDR gain map are all left where they are; the gain map is the
+//! roadmap's to take up with HDR as a whole.
+//!
+//! ImageIO has no binding in the tree, so its five functions and one
+//! key are declared here; Core Foundation's and Core Graphics' types
+//! and functions come from `objc2-core-foundation` and
+//! `objc2-core-graphics`, which winit already carries on the Mac. Every
+//! object a Create or Copy function returns is held in a `CFRetained`,
+//! which releases it once when dropped; every one of them may be NULL,
+//! and is checked. These are C functions, which report a file they
+//! cannot read by returning NULL, not by raising: no Objective-C
+//! exception is expected across them, and the declarations are
+//! `C-unwind`, as `objc2`'s are, so that one would at least not be
+//! undefined behavior.
+//!
+//! The samples are drawn into a bitmap of ours in the image's own color
+//! space, at 8 bits for an 8-bit image and at 16 for a deeper one (an
+//! iPhone's 10-bit HEIC), so the system converts nothing and quantizes
+//! nothing twice: the picture path then reads the space's ICC profile
+//! as it reads a JPEG's. A space whose profile that path does not read
+//! (not a matrix one, an HDR transfer, a gray one) is drawn instead as
+//! floats in extended linear sRGB, the system doing the conversion, and
+//! taken as linear floats are.
+
+use std::collections::BTreeMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+
+use image::{DynamicImage, ImageBuffer, Pixel, Rgb};
+use objc2_core_foundation::{
+    CFArray, CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGFloat,
+    CGPoint, CGRect, CGSize,
+};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGColorSpace, CGColorSpaceModel, CGContext, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo, CGImageComponentInfo, kCGColorSpaceExtendedLinearSRGB,
+};
+
+use super::MatrixTrc;
+use super::imageio_map::{Value, three_of_four};
+use crate::error::{Error, Result};
+
+#[link(name = "ImageIO", kind = "framework")]
+unsafe extern "C-unwind" {
+    fn CGImageSourceCreateWithData(
+        data: &CFData,
+        options: Option<&CFDictionary>,
+    ) -> Option<NonNull<CFType>>;
+    fn CGImageSourceGetCount(source: &CFType) -> usize;
+    fn CGImageSourceGetPrimaryImageIndex(source: &CFType) -> usize;
+    fn CGImageSourceCopyPropertiesAtIndex(
+        source: &CFType,
+        index: usize,
+        options: Option<&CFDictionary>,
+    ) -> Option<NonNull<CFDictionary>>;
+    fn CGImageSourceCreateImageAtIndex(
+        source: &CFType,
+        index: usize,
+        options: Option<&CFDictionary>,
+    ) -> Option<NonNull<CGImage>>;
+    static kCGImageSourceShouldCache: &'static CFString;
+}
+
+/// What ImageIO made of a HEIF.
+pub(super) struct Decoded {
+    /// The primary image's properties dictionary.
+    pub properties: Value,
+    /// Its samples, as stored, before the orientation turns them.
+    pub samples: DynamicImage,
+    /// The ICC profile of the space the samples are in; none when the
+    /// system converted them ([`Decoded::converted_from`]).
+    pub icc: Option<Vec<u8>>,
+    /// The name of the space the system converted the samples from
+    /// into extended linear sRGB, when it did.
+    pub converted_from: Option<String>,
+}
+
+/// The primary image's properties, without decoding a sample.
+pub(super) fn properties(bytes: &[u8]) -> Result<Value> {
+    objc2::rc::autoreleasepool(|_| {
+        let (source, index) = open(bytes)?;
+        properties_at(&source, index)
+    })
+}
+
+/// The primary image, its samples drawn whole, and its properties.
+pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
+    // ImageIO may autorelease objects of its own; a worker thread has
+    // no pool to drain them, so each read brings its own.
+    objc2::rc::autoreleasepool(|_| {
+        let (source, index) = open(bytes)?;
+        let properties = properties_at(&source, index)?;
+        // SAFETY: the key is an immutable string ImageIO exports for
+        // the life of the process.
+        let should_cache = unsafe { kCGImageSourceShouldCache };
+        // The draw below is the one read of the samples, so ImageIO is
+        // asked to keep no decoded copy of its own beside ours.
+        let options = CFDictionary::<CFString, CFBoolean>::from_slices(
+            &[should_cache],
+            &[CFBoolean::new(false)],
+        );
+        // SAFETY: a live source, an index under its count, and a
+        // dictionary of ImageIO's own key to a boolean.
+        let image =
+            unsafe { CGImageSourceCreateImageAtIndex(&source, index, Some(options.as_opaque())) }
+                .ok_or_else(|| refused("made no image of it"))?;
+        // SAFETY: a Create function's result is the caller's to
+        // release (Core Foundation's Create rule), once.
+        let image = unsafe { CFRetained::from_raw(image) };
+        let size = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
+        if size.0 == 0 || size.1 == 0 {
+            return Err(Error::Unsupported("an empty picture".into()));
+        }
+        let space = CGImage::color_space(Some(&image));
+        let icc = space
+            .as_deref()
+            .and_then(|s| CGColorSpace::icc_data(Some(s)))
+            .map(|d| d.to_vec());
+        let own = space.as_deref().filter(|s| {
+            CGColorSpace::model(Some(s)) == CGColorSpaceModel::RGB
+                && !s.uses_itur_2100_tf()
+                && icc.as_deref().and_then(MatrixTrc::parse).is_some()
+        });
+        let skip = CGImageAlphaInfo::NoneSkipLast.0;
+        let (samples, icc, converted_from) = match own {
+            Some(space) if CGImage::bits_per_component(Some(&image)) <= 8 => {
+                let px = draw::<u8>(&image, size, space, skip)?;
+                (DynamicImage::ImageRgb8(buffer(px, size)?), icc, None)
+            }
+            Some(space) => {
+                let info = skip | CGImageByteOrderInfo::Order16Little.0;
+                let px = draw::<u16>(&image, size, space, info)?;
+                (DynamicImage::ImageRgb16(buffer(px, size)?), icc, None)
+            }
+            None => {
+                // SAFETY: the name is an immutable string Core Graphics
+                // exports for the life of the process.
+                let name = unsafe { kCGColorSpaceExtendedLinearSRGB };
+                let linear = CGColorSpace::with_name(Some(name))
+                    .ok_or_else(|| refused("has no extended linear sRGB"))?;
+                let info =
+                    skip | CGImageComponentInfo::Float.0 | CGImageByteOrderInfo::Order32Little.0;
+                let px = draw::<f32>(&image, size, &linear, info)?;
+                let from = space
+                    .as_deref()
+                    .and_then(|s| CGColorSpace::name(Some(s)))
+                    .map(|n| n.to_string())
+                    .unwrap_or_else(|| "an unnamed space".into());
+                (
+                    DynamicImage::ImageRgb32F(buffer(px, size)?),
+                    None,
+                    Some(from),
+                )
+            }
+        };
+        Ok(Decoded {
+            properties,
+            samples,
+            icc,
+            converted_from,
+        })
+    })
+}
+
+/// An image source over a copy of the file's bytes, and the index of
+/// its primary image.
+fn open(bytes: &[u8]) -> Result<(CFRetained<CFType>, usize)> {
+    let len = isize::try_from(bytes.len()).map_err(|_| refused("cannot hold a file this long"))?;
+    // SAFETY: the pointer and length are the slice's own; CFDataCreate
+    // copies them, so the data does not borrow `bytes`.
+    let data = unsafe { CFData::new(None, bytes.as_ptr(), len) }
+        .ok_or_else(|| refused("could not copy the file"))?;
+    // SAFETY: a live CFData and no options. The source retains the data
+    // for as long as it needs it.
+    let source = unsafe { CGImageSourceCreateWithData(&data, None) }
+        .ok_or_else(|| refused("made no image source of the file"))?;
+    // SAFETY: the Create rule, as above.
+    let source = unsafe { CFRetained::from_raw(source) };
+    // SAFETY: a live image source.
+    let count = unsafe { CGImageSourceGetCount(&source) };
+    if count == 0 {
+        return Err(refused("found no image in the file"));
+    }
+    // SAFETY: a live image source.
+    let primary = unsafe { CGImageSourceGetPrimaryImageIndex(&source) };
+    Ok((source, if primary < count { primary } else { 0 }))
+}
+
+/// The properties of the image at `index`, copied out of Core
+/// Foundation's dictionary into a plain tree.
+fn properties_at(source: &CFType, index: usize) -> Result<Value> {
+    // SAFETY: a live image source and an index under its count.
+    let dict = unsafe { CGImageSourceCopyPropertiesAtIndex(source, index, None) }
+        .ok_or_else(|| refused("gave no properties for it"))?;
+    // SAFETY: a Copy function's result is the caller's to release
+    // (Core Foundation's Copy rule), once.
+    let dict = unsafe { CFRetained::from_raw(dict) };
+    Ok(dict_of(&dict, 0))
+}
+
+/// How deep a properties dictionary is followed: ImageIO's nest two
+/// levels (a `{GPS}` in the top), so this only stops a malformed one.
+const DEEPEST: usize = 8;
+
+fn dict_of(dict: &CFDictionary, depth: usize) -> Value {
+    // SAFETY: a properties dictionary is made with Core Foundation's
+    // type callbacks, so its keys and values are all CF objects, and it
+    // is not mutated while we read it: ours alone, and immutable.
+    let dict: &CFDictionary<CFType, CFType> = unsafe { dict.cast_unchecked() };
+    let (keys, values) = dict.to_vecs();
+    let mut out = BTreeMap::new();
+    for (key, value) in keys.iter().zip(&values) {
+        if let (Some(key), Some(value)) = (key.downcast_ref::<CFString>(), value_of(value, depth)) {
+            out.insert(key.to_string(), value);
+        }
+    }
+    Value::Dict(out)
+}
+
+fn value_of(value: &CFType, depth: usize) -> Option<Value> {
+    if depth >= DEEPEST {
+        return None;
+    }
+    if let Some(s) = value.downcast_ref::<CFString>() {
+        Some(Value::Text(s.to_string()))
+    } else if let Some(b) = value.downcast_ref::<CFBoolean>() {
+        Some(Value::Number(if b.as_bool() { 1.0 } else { 0.0 }))
+    } else if let Some(n) = value.downcast_ref::<CFNumber>() {
+        n.as_f64().map(Value::Number)
+    } else if let Some(list) = value.downcast_ref::<CFArray>() {
+        // SAFETY: as for the dictionary: a properties array holds CF
+        // objects only, and is not mutated while we read it.
+        let list: &CFArray<CFType> = unsafe { list.cast_unchecked() };
+        Some(Value::List(
+            list.iter()
+                .filter_map(|v| value_of(&v, depth + 1))
+                .collect(),
+        ))
+    } else {
+        value
+            .downcast_ref::<CFDictionary>()
+            .map(|d| dict_of(d, depth + 1))
+    }
+}
+
+/// The image drawn whole into a bitmap of ours: four `T` a pixel (the
+/// fourth skipped), in `space`, laid out as `info` says. A bitmap too
+/// large to hold is an error, not an abort.
+fn draw<T: Copy + Default>(
+    image: &CGImage,
+    (w, h): (usize, usize),
+    space: &CGColorSpace,
+    info: u32,
+) -> Result<Vec<T>> {
+    let too_large = || Error::Unsupported(format!("a {w} by {h} picture is too large to hold"));
+    let row = w.checked_mul(4).ok_or_else(too_large)?;
+    let len = row.checked_mul(h).ok_or_else(too_large)?;
+    let bytes_per_row = row.checked_mul(size_of::<T>()).ok_or_else(too_large)?;
+    let mut samples: Vec<T> = Vec::new();
+    samples.try_reserve_exact(len).map_err(|_| too_large())?;
+    samples.resize(len, T::default());
+    // SAFETY: `samples` holds `bytes_per_row * h` bytes, aligned for
+    // `T`, which is the component Core Graphics writes; the context
+    // borrows the buffer and is dropped below, before the buffer is
+    // read or moved. A layout Core Graphics does not draw comes back
+    // NULL.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            samples.as_mut_ptr().cast::<c_void>(),
+            w,
+            h,
+            8 * size_of::<T>(),
+            bytes_per_row,
+            Some(space),
+            info,
+        )
+    }
+    .ok_or_else(|| refused("could not draw it at its depth"))?;
+    let whole = CGRect::new(
+        CGPoint::new(0.0, 0.0),
+        CGSize::new(w as CGFloat, h as CGFloat),
+    );
+    CGContext::draw_image(Some(&context), whole, Some(image));
+    drop(context);
+    three_of_four(samples, w, h, row).ok_or_else(too_large)
+}
+
+/// Three samples a pixel as an image of the size.
+fn buffer<T>(px: Vec<T>, (w, h): (usize, usize)) -> Result<ImageBuffer<Rgb<T>, Vec<T>>>
+where
+    Rgb<T>: Pixel<Subpixel = T>,
+{
+    let (w, h) = (u32::try_from(w), u32::try_from(h));
+    match (w, h) {
+        (Ok(w), Ok(h)) => ImageBuffer::from_raw(w, h, px),
+        _ => None,
+    }
+    .ok_or_else(|| Error::Unsupported("a picture too large to hold".into()))
+}
+
+fn refused(what: &str) -> Error {
+    Error::Decode(format!("the system's HEIF decoder {what}"))
+}
+
+/// These run on the Mac alone, CI's macOS job among them. There is no
+/// HEIC fixture, so each test has ImageIO encode one of a synthetic
+/// gradient first; where the system has no HEVC encoder (a virtual
+/// machine may lack one) the test says so and passes, since there is
+/// nothing to read back.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::raw::Orientation;
+    use objc2_core_foundation::CFMutableData;
+    use objc2_core_graphics::{
+        CGBitmapContextCreateImage, kCGColorSpaceDisplayP3, kCGColorSpaceSRGB,
+    };
+
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C-unwind" {
+        fn CGImageDestinationCreateWithData(
+            data: &CFMutableData,
+            kind: &CFString,
+            count: usize,
+            options: Option<&CFDictionary>,
+        ) -> Option<NonNull<CFType>>;
+        fn CGImageDestinationAddImage(
+            destination: &CFType,
+            image: &CGImage,
+            properties: Option<&CFDictionary>,
+        );
+        fn CGImageDestinationFinalize(destination: &CFType) -> bool;
+        static kCGImagePropertyOrientation: &'static CFString;
+        static kCGImageDestinationLossyCompressionQuality: &'static CFString;
+    }
+
+    const W: usize = 48;
+    const H: usize = 32;
+
+    /// The gradient's sample at a pixel, 16 bits: red across, green
+    /// down, blue a constant.
+    fn gradient(x: usize, y: usize) -> [u16; 3] {
+        [
+            (x * 65535 / (W - 1)) as u16,
+            (y * 65535 / (H - 1)) as u16,
+            0x6000,
+        ]
+    }
+
+    /// The gradient as a HEIC in the named space with the orientation
+    /// tag, at the encoder's best quality; none, said, where the system
+    /// writes no HEIC.
+    fn heic(space: &CFString, orientation: i32) -> Option<Vec<u8>> {
+        let mut px = vec![0u16; W * H * 4];
+        for y in 0..H {
+            for x in 0..W {
+                px[(y * W + x) * 4..][..3].copy_from_slice(&gradient(x, y));
+            }
+        }
+        let space = CGColorSpace::with_name(Some(space)).unwrap();
+        let info = CGImageAlphaInfo::NoneSkipLast.0 | CGImageByteOrderInfo::Order16Little.0;
+        // SAFETY: `px` holds the bitmap whole and outlives the context,
+        // which the image is copied out of before either goes.
+        let context = unsafe {
+            CGBitmapContextCreate(px.as_mut_ptr().cast(), W, H, 16, W * 8, Some(&space), info)
+        }
+        .unwrap();
+        let image = CGBitmapContextCreateImage(Some(&context)).unwrap();
+        drop(context);
+        let data = CFMutableData::new(None, 0).unwrap();
+        let kind = CFString::from_static_str("public.heic");
+        // SAFETY: live arguments; NULL for a type the system cannot write.
+        let Some(destination) =
+            (unsafe { CGImageDestinationCreateWithData(&data, &kind, 1, None) })
+        else {
+            eprintln!("skipped: this system writes no HEIC (no HEVC encoder)");
+            return None;
+        };
+        // SAFETY: the Create rule.
+        let destination = unsafe { CFRetained::from_raw(destination) };
+        // SAFETY: ImageIO's own keys, immutable for the process's life.
+        let keys = unsafe {
+            [
+                kCGImagePropertyOrientation,
+                kCGImageDestinationLossyCompressionQuality,
+            ]
+        };
+        let values = [CFNumber::new_i32(orientation), CFNumber::new_f64(1.0)];
+        let properties =
+            CFDictionary::<CFString, CFNumber>::from_slices(&keys, &[&values[0], &values[1]]);
+        // SAFETY: a live destination, image, and dictionary.
+        let written = unsafe {
+            CGImageDestinationAddImage(&destination, &image, Some(properties.as_opaque()));
+            CGImageDestinationFinalize(&destination)
+        };
+        if !written {
+            eprintln!("skipped: this system could not encode a HEIC (no HEVC encoder)");
+            return None;
+        }
+        Some(data.to_vec())
+    }
+
+    /// The gradient comes back through our decoder as it went in, to
+    /// within what a lossy codec at its best quality and 4:2:0 chroma
+    /// keep of a smooth ramp, in Display P3 by its profile.
+    #[test]
+    fn a_heic_comes_back_as_it_was_written() {
+        // SAFETY: Core Graphics' own name, immutable.
+        let Some(bytes) = heic(unsafe { kCGColorSpaceDisplayP3 }, 1) else {
+            return;
+        };
+        assert!(super::super::imageio_map::is_heif(&bytes));
+        let decoded = decode(&bytes).unwrap();
+        assert_eq!(decoded.converted_from, None);
+        let size = (decoded.samples.width(), decoded.samples.height());
+        assert_eq!(size, (W as u32, H as u32));
+        let back = decoded.samples.to_rgb16();
+        let (mut worst, mut sum) = (0f64, 0f64);
+        for y in 0..H {
+            for x in 0..W {
+                let want = gradient(x, y);
+                let got = back.get_pixel(x as u32, y as u32).0;
+                for c in 0..3 {
+                    let d = (f64::from(got[c]) - f64::from(want[c])).abs() / 65535.0;
+                    worst = worst.max(d);
+                    sum += d;
+                }
+            }
+        }
+        let mean = sum / (W * H * 3) as f64;
+        assert!(worst < 0.06 && mean < 0.01, "worst {worst}, mean {mean}");
+
+        let icc = decoded.icc.as_deref().expect("the profile comes with it");
+        let profile = MatrixTrc::parse(icc).expect("a matrix profile");
+        let name = profile.description.clone().unwrap_or_default();
+        assert!(name.contains("P3"), "{name}");
+        let picture = super::super::decode_picture(&bytes).unwrap();
+        assert!(picture.space.contains("P3"), "{}", picture.space);
+        assert_eq!((picture.image.width, picture.image.height), (W, H));
+        // Display P3's white is D65's.
+        let d65 = crate::illuminant::D65;
+        assert!(
+            (picture.white.x - d65.x).abs() < 1e-3 && (picture.white.y - d65.y).abs() < 1e-3,
+            "{:?}",
+            picture.white
+        );
+    }
+
+    /// A portrait tag turns the picture, and the probe, the stance, and
+    /// the decode read it alike.
+    #[test]
+    fn a_heic_s_orientation_is_read_everywhere_alike() {
+        // SAFETY: Core Graphics' own name, immutable.
+        let Some(bytes) = heic(unsafe { kCGColorSpaceSRGB }, 6) else {
+            return;
+        };
+        let picture = super::super::decode_picture(&bytes).unwrap();
+        assert_eq!((picture.image.width, picture.image.height), (H, W));
+        let dir = std::env::temp_dir().join(format!("greycard-heic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("portrait.heic");
+        std::fs::write(&path, &bytes).unwrap();
+        assert_eq!(
+            super::super::stance_path(&path).unwrap(),
+            (Orientation::Rotate90, Some((W as u32, H as u32)))
+        );
+        let probe = super::super::probe_path(&path).unwrap();
+        assert_eq!(probe.orientation, Orientation::Rotate90);
+        let (samples, icc) = super::super::samples_path(&path).unwrap();
+        assert_eq!((samples.width(), samples.height()), (W as u32, H as u32));
+        assert!(icc.is_some());
+        assert!(crate::decode::is_frame_path(&path));
+        crate::testing::remove_dir_retry(&dir);
+    }
+}

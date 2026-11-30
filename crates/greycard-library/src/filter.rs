@@ -343,10 +343,22 @@ pub fn kind_of(path: &Path) -> Option<&'static str> {
     if !greycard_core::picture::is_picture_path(path) {
         return None;
     }
+    // The image crate reads no HEIF and has no name for one; where the
+    // system's decoder reads it, `.heic` and `.heif` are one kind, as
+    // `.jpg` and `.jpeg` are.
+    #[cfg(target_os = "macos")]
+    if greycard_core::picture::is_heif_path(path) {
+        return Some(HEIF);
+    }
     image::ImageFormat::from_extension(path.extension()?)?
         .to_mime_type()
         .strip_prefix("image/")
 }
+
+/// The kind [`kind_of`] gives a HEIF, on the Mac, the one platform that
+/// lists it.
+#[cfg(target_os = "macos")]
+pub const HEIF: &str = "heif";
 
 /// Every kind there is, raw first, then the pictures' in the order
 /// their extensions are listed.
@@ -1570,14 +1582,24 @@ mod tests {
             assert_eq!(kind(name), None, "{name}");
         }
         // Every extension either list takes has a kind, and the
-        // kinds are four.
+        // kinds are four, with a HEIF's a fifth on the Mac.
         for ext in greycard_core::decode::RAW_EXTENSIONS {
             assert_eq!(kind(&format!("x.{ext}")), Some(RAW), "{ext}");
         }
         for ext in greycard_core::picture::EXTENSIONS {
             assert!(kind(&format!("x.{ext}")).is_some(), "{ext}");
         }
-        assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff"]);
+        #[cfg(not(target_os = "macos"))]
+        {
+            assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff"]);
+            assert_eq!(kind("IMG_0001.HEIC"), None);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(kinds(), ["raw", "jpeg", "png", "tiff", "heif"]);
+            assert_eq!(kind("IMG_0001.HEIC"), Some(HEIF));
+            assert_eq!(kind("a.heif"), Some(HEIF));
+        }
     }
 
     #[test]

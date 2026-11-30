@@ -275,14 +275,8 @@ pub fn thumbnail(path: &std::path::Path, size: u32) -> anyhow::Result<(u32, u32,
         // since that is the one the develop reads them by and this
         // thumbnail has to agree with it.
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
-        let icc = image::ImageDecoder::icc_profile(&mut decoder)
-            .ok()
-            .flatten();
+        let (decoded, icc) = greycard_core::picture::samples_path(path)?;
         let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
-        let decoded = image::DynamicImage::from_decoder(decoder)?;
         return Ok(picture_thumbnail(&decoded, &to_srgb, orientation, size));
     }
     // Neither read maps the file: the pool walks every frame of a

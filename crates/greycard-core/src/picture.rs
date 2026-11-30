@@ -16,6 +16,12 @@
 //! A profile with lookup tables rather than a matrix (a printer's, a
 //! camera's) is not read; the samples are taken as sRGB and the
 //! picture says so in its [`Picture::space`].
+//!
+//! On the Mac a HEIF (an iPhone's HEIC) is a picture too, read by the
+//! system's own decoder (`imageio`) since HEVC is patent-encumbered and
+//! nothing of ours may carry a decoder for it; its properties come in
+//! as the EXIF a JPEG's would (`imageio_map`). Elsewhere its extensions
+//! are not listed and it is no picture at all.
 
 use std::path::Path;
 
@@ -33,6 +39,11 @@ use crate::develop::orient;
 use crate::error::{Error, Result};
 use crate::image::WorkingImage;
 use crate::raw::{Orientation, Shot};
+
+#[cfg(target_os = "macos")]
+mod imageio;
+#[cfg(any(target_os = "macos", test))]
+mod imageio_map;
 
 /// A picture that is not a raw, in the working space and upright.
 #[derive(Debug, Clone)]
@@ -81,8 +92,28 @@ pub fn white_temp_tint(white: Chromaticity) -> rawcolor::TempTint {
         .unwrap_or(rawcolor::TempTint::new(6504.0, 0.0032))
 }
 
-/// The extensions taken for a picture rather than a raw.
+/// The extensions taken for a picture rather than a raw. On the Mac a
+/// HEIF's ([`HEIF_EXTENSIONS`]) are among them, read by the system's
+/// decoder; elsewhere they are not, and such a file is not listed. A
+/// Canon, Sony, or Fujifilm `.HIF` is not taken even there: it is the
+/// same container, but its 10-bit HDR transfer (PQ or HLG) would want a
+/// tone map the picture path has not got.
+#[cfg(not(target_os = "macos"))]
 pub const EXTENSIONS: [&str; 5] = ["jpg", "jpeg", "png", "tif", "tiff"];
+#[cfg(target_os = "macos")]
+pub const EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "tif", "tiff", "heic", "heif"];
+
+/// The extensions of [`EXTENSIONS`] that are a HEIF's, the last there.
+#[cfg(target_os = "macos")]
+pub const HEIF_EXTENSIONS: [&str; 2] = ["heic", "heif"];
+
+/// Whether a path's extension is a HEIF's ([`HEIF_EXTENSIONS`]).
+#[cfg(target_os = "macos")]
+pub fn is_heif_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| HEIF_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
 
 /// Whether a path's extension is one of a picture's.
 pub fn is_picture_path(path: &Path) -> bool {
@@ -163,6 +194,13 @@ fn head_stance(path: &Path) -> Result<Option<Stance>> {
     file.by_ref()
         .take(PROBE_HEAD as u64)
         .read_to_end(&mut bytes)?;
+    // A HEIF's properties are the system decoder's to read, from the
+    // file whole, as a TIFF's directories are.
+    #[cfg(target_os = "macos")]
+    if imageio_map::is_heif(&bytes) {
+        crate::decode::read_rest(&mut file, &mut bytes)?;
+        return Ok(Some(imageio_map::stance_of(&imageio::properties(&bytes)?)));
+    }
     let container = match Container::sniff(&bytes) {
         Some(c @ (Container::Jpeg | Container::Png)) => c,
         _ => return Ok(None),
@@ -335,6 +373,12 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
             }
         },
         None => {
+            #[cfg(target_os = "macos")]
+            if imageio_map::is_heif(&bytes) {
+                crate::decode::read_rest(&mut file, &mut bytes)?;
+                let tags = imageio_map::tags_of(&imageio::properties(&bytes)?);
+                return Ok(Probe::from_metadata(&tags.metadata));
+            }
             return Err(Error::Decode(format!(
                 "{} is not a JPEG, PNG or TIFF",
                 path.display()
@@ -460,14 +504,26 @@ fn png_exif(buf: &[u8]) -> Scan {
     }
 }
 
-/// Read a JPEG, PNG or TIFF into the working space.
+/// Read a JPEG, PNG or TIFF (or on the Mac a HEIF) into the working
+/// space.
 pub fn decode_picture_path(path: &Path) -> Result<Picture> {
     let bytes = std::fs::read(path)?;
     decode_picture(&bytes)
 }
 
-/// Read a JPEG, PNG or TIFF held in memory into the working space.
+/// Read a JPEG, PNG or TIFF (or on the Mac a HEIF) held in memory into
+/// the working space.
 pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
+    #[cfg(target_os = "macos")]
+    if imageio_map::is_heif(bytes) {
+        let heif = imageio::decode(bytes).inspect_err(|e| log::warn!("a HEIF: {e}"))?;
+        let tags = imageio_map::tags_of(&heif.properties);
+        let mut picture = picture_of(heif.samples, heif.icc.as_deref(), Some(tags))?;
+        if let Some(from) = heif.converted_from {
+            picture.space = format!("linear sRGB, converted by the system from {from}");
+        }
+        return Ok(picture);
+    }
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| Error::Decode(e.to_string()))?;
@@ -481,8 +537,46 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
         _ => decoder.exif_metadata().ok().flatten(),
     };
     let decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
-
     let tags = exif_bytes.as_deref().and_then(read_tags);
+    picture_of(decoded, icc.as_deref(), tags)
+}
+
+/// A picture's samples as its file holds them, before its orientation
+/// turns them, and its embedded profile: what [`decode_picture`] takes
+/// into the working space, for a small picture of the file that has to
+/// agree with its develop (a thumbnail, the loupe's), made with
+/// [`ToSrgb`]. A JPEG, PNG, or TIFF is read as it streams in; a HEIF
+/// whole, by the system's decoder.
+pub fn samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>)> {
+    #[cfg(target_os = "macos")]
+    if is_heif_file(path)? {
+        let heif = imageio::decode(&std::fs::read(path)?)
+            .inspect_err(|e| log::warn!("{}: {e}", path.display()))?;
+        return Ok((heif.samples, heif.icc));
+    }
+    let mut decoder = image::ImageReader::open(path)?
+        .with_guessed_format()?
+        .into_decoder()
+        .map_err(decode_error)?;
+    let icc = decoder.icc_profile().ok().flatten();
+    let decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+    Ok((decoded, icc))
+}
+
+/// Whether the file at `path` is a HEIF by its head.
+#[cfg(target_os = "macos")]
+fn is_heif_file(path: &Path) -> Result<bool> {
+    use std::io::Read;
+    let mut head = Vec::with_capacity(256);
+    std::fs::File::open(path)?
+        .take(256)
+        .read_to_end(&mut head)?;
+    Ok(imageio_map::is_heif(&head))
+}
+
+/// The picture of decoded samples, as the file stores them, with their
+/// embedded profile and the tags the file's EXIF gave.
+fn picture_of(decoded: DynamicImage, icc: Option<&[u8]>, tags: Option<Tags>) -> Result<Picture> {
     let (metadata, orientation, make, model) = match tags {
         Some(t) => (t.metadata, t.orientation, t.make, t.model),
         None => (
@@ -494,7 +588,7 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
     };
     let shot = crate::decode::rawler_backend::shot_of(&metadata);
 
-    let (transform, space) = transform_of(icc.as_deref())?;
+    let (transform, space) = transform_of(icc)?;
     let (image, bits) = to_working(decoded, &transform)?;
     let image = orient(image, orientation);
     Ok(Picture {
@@ -891,54 +985,49 @@ fn to_working(decoded: DynamicImage, t: &Transform) -> Result<(WorkingImage, u8)
         [0, 1, 2].map(|i| m[i][0] * rgb[0] + m[i][1] * rgb[1] + m[i][2] * rgb[2])
     };
     let mut out = WorkingImage::new(w, h);
-    let bits = match &decoded {
-        DynamicImage::ImageRgb32F(_) | DynamicImage::ImageRgba32F(_) => {
-            // Floats are linear already; the curve is a name only.
-            let px = decoded.to_rgb32f();
-            out.data
-                .par_chunks_mut(3)
-                .zip(px.as_raw().par_chunks(3))
-                .for_each(|(o, p)| {
-                    let rgb = [p[0], p[1], p[2]].map(crate::image::admit);
-                    o.copy_from_slice(&matrixed(rgb).map(crate::image::admit));
-                });
-            32
-        }
-        DynamicImage::ImageLuma16(_)
-        | DynamicImage::ImageLumaA16(_)
-        | DynamicImage::ImageRgb16(_)
-        | DynamicImage::ImageRgba16(_) => {
-            let px = decoded.to_rgb16();
-            let luts: [Vec<f32>; 3] = [t.trc[0].lut(16), t.trc[1].lut(16), t.trc[2].lut(16)];
-            out.data
-                .par_chunks_mut(3)
-                .zip(px.as_raw().par_chunks(3))
-                .for_each(|(o, p)| {
-                    let lin = [
-                        luts[0][p[0] as usize],
-                        luts[1][p[1] as usize],
-                        luts[2][p[2] as usize],
-                    ];
-                    o.copy_from_slice(&matrixed(lin));
-                });
-            16
-        }
-        _ => {
-            let px = decoded.to_rgb8();
-            let luts: [Vec<f32>; 3] = [t.trc[0].lut(8), t.trc[1].lut(8), t.trc[2].lut(8)];
-            out.data
-                .par_chunks_mut(3)
-                .zip(px.as_raw().par_chunks(3))
-                .for_each(|(o, p)| {
-                    let lin = [
-                        luts[0][p[0] as usize],
-                        luts[1][p[1] as usize],
-                        luts[2][p[2] as usize],
-                    ];
-                    o.copy_from_slice(&matrixed(lin));
-                });
-            8
-        }
+    // Each depth taken by value: a buffer already of three channels is
+    // read where it is, not copied first.
+    let bits = if is_float(&decoded) {
+        // Floats are linear already; the curve is a name only.
+        let px = decoded.into_rgb32f();
+        out.data
+            .par_chunks_mut(3)
+            .zip(px.as_raw().par_chunks(3))
+            .for_each(|(o, p)| {
+                let rgb = [p[0], p[1], p[2]].map(crate::image::admit);
+                o.copy_from_slice(&matrixed(rgb).map(crate::image::admit));
+            });
+        32
+    } else if is_sixteen(&decoded) {
+        let px = decoded.into_rgb16();
+        let luts: [Vec<f32>; 3] = [t.trc[0].lut(16), t.trc[1].lut(16), t.trc[2].lut(16)];
+        out.data
+            .par_chunks_mut(3)
+            .zip(px.as_raw().par_chunks(3))
+            .for_each(|(o, p)| {
+                let lin = [
+                    luts[0][p[0] as usize],
+                    luts[1][p[1] as usize],
+                    luts[2][p[2] as usize],
+                ];
+                o.copy_from_slice(&matrixed(lin));
+            });
+        16
+    } else {
+        let px = decoded.into_rgb8();
+        let luts: [Vec<f32>; 3] = [t.trc[0].lut(8), t.trc[1].lut(8), t.trc[2].lut(8)];
+        out.data
+            .par_chunks_mut(3)
+            .zip(px.as_raw().par_chunks(3))
+            .for_each(|(o, p)| {
+                let lin = [
+                    luts[0][p[0] as usize],
+                    luts[1][p[1] as usize],
+                    luts[2][p[2] as usize],
+                ];
+                o.copy_from_slice(&matrixed(lin));
+            });
+        8
     };
     Ok((out, bits))
 }
@@ -1695,6 +1784,37 @@ mod tests {
         assert!(is_picture_path(Path::new("x.tiff")));
         assert!(!is_picture_path(Path::new("x.cr3")));
         assert!(!is_picture_path(Path::new("x")));
+        // A HEIF is a picture only where the system's decoder reads it,
+        // and a camera's `.HIF` nowhere.
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(is_picture_path(Path::new("IMG_0001.HEIC")), mac);
+        assert_eq!(is_picture_path(Path::new("x.heif")), mac);
+        assert!(!is_picture_path(Path::new("x.HIF")));
+        assert_eq!(EXTENSIONS.len(), if mac { 7 } else { 5 });
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(EXTENSIONS[5..], HEIF_EXTENSIONS);
+            assert!(is_heif_path(Path::new("a.HeIc")));
+            assert!(!is_heif_path(Path::new("a.jpg")));
+        }
+    }
+
+    /// A file with a HEIF's head and nothing a decoder can read is
+    /// refused as a picture that will not open, on every platform: by
+    /// the system's decoder on the Mac, by the image crate elsewhere.
+    #[test]
+    fn a_broken_heif_is_refused_not_a_panic() {
+        let mut bytes = 24u32.to_be_bytes().to_vec();
+        bytes.extend(b"ftypheic\0\0\0\0mif1heic");
+        bytes.extend([0xA5; 64]);
+        assert!(decode_picture(&bytes).is_err());
+        let path = scratch("broken.heic");
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(decode_picture_path(&path).is_err());
+        assert!(probe_path(&path).is_err());
+        assert!(stance_path(&path).is_err());
+        assert!(samples_path(&path).is_err());
+        crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 
     /// An EXIF payload with a camera in it, as an export writes one.

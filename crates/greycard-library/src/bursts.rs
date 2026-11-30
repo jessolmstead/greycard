@@ -150,13 +150,7 @@ pub fn read_look(path: &Path) -> Option<Look> {
 /// read.
 pub(crate) fn read_preview(path: &Path) -> Option<image::RgbImage> {
     Some(if greycard_core::picture::is_picture_path(path) {
-        image::ImageReader::open(path)
-            .ok()?
-            .with_guessed_format()
-            .ok()?
-            .decode()
-            .ok()?
-            .to_rgb8()
+        greycard_core::picture::samples_path(path).ok()?.0.to_rgb8()
     } else {
         // Of a raw with several previews, the smallest at the focus
         // score's edge. The score downscales by a whole factor to no

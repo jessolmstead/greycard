@@ -432,7 +432,10 @@ fn a_kind_is_answered_from_the_path_typed_or_chipped() {
         .into_iter()
         .map(|v| facet_chip_text(Facet::Kind, v))
         .collect();
+    #[cfg(not(target_os = "macos"))]
     assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF"]);
+    #[cfg(target_os = "macos")]
+    assert_eq!(said, ["Raw", "JPEG", "PNG", "TIFF", "HEIF"]);
 
     // `--filter kind:` needs no frame to name its chip: it is on
     // from the start, and the rest wait.

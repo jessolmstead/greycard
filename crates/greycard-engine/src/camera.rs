@@ -47,15 +47,9 @@ fn camera_picture_sized(
         // profile too, so a file in a wider space than sRGB shows here
         // as it develops.
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
-        let icc = image::ImageDecoder::icc_profile(&mut decoder)
-            .ok()
-            .flatten();
+        let (decoded, icc) = greycard_core::picture::samples_path(path)?;
         let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
-        let rgb = to_srgb.rgb8(&image::DynamicImage::from_decoder(decoder)?);
-        return Ok((rgb, orientation));
+        return Ok((to_srgb.rgb8(&decoded), orientation));
     }
     let preview = match long_edge {
         Some(edge) => greycard_core::decode::preview_path_at_least(path, edge)?,
