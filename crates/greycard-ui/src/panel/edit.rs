@@ -107,8 +107,8 @@ fn negative_stock_note(edit: &Edit) -> (i32, String) {
                         0,
                         format!(
                             "Stock {} is a {} stock. Using neutral conversion.",
-                            file.label(),
-                            file.film_type.name()
+                            file.file.label(),
+                            file.file.film_type.name()
                         ),
                     ),
                     None => (
@@ -1745,10 +1745,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if send_now {
                 send_develop(state, worker, app_weak);
             } else {
+                // The callback owns its own clones, taken before the
+                // borrow below: it moves them, and the borrow's
+                // temporary is alive while `start` runs, so the
+                // callback may not move `state` itself. And it clones
+                // on each call, so the `FnMut` callback can run again
+                // without moving its captures out.
+                let (cb_state, cb_worker, cb_app) =
+                    (state.clone(), worker.clone(), app_weak.clone());
                 state.borrow_mut().develop.debounce.start(
                     slint::TimerMode::SingleShot,
                     std::time::Duration::from_millis(DEBOUNCE_MS),
-                    move || send_develop(state, worker, app_weak),
+                    move || send_develop(cb_state.clone(), cb_worker.clone(), cb_app.clone()),
                 );
             }
         });

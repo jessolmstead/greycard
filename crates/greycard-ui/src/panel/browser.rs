@@ -2764,6 +2764,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 planes_wants: _,
                 planes_asked: _,
                 generation: _,
+                send_now: _,
             },
     } = st;
     follow_key(stances, was, to);

@@ -478,6 +478,7 @@ mod tests {
                 white,
                 seconds: 0.1,
                 sharpen: None,
+                negative: None,
                 sources: Vec::new(),
                 learned: crate::worker::LearnedReport::Off,
                 fills: crate::worker::FillReport {

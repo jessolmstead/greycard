@@ -2093,8 +2093,20 @@ export component App inherits Window {
     in property <float> negative-auto-white-g: 2;
     in property <float> negative-auto-white-b: 2;
     in property <string> negative-auto-source: "";
+    /// The stock curve's menu: the options the Rust side lists
+    /// for this film type, neutral first, and the chosen index.
+    /// A stock with no curve yet is not in the menu: the note
+    /// below names it instead, with the frame it needs.
+    in property <[string]> negative-stock-options: [];
+    in-out property <int> negative-stock-index: 0;
+    /// Where the edit names a stock that is not there, the exact
+    /// sentence the conversion runs neutral with.
+    in property <string> negative-stock-note: "";
+    /// The stocks in scope with no curve yet, for this film type.
+    in property <string> negative-stock-unavailable: "";
     callback negative-apply-to-roll();
     callback negative-auto-base-from-roll();
+    callback negative-auto-color();
     // Color grading: three wheels, shadows, mid-tones and highlights,
     // their hues (degrees) and strengths, the sliders' wheel, balance.
     in-out property <bool> grading-enabled: true;
@@ -4841,9 +4853,14 @@ export component App inherits Window {
                                     negative-auto-white-g: root.negative-auto-white-g;
                                     negative-auto-white-b: root.negative-auto-white-b;
                                     negative-auto-source: root.negative-auto-source;
+                                    negative-stock-options: root.negative-stock-options;
+                                    negative-stock-index <=> root.negative-stock-index;
+                                    negative-stock-note: root.negative-stock-note;
+                                    negative-stock-unavailable: root.negative-stock-unavailable;
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                     auto-base-from-roll => { root.negative-auto-base-from-roll(); }
+                                    auto-color => { root.negative-auto-color(); }
                                 }
                                 if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
