@@ -1246,6 +1246,92 @@ fn a_gpu_error_in_the_lens_falls_back_and_an_unsupported_size_keeps_the_context(
     }
 }
 
+/// The develop after a base is sampled: the negative's conversion
+/// runs on the device, and the lens after it reads the picture in
+/// hand rather than panicking on a picture left on the device.
+/// Before the fix the walk reached the lens with the buffer still
+/// the device's and hit the lens arm's unreachable; the lens arm's
+/// own read back is what hands the lens the picture, which is the
+/// half of the fix this test exercises.
+#[test]
+fn a_negative_on_the_gpu_followed_by_a_lens_develops() {
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the negative-then-lens GPU path");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut edit = lens_edit();
+    edit.sharpen.enabled = false;
+    edit.negative = greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative);
+    // The CPU reference first.
+    let mut cpu = None;
+    let (outcome, cpu_image) = develop_with(&frame, &edit, &mut cpu, &mut None);
+    assert!(matches!(outcome, Outcome::Developed { .. }));
+    let cpu_image = cpu_image.expect("a picture");
+    // The device path: the same edit, the same pixels.
+    let mut gpu = Some(ctx);
+    let mut base = None;
+    let (outcome, gpu_image) = develop_with(&frame, &edit, &mut base, &mut gpu);
+    assert!(matches!(outcome, Outcome::Developed { .. }));
+    let gpu_image = gpu_image.expect("a picture");
+    // The device path is not bit-identical to the CPU's: the GPU
+    // negative's log holds only to 2^-11 relative (see the GPU
+    // negative test's LOG_TOL), so 1e-3 is a loose bound for the
+    // pictures to agree to, far under the 1e-2 a skipped conversion
+    // or a wrong lens would move a pixel.
+    let worst = gpu_image
+        .data
+        .iter()
+        .zip(&cpu_image.data)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        worst <= 1e-3,
+        "the device picture is {worst:.3e} from the CPU's"
+    );
+}
+
+/// The same develop with no lens correction at all: the negative's
+/// run ends at the guide's tap, and the tap reads the picture in
+/// memory. Before the fix the run left the picture on the device
+/// and the tap hit its unreachable, the same landmine at the next
+/// step that reads the picture in memory.
+#[test]
+fn a_negative_on_the_gpu_followed_by_a_tap_develops() {
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the negative-then-tap GPU path");
+        return;
+    };
+    let frame = Arc::new(aberrated_frame(400, 320));
+    let mut edit = Edit::default();
+    edit.sharpen.enabled = false;
+    edit.negative = greycard_edit::Negative::on(greycard_edit::FilmType::ColorNegative);
+    // The CPU reference first.
+    let mut cpu = None;
+    let (outcome, cpu_image) = develop_with(&frame, &edit, &mut cpu, &mut None);
+    assert!(matches!(outcome, Outcome::Developed { .. }));
+    let cpu_image = cpu_image.expect("a picture");
+    // The device path: the same edit, the same pixels.
+    let mut gpu = Some(ctx);
+    let mut base = None;
+    let (outcome, gpu_image) = develop_with(&frame, &edit, &mut base, &mut gpu);
+    assert!(matches!(outcome, Outcome::Developed { .. }));
+    let gpu_image = gpu_image.expect("a picture");
+    // The same bound as the lens test above: the GPU negative's log
+    // holds only to 2^-11 relative (see the GPU negative test's
+    // LOG_TOL).
+    let worst = gpu_image
+        .data
+        .iter()
+        .zip(&cpu_image.data)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(
+        worst <= 1e-3,
+        "the device picture is {worst:.3e} from the CPU's"
+    );
+}
+
 /// The Detail section on the GPU: a move runs the local contrast
 /// there from the patched picture's upload, which is kept for the
 /// next; the dehaze runs there after it, from the same upload, its

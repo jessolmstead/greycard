@@ -2077,6 +2077,7 @@ fn attempt(
                 );
                 let run = device_run(
                     steps,
+                    plan,
                     i..end,
                     ctx,
                     &mut st,
@@ -2100,6 +2101,18 @@ fn attempt(
                         let Step::Op(stage) = step else {
                             unreachable!()
                         };
+                        // The lens's read back failed: the picture is
+                        // on the device and the CPU has nothing to
+                        // correct, so the stage cannot run again on the
+                        // CPU here. The walk restarts it on the CPU
+                        // from what is kept, the device let go.
+                        if matches!(st.buf, Buf::Device(_)) {
+                            log::warn!("the GPU's {}: {e}; the CPU's from now on", stage.name());
+                            return Err(Retry::Cpu {
+                                from: (i, end),
+                                keep_context: false,
+                            });
+                        }
                         match e {
                             greycard_gpu::Error::Unsupported(why) => {
                                 log::info!("the {} on the CPU: {why}", stage.name());
@@ -2726,6 +2739,7 @@ fn lens_in_camera(
 #[allow(clippy::too_many_arguments)]
 fn device_run(
     steps: &Steps,
+    plan: &[Place],
     std::ops::Range { start: i, end }: std::ops::Range<usize>,
     ctx: &greycard_gpu::Context,
     st: &mut Carried,
@@ -2819,6 +2833,24 @@ fn device_run(
             return Ok(());
         }
         Step::Op(Stage::Lens(corrections)) => {
+            // A run on the device ahead of it leaves the picture
+            // there: the negative's run, since its conversion moved
+            // to the device, ends with the picture on the device
+            // rather than in memory. Read it back, as the run's own
+            // download would, so the correction reads the picture in
+            // hand.
+            let on_device = match &st.buf {
+                Buf::Device(image) => Some(image.clone()),
+                _ => None,
+            };
+            if let Some(image) = on_device {
+                let download_started = Instant::now();
+                let picture = ctx.download(&image)?;
+                walked
+                    .seconds
+                    .push(("download", download_started.elapsed().as_secs_f64()));
+                st.buf = Buf::Working(Arc::new(picture));
+            }
             let started = Instant::now();
             let Buf::Working(input) = &st.buf else {
                 unreachable!("the lens is the working picture's")
@@ -2856,6 +2888,18 @@ fn device_run(
         steps.steps.get(end),
         Some(Step::Op(Stage::Finish(crate::stages::Finish::Cpu { .. })))
     );
+    // A run that ends before the finish leaves the picture on the
+    // device for the next run there; a next step that reads the
+    // picture in memory — a tap, or an op the CPU runs — reads it
+    // back here instead, as the export's finish does. The negative's
+    // run is the one that ends this way: its conversion moved to the
+    // device, and the guide's tap is the next step after that run
+    // where no lens stands between the run and the tap. A next step
+    // on the device reads the picture there, and the finish's
+    // texture is written, not read back.
+    let read_back = download
+        || matches!(steps.steps.get(end), Some(Step::Tap(_)))
+        || matches!(steps.steps.get(end), Some(Step::Op(_)) if plan.get(end) != Some(&Place::Gpu));
     // The last op of the run writes the viewport's texture when the
     // shader is next.
     let last = (i..end)
@@ -3118,10 +3162,10 @@ fn device_run(
                 "nothing on the device to write the viewport's texture".into(),
             ));
         }
-        (None, None) if download && unchanged.is_some() => {
+        (None, None) if read_back && unchanged.is_some() => {
             Buf::Working(unchanged.expect("checked"))
         }
-        (None, None) if download => {
+        (None, None) if read_back => {
             let started = Instant::now();
             let picture = ctx.download(&image)?;
             walked
