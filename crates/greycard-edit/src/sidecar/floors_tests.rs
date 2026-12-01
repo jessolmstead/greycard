@@ -51,7 +51,7 @@ fn schema_12(write: u32) -> String {
     )
 }
 
-/// A file a build at schema 11 wrote, past this build's write floor,
+/// A file a build at schema 12 wrote, past this build's write floor,
 /// opens with what this build knows of it, and read-only.
 #[test]
 fn a_newer_build_s_file_opens_read_only() {
