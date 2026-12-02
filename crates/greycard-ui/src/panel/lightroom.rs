@@ -1465,12 +1465,16 @@ mod tests {
         }
         let after = greycard_edit::Sidecar::load_as_file(&a).unwrap().unwrap();
         assert_eq!(after.current().light.exposure, 1.75);
-        let beside: Vec<_> = std::fs::read_dir(&shots)
+        let mut beside: Vec<_> = std::fs::read_dir(&shots)
             .unwrap()
             .flatten()
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .filter(|n| n.starts_with("a.tif") && n != "a.tif")
             .collect();
+        // read_dir's order is the filesystem's, not the names': on
+        // ext4 it is the directory's hash order, on APFS the names',
+        // and the two files here can be written in either order.
+        beside.sort();
         assert_eq!(beside, ["a.tif.gcd", "a.tif.gcd.other"], "the import kept");
         WORKER.with(|w| *w.borrow_mut() = None);
         crate::testing::remove_scratch(state, &dir);
