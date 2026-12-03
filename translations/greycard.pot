@@ -8470,6 +8470,10 @@ msgid "the preset"
 msgstr ""
 
 #: crates/greycard-ui/src/rows.rs
+msgid "the metadata preset"
+msgstr ""
+
+#: crates/greycard-ui/src/rows.rs
 msgid "the paste"
 msgstr ""
 
@@ -8548,6 +8552,12 @@ msgstr[1] ""
 #: crates/greycard-ui/src/rows.rs
 msgid "{n} reset"
 msgid_plural "{n} resets"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/rows.rs
+msgid "{n} metadata preset"
+msgid_plural "{n} metadata presets"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -8649,6 +8659,12 @@ msgstr[1] ""
 #: crates/greycard-ui/src/rows.rs
 msgid "the preset was not applied to it"
 msgid_plural "the preset was not applied to them"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/rows.rs
+msgid "the metadata preset was not applied to it"
+msgid_plural "the metadata preset was not applied to them"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -8918,6 +8934,10 @@ msgstr ""
 msgid "Location set"
 msgstr ""
 
+#: crates/greycard-ui/src/tags.rs
+msgid "Metadata preset"
+msgstr ""
+
 #. In 'N frames rated 3 and hidden by the filter'
 #: crates/greycard-ui/src/tags.rs
 msgid "rated {n}"
@@ -8968,6 +8988,11 @@ msgstr ""
 #: crates/greycard-ui/src/tags.rs
 msgid ""
 "{who} {done} and hidden by the filter ({filter}); Clear the filter to see it"
+msgstr ""
+
+#. In 'N frames given a metadata preset and hidden by the filter'
+#: crates/greycard-ui/src/tags.rs
+msgid "given a metadata preset"
 msgstr ""
 
 #: crates/greycard-ui/src/tags.rs

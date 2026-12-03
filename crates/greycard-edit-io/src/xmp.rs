@@ -92,7 +92,7 @@ use std::path::{Path, PathBuf};
 
 use greycard_core::raw::Orientation;
 
-use greycard_edit::meta::{Flag, Label, Meta, STARS};
+use greycard_edit::meta::{CopyrightStatus, Flag, Label, Meta, STARS};
 pub use greycard_edit::xmp::{Adopted, Culled};
 use greycard_edit::{Error, Result};
 
@@ -115,8 +115,11 @@ const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 /// Photoshop's, for `photoshop:DateCreated`, the one of the three
 /// dates IPTC readers look at.
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
-/// IPTC Core's, for the sublocation, `Iptc4xmpCore:Location`.
+/// IPTC Core's, for the sublocation, `Iptc4xmpCore:Location`, and the
+/// creator's contact.
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+/// The XMP rights namespace: `xmpRights:Marked`, `xmpRights:WebStatement`.
+const XMP_RIGHTS: &str = "http://ns.adobe.com/xap/1.0/rights/";
 const HIERARCHICAL: &str = "hierarchicalSubject";
 /// Greycard's own, shared with the packet an export carries (§51).
 /// The pick flag lives here because standard XMP has nowhere for it.
@@ -147,10 +150,21 @@ enum Prop {
     City,
     State,
     Country,
+    /// The credit (§789): the creator, the copyright, its status, the
+    /// rights URL and the creator's contact. Written only while the
+    /// meta says something under them, and otherwise left as the file
+    /// has them: a Lightroom copyright this build never took in is not
+    /// this build's to take out. One the meta held when it was last
+    /// read or saved and holds no more was cleared here, and goes.
+    Creator,
+    Rights,
+    Marked,
+    WebStatement,
+    Contact,
 }
 
 impl Prop {
-    const ALL: [Prop; 15] = [
+    const ALL: [Prop; 20] = [
         Prop::Rating,
         Prop::Label,
         Prop::Flag,
@@ -166,6 +180,11 @@ impl Prop {
         Prop::City,
         Prop::State,
         Prop::Country,
+        Prop::Creator,
+        Prop::Rights,
+        Prop::Marked,
+        Prop::WebStatement,
+        Prop::Contact,
     ];
 
     /// The location's four.
@@ -178,8 +197,9 @@ impl Prop {
             Prop::Orientation => TIFF,
             Prop::DateTimeOriginal => EXIF,
             Prop::DateCreated | Prop::City | Prop::State | Prop::Country => PHOTOSHOP,
-            Prop::Sublocation => IPTC_CORE,
-            Prop::Subject | Prop::Title | Prop::Description => DC,
+            Prop::Sublocation | Prop::Contact => IPTC_CORE,
+            Prop::Marked | Prop::WebStatement => XMP_RIGHTS,
+            Prop::Subject | Prop::Title | Prop::Description | Prop::Creator | Prop::Rights => DC,
         }
     }
 
@@ -192,6 +212,7 @@ impl Prop {
             EXIF => "exif",
             PHOTOSHOP => "photoshop",
             IPTC_CORE => "Iptc4xmpCore",
+            XMP_RIGHTS => "xmpRights",
             _ => "dc",
         }
     }
@@ -213,6 +234,11 @@ impl Prop {
             Prop::City => "City",
             Prop::State => "State",
             Prop::Country => "Country",
+            Prop::Creator => "creator",
+            Prop::Rights => "rights",
+            Prop::Marked => "Marked",
+            Prop::WebStatement => "WebStatement",
+            Prop::Contact => "CreatorContactInfo",
         }
     }
 
@@ -229,9 +255,41 @@ impl Prop {
     }
 
     /// Whether the value is one word, so it can sit in an attribute.
-    /// The other three are `rdf:Bag`s and `rdf:Alt`s and cannot.
+    /// The others are `rdf:Bag`s, `rdf:Seq`s, `rdf:Alt`s and a struct,
+    /// and cannot.
     fn scalar(self) -> bool {
-        !matches!(self, Prop::Subject | Prop::Title | Prop::Description)
+        !matches!(
+            self,
+            Prop::Subject
+                | Prop::Title
+                | Prop::Description
+                | Prop::Creator
+                | Prop::Rights
+                | Prop::Contact
+        )
+    }
+
+    /// One of the credit's (§789): written only while the meta has a
+    /// value for it, or had one it cleared.
+    fn is_credit(self) -> bool {
+        matches!(
+            self,
+            Prop::Creator | Prop::Rights | Prop::Marked | Prop::WebStatement | Prop::Contact
+        )
+    }
+
+    /// Whether `meta` has a value under this property, for the
+    /// credit's: one it has not is left alone.
+    fn said(self, meta: &Meta) -> bool {
+        let c = &meta.credit;
+        match self {
+            Prop::Creator => !c.creator.is_empty(),
+            Prop::Rights => !c.copyright.is_empty(),
+            Prop::Marked => c.status != CopyrightStatus::Unknown,
+            Prop::WebStatement => !c.rights_url.is_empty(),
+            Prop::Contact => !c.email.is_empty() || !c.website.is_empty(),
+            _ => true,
+        }
     }
 
     /// One of the three dates the capture time is written to.
@@ -246,7 +304,7 @@ impl Prop {
         Prop::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
-    fn bit(self) -> u16 {
+    fn bit(self) -> u32 {
         1 << self.index()
     }
 }
@@ -325,6 +383,12 @@ fn scalar_value(prop: Prop, meta: &Meta, turn: Option<Turn>, when: Option<&str>)
             Flag::Pick => Some("pick".into()),
             Flag::Reject => Some("reject".into()),
         },
+        Prop::Marked => match meta.credit.status {
+            CopyrightStatus::Unknown => None,
+            CopyrightStatus::Copyrighted => Some("True".into()),
+            CopyrightStatus::PublicDomain => Some("False".into()),
+        },
+        Prop::WebStatement => Some(meta.credit.rights_url.clone()).filter(|s| !s.is_empty()),
         _ => None,
     }
 }
@@ -345,7 +409,7 @@ pub struct Packet {
     /// frame's whole orientation, camera tag and turn together.
     /// [`Packet::turn_over`] takes the turn back out of it.
     orientation: Orientation,
-    present: u16,
+    present: u32,
     /// The number `xmp:Rating` gave, rounded and before it was held to
     /// the stars or read as a reject, when it gave one.
     rating_said: Option<i64>,
@@ -440,6 +504,24 @@ impl Packet {
                 out.put_text(field, self.meta.text(field));
             }
         }
+        // The credit's, each as the packet said it.
+        let c = &self.meta.credit;
+        if self.has(Prop::Creator) {
+            out.credit.creator.clone_from(&c.creator);
+        }
+        if self.has(Prop::Rights) {
+            out.credit.copyright.clone_from(&c.copyright);
+        }
+        if self.has(Prop::Marked) {
+            out.credit.status = c.status;
+        }
+        if self.has(Prop::WebStatement) {
+            out.credit.rights_url.clone_from(&c.rights_url);
+        }
+        if self.has(Prop::Contact) {
+            out.credit.email.clone_from(&c.email);
+            out.credit.website.clone_from(&c.website);
+        }
         out
     }
 }
@@ -507,8 +589,21 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
                     packet.meta.set_keywords(items(&child));
                     packet.mark(prop);
                 }
-                Prop::Title | Prop::Description => {
+                Prop::Title | Prop::Description | Prop::Rights => {
                     put(&mut packet, prop, default_text(&child), &mut flag_is_ours);
+                }
+                Prop::Creator => {
+                    let mut names = items(&child);
+                    names.iter_mut().for_each(|n| *n = n.trim().to_string());
+                    names.retain(|n| !n.is_empty());
+                    packet.meta.credit.creator = names;
+                    packet.mark(prop);
+                }
+                Prop::Contact => {
+                    let (email, website) = contact(&child);
+                    packet.meta.credit.email = email;
+                    packet.meta.credit.website = website;
+                    packet.mark(prop);
                 }
                 _ => {
                     if let Some(text) = child.text() {
@@ -611,7 +706,94 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
                 packet.mark(prop);
             }
         }
+        Prop::Rights => {
+            meta.credit.copyright = trimmed.to_string();
+            packet.mark(prop);
+        }
+        // "True" a copyright, "False" the public domain; anything else
+        // is not a status that was said.
+        Prop::Marked => {
+            let status = match trimmed.to_ascii_lowercase().as_str() {
+                "true" => Some(CopyrightStatus::Copyrighted),
+                "false" => Some(CopyrightStatus::PublicDomain),
+                _ => None,
+            };
+            if let Some(s) = status {
+                meta.credit.status = s;
+                packet.mark(prop);
+            }
+        }
+        Prop::WebStatement => {
+            meta.credit.rights_url = trimmed.to_string();
+            packet.mark(prop);
+        }
+        // A list and a struct, read from their elements; as bare text,
+        // one creator.
+        Prop::Creator => {
+            if !trimmed.is_empty() {
+                meta.credit.creator = vec![trimmed.to_string()];
+            }
+            packet.mark(prop);
+        }
+        Prop::Contact => {}
     }
+}
+
+/// The holders of a `CreatorContactInfo` struct's fields: the struct
+/// itself (its attributes, or its elements under
+/// `rdf:parseType="Resource"`) and any `rdf:Description` of its own.
+fn contact_fields<'a, 'input: 'a>(node: &roxmltree::Node<'a, 'input>) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let holders = std::iter::once(*node).chain(node.children().filter(|n| {
+        n.is_element()
+            && n.tag_name().namespace() == Some(RDF)
+            && n.tag_name().name() == "Description"
+    }));
+    for h in holders {
+        for a in h.attributes().filter(|a| a.namespace() == Some(IPTC_CORE)) {
+            out.push((a.name(), a.value()));
+        }
+        for c in h
+            .children()
+            .filter(|c| c.is_element() && c.tag_name().namespace() == Some(IPTC_CORE))
+        {
+            out.push((c.tag_name().name(), c.text().unwrap_or_default()));
+        }
+    }
+    out
+}
+
+/// The creator's work e-mail and website from
+/// `Iptc4xmpCore:CreatorContactInfo`, however the struct is written.
+fn contact(node: &roxmltree::Node<'_, '_>) -> (String, String) {
+    let mut email = String::new();
+    let mut website = String::new();
+    for (name, value) in contact_fields(node) {
+        match name {
+            "CiEmailWork" => email = value.trim().to_string(),
+            "CiUrlWork" => website = value.trim().to_string(),
+            _ => {}
+        }
+    }
+    (email, website)
+}
+
+/// The fields of a `CreatorContactInfo` struct other than the two this
+/// module writes (an address, a city, a phone), by name: what a
+/// rewrite of the e-mail or the website carries over, so another
+/// tool's contact is not lost.
+fn contact_rest(node: &roxmltree::Node<'_, '_>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (name, value) in contact_fields(node) {
+        let value = value.trim();
+        if !matches!(name, "CiEmailWork" | "CiUrlWork")
+            && !value.is_empty()
+            && !out.iter().any(|(n, _)| n == name)
+        {
+            out.push((name.to_string(), value.to_string()));
+        }
+    }
+    out
 }
 
 /// The packet's top-level descriptions: those inside no other. A
@@ -691,7 +873,7 @@ fn default_text<'a, 'input: 'a>(node: &roxmltree::Node<'a, 'input>) -> &'a str {
 /// The capture time's dates are left as the file has them: see
 /// [`write_dated`] for a caller that knows the camera's time.
 pub fn write(xml: &str, meta: &Meta, turn: Option<Turn>) -> Result<String> {
-    write_dated(xml, meta, turn, || None)
+    write_dated(xml, meta, meta, turn, || None)
 }
 
 /// The capture time the three dates are to say, in EXIF's form, or
@@ -730,7 +912,11 @@ fn with_tail(prop: Prop, value: String, existing: &str) -> String {
     }
 }
 
-/// [`write`] knowing when the frame was taken: `taken` gives the
+/// [`write`] knowing what the meta said before and when the frame was
+/// taken. `was` is the meta as the sidecar was last read or saved: a
+/// credit property it has a value for and `meta` has not was cleared
+/// here, and is taken out of the file, where one neither has is left
+/// as the file has it (§789). `taken` gives the
 /// camera's own time, in EXIF's form or the index's, asked only when
 /// the dates are to move (reading it can mean reading the raw), and
 /// with it the three dates (`exif:DateTimeOriginal`, `xmp:CreateDate`,
@@ -740,6 +926,7 @@ fn with_tail(prop: Prop, value: String, existing: &str) -> String {
 pub fn write_dated(
     xml: &str,
     meta: &Meta,
+    was: &Meta,
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
 ) -> Result<String> {
@@ -778,6 +965,15 @@ pub fn write_dated(
         for prop in Prop::ALL.into_iter().filter(|p| p.is_date()) {
             done[prop.index()] = true;
         }
+    }
+    // Nor, with nothing under a credit's property, about it (§789): the
+    // file's stays, unless it was cleared here.
+    let cleared = |p: Prop| p.is_credit() && p.said(was) && !p.said(meta);
+    for prop in Prop::ALL
+        .into_iter()
+        .filter(|p| p.is_credit() && !p.said(meta) && !cleared(*p))
+    {
+        done[prop.index()] = true;
     }
 
     // What the target already has and can keep: a scalar's value
@@ -832,6 +1028,7 @@ pub fn write_dated(
     let mine = |ns: Option<&str>, name: &str| match prop_of(ns, name) {
         Some(Prop::Orientation) => turn.is_some(),
         Some(p) if p.is_date() => when.is_some(),
+        Some(p) if p.is_credit() => p.said(meta) || cleared(p),
         Some(_) => true,
         None => false,
     };
@@ -863,12 +1060,22 @@ pub fn write_dated(
     let inner = format!("{indent} ");
     let mut decls: Vec<(String, String)> = Vec::new();
     let mut body = String::new();
+    // The contact's other fields, kept through a rewrite of ours.
+    let rest = descs
+        .iter()
+        .flat_map(|d| d.children())
+        .find(|n| {
+            n.is_element()
+                && prop_of(n.tag_name().namespace(), n.tag_name().name()) == Some(Prop::Contact)
+        })
+        .map(|n| contact_rest(&n))
+        .unwrap_or_default();
     for prop in Prop::ALL {
         if done[prop.index()] {
             continue;
         }
         let mut bind = |uri: &str, want: &str| bound(target, &mut decls, uri, want);
-        if let Some(text) = element(prop, meta, turn, when, &mut bind, &inner) {
+        if let Some(text) = element(prop, meta, turn, when, &rest, &mut bind, &inner) {
             body.push('\n');
             body.push_str(&inner);
             body.push_str(&text);
@@ -943,7 +1150,7 @@ pub fn fresh_dated(
             }
             want.to_string()
         };
-        if let Some(text) = element(prop, meta, turn, when, &mut bind, INDENT) {
+        if let Some(text) = element(prop, meta, turn, when, &[], &mut bind, INDENT) {
             body.push('\n');
             body.push_str(INDENT);
             body.push_str(&text);
@@ -979,12 +1186,14 @@ fn ours(desc: &roxmltree::Node<'_, '_>) -> bool {
 
 /// One property as an element. `bind` hands back the prefix to use
 /// for a namespace and records a declaration when the caller has to
-/// add one.
+/// add one. `contact_rest` is the contact's fields this module does not
+/// own, written after its own ([`contact_rest`]).
 fn element(
     prop: Prop,
     meta: &Meta,
     turn: Option<Turn>,
     when: Option<&str>,
+    contact_rest: &[(String, String)],
     bind: &mut impl FnMut(&str, &str) -> String,
     indent: &str,
 ) -> Option<String> {
@@ -993,10 +1202,40 @@ fn element(
         let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
         return Some(format!("<{name}>{}</{name}>", escape(&value, false)));
     }
+    if prop == Prop::Contact {
+        let c = &meta.credit;
+        if c.email.is_empty() && c.website.is_empty() && contact_rest.is_empty() {
+            return None;
+        }
+        let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
+        let rdf = bind(RDF, "rdf");
+        let iptc = bind(IPTC_CORE, "Iptc4xmpCore");
+        let mut fields = String::new();
+        let ours = [
+            ("CiEmailWork", c.email.as_str()),
+            ("CiUrlWork", c.website.as_str()),
+        ];
+        let theirs = contact_rest.iter().map(|(n, v)| (n.as_str(), v.as_str()));
+        for (field, value) in ours.into_iter().chain(theirs) {
+            if !value.is_empty() {
+                fields.push_str(&format!(
+                    "\n{indent} <{iptc}:{field}>{}</{iptc}:{field}>",
+                    escape(value, false)
+                ));
+            }
+        }
+        return Some(format!(
+            "<{name} {rdf}:parseType=\"Resource\">{fields}\n{indent}</{name}>"
+        ));
+    }
     let (container, words): (&str, Vec<String>) = match prop {
         Prop::Subject if !meta.keywords.is_empty() => ("Bag", meta.keywords.clone()),
         Prop::Title if !meta.title.is_empty() => ("Alt", vec![meta.title.clone()]),
         Prop::Description if !meta.caption.is_empty() => ("Alt", vec![meta.caption.clone()]),
+        Prop::Creator if !meta.credit.creator.is_empty() => ("Seq", meta.credit.creator.clone()),
+        Prop::Rights if !meta.credit.copyright.is_empty() => {
+            ("Alt", vec![meta.credit.copyright.clone()])
+        }
         _ => return None,
     };
     let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
@@ -1067,6 +1306,12 @@ fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta) -> bool {
             theirs.set_caption(default_text(node));
             !meta.caption.is_empty() && theirs.caption == meta.caption
         }
+        Prop::Creator => {
+            let names: Vec<String> = items(node).iter().map(|n| n.trim().to_string()).collect();
+            names == meta.credit.creator
+        }
+        Prop::Rights => default_text(node).trim() == meta.credit.copyright,
+        Prop::Contact => contact(node) == (meta.credit.email.clone(), meta.credit.website.clone()),
         _ => false,
     }
 }
@@ -1896,19 +2141,22 @@ pub fn camera_under(
 /// The capture time's dates are left as the file has them: see
 /// [`save_dated`].
 pub fn save(frame: &Path, meta: &Meta, turn: Option<Turn>) -> Result<Option<Adopted>> {
-    save_dated(frame, meta, turn, || None)
+    save_dated(frame, meta, meta, turn, || None)
 }
 
-/// [`save`] knowing when the frame was taken (`taken` gives the
-/// camera's own time, asked only when the dates are to move), so the
-/// three dates carry a shift: see [`write_dated`].
+/// [`save`] knowing what the meta said before (`was`, as the sidecar
+/// was last read or saved, so a credit cleared here leaves the file
+/// too) and when the frame was taken (`taken` gives the camera's own
+/// time, asked only when the dates are to move), so the three dates
+/// carry a shift: see [`write_dated`].
 pub fn save_dated(
     frame: &Path,
     meta: &Meta,
+    was: &Meta,
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
 ) -> Result<Option<Adopted>> {
-    let Some(staged) = stage_dated(frame, meta, turn, taken)? else {
+    let Some(staged) = stage_dated(frame, meta, was, turn, taken)? else {
         return Ok(None);
     };
     Ok(Some(staged.commit()?))
@@ -1920,6 +2168,7 @@ pub fn save_dated(
 pub fn stage_dated(
     frame: &Path,
     meta: &Meta,
+    was: &Meta,
     turn: Option<Turn>,
     taken: impl FnOnce() -> Option<String>,
 ) -> Result<Option<Staged>> {
@@ -1933,7 +2182,7 @@ pub fn stage_dated(
         Err(e) => return Err(e.into()),
     };
     let text = match &existing {
-        Some(bytes) => write_dated(&String::from_utf8_lossy(bytes), meta, turn, taken)?,
+        Some(bytes) => write_dated(&String::from_utf8_lossy(bytes), meta, was, turn, taken)?,
         None => fresh_dated(meta, turn, taken),
     };
     let mark = Adopted::of(&path, text.as_bytes());
@@ -2150,14 +2399,14 @@ mod tests {
         assert_eq!(packet.over(&meta).time_shift, 300);
         assert_eq!(packet.over(&Meta::default()).time_shift, 300);
         // A second write over the first changes nothing.
-        assert_eq!(write_dated(&xml, &meta, None, taken).unwrap(), xml);
+        assert_eq!(write_dated(&xml, &meta, &meta, None, taken).unwrap(), xml);
         // A further minute moves all three, and the shift with them.
-        let more = write_dated(&xml, &shifted_by(360), None, taken).unwrap();
+        let more = write_dated(&xml, &shifted_by(360), &shifted_by(360), None, taken).unwrap();
         assert!(more.contains("<xmp:CreateDate>2026-09-01T10:26:30</xmp:CreateDate>"));
         assert_eq!(meta_of(&more).time_shift, 360);
 
         // Taken off: the camera's time back in the dates, the shift gone.
-        let cleared = write_dated(&more, &shifted_by(0), None, taken).unwrap();
+        let cleared = write_dated(&more, &shifted_by(0), &shifted_by(0), None, taken).unwrap();
         assert!(!cleared.contains("TimeShift"), "{cleared}");
         assert!(
             cleared.contains("<exif:DateTimeOriginal>2026-09-01T10:20:30</exif:DateTimeOriginal>"),
@@ -2166,7 +2415,7 @@ mod tests {
         assert_eq!(meta_of(&cleared).time_shift, 0);
         // And from then on they are dates like any other tool's.
         assert_eq!(
-            write_dated(&cleared, &shifted_by(0), None, taken).unwrap(),
+            write_dated(&cleared, &shifted_by(0), &shifted_by(0), None, taken).unwrap(),
             cleared
         );
 
@@ -2203,11 +2452,14 @@ mod tests {
         // A star pressed on an unshifted frame is one character, the
         // dates and their fraction and zone untouched, and the camera's
         // time is not even asked for.
-        let rated = write_dated(xml, &shifted_by(0), None, || panic!("not asked")).unwrap();
+        let rated = write_dated(xml, &shifted_by(0), &shifted_by(0), None, || {
+            panic!("not asked")
+        })
+        .unwrap();
         assert_eq!(rated, xml.replace(r#"xmp:Rating="2""#, r#"xmp:Rating="3""#));
         // Shifted, each date moves where it sits, in the form it has,
         // keeping what it said past the seconds.
-        let moved = write_dated(xml, &shifted_by(300), None, taken).unwrap();
+        let moved = write_dated(xml, &shifted_by(300), &shifted_by(300), None, taken).unwrap();
         assert!(
             moved.contains(r#"xmp:CreateDate="2026-09-01T10:25:30.45+01:00""#),
             "{moved}"
@@ -3753,5 +4005,207 @@ mod tests {
         );
         assert!(place_caught_up(named.as_bytes(), &mut sidecar));
         assert_eq!(sidecar.meta.city, "Bergen");
+    }
+
+    fn credited() -> Meta {
+        let mut m = Meta::default();
+        m.credit.creator = vec!["A. Photographer".into(), "B. Assistant".into()];
+        m.credit.copyright = "© 2026 A. Photographer".into();
+        m.credit.status = CopyrightStatus::Copyrighted;
+        m.credit.rights_url = "https://example.com/rights".into();
+        m.credit.email = "a@example.com".into();
+        m.credit.website = "https://example.com".into();
+        m.sublocation = "Alfama".into();
+        m.city = "Lisbon".into();
+        m.state = "Lisboa".into();
+        m.country = "Portugal".into();
+        m
+    }
+
+    /// The credit (§789) is written under its standard names beside the
+    /// location and read back whole: the creators in order, the status
+    /// as `xmpRights:Marked`, the contact as a struct.
+    #[test]
+    fn the_credit_round_trips_beside_the_location() {
+        let meta = credited();
+        let xml = fresh(&meta, None);
+        for want in [
+            "<dc:creator>",
+            "<rdf:Seq>",
+            "<dc:rights>",
+            "<xmpRights:Marked>True</xmpRights:Marked>",
+            "<xmpRights:WebStatement>https://example.com/rights</xmpRights:WebStatement>",
+            "<Iptc4xmpCore:CreatorContactInfo rdf:parseType=\"Resource\">",
+            "<Iptc4xmpCore:CiEmailWork>a@example.com</Iptc4xmpCore:CiEmailWork>",
+            "<Iptc4xmpCore:Location>Alfama</Iptc4xmpCore:Location>",
+            "<photoshop:City>Lisbon</photoshop:City>",
+            "<photoshop:Country>Portugal</photoshop:Country>",
+        ] {
+            assert!(xml.contains(want), "{want} in\n{xml}");
+        }
+        let back = read(&xml).unwrap().over(&Meta::default());
+        assert_eq!(back, meta);
+        // Written again over itself: nothing moves.
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml);
+    }
+
+    /// A Lightroom sidecar's copyright and contact are read in, the
+    /// contact written as attributes; and a meta that says nothing of
+    /// them leaves them in the file as they are, with its own rating
+    /// written beside. (The location is the meta's to say, as the
+    /// title is, and is read in before a write in use.)
+    #[test]
+    fn another_tools_credit_is_read_and_kept() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"
+    xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/"
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+    xmpRights:Marked="False"
+    photoshop:City="Porto">
+   <dc:creator>
+    <rdf:Seq>
+     <rdf:li>C. Someone</rdf:li>
+    </rdf:Seq>
+   </dc:creator>
+   <dc:rights>
+    <rdf:Alt>
+     <rdf:li xml:lang="x-default">CC0</rdf:li>
+    </rdf:Alt>
+   </dc:rights>
+   <Iptc4xmpCore:CreatorContactInfo
+    Iptc4xmpCore:CiEmailWork="c@example.org"
+    Iptc4xmpCore:CiUrlWork="https://example.org"/>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#;
+        let read_in = read(xml).unwrap().over(&Meta::default());
+        assert_eq!(read_in.credit.creator, ["C. Someone"]);
+        assert_eq!(read_in.credit.copyright, "CC0");
+        assert_eq!(read_in.credit.status, CopyrightStatus::PublicDomain);
+        assert_eq!(read_in.credit.email, "c@example.org");
+        assert_eq!(read_in.credit.website, "https://example.org");
+        assert_eq!(read_in.city, "Porto");
+        let rated = Meta {
+            rating: 4,
+            ..Meta::default()
+        };
+        let out = write(xml, &rated, None).unwrap();
+        let again = read(&out).unwrap().over(&Meta::default());
+        assert_eq!(again.rating, 4);
+        assert_eq!(
+            again.credit, read_in.credit,
+            "the file's credit kept:\n{out}"
+        );
+        // Ours laid over it: the copyright and the city move.
+        let mut ours = read_in.clone();
+        ours.credit.copyright = "© 2026 C. Someone".into();
+        ours.city = "Braga".into();
+        let out = write(xml, &ours, None).unwrap();
+        let again = read(&out).unwrap().over(&Meta::default());
+        assert_eq!(again.credit.copyright, "© 2026 C. Someone");
+        assert_eq!(again.city, "Braga");
+        assert_eq!(again.credit.email, "c@example.org");
+    }
+
+    /// The e-mail changed over another tool's contact struct: its
+    /// address, city and phone stay in the struct, beside ours.
+    #[test]
+    fn a_contact_rewritten_keeps_the_fields_it_does_not_own() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/">
+   <Iptc4xmpCore:CreatorContactInfo
+    Iptc4xmpCore:CiAdrCity="Porto"
+    Iptc4xmpCore:CiEmailWork="c@example.org">
+    <Iptc4xmpCore:CiTelWork>+351 1</Iptc4xmpCore:CiTelWork>
+   </Iptc4xmpCore:CreatorContactInfo>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#;
+        let mut ours = read(xml).unwrap().over(&Meta::default());
+        ours.credit.email = "d@example.org".into();
+        let out = write(xml, &ours, None).unwrap();
+        for want in [
+            "<Iptc4xmpCore:CiEmailWork>d@example.org</Iptc4xmpCore:CiEmailWork>",
+            "<Iptc4xmpCore:CiAdrCity>Porto</Iptc4xmpCore:CiAdrCity>",
+            "<Iptc4xmpCore:CiTelWork>+351 1</Iptc4xmpCore:CiTelWork>",
+        ] {
+            assert!(out.contains(want), "{want} in\n{out}");
+        }
+        assert_eq!(out.matches("CreatorContactInfo").count(), 2, "{out}");
+        assert_eq!(
+            read(&out).unwrap().over(&Meta::default()).credit.email,
+            "d@example.org"
+        );
+    }
+
+    /// A copyright and a city set here, then cleared: both leave the
+    /// file (the city as any text the meta no longer says), and the next
+    /// read does not bring them back. The creator, never cleared, stays.
+    #[test]
+    fn a_credit_cleared_here_leaves_the_file() {
+        let mut set = Meta::default();
+        set.credit.creator = vec!["A. Someone".into()];
+        set.credit.copyright = "© A".into();
+        set.city = "Porto".into();
+        let xml = fresh(&set, None);
+        assert!(xml.contains("© A") && xml.contains("Porto"), "{xml}");
+        let mut cleared = set.clone();
+        cleared.credit.copyright.clear();
+        cleared.city.clear();
+        let out = write_dated(&xml, &cleared, &set, None, || None).unwrap();
+        assert!(!out.contains("© A"), "the copyright gone:\n{out}");
+        assert!(!out.contains("Porto"), "the city gone:\n{out}");
+        assert!(!out.contains("photoshop:City"), "{out}");
+        let back = read(&out).unwrap().over(&cleared);
+        assert_eq!(back, cleared, "nothing brought back:\n{out}");
+        assert!(out.contains("A. Someone"), "{out}");
+    }
+
+    /// A credit this copy never held is another tool's, cleared or
+    /// not: a write from a meta that never said it leaves it.
+    #[test]
+    fn a_credit_never_held_here_stays_in_the_file() {
+        let mut theirs = Meta::default();
+        theirs.credit.copyright = "© Lightroom".into();
+        let xml = fresh(&theirs, None);
+        let ours = Meta {
+            rating: 3,
+            ..Meta::default()
+        };
+        let out = write_dated(&xml, &ours, &Meta::default(), None, || None).unwrap();
+        assert!(out.contains("© Lightroom"), "{out}");
+    }
+
+    /// Our e-mail cleared from another tool's contact struct: the
+    /// e-mail goes, and the struct stays with what it does not own.
+    #[test]
+    fn a_contact_cleared_keeps_the_fields_it_does_not_own() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/">
+   <Iptc4xmpCore:CreatorContactInfo
+    Iptc4xmpCore:CiAdrCity="Porto"
+    Iptc4xmpCore:CiEmailWork="c@example.org"/>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#;
+        let was = read(xml).unwrap().over(&Meta::default());
+        let mut ours = was.clone();
+        ours.credit.email.clear();
+        let out = write_dated(xml, &ours, &was, None, || None).unwrap();
+        assert!(!out.contains("c@example.org"), "{out}");
+        assert!(
+            out.contains("<Iptc4xmpCore:CiAdrCity>Porto</Iptc4xmpCore:CiAdrCity>"),
+            "{out}"
+        );
     }
 }

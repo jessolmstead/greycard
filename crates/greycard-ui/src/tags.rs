@@ -38,6 +38,9 @@ pub struct Tags {
     /// four.
     pub texts: [String; 6],
     pub time_shift: i64,
+    /// The credit, which a metadata preset writes besides (§789), so
+    /// its undo puts it back too.
+    pub credit: greycard_edit::meta::Credit,
 }
 
 impl Tags {
@@ -49,6 +52,7 @@ impl Tags {
             keywords: meta.keywords.clone(),
             texts: Text::ALL.map(|t| meta.text(t).to_string()),
             time_shift: meta.time_shift,
+            credit: meta.credit.clone(),
         }
     }
 
@@ -61,6 +65,7 @@ impl Tags {
             meta.put_text(field, &text);
         }
         meta.set_time_shift(self.time_shift);
+        meta.credit = self.credit;
     }
 }
 
@@ -87,6 +92,7 @@ pub fn notice(change: &Change) -> String {
         Change::Text(field, text) => text_notice(*field, text.is_empty()),
         Change::TimeShift(by) => tr!("Capture time {}", signed(*by)),
         Change::ClearTimeShift => tr!("Capture time as the camera set it"),
+        Change::Preset(_) => tr!("Metadata preset"),
     }
 }
 
@@ -145,6 +151,8 @@ pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) ->
         // one ever do so.
         Change::Text(..) => notice(change),
         Change::TimeShift(_) | Change::ClearTimeShift => tr!("moved in time"),
+        // In 'N frames given a metadata preset and hidden by the filter'
+        Change::Preset(_) => tr!("given a metadata preset"),
     };
     if many {
         tr!(
@@ -542,6 +550,7 @@ mod tests {
             keywords: Vec::new(),
             texts: Default::default(),
             time_shift: 0,
+            credit: Default::default(),
         }
     }
 

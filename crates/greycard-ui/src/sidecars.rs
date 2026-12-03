@@ -64,11 +64,14 @@ fn write_xmp(st: &mut State, file: usize) {
         // The capture time's dates, from the camera's own time, asked
         // only when a shift moves them.
         let (path, meta) = (st.files[file].clone(), st.sidecars[file].meta.clone());
+        let was = st.sidecars[file].meta_as_saved();
         let taken = || crate::panel::time_shift::camera_time(st, file);
         // Said in the log only, whatever the failure: the edit is in
         // the `.gcd`, which says for itself when it is not saved
-        // ([`Unsaved`]), and the XMP goes again at the next save.
-        match xmp::save_dated(&path, &meta, turn, taken) {
+        // ([`Unsaved`]), and the XMP goes again at the next save. A
+        // credit cleared in this save is not taken out by that one:
+        // the sidecar's save moves `was` on whether this lands or not.
+        match xmp::save_dated(&path, &meta, &was, turn, taken) {
             Ok(Some(mark)) => st.sidecars[file].xmp = Some(mark),
             Ok(None) => {}
             Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(&path)),
@@ -775,6 +778,46 @@ pub(crate) mod tests {
         assert!(st.work.unsaved.edits.is_empty());
         for f in &files {
             assert!(greycard_edit::Sidecar::load_as_file(f).unwrap().is_some());
+        }
+        drop(st);
+        remove_scratch(state, &dir);
+    }
+
+    /// A copyright set and saved, then cleared and saved, leaves the
+    /// XMP, saved alone or as a batch; another tool's credit that was
+    /// never taken in stays (§789).
+    #[test]
+    fn a_copyright_cleared_leaves_the_xmp() {
+        let dir = std::env::temp_dir().join(format!("greycard-cleared-xmp-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).expect("a temp dir");
+        let files: Vec<PathBuf> = (0..3)
+            .map(|i| dir.join(format!("IMG_{i:04}.CR3")))
+            .collect();
+        let app = window(3);
+        let (state, _worker) = state_for(&app, files.clone());
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.window.xmp_sidecars = true;
+        st.window.placement = Placement::Beside;
+        let xmp = |f: &PathBuf| std::fs::read_to_string(f.with_extension("xmp")).unwrap();
+        for s in &mut st.sidecars[..3] {
+            s.meta.credit.copyright = "© A".into();
+        }
+        write_file(&mut st, 0);
+        write_files(&mut st, &[1, 2]);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        for f in &files {
+            assert!(xmp(f).contains("© A"), "{}", xmp(f));
+        }
+        for s in &mut st.sidecars[..3] {
+            s.meta.credit.copyright.clear();
+        }
+        write_file(&mut st, 0);
+        write_files(&mut st, &[1, 2]);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        for f in &files {
+            assert!(!xmp(f).contains("© A"), "{}", xmp(f));
         }
         drop(st);
         remove_scratch(state, &dir);

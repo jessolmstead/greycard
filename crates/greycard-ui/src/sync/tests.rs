@@ -295,6 +295,49 @@ fn a_write_goes_to_the_copy_checks_what_stands_there_and_waits_when_it_cannot() 
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A copyright written through to the copy's XMP, then cleared here,
+/// leaves that XMP at the next write: the copy's own sidecar says what
+/// its XMP held (§789).
+#[test]
+fn a_copyright_cleared_here_leaves_the_copys_xmp() {
+    let dir = scratch("write-cleared");
+    let (_local, nas, files, db) = two_places(&dir);
+    let frame = files[0].clone();
+    let copy = nas.join("shoot").join("a.tif");
+    let mut sidecar = Sidecar::default();
+    sidecar.meta.credit.copyright = "© A".into();
+    sidecar.record(exposed(0.5));
+    sidecar.save(&frame).unwrap();
+    let hash = Library::open_read_only(&db)
+        .unwrap()
+        .by_path(&frame)
+        .unwrap()
+        .unwrap()
+        .hash;
+    let write = |s: &Sidecar| Write {
+        frame: frame.clone(),
+        hash: hash.clone(),
+        source: Source::Memory(Box::new(s.clone())),
+        placement: Placement::Beside,
+        xmp: true,
+        copies: vec![Copy {
+            archive: nas.clone(),
+            copy: copy.clone(),
+        }],
+    };
+    let xmp = || std::fs::read_to_string(copy.with_extension("xmp")).unwrap();
+    let out = write_through(&write(&sidecar), &db, &no_beat());
+    assert!(matches!(out[..], [Outcome::Written { .. }]), "{out:?}");
+    assert!(xmp().contains("© A"), "{}", xmp());
+    sidecar.meta.credit.copyright.clear();
+    sidecar.record(exposed(0.6));
+    sidecar.save(&frame).unwrap();
+    let out = write_through(&write(&sidecar), &db, &no_beat());
+    assert!(matches!(out[..], [Outcome::Written { .. }]), "{out:?}");
+    assert!(!xmp().contains("© A"), "{}", xmp());
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// Through the window: an edit saved here is written through to
 /// the archive's copy off the window's thread, and the two sidecars
 /// are the same file; a burst of saves is one write; the XMP beside
@@ -456,7 +499,7 @@ fn a_copy_a_newer_build_saved_is_left_and_so_is_ours() {
     land_sent(&state, &app, &worker);
     let copy = nas.join("shoot").join("a.tif");
     let path = Sidecar::find(&copy).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 14}, "current": {"version": 14, "light": {"exposure": -1.0}}, "saved": 99}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 15}, "current": {"version": 15, "light": {"exposure": -1.0}}, "saved": 99}"#;
     std::fs::write(&path, newer).unwrap();
     save(&state, 2.0);
     land_sent(&state, &app, &worker);

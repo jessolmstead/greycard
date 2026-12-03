@@ -1084,7 +1084,13 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || greycard_library::export_record::camera_time_of(copy);
-        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken) {
+        // What the copy's XMP was last written from: the sidecar that
+        // stands beside the copy, about to be replaced. A credit it
+        // holds and ours does not was cleared since, and leaves the
+        // XMP too (§789); with none there yet, nothing was cleared.
+        let was =
+            Sidecar::read(&dest, &sidecar.start).map_or_else(|_| sidecar.meta.clone(), |s| s.meta);
+        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, &was, turn, taken) {
             tracing::warn!("sync: {}: xmp not written: {e}", file_name(copy));
         }
     }

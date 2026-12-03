@@ -1,8 +1,9 @@
 //! What a frame is worth and what it is called: the rating, the
 //! pick or reject flag, the color label, the keywords, the title and
 //! the caption, and where it was taken in words (the sublocation, the
-//! city, the state or province, and the country); and when it was taken, where the camera's clock was
-//! off, as a shift of the time the camera wrote.
+//! city, the state or province, and the country); who made it and on
+//! what terms (the credit); and when it was taken, where the camera's
+//! clock was off, as a shift of the time the camera wrote.
 //!
 //! This is not part of the edit and never goes through its history.
 //! A rating is a judgment about the picture, not a step in
@@ -229,6 +230,202 @@ pub struct Meta {
     /// [`SHIFT_LIMIT`] either way.
     #[serde(deserialize_with = "time_shift", skip_serializing_if = "is_zero")]
     pub time_shift: i64,
+    /// Who made the frame and on what terms (§789): left out while
+    /// empty. A file holding it is written at its feature level
+    /// ([`crate::levels::CREDIT`]).
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Credit::is_empty")]
+    pub credit: Credit,
+}
+
+/// A copyright's status, as Lightroom offers it and `xmpRights:Marked`
+/// says it: absent, True, False.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CopyrightStatus {
+    #[default]
+    Unknown,
+    Copyrighted,
+    PublicDomain,
+}
+
+impl CopyrightStatus {
+    pub const ALL: [CopyrightStatus; 3] = [
+        CopyrightStatus::Unknown,
+        CopyrightStatus::Copyrighted,
+        CopyrightStatus::PublicDomain,
+    ];
+
+    /// The name the sidecar, the preset and the window use.
+    pub fn name(self) -> &'static str {
+        match self {
+            CopyrightStatus::Unknown => "Unknown",
+            CopyrightStatus::Copyrighted => "Copyrighted",
+            CopyrightStatus::PublicDomain => "PublicDomain",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+}
+
+/// Who made a frame and on what terms (§789).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Credit {
+    /// `dc:creator`, a sequence: one name for most frames.
+    #[serde(deserialize_with = "keywords", skip_serializing_if = "Vec::is_empty")]
+    pub creator: Vec<String>,
+    /// `dc:rights`.
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub copyright: String,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "is_unknown")]
+    pub status: CopyrightStatus,
+    /// `xmpRights:WebStatement`.
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub rights_url: String,
+    /// The creator's contact (`Iptc4xmpCore:CreatorContactInfo`).
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub email: String,
+    #[serde(deserialize_with = "text", skip_serializing_if = "String::is_empty")]
+    pub website: String,
+}
+
+fn is_unknown(s: &CopyrightStatus) -> bool {
+    *s == CopyrightStatus::Unknown
+}
+
+impl Credit {
+    pub fn is_empty(&self) -> bool {
+        *self == Credit::default()
+    }
+}
+
+/// A metadata preset (§789): the fields it writes, each ticked when it
+/// is there. Applying it writes those and leaves the rest of a frame's
+/// meta as it was, so two presets can be laid one after the other.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preset {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creator: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub copyright: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "loose")]
+    pub status: Option<CopyrightStatus>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rights_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sublocation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub city: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub country: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caption: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keywords: Option<Vec<String>>,
+    /// The keywords replace a frame's rather than join them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub keywords_replace: bool,
+}
+
+impl Preset {
+    /// Nothing ticked: it writes nothing.
+    pub fn is_empty(&self) -> bool {
+        Preset {
+            keywords_replace: false,
+            ..self.clone()
+        } == Preset::default()
+    }
+
+    /// The preset's words, each with the field it sets.
+    fn texts(&self) -> [(Text, &Option<String>); 6] {
+        [
+            (Text::Title, &self.title),
+            (Text::Caption, &self.caption),
+            (Text::Sublocation, &self.sublocation),
+            (Text::City, &self.city),
+            (Text::State, &self.state),
+            (Text::Country, &self.country),
+        ]
+    }
+
+    /// The preset in the form a frame holds its fields: the words as
+    /// typed ([`typed`]), the credit's trimmed, the creators and
+    /// keywords each once.
+    pub fn settled(mut self) -> Self {
+        let trim = |o: &mut Option<String>| {
+            if let Some(s) = o {
+                *s = s.trim().to_string();
+            }
+        };
+        for o in [
+            &mut self.copyright,
+            &mut self.rights_url,
+            &mut self.email,
+            &mut self.website,
+        ] {
+            trim(o);
+        }
+        for (field, o) in [
+            (Text::Title, &mut self.title),
+            (Text::Caption, &mut self.caption),
+            (Text::Sublocation, &mut self.sublocation),
+            (Text::City, &mut self.city),
+            (Text::State, &mut self.state),
+            (Text::Country, &mut self.country),
+        ] {
+            if let Some(s) = o {
+                *s = typed(field, s);
+            }
+        }
+        self.creator = self.creator.map(normalize);
+        self.keywords = self.keywords.map(normalize);
+        self
+    }
+
+    /// Its ticked fields written into `meta`; true when that changed
+    /// anything.
+    pub fn apply(&self, meta: &mut Meta) -> bool {
+        let before = meta.clone();
+        let set = |into: &mut String, from: &Option<String>| {
+            if let Some(v) = from {
+                into.clone_from(v);
+            }
+        };
+        if let Some(c) = &self.creator {
+            meta.credit.creator.clone_from(c);
+        }
+        set(&mut meta.credit.copyright, &self.copyright);
+        if let Some(s) = self.status {
+            meta.credit.status = s;
+        }
+        set(&mut meta.credit.rights_url, &self.rights_url);
+        set(&mut meta.credit.email, &self.email);
+        set(&mut meta.credit.website, &self.website);
+        for (field, text) in self.texts() {
+            if let Some(text) = text {
+                meta.set_text(field, text);
+            }
+        }
+        if let Some(words) = &self.keywords {
+            if self.keywords_replace {
+                meta.keywords.clear();
+            }
+            for w in words {
+                meta.add_keyword(w);
+            }
+        }
+        *meta != before
+    }
 }
 
 /// The meta a Lightroom import laid on a frame, field by field, at the
@@ -663,6 +860,8 @@ pub struct Times {
     pub turn: Set,
     #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
     pub time_shift: Set,
+    #[serde(deserialize_with = "loose", skip_serializing_if = "Set::is_unset")]
+    pub credit: Set,
 }
 
 /// The fields of the facts, in one place, so that stamping, pinning
@@ -685,10 +884,12 @@ pub enum Field {
     /// and nothing copies it to another frame (no preset or paste
     /// carries the meta at all).
     TimeShift,
+    /// The credit (§789), one field: the group is one choice in a join.
+    Credit,
 }
 
 impl Field {
-    pub const ALL: [Field; 12] = [
+    pub const ALL: [Field; 13] = [
         Field::Rating,
         Field::Flag,
         Field::Label,
@@ -701,6 +902,7 @@ impl Field {
         Field::Country,
         Field::Turn,
         Field::TimeShift,
+        Field::Credit,
     ];
 
     /// Whether `a` and `b` say the same for this field.
@@ -718,6 +920,7 @@ impl Field {
             Field::Country => a.meta.country == b.meta.country,
             Field::Turn => a.turn == b.turn,
             Field::TimeShift => a.meta.time_shift == b.meta.time_shift,
+            Field::Credit => a.meta.credit == b.meta.credit,
         }
     }
 
@@ -741,6 +944,7 @@ impl Field {
             Field::Country => into.meta.country = from.meta.country.clone(),
             Field::Turn => into.turn = from.turn,
             Field::TimeShift => into.meta.time_shift = from.meta.time_shift,
+            Field::Credit => into.meta.credit = from.meta.credit.clone(),
         }
     }
 
@@ -764,6 +968,7 @@ impl Field {
             // (`Sidecar::owed_taken_off`) was the turn it stands at.
             Field::Turn => serde_json::to_string(&(facts.turn % 4)),
             Field::TimeShift => serde_json::to_string(&facts.meta.time_shift),
+            Field::Credit => serde_json::to_string(&facts.meta.credit),
         }
         .expect("a value serializes");
         blake3::hash(json.as_bytes()).to_hex()[..8].to_string()
@@ -783,6 +988,7 @@ impl Field {
             Field::Country => &times.country,
             Field::Turn => &times.turn,
             Field::TimeShift => &times.time_shift,
+            Field::Credit => &times.credit,
         }
     }
 
@@ -800,6 +1006,7 @@ impl Field {
             Field::Country => &mut times.country,
             Field::Turn => &mut times.turn,
             Field::TimeShift => &mut times.time_shift,
+            Field::Credit => &mut times.credit,
         }
     }
 }
@@ -981,6 +1188,8 @@ pub enum Change {
     TimeShift(i64),
     /// Put each frame back to the time its camera wrote.
     ClearTimeShift,
+    /// A metadata preset's ticked fields (§789).
+    Preset(Box<Preset>),
 }
 
 impl Change {
@@ -1030,6 +1239,7 @@ impl Change {
             Change::AddKeywords(words) => return Change::AddKeywords(normalize(words)),
             Change::RemoveKeyword(word) => return Change::RemoveKeyword(word.trim().to_string()),
             Change::Text(field, text) => return Change::Text(field, typed(field, &text)),
+            Change::Preset(p) => return Change::Preset(Box::new(p.settled())),
             _ => return self,
         };
         if label == Label::None {
@@ -1079,6 +1289,7 @@ impl Change {
                 meta.time_shift != was
             }
             Change::ClearTimeShift => std::mem::take(&mut meta.time_shift) != 0,
+            Change::Preset(p) => p.apply(meta),
         }
     }
 
@@ -1775,5 +1986,82 @@ mod tests {
                 "the clear, though its clock is behind"
             );
         }
+    }
+
+    /// A metadata preset (§789) writes what it ticks and nothing else:
+    /// a copyright preset leaves the title, its words are kept as typed,
+    /// and keywords are added, or replace the frame's when it says so.
+    #[test]
+    fn a_preset_writes_only_what_it_ticks() {
+        let mut meta = Meta {
+            title: "Harbor".into(),
+            keywords: vec!["boats".into()],
+            ..Meta::default()
+        };
+        let copyright = Preset {
+            creator: Some(vec![" A. Photographer ".into(), "a. photographer".into()]),
+            copyright: Some(" © 2026 A. Photographer ".into()),
+            status: Some(CopyrightStatus::Copyrighted),
+            ..Preset::default()
+        };
+        let change = Change::Preset(Box::new(copyright)).settled([&meta]);
+        assert!(change.apply(&mut meta));
+        assert_eq!(meta.credit.creator, ["A. Photographer"]);
+        assert_eq!(meta.credit.copyright, "© 2026 A. Photographer");
+        assert_eq!(meta.credit.status, CopyrightStatus::Copyrighted);
+        assert_eq!(meta.title, "Harbor", "not ticked: left");
+        assert!(!change.apply(&mut meta), "again: nothing moves");
+        let place = Preset {
+            city: Some(" Lisbon\t".into()),
+            keywords: Some(vec!["dusk".into()]),
+            ..Preset::default()
+        };
+        assert!(place.apply(&mut meta));
+        assert_eq!(meta.city, "Lisbon");
+        assert_eq!(meta.keywords, ["boats", "dusk"]);
+        assert_eq!(meta.credit.copyright, "© 2026 A. Photographer", "kept");
+        let replace = Preset {
+            keywords: Some(vec!["night".into()]),
+            keywords_replace: true,
+            ..Preset::default()
+        };
+        assert!(replace.apply(&mut meta));
+        assert_eq!(meta.keywords, ["night"]);
+        assert!(Preset::default().is_empty());
+        assert!(!replace.is_empty());
+        // A preset round-trips through its file, unticked fields out.
+        let json = serde_json::to_string(&place).unwrap();
+        assert!(!json.contains("copyright"), "{json}");
+        assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), place);
+    }
+
+    /// The credit is one field of the join (§789), beside the location's
+    /// own: a copyright set on one copy and a city on the other both
+    /// come through, and a meta with no credit writes no key for it.
+    #[test]
+    fn the_credit_joins_apart_from_the_location() {
+        let mut a = Facts::default();
+        a.meta.credit.copyright = "© A".into();
+        let mut b = Facts::default();
+        b.meta.city = "Lisbon".into();
+        let (mut ta, mut tb) = (Times::default(), Times::default());
+        ta.stamp(&Facts::default(), &a, 10, "ra");
+        tb.stamp(&Facts::default(), &b, 20, "rb");
+        let (joined, _) = join(
+            Side {
+                facts: &a,
+                times: &ta,
+                knows: &["ra"],
+            },
+            Side {
+                facts: &b,
+                times: &tb,
+                knows: &["rb"],
+            },
+        );
+        assert_eq!(joined.meta.credit.copyright, "© A");
+        assert_eq!(joined.meta.city, "Lisbon");
+        let json = serde_json::to_string(&Meta::default()).unwrap();
+        assert!(!json.contains("credit"), "{json}");
     }
 }

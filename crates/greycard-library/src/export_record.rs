@@ -167,7 +167,8 @@ pub fn record_on_disk(
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || camera_time_of(source);
-        match xmp::save_dated(source, &sidecar.meta, turn, taken) {
+        let was = sidecar.meta_as_saved();
+        match xmp::save_dated(source, &sidecar.meta, &was, turn, taken) {
             Ok(Some(mark)) => sidecar.xmp = Some(mark),
             Ok(None) => {}
             Err(e) => log::warn!("{}: xmp not written: {e}", file_name(source)),
@@ -338,7 +339,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 14}, "current": {"version": 14, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 15}, "current": {"version": 15, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()

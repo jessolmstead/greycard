@@ -417,7 +417,8 @@ impl Sidecar {
     /// start (a seed, an import's or a preset's) raises nothing.
     pub fn floors(&self) -> Floors {
         Floors {
-            write: crate::levels::write_floor(self.lines().flat_map(Line::written_edits)),
+            write: crate::levels::write_floor(self.lines().flat_map(Line::written_edits))
+                .max(crate::levels::meta_floor(&self.meta)),
             ..Floors::OURS
         }
     }
@@ -1134,6 +1135,17 @@ impl Sidecar {
     pub fn written_shape(&self) -> Option<Measured> {
         self.shape
             .filter(|_| self.needs_shape() || self.turn_owed.is_some())
+    }
+
+    /// The meta as the file was last read or saved ([`Self::baseline`]),
+    /// before the next save moves it on: an XMP written from this
+    /// sidecar takes out a credit or a place cleared since. The default
+    /// for a sidecar never read from a file, which has cleared nothing.
+    pub fn meta_as_saved(&self) -> meta::Meta {
+        self.baseline
+            .as_ref()
+            .map(|f| f.meta.clone())
+            .unwrap_or_default()
     }
 
     /// The turn an XMP written beside the frame says: an owed one

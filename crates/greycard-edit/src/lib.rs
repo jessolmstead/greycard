@@ -31,6 +31,7 @@ pub mod levels;
 pub mod look;
 pub mod mask;
 pub mod meta;
+pub mod meta_preset;
 pub mod mixer;
 pub mod output_sharpen;
 pub mod preset;

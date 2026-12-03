@@ -58,7 +58,18 @@ pub const LEVELS: &[Level] = &[
         name: "lift",
         holds: |e| e.lift.is_some(),
     },
+    // 2026-11-30: the meta's credit (§789). A build at 13 reads the
+    // meta without it and would drop it. Held by the meta, not by any
+    // edit: [`meta_floor`] says it.
+    Level {
+        level: CREDIT,
+        name: "meta.credit",
+        holds: |_| false,
+    },
 ];
+
+/// The level a credit in the meta raises the file's write floor to.
+pub const CREDIT: u32 = 14;
 
 /// The highest level this build reads and writes under: the table's
 /// last, or [`VERSION`] when it is empty.
@@ -73,6 +84,17 @@ pub const KNOWN: u32 = {
     }
     known
 };
+
+/// The write floor the meta raises a file to: [`CREDIT`] while it holds
+/// a credit, else [`VERSION`]. The file's is the higher of this and its
+/// states' ([`write_floor`]).
+pub fn meta_floor(meta: &crate::meta::Meta) -> u32 {
+    if meta.credit.is_empty() {
+        VERSION
+    } else {
+        CREDIT
+    }
+}
 
 /// The write floor of a file whose written states are `edits`: the
 /// highest level any of them holds, else [`VERSION`].
@@ -151,5 +173,25 @@ mod tests {
         assert_eq!(write_floor([&Edit::default(), &edit]), 13);
         edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// A credit in the meta holds level 14; no edit does, and a meta
+    /// without one holds nothing.
+    #[test]
+    fn a_credit_holds_level_14() {
+        let mut meta = crate::meta::Meta::default();
+        assert_eq!(meta_floor(&meta), VERSION);
+        meta.credit.copyright = "© A".into();
+        assert_eq!(meta_floor(&meta), 14);
+        assert_eq!(KNOWN, 14);
+        let rough = Edit {
+            grain: crate::Grain {
+                roughness: 0.8,
+                ..Default::default()
+            },
+            ..Edit::default()
+        };
+        assert!(!(LEVELS[3].holds)(&rough));
+        assert_eq!(write_floor([&rough]), 11);
     }
 }
