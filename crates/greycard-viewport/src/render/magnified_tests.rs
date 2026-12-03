@@ -673,3 +673,210 @@ fn a_reduced_texture_past_1_to_1_is_the_pictures_blocks() {
     let inside = apart_in_a_texel(&s, &v);
     assert!(inside > 100, "{inside} picture pixels apart in a texel");
 }
+
+/// A frame let past the picture's edge (`Geometry::past_edge`): every
+/// target pixel the picture misses whole is black, as the export
+/// writes it, where a frame not let past it shows the canvas; and the
+/// picture beside it is as it is without the edge, under the output
+/// sharpen too, whose blur reads the picture run on past its edge as
+/// the export's does and not black or the canvas.
+#[test]
+fn a_crop_past_the_edge_is_the_exports_black() {
+    use greycard_edit::geometry::{Crop, Geometry};
+    let Some((device, queue)) = device("a crop past the picture's edge") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (48usize, 32usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: vec![0.18; w * h * 3],
+    };
+    let (sw, sh) = (w as f32, h as f32);
+    renderer.upload(&Halves::from_image(&image, None));
+    for (angle, vertical) in [(10.0f32, 0.0f32), (-6.0, 8.0)] {
+        let g = Geometry {
+            angle,
+            vertical,
+            crop: Some(Crop::of([0.0, 0.0, 1.0, 1.0])),
+            past_edge: true,
+            ..Geometry::default()
+        };
+        let frame = g.frame(sw, sh, None);
+        assert_eq!(frame.size, (sw, sh), "the crop stands as set");
+        // How much of a pixel the picture covers, as the export counts
+        // it; and whether that is all or none of it by a margin, where
+        // a point of the count a rounding from the edge may fall either
+        // way on a card. The pixels the edge runs through are
+        // `past_the_edge_a_pixel_keeps_its_share`'s.
+        let share = |x: u32, y: u32, side: f32| {
+            let at = (
+                frame.origin.0 + x as f32 + 0.5,
+                frame.origin.1 + y as f32 + 0.5,
+            );
+            greycard_render::geometry::covered(&g, (sw, sh), at, side)
+        };
+        let clear = |x: u32, y: u32| {
+            let k = share(x, y, 1.0);
+            (k <= 0.0 || k >= 1.0) && share(x, y, 0.9) == k && share(x, y, 1.1) == k
+        };
+        let on_picture = |x: u32, y: u32| share(x, y, 1.0) >= 1.0;
+        let base = View {
+            matrix: g.matrix(),
+            persp: g.perspective(sw, sh),
+            plane: g.plane_size(sw, sh),
+            cubic: g.resamples(),
+            frame_origin: frame.origin,
+            frame_size: frame.size,
+            ..view_of(w, h, 1.0, (sw / 2.0, sh / 2.0))
+        };
+        let lit = *shot(&mut renderer, w as u32, h as u32, &base).get_pixel(24, 16);
+        assert!(lit[0] > 60, "{lit:?}");
+        for sharpened in [false, true] {
+            let mut v = View {
+                empty_black: true,
+                ..base.clone()
+            };
+            if sharpened {
+                v.output_sharpen.amount = 2.0;
+                v.output_sharpen.radius = 1.0;
+                v.output_sharpen.threshold = 0.0;
+            }
+            let black = shot(&mut renderer, w as u32, h as u32, &v);
+            let canvas = shot(
+                &mut renderer,
+                w as u32,
+                h as u32,
+                &View {
+                    empty_black: false,
+                    ..v.clone()
+                },
+            );
+            let what = format!("angle {angle}, vertical {vertical}, sharpened {sharpened}");
+            let (mut empty, mut covered) = (0, 0);
+            for y in 0..h as u32 {
+                for x in 0..w as u32 {
+                    if !clear(x, y) {
+                        continue;
+                    }
+                    let px = black.get_pixel(x, y);
+                    if on_picture(x, y) {
+                        covered += 1;
+                        // A flat picture is flat to its edge: nothing
+                        // dark drawn in by the sharpen's blur.
+                        for c in 0..3 {
+                            assert!(
+                                (i32::from(px[c]) - i32::from(lit[c])).abs() <= 1,
+                                "{what}: {x},{y} {px:?} {lit:?}"
+                            );
+                        }
+                    } else {
+                        empty += 1;
+                        assert_eq!(px.0, [0, 0, 0, 255], "{what}: {x},{y}");
+                        assert_eq!(
+                            canvas.get_pixel(x, y).0,
+                            [255, 0, 255, 255],
+                            "{what}: {x},{y}"
+                        );
+                    }
+                }
+            }
+            assert!(empty > 30 && covered > 800, "{what}: {empty} {covered}");
+        }
+    }
+}
+
+/// A frame let past the picture's edge keeps of each pixel the share
+/// the picture covers, as the export does
+/// (`greycard_render::geometry::covered`): at 1:1 of each target
+/// pixel, so the edge is smooth along its length, and at 400% of each
+/// block, which is one color whole and never cut through by the edge.
+/// Black where the picture misses a pixel whole, the picture where it
+/// covers it whole.
+#[test]
+fn past_the_edge_a_pixel_keeps_its_share() {
+    use greycard_edit::geometry::{Crop, Geometry};
+    let Some((device, queue)) = device("the edge of a crop past the picture") else {
+        return;
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    let (w, h) = (48usize, 32usize);
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data: vec![0.18; w * h * 3],
+    };
+    let (sw, sh) = (w as f32, h as f32);
+    renderer.upload(&Halves::from_image(&image, None));
+    for (angle, vertical) in [(10.0f32, 0.0f32), (-6.0, 8.0)] {
+        let g = Geometry {
+            angle,
+            vertical,
+            crop: Some(Crop::of([0.0, 0.0, 1.0, 1.0])),
+            past_edge: true,
+            ..Geometry::default()
+        };
+        let frame = g.frame(sw, sh, None);
+        let share = |x: u32, y: u32| {
+            let at = (
+                frame.origin.0 + x as f32 + 0.5,
+                frame.origin.1 + y as f32 + 0.5,
+            );
+            greycard_render::geometry::covered(&g, (sw, sh), at, 1.0)
+        };
+        // A point of the count a rounding from the edge may fall
+        // either way on a card: a sixteenth of the picture's level.
+        for zoom in [1u32, 4] {
+            let v = View {
+                matrix: g.matrix(),
+                persp: g.perspective(sw, sh),
+                plane: g.plane_size(sw, sh),
+                cubic: g.resamples(),
+                frame_origin: frame.origin,
+                frame_size: frame.size,
+                empty_black: true,
+                ..view_of(w, h, zoom as f32, (sw / 2.0, sh / 2.0))
+            };
+            let s = shot(&mut renderer, zoom * w as u32, zoom * h as u32, &v);
+            let lit = *s.get_pixel(zoom * w as u32 / 2, zoom * h as u32 / 2);
+            assert!(lit[0] > 60, "{lit:?}");
+            let what = format!("angle {angle}, vertical {vertical}, zoom {zoom}");
+            let (mut edge, mut empty, mut whole) = (0, 0, 0);
+            for by in 0..h as u32 {
+                for bx in 0..w as u32 {
+                    let k = share(bx, by);
+                    let first = *s.get_pixel(zoom * bx, zoom * by);
+                    for i in 0..zoom * zoom {
+                        let px = s.get_pixel(zoom * bx + i % zoom, zoom * by + i / zoom);
+                        assert_eq!(*px, first, "{what}: block {bx},{by} pixel {i}");
+                    }
+                    for c in 0..3 {
+                        let (got, top) = (f32::from(first[c]), f32::from(lit[c]));
+                        // Its share of the picture's light, under the
+                        // curve; a sixteenth of the share either way.
+                        let light = greycard_core::color::srgb_decode(top / 255.0);
+                        let at = |k: f32| {
+                            greycard_core::color::srgb_encode(light * k.clamp(0.0, 1.0)) * 255.0
+                        };
+                        assert!(
+                            got >= at(k - 1.0 / 16.0) - 1.5 && got <= at(k + 1.0 / 16.0) + 1.5,
+                            "{what}: block {bx},{by} {first:?} {lit:?} {k}"
+                        );
+                    }
+                    if k <= 0.0 {
+                        empty += 1;
+                    } else if k >= 1.0 {
+                        whole += 1;
+                    } else {
+                        edge += 1;
+                    }
+                }
+            }
+            assert!(
+                edge > 40 && empty > 30 && whole > 800,
+                "{what}: {edge} {empty} {whole}"
+            );
+        }
+    }
+}

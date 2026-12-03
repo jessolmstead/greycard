@@ -837,6 +837,18 @@ msgstr ""
 msgid "Stands {} up as {}."
 msgstr ""
 
+#. Crop section: the switch that lets the crop past the picture's edge
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Past the edge"
+msgstr ""
+
+#. Crop section: the Past the edge switch's hover text
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid ""
+"Lets the crop reach past the picture after a turn or a perspective. What the "
+"picture does not cover is exported black."
+msgstr ""
+
 #. Crop section: the list of composition guides over the crop
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Guides"

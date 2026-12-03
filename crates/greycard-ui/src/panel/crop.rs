@@ -27,6 +27,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
+    app.set_geo_past_edge(geometry.past_edge);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
 }
 
@@ -473,11 +474,19 @@ pub(crate) fn refit_crop(app: &App, sw: f32, sh: f32, settled: bool, camera: Opt
         None => true,
         Some(r) => ((current.w * pw) / (current.h * ph) / r - 1.0).abs() < 0.01,
     };
-    if geometry.fits(&current, sw, sh) && shape_ok && geometry.crop.is_some() {
+    // A crop let past the edge holds where the picture has left it (a
+    // turn, a tilt), so it stays where it was put.
+    if geometry.holds(&current, sw, sh) && shape_ok && geometry.crop.is_some() {
         return;
     }
     let ratio = ratio.unwrap_or((current.w * pw) / (current.h * ph));
-    let mut fitted = geometry.largest_fit(current.center(), ratio, sw, sh);
+    // A new shape for a crop let past the edge may pass it too; with
+    // no crop stored the frame starts on the picture either way.
+    let mut fitted = if geometry.crop.is_some() {
+        geometry.largest_holding(current.center(), ratio, sw, sh)
+    } else {
+        geometry.largest_fit(current.center(), ratio, sw, sh)
+    };
     if fitted.w < 1e-4 || fitted.h < 1e-4 {
         fitted = geometry.largest_fit((0.5, 0.5), ratio, sw, sh);
     }
@@ -829,6 +838,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
             app.get_aspect_custom().as_str(),
         ),
         portrait: app.get_portrait(),
+        past_edge: app.get_geo_past_edge(),
     }
 }
 
@@ -1073,6 +1083,51 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // The crop let past the picture's edge, or held on it again. Held
+    // again, the stored crop is drawn in about its own center
+    // (`Geometry::drawn_in`): a refit would start from the crop in
+    // force, which with the switch off is already the largest about
+    // the plane's center. Let out, nothing moves, but for the crop that
+    // was drawn in on the way off and not touched since: that one goes
+    // back to where it was, so off and on again loses nothing.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        // The crop the switch last drew in, and what it was before.
+        let drawn_from = std::cell::Cell::new(None::<(Crop, Crop)>);
+        app.on_past_edge_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let (sw, sh, settled) = {
+                let st = state.borrow();
+                (
+                    st.develop.source_size.0 as f32,
+                    st.develop.source_size.1 as f32,
+                    !st.develop.edit.needs_frame(),
+                )
+            };
+            let geometry = read_geometry(&app);
+            let sized = settled && sw > 0.0 && sh > 0.0;
+            let remembered = drawn_from.take();
+            if let Some(crop) = geometry.crop.filter(|_| sized) {
+                if !geometry.past_edge {
+                    let drawn = geometry.drawn_in(&crop, sw, sh);
+                    if [drawn.x, drawn.y, drawn.w, drawn.h]
+                        .iter()
+                        .all(|v| v.is_finite())
+                    {
+                        set_crop(&app, Some(drawn));
+                        drawn_from.set(read_geometry(&app).crop.map(|shown| (shown, crop)));
+                    }
+                } else if let Some((_, was)) =
+                    remembered.filter(|(drawn, was)| *drawn == crop && geometry.holds(was, sw, sh))
+                {
+                    set_crop(&app, Some(was));
+                }
+            }
+            app.invoke_view_changed();
+        });
+    }
     // A slider let go, an aspect typed and accepted or left: the change
     // is over, and what it does to a Fill may be asked for now
     // (`geometry_held`).
@@ -1102,6 +1157,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_aspect_name("Free".into());
             app.set_aspect_fitted("Free".into());
             app.set_portrait(false);
+            app.set_geo_past_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();

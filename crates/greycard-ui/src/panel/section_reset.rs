@@ -131,6 +131,7 @@ pub(crate) fn reset_section(
             g.crop = o.crop;
             g.aspect = o.aspect;
             g.portrait = o.portrait;
+            g.past_edge = o.past_edge;
         }
         // The quarter turns and the mirror taken back by the very moves
         // that made them, which carry the crop and the keystone with
@@ -207,7 +208,12 @@ pub(crate) fn section_at_reset(
         "demosaic" => {
             edit.demosaic == original.demosaic && edit.highlight_fill == original.highlight_fill
         }
-        "crop" => g.crop == o.crop && g.aspect == o.aspect && g.portrait == o.portrait,
+        "crop" => {
+            g.crop == o.crop
+                && g.aspect == o.aspect
+                && g.portrait == o.portrait
+                && g.past_edge == o.past_edge
+        }
         "rotate" => g.turns == o.turns && g.flip == o.flip && g.angle == o.angle,
         "perspective" => {
             g.vertical == o.vertical

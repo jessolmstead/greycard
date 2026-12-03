@@ -140,6 +140,12 @@ pub struct View {
     pub persp: [f32; 2],
     pub plane: (f32, f32),
     pub cubic: bool,
+    /// The frame may reach past the picture's edge
+    /// (`Geometry::past_edge`), and what of it the picture does not
+    /// cover is drawn black, as the export writes it, not as the
+    /// canvas. Off while cropping, where the frame is the bounds and
+    /// the canvas shows past the picture as it always has.
+    pub empty_black: bool,
     /// The rectangle of the leveled plane the view shows, source
     /// pixels: the crop, or the turned source's bounds while cropping.
     pub frame_origin: (f32, f32),
@@ -162,6 +168,13 @@ pub struct View {
     /// scopes to weigh by (`scope.wgsl`). Only the analysis draw of
     /// [`Renderer::analyze`] sets it; the alpha is 1 otherwise.
     pub weigh_by: Option<usize>,
+    /// Write into the alpha the share of each pixel the picture covers
+    /// where the frame reaches past its edge (`empty_black`), and leave
+    /// the pixel the picture's own color, for the scopes to weigh by
+    /// as they do by a mask: they count the picture, not the black
+    /// beside it. Only the analysis draw of [`Renderer::analyze`] sets
+    /// it.
+    pub weigh_share: bool,
     pub vignette: Vignette,
     pub grain: Grain,
     /// The unsharp mask on the finished picture, its radius in the
@@ -242,6 +255,7 @@ impl View {
             persp: [0.0, 0.0],
             plane: (1.0, 1.0),
             cubic: false,
+            empty_black: false,
             frame_origin: (0.0, 0.0),
             frame_size: (1.0, 1.0),
             curves: greycard_edit::Curves::default().bake(),
@@ -251,6 +265,7 @@ impl View {
             show_sharpen: false,
             mask_alone: false,
             weigh_by: None,
+            weigh_share: false,
             vignette: Vignette::default(),
             grain: Grain::default(),
             output_sharpen: OutputSharpen::default(),

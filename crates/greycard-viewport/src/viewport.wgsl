@@ -31,8 +31,11 @@ struct Params {
     // The rectangle of the leveled plane on show; the plane's size;
     // the rows of the matrix taking a point of the plane about its
     // center to the source about its (`Geometry::matrix`); the
-    // perspective's row in persp.xy (`Geometry::perspective`); and
-    // whether that lands between pixels (cubic.x).
+    // perspective's row in persp.xy (`Geometry::perspective`), and in
+    // persp.z whether a frame pixel off the source is black
+    // (`View::empty_black`), in persp.w whether the alpha is the
+    // picture's share of the pixel (`View::weigh_share`); and whether that lands between pixels
+    // (cubic.x).
     frame_origin: vec2<f32>,
     frame_size: vec2<f32>,
     plane: vec2<f32>,
@@ -492,7 +495,37 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // once a pixel of its resized picture.
     let taps = u32(p.minify.x + 0.5);
     let minified = taps > 1u;
-    if (at.x < 0.0 || at.y < 0.0 || at.x >= p.image.x || at.y >= p.image.y) {
+    // A frame let past the picture's edge keeps of each pixel the
+    // share the picture covers, as the export does (`covered`): of
+    // the target pixel here, and past 1:1 of the whole block, so a
+    // block the edge runs through is one color and not cut by it.
+    var share = 1.0;
+    if (p.persp.z > 0.5) {
+        var about = q;
+        var across = 1.0 / p.zoom;
+        if (p.minify.z > 0.0) {
+            about = (floor(q / p.minify.z) + 0.5) * p.minify.z;
+            across = p.minify.z;
+        }
+        share = covered(about, across);
+        // Under focus peaking's bare draw (tile.z) the picture runs on
+        // as its edge over the whole frame, so the step to black is
+        // not there to be measured as the sharpest thing in it and
+        // painted; the draw after the paint (tile.w) writes the edge
+        // and the black over it.
+        if (p.tile.z > 0.5) {
+            share = 1.0;
+        }
+        // Black where the picture misses it whole, as the export
+        // writes it. Not in the output sharpen's first pass: there the
+        // picture runs on as its edge, read clamped below, as the
+        // export has it until its last step (`sample_of` in the render
+        // crate's `geometry.rs`), so the blur at the edge is the
+        // export's and not one held at the picture's last texel.
+        if (share <= 0.0 && !(p.osharp.w > 0.5 && p.osharp.w < 1.5)) {
+            return vec4<f32>(0.0, 0.0, 0.0, select(1.0, 0.0, p.range.w > 0.5 || p.persp.w > 0.5));
+        }
+    } else if (at.x < 0.0 || at.y < 0.0 || at.x >= p.image.x || at.y >= p.image.y) {
         // Nothing of the source is here, so nothing of a mask either:
         // the canvas, as outside the frame (the turned source's
         // corners, which crop mode shows).
@@ -503,7 +536,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // the grain and the output sharpen among it, is one color a
     // picture pixel: a block (`magnify`). Whether a target pixel is
     // picture or canvas was settled above, at its own center, so the
-    // picture's edges stay where they were. `here` is the center of
+    // picture's edges stay where they were (a frame let past the
+    // picture's edge apart: its blocks are whole). `here` is the center of
     // the target pixel holding that center, one of the block's own,
     // for the output sharpen to read its blur at: a pixel's center,
     // so its taps never lean past the picture's edge onto the mark of
@@ -1011,6 +1045,14 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
     }
     // #endif
+    // A pixel the edge of a frame let past the picture runs through:
+    // its share of the picture, the rest black, as the export has it.
+    // For the scopes (persp.w) it keeps the picture's color, and the
+    // share goes into the alpha they weigh by: they count the picture.
+    // Mixed with the black in light, as the export mixes it.
+    if (p.persp.w < 0.5 && share < 1.0) {
+        e = encode(decode(e) * share);
+    }
     // The scopes' analysis draw stops here, at the export space's
     // encoded values: what the file will hold, whatever the monitor.
     var d = e;
@@ -1019,7 +1061,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // on, then the overlays alone (tile.w), over the paint, every
     // other pixel left as it is.
     let bare = p.tile.z > 0.5;
-    var overlaid = false;
+    // A pixel the edge of a frame let past the picture runs through is
+    // drawn over the paint too: the bare draw had it whole.
+    var overlaid = share < 1.0;
     if (p.cubic.w < 0.5) {
         // Sample the table at its grid: the first and last points sit
         // half a texel in from the edges.
@@ -1076,7 +1120,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (p.tile.w > 0.5 && !overlaid) {
         discard;
     }
-    return vec4<f32>(d, scope_weight(count, weights));
+    return vec4<f32>(d, scope_weight(count, weights) * select(1.0, share, p.persp.w > 0.5));
 }
 
 // The scopes weighed by a mask: its coverage in the alpha, which the
@@ -1845,6 +1889,22 @@ fn to_texture(s: vec2<f32>) -> vec2<f32> {
 // crate begins.
 fn frame_at(pt: vec2<f32>) -> vec2<f32> {
     return (pt - p.tile.xy - p.view * 0.5) / p.zoom + p.center;
+}
+
+// How much of the square `across` wide about the frame position `q`
+// the picture covers: the share of a grid of points over it, four a
+// side, that fall on the source, as `covered` in the render crate's
+// `geometry.rs` counts them.
+fn covered(q: vec2<f32>, across: f32) -> f32 {
+    var on = 0.0;
+    for (var k = 0; k < 16; k = k + 1) {
+        let o = (vec2<f32>(f32(k % 4), f32(k / 4)) + 0.5) / 4.0 - 0.5;
+        let s = source_of(q + o * across);
+        if (s.x >= 0.0 && s.y >= 0.0 && s.x < p.image.x && s.y < p.image.y) {
+            on = on + 1.0;
+        }
+    }
+    return on / 16.0;
 }
 
 // The source position under a frame position: the perspective first,

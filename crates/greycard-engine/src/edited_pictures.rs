@@ -1968,6 +1968,47 @@ pub mod tests {
         assert!(at_full > at_own + 60, "{at_full} against {at_own}");
     }
 
+    /// A crop let past the picture's edge is in the edit's thumbnail as
+    /// the export has it: the corners the turned picture leaves are
+    /// black, and the picture between them is not.
+    #[test]
+    fn a_thumbnail_of_a_crop_past_the_edge_has_its_black_corners() {
+        let (w, h) = (BIG as usize, BIG as usize * 2 / 3);
+        let reduced = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.18; w * h * 3],
+        };
+        let edit = Edit {
+            geometry: Geometry {
+                angle: 10.0,
+                crop: Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0])),
+                past_edge: true,
+                ..Geometry::default()
+            },
+            ..Edit::default()
+        };
+        let finish = Finish {
+            edit,
+            turn: 0,
+            source: (w as u32, h as u32),
+            full: (w as u32, h as u32),
+            rasters: Default::default(),
+            clip_level: 1.0,
+            guide: None,
+            kind: greycard_render::finish::Source::SCENE,
+            white: None,
+            detail: None,
+            camera: None,
+            own_curve: None,
+        };
+        let big = make(&reduced, &finish).unwrap().big;
+        let at = |x: u32, y: u32| big.rgb[((y * big.width + x) * 3) as usize];
+        assert_eq!(at(0, 0), 0, "a corner");
+        assert_eq!(at(big.width - 1, big.height - 1), 0, "the corner across");
+        assert!(at(big.width / 2, big.height / 2) > 60, "the picture");
+    }
+
     /// A frame edited without being opened: its sidecar saved on disk
     /// with a brightening, the window holding it as edited, its
     /// thumbnail asked for. The camera's comes first, then the pool's

@@ -26,6 +26,9 @@ export component CropSection inherits Section {
     in-out property <bool> portrait;
     in property <bool> portrait-shown;
     in property <bool> portrait-live: true;
+    // The crop may reach past the picture's edge (`Geometry.past_edge`).
+    in-out property <bool> past-edge;
+    callback past-edge-toggled();
     // Draw in hand: the next drag on the picture, inside the crop
     // too, draws a fresh one (`Viewport.crop-draw-armed`).
     in-out property <bool> crop-draw-armed;
@@ -216,6 +219,21 @@ export component CropSection inherits Section {
                 color: Theme.text-muted;
                 font-size: Theme.font-sm;
                 vertical-alignment: center;
+            }
+        }
+        // Where the crop may lie: held on the picture, or let out past
+        // it to the corners a turn or a perspective leaves empty, which
+        // the export writes black.
+        past-edge-toggle := Toggle {
+            // Crop section: the switch that lets the crop past the picture's edge
+            label: @tr("Past the edge");
+            // Crop section: the Past the edge switch's hover text
+            tip: @tr("Lets the crop reach past the picture after a turn or a perspective. What the picture does not cover is exported black.");
+            checked: root.past-edge;
+            follows: true;
+            toggled => {
+                root.past-edge = !root.past-edge;
+                root.past-edge-toggled();
             }
         }
         // The guide over the crop in crop mode: a view's, so the

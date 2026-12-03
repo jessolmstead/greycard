@@ -91,6 +91,14 @@ pub const LEVELS: &[Level] = &[
         name: "own_render",
         holds: |e| e.own_render.is_some(),
     },
+    // 2026-12-03: a crop let past the picture's edge. A build at 17
+    // reads the crop as held on the picture, shows the largest that
+    // fits where it does not, and would drop the switch.
+    Level {
+        level: 18,
+        name: "geometry.past_edge",
+        holds: |e| e.geometry.past_edge,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -305,5 +313,22 @@ mod tests {
         edit.geometry.stretch = 0.0;
         assert_eq!(write_floor([&edit]), 16);
         assert!(!(LEVELS[4].holds)(&edit) && (LEVELS[5].holds)(&edit));
+    }
+
+    /// An edit whose crop may pass the picture's edge holds level 18,
+    /// with a crop or without; one held on the picture holds nothing
+    /// of it, whatever its crop.
+    #[test]
+    fn a_crop_past_the_edge_holds_level_18() {
+        let mut edit = Edit::default();
+        edit.geometry.past_edge = true;
+        assert_eq!(write_floor([&edit]), 18);
+        assert!((LEVELS[7].holds)(&edit));
+        edit.lift = Some(1.0);
+        assert_eq!(write_floor([&Edit::default(), &edit]), 18);
+        edit.geometry.past_edge = false;
+        edit.geometry.angle = 5.0;
+        edit.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
+        assert_eq!(write_floor([&edit]), 13);
     }
 }
