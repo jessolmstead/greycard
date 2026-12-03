@@ -98,9 +98,13 @@ impl<'de> Deserialize<'de> for ProfileChoice {
     }
 }
 
+fn one() -> f32 {
+    1.0
+}
+
 /// The CAMERA section of an edit: what the sensor's color is taken
 /// through, before everything else.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, from = "Read")]
 pub struct Camera {
     pub profile: ProfileChoice,
@@ -113,22 +117,51 @@ pub struct Camera {
     /// own profile, in memory as in the file. Read only where the
     /// named profile carries a curve.
     pub tone_curve: bool,
+    /// Strength of a named DCP profile's look table (0..=2, default 1.0).
+    pub amount: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            profile: ProfileChoice::default(),
+            look_table: false,
+            tone_curve: false,
+            amount: 1.0,
+        }
+    }
 }
 
 /// The section as a sidecar holds it, before the one rule the edit
 /// keeps in memory: no tone curve's switch on the file's own profile.
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 #[serde(default)]
 struct Read {
     profile: ProfileChoice,
     look_table: bool,
     tone_curve: bool,
+    #[serde(default = "one")]
+    amount: f32,
+}
+
+impl Default for Read {
+    fn default() -> Self {
+        let d = Camera::default();
+        Self {
+            profile: d.profile,
+            look_table: d.look_table,
+            tone_curve: d.tone_curve,
+            amount: d.amount,
+        }
+    }
 }
 
 impl From<Read> for Camera {
     fn from(r: Read) -> Camera {
+        let named = !r.profile.is_embedded();
         Camera {
-            tone_curve: r.tone_curve && !r.profile.is_embedded(),
+            tone_curve: r.tone_curve && named,
+            amount: Camera::clamp_amount(!named, r.amount),
             profile: r.profile,
             look_table: r.look_table,
         }
@@ -144,7 +177,11 @@ impl Serialize for Camera {
         let named = !self.profile.is_embedded();
         let table = self.look_table && named;
         let curve = self.tone_curve && named;
-        let mut st = s.serialize_struct("Camera", 1 + usize::from(table) + usize::from(curve))?;
+        let amount = self.writes_amount();
+        let mut st = s.serialize_struct(
+            "Camera",
+            1 + usize::from(table) + usize::from(curve) + usize::from(amount),
+        )?;
         st.serialize_field("profile", &self.profile)?;
         if table {
             st.serialize_field("look_table", &true)?;
@@ -156,6 +193,11 @@ impl Serialize for Camera {
         } else {
             st.skip_field("tone_curve")?;
         }
+        if amount {
+            st.serialize_field("amount", &self.amount)?;
+        } else {
+            st.skip_field("amount")?;
+        }
         st.end()
     }
 }
@@ -164,15 +206,33 @@ impl Camera {
     /// Choose a profile on the panel. Choosing the one already chosen
     /// changes nothing, so an old edit keeps its picture; any other
     /// choice is [`Camera::take`].
+    /// Whether the amount is written: on a named profile, away from
+    /// 100%. The file's write floor counts it ([`crate::levels`]).
+    pub(crate) fn writes_amount(&self) -> bool {
+        !self.profile.is_embedded() && (self.amount - 1.0).abs() >= 1e-4
+    }
+
     pub fn choose(&mut self, profile: ProfileChoice) {
         if profile != self.profile {
             // The tone curve's switch stays as it was from one DCP to
-            // another, and goes off on the file's own profile.
+            // another, and goes off on the file's own profile. Amount
+            // resets to 100% when switching profiles.
             self.take(&Camera {
                 profile,
                 look_table: false,
                 tone_curve: self.tone_curve,
+                amount: 1.0,
             });
+        }
+    }
+
+    /// Clamp a camera profile look-table amount to `0.0..=2.0`,
+    /// resetting to `1.0` for `Embedded` or non-finite values.
+    pub fn clamp_amount(embedded: bool, amount: f32) -> f32 {
+        if embedded || !amount.is_finite() {
+            1.0
+        } else {
+            amount.clamp(0.0, 2.0)
         }
     }
 
@@ -184,6 +244,7 @@ impl Camera {
         self.profile = from.profile.clone();
         self.look_table = !self.profile.is_embedded();
         self.tone_curve = from.tone_curve && !self.profile.is_embedded();
+        self.amount = Self::clamp_amount(self.profile.is_embedded(), from.amount);
     }
 
     /// Whether the switch asks for a profile's tone curve: on, and a DCP
@@ -197,6 +258,11 @@ impl Camera {
     /// profile; that is no table.
     pub fn applies_look_table(&self) -> bool {
         self.look_table && !self.profile.is_embedded()
+    }
+
+    /// Strength of the DCP look table (0..=2; 1.0 when embedded).
+    pub fn look_amount(&self) -> f32 {
+        Self::clamp_amount(!self.applies_look_table(), self.amount)
     }
 
     /// Whether laying `from` over this one would leave it as it is: how
@@ -591,6 +657,7 @@ mod tests {
             profile: natural.clone(),
             look_table: false,
             tone_curve: false,
+            amount: 1.0,
         };
         c.choose(natural.clone());
         assert!(!c.look_table);
@@ -614,6 +681,7 @@ mod tests {
             profile: ProfileChoice::Named("Natural".into()),
             look_table: true,
             tone_curve: true,
+            amount: 1.0,
         };
         let json = serde_json::to_string(&c).unwrap();
         assert_eq!(
@@ -959,5 +1027,29 @@ mod tests {
         use crate::testing::Unasked;
         assert!(Camera::default().profile(&Unasked).is_none());
         assert!(crate::Edit::default().settings(&Unasked).profile.is_none());
+    }
+
+    #[test]
+    fn camera_amount_defaults_clamps_and_omits_when_unity() {
+        let mut c = Camera {
+            profile: ProfileChoice::Named("Natural".into()),
+            look_table: true,
+            tone_curve: false,
+            amount: 1.0,
+        };
+        assert_eq!(c.look_amount(), 1.0);
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(!json.contains("amount"), "1.0 omitted: {json}");
+
+        c.amount = 1.5;
+        let json = serde_json::to_string(&c).unwrap();
+        assert!(json.contains("\"amount\":1.5"), "{json}");
+        let round: Camera = serde_json::from_str(&json).unwrap();
+        assert!((round.amount - 1.5).abs() < 1e-5);
+
+        c.amount = 5.0;
+        assert_eq!(c.look_amount(), 2.0);
+        c.choose(ProfileChoice::Embedded);
+        assert_eq!(c.amount, 1.0);
     }
 }

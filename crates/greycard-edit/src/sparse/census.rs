@@ -95,6 +95,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ),
     ("enum Shape::Depth {..}", 12, "variant"),
     ("lift", 13, "null"),
+    ("camera.amount", 14, "1.0"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -713,6 +714,7 @@ fn camera_tree(c: &Camera) -> Value {
         profile => en_of(profile_choice_enum),
         look_table,
         tone_curve,
+        amount,
     })
 }
 
@@ -959,6 +961,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
         tone_curve: true,
+        amount: 0.75,
     };
     e.placed_under = 1;
     let a = &mut e.adjustments[0];
@@ -1510,11 +1513,26 @@ fn write_the_filled_defaults() {
 fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
     for (name, mut e) in edits() {
         e.lift = None;
+        // A later level's field out too: it would hold its own.
+        e.camera.amount = 1.0;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");
         let mut s = crate::Sidecar::default();
         s.record(e);
         assert!(!s.to_json().contains("\"lift\""), "{name}");
+    }
+}
+
+/// No edit without a profile's amount is held at its level or writes
+/// it: the golden edits and the census's own, their amount at 100%,
+/// write at the floor below it, and say nothing of it.
+#[test]
+fn an_edit_without_a_profile_amount_keeps_its_floor_and_writes_none() {
+    for (name, mut e) in edits() {
+        e.camera.amount = 1.0;
+        assert!(crate::levels::write_floor([&e]) < 14, "{name}");
+        let json = serde_json::to_value(&e).unwrap();
+        assert!(json["camera"].get("amount").is_none(), "{name}");
     }
 }

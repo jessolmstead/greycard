@@ -677,6 +677,7 @@ impl Edit {
             // loader reads the file once and keeps it (see [`camera`]).
             profile: self.camera.profile(loader),
             profile_look: self.camera.applies_look_table(),
+            profile_look_amount: self.camera.look_amount(),
             demosaic: self.demosaic.method(),
             denoise: self.noise.profiled_runs().then(|| DenoiseOptions {
                 strength: Strength::Fixed(self.noise.strength),

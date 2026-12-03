@@ -1034,6 +1034,27 @@ impl Preset {
         }
     }
 
+    /// Apply this preset over `base` scaled by `amount` (`0.0..=2.0`,
+    /// `1.0` = as authored, `0.0` = leaves `base` unchanged). Every
+    /// numeric adjustment carried by this preset interpolates or
+    /// extrapolates smoothly from `base` toward `self.applied(base)`
+    /// clamped to each control's valid range.
+    pub fn apply_scaled(&self, base: &Edit, amount: f32) -> Edit {
+        let target = self.applied(base);
+        let a = if amount.is_finite() {
+            amount.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        if (a - 1.0).abs() < 1e-4 {
+            return target;
+        }
+        if a < 1e-4 {
+            return base.clone();
+        }
+        scale_edit(base, &target, a)
+    }
+
     /// This preset with its camera's tone curve switch kept only where
     /// `loader` says the DCP it names carries a curve
     /// ([`crate::camera::Camera::settle`]): what a door that lays a
@@ -1143,6 +1164,230 @@ impl Preset {
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
+}
+
+/// `a` taken `t` of the way to `b`, held to `lo..=hi`. A value the
+/// preset leaves as it is stays as it is, in range or not: a sidecar
+/// may hold one past a slider's ends (an import, a wider range then),
+/// and a preset that does not move it must not clip it.
+fn lerp(a: f32, b: f32, t: f32, lo: f32, hi: f32) -> f32 {
+    if a == b {
+        return a;
+    }
+    (a + (b - a) * t).clamp(lo, hi)
+}
+
+fn sample_linear_curve(pts: &[[f32; 2]], x: f32, neutral: f32) -> f32 {
+    if pts.is_empty() {
+        return neutral;
+    }
+    if x <= pts[0][0] {
+        return pts[0][1];
+    }
+    let last = pts.len() - 1;
+    if x >= pts[last][0] {
+        return pts[last][1];
+    }
+    for w in pts.windows(2) {
+        if x >= w[0][0] && x <= w[1][0] {
+            let span = (w[1][0] - w[0][0]).max(1e-6);
+            let u = ((x - w[0][0]) / span).clamp(0.0, 1.0);
+            return w[0][1] + (w[1][1] - w[0][1]) * u;
+        }
+    }
+    neutral
+}
+
+fn scale_point_curve(
+    base: &[[f32; 2]],
+    target: &[[f32; 2]],
+    a: f32,
+    neutral: impl Fn(f32) -> f32,
+) -> Vec<[f32; 2]> {
+    if base == target {
+        return target.to_vec();
+    }
+    target
+        .iter()
+        .map(|&[x, y]| {
+            let by = sample_linear_curve(base, x, neutral(x));
+            [x, lerp(by, y, a, 0.0, 1.0)]
+        })
+        .collect()
+}
+
+fn scale_light(b: &crate::Light, t: &crate::Light, a: f32) -> crate::Light {
+    let mut out = *t;
+    out.exposure = lerp(b.exposure, t.exposure, a, -5.0, 5.0);
+    let bc = b.tone.contrast.max(1e-3);
+    let tc = t.tone.contrast.max(1e-3);
+    if b.tone.contrast != t.tone.contrast {
+        out.tone.contrast = (bc * (tc / bc).powf(a)).clamp(0.5, 2.0);
+    }
+    out.tone.highlights = lerp(b.tone.highlights, t.tone.highlights, a, -2.0, 2.0);
+    out.tone.midtones = lerp(b.tone.midtones, t.tone.midtones, a, -2.0, 2.0);
+    out.tone.shadows = lerp(b.tone.shadows, t.tone.shadows, a, -2.0, 2.0);
+    out.tone.whites = lerp(b.tone.whites, t.tone.whites, a, -2.0, 2.0);
+    out.tone.blacks = lerp(b.tone.blacks, t.tone.blacks, a, -0.3, 0.3);
+    out
+}
+
+fn scale_color(b: &crate::Color, t: &crate::Color, a: f32) -> crate::Color {
+    let mut out = *t;
+    out.vibrance = lerp(b.vibrance, t.vibrance, a, -1.0, 1.0);
+    out.saturation = lerp(b.saturation, t.saturation, a, -1.0, 1.0);
+    out
+}
+
+fn scale_detail(b: &crate::Detail, t: &crate::Detail, a: f32) -> crate::Detail {
+    let mut out = *t;
+    out.texture = lerp(b.texture, t.texture, a, -1.0, 1.0);
+    out.clarity = lerp(b.clarity, t.clarity, a, -1.0, 1.0);
+    out.structure = lerp(b.structure, t.structure, a, -1.0, 1.0);
+    out.dehaze = lerp(b.dehaze, t.dehaze, a, -1.0, 1.0);
+    out.sharpen = lerp(b.sharpen, t.sharpen, a, -1.0, 1.0);
+    out.output_sharpen = lerp(
+        b.output_sharpen,
+        t.output_sharpen,
+        a,
+        crate::output_sharpen::SHARE_MIN,
+        crate::output_sharpen::SHARE_MAX,
+    );
+    out
+}
+
+fn scale_curves(b: &crate::Curves, t: &crate::Curves, a: f32) -> crate::Curves {
+    let mut out = t.clone();
+    out.parametric.highlights = lerp(
+        b.parametric.highlights,
+        t.parametric.highlights,
+        a,
+        -1.0,
+        1.0,
+    );
+    out.parametric.lights = lerp(b.parametric.lights, t.parametric.lights, a, -1.0, 1.0);
+    out.parametric.darks = lerp(b.parametric.darks, t.parametric.darks, a, -1.0, 1.0);
+    out.parametric.shadows = lerp(b.parametric.shadows, t.parametric.shadows, a, -1.0, 1.0);
+    out.rgb = scale_point_curve(&b.rgb, &t.rgb, a, |x| x);
+    out.red = scale_point_curve(&b.red, &t.red, a, |x| x);
+    out.green = scale_point_curve(&b.green, &t.green, a, |x| x);
+    out.blue = scale_point_curve(&b.blue, &t.blue, a, |x| x);
+    out.red_green = scale_point_curve(&b.red_green, &t.red_green, a, |_| 0.5);
+    out.blue_yellow = scale_point_curve(&b.blue_yellow, &t.blue_yellow, a, |_| 0.5);
+    out
+}
+
+fn scale_mixer(b: &crate::Mixer, t: &crate::Mixer, a: f32) -> crate::Mixer {
+    let mut out = *t;
+    for i in 0..crate::mixer::BANDS {
+        out.hue[i] = lerp(b.hue[i], t.hue[i], a, -30.0, 30.0);
+        out.saturation[i] = lerp(b.saturation[i], t.saturation[i], a, -1.0, 1.0);
+        out.luminance[i] = lerp(b.luminance[i], t.luminance[i], a, -1.0, 1.0);
+    }
+    out
+}
+
+fn scale_grading(b: &crate::Grading, t: &crate::Grading, a: f32) -> crate::Grading {
+    let mut out = *t;
+    out.shadows.saturation = lerp(b.shadows.saturation, t.shadows.saturation, a, 0.0, 1.0);
+    out.midtones.saturation = lerp(b.midtones.saturation, t.midtones.saturation, a, 0.0, 1.0);
+    out.highlights.saturation = lerp(
+        b.highlights.saturation,
+        t.highlights.saturation,
+        a,
+        0.0,
+        1.0,
+    );
+    out.balance = lerp(b.balance, t.balance, a, -1.0, 1.0);
+    out
+}
+
+fn scale_tint(b: &crate::Tint, t: &crate::Tint, a: f32) -> crate::Tint {
+    let mut out = *t;
+    out.amount = lerp(b.amount, t.amount, a, 0.0, 1.0);
+    out
+}
+
+fn scale_look(b: &crate::Look, t: &crate::Look, a: f32) -> crate::Look {
+    let mut out = t.clone();
+    out.light = scale_light(&b.light, &t.light, a);
+    out.curves = scale_curves(&b.curves, &t.curves, a);
+    out.mixer = scale_mixer(&b.mixer, &t.mixer, a);
+    out.color = scale_color(&b.color, &t.color, a);
+    out.grading = scale_grading(&b.grading, &t.grading, a);
+    out.tint = scale_tint(&b.tint, &t.tint, a);
+    out.detail = scale_detail(&b.detail, &t.detail, a);
+    out.grain.amount = lerp(b.grain.amount, t.grain.amount, a, -1.0, 1.0);
+    out
+}
+
+fn scale_edit(base: &Edit, target: &Edit, a: f32) -> Edit {
+    let mut out = target.clone();
+    out.light = scale_light(&base.light, &target.light, a);
+    out.color = scale_color(&base.color, &target.color, a);
+    out.detail = scale_detail(&base.detail, &target.detail, a);
+    out.curves = scale_curves(&base.curves, &target.curves, a);
+    out.mixer = scale_mixer(&base.mixer, &target.mixer, a);
+    for i in 0..crate::mixer::BANDS {
+        out.bw.weights[i] = lerp(base.bw.weights[i], target.bw.weights[i], a, -1.0, 1.0);
+    }
+    out.bw.strength = lerp(
+        base.bw.strength,
+        target.bw.strength,
+        a,
+        0.0,
+        crate::bw::STRENGTH_MAX,
+    );
+    out.grading = scale_grading(&base.grading, &target.grading, a);
+    out.tint = scale_tint(&base.tint, &target.tint, a);
+    out.vignette.amount = lerp(base.vignette.amount, target.vignette.amount, a, -3.0, 3.0);
+    out.grain.amount = lerp(base.grain.amount, target.grain.amount, a, 0.0, 1.0);
+    out.output_sharpen.amount = lerp(
+        base.output_sharpen.amount,
+        target.output_sharpen.amount,
+        a,
+        0.0,
+        crate::output_sharpen::AMOUNT_MAX,
+    );
+    out.noise.strength = lerp(
+        base.noise.strength,
+        target.noise.strength,
+        a,
+        crate::Noise::STRENGTH_MIN,
+        crate::Noise::STRENGTH_MAX,
+    );
+    if base.look_lut.lut == target.look_lut.lut {
+        out.look_lut.strength = lerp(
+            base.look_lut.strength,
+            target.look_lut.strength,
+            a,
+            0.0,
+            1.0,
+        );
+    } else {
+        out.look_lut.strength = (target.look_lut.strength * a).clamp(0.0, 1.0);
+    }
+    if !target.camera.profile.is_embedded() {
+        if base.camera.profile == target.camera.profile {
+            out.camera.amount = lerp(base.camera.amount, target.camera.amount, a, 0.0, 2.0);
+        } else {
+            out.camera.amount = (target.camera.amount * a).clamp(0.0, 2.0);
+        }
+    }
+    for adj in &mut out.adjustments {
+        if let Some(ba) = base
+            .adjustments
+            .iter()
+            .find(|x| x.id == adj.id && x.mask == adj.mask)
+        {
+            adj.opacity = lerp(ba.opacity, adj.opacity, a, 0.0, 1.0);
+            adj.look = scale_look(&ba.look, &adj.look, a);
+        } else {
+            adj.opacity = (adj.opacity * a).clamp(0.0, 1.0);
+            adj.look = scale_look(&crate::Look::default(), &adj.look, a);
+        }
+    }
+    out
 }
 
 /// An error's own words: a file system's without the "sidecar: " that
@@ -1821,6 +2066,7 @@ mod tests {
             profile: ProfileChoice::Named(name.into()),
             look_table: true,
             tone_curve,
+            amount: 1.0,
         };
         let on = |name: &str| {
             Preset::from_edit(
@@ -1874,6 +2120,7 @@ mod tests {
             profile: ProfileChoice::Named(name.into()),
             look_table,
             tone_curve: false,
+            amount: 1.0,
         };
         let edit_on = |camera: Camera| Edit {
             camera,
@@ -3361,5 +3608,68 @@ mod tests {
                 .unwrap()
                 .contains(&"crop".into())
         );
+    }
+
+    #[test]
+    fn apply_scaled_interpolates_and_boosts_preset_controls() {
+        let mut base = Edit::default();
+        base.light.exposure = 0.2;
+        base.color.saturation = 0.1;
+
+        let mut look = Edit::default();
+        look.light.exposure = 1.0;
+        look.light.tone.contrast = 1.44;
+        look.color.saturation = 0.5;
+        look.curves.parametric.highlights = -0.4;
+        look.curves.rgb = vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]];
+        look.vignette.amount = -1.0;
+
+        let preset = Preset::from_edit(
+            "Warm",
+            &look,
+            &[
+                Section::Light,
+                Section::Color,
+                Section::Curves,
+                Section::Vignette,
+            ],
+        );
+
+        assert_eq!(preset.apply_scaled(&base, 0.0), base);
+        assert_eq!(preset.apply_scaled(&base, 1.0), preset.applied(&base));
+
+        let half = preset.apply_scaled(&base, 0.5);
+        assert!((half.light.exposure - 0.6).abs() < 1e-5);
+        assert!((half.light.tone.contrast - 1.2).abs() < 1e-4);
+        assert!((half.color.saturation - 0.3).abs() < 1e-5);
+        assert!((half.curves.parametric.highlights + 0.2).abs() < 1e-5);
+        assert!((half.curves.rgb[1][1] - 0.55).abs() < 1e-5);
+        assert!((half.vignette.amount + 0.5).abs() < 1e-5);
+
+        let boosted = preset.apply_scaled(&base, 2.0);
+        assert!((boosted.light.exposure - 1.8).abs() < 1e-5);
+        assert!((boosted.color.saturation - 0.9).abs() < 1e-5);
+        assert!((boosted.curves.parametric.highlights + 0.8).abs() < 1e-5);
+        assert!((boosted.curves.rgb[1][1] - 0.7).abs() < 1e-5);
+        assert!((boosted.vignette.amount + 2.0).abs() < 1e-5);
+    }
+
+    /// A value past its slider's ends that the preset does not move is
+    /// left as it is at any amount, not clipped to the range.
+    #[test]
+    fn apply_scaled_leaves_what_the_preset_does_not_move() {
+        let mut base = Edit::default();
+        base.light.exposure = 7.0;
+        base.light.tone.contrast = 3.0;
+        base.grain.amount = 1.5;
+        let mut look = base.clone();
+        look.color.saturation = 0.5;
+        let preset = Preset::from_edit("Sat", &look, &[Section::Light, Section::Color]);
+        for amount in [0.5, 1.5] {
+            let out = preset.apply_scaled(&base, amount);
+            assert_eq!(out.light.exposure, 7.0, "{amount}");
+            assert_eq!(out.light.tone.contrast, 3.0, "{amount}");
+            assert_eq!(out.grain.amount, 1.5, "{amount}");
+        }
     }
 }

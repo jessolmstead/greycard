@@ -200,6 +200,14 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     }
     if b.camera.profile == a.camera.profile && b.camera.tone_curve != a.camera.tone_curve {
         out.push(switched("Profile tone curve", a.camera.tone_curve));
+    } else if b.camera.profile == a.camera.profile
+        && b.camera.tone_curve == a.camera.tone_curve
+        && (b.camera.amount - a.camera.amount).abs() > 1e-4
+    {
+        out.push(format!(
+            "Camera profile amount {:.0}%",
+            a.camera.amount * 100.0
+        ));
     } else if b.camera != a.camera {
         out.push(match &a.camera.profile {
             crate::camera::ProfileChoice::Embedded => "Camera profile embedded".to_string(),

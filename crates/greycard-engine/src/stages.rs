@@ -451,6 +451,7 @@ impl PartialEq for PrepareOptions {
             white_point,
             profile,
             profile_look,
+            profile_look_amount,
             look_baseline,
             demosaic,
             highlights,
@@ -465,6 +466,7 @@ impl PartialEq for PrepareOptions {
         let b = &other.settings;
         same_profile(profile, &b.profile)
             && *profile_look == b.profile_look
+            && profile_look_amount.to_bits() == b.profile_look_amount.to_bits()
             && *look_baseline == b.look_baseline
             && *white_point == b.white_point
             && *demosaic == b.demosaic
@@ -557,6 +559,8 @@ pub enum Stage {
         profile: Option<ProfileRef>,
         /// Whether the profile's look table goes on after its map.
         profile_look: bool,
+        /// Strength of the profile's look table (0..=2).
+        profile_look_amount: f32,
         /// The baseline it is read at
         /// ([`DevelopSettings::look_baseline`]).
         look_baseline: f32,
@@ -1242,6 +1246,7 @@ pub fn stages(
             s.op(Stage::IntoWorking {
                 profile: settings.profile.clone().map(ProfileRef),
                 profile_look: settings.profile_look,
+                profile_look_amount: settings.profile_look_amount,
                 look_baseline: settings.look_baseline,
                 orientation: facts.orientation().expect("a raw's orientation"),
             });

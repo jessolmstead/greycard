@@ -7554,6 +7554,7 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // finish.
         look_table: _,
         tone_curve,
+        amount: _,
     } = camera;
     seen.mark("camera.tone_curve", *tone_curve);
     assert_eq!(

@@ -1902,6 +1902,7 @@ mod tests {
                     profile: ProfileChoice::Named("P".into()),
                     look_table: true,
                     tone_curve: curve,
+                    amount: 1.0,
                 },
                 look_lut: LookLut {
                     lut: look.map_or(LutChoice::None, |n| LutChoice::Named(n.into())),

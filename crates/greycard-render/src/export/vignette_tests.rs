@@ -71,6 +71,7 @@ fn finishes() -> Vec<(Edit, finish::Source)> {
             profile: ProfileChoice::Named("P".into()),
             look_table: true,
             tone_curve: true,
+            amount: 1.0,
         },
         ..Default::default()
     };

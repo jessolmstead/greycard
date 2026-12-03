@@ -65,6 +65,8 @@ pub struct DevelopSettings {
     /// by default; an edit made before the table was applied turns it
     /// off to keep its picture.
     pub profile_look: bool,
+    /// Strength of the profile's look table (0..=2, default 1.0).
+    pub profile_look_amount: f32,
     /// The stops the consumer's default develop brightens the picture
     /// by, its `BaselineExposure`: the look table is read that much and
     /// the profile's `BaselineExposureOffset` above the develop, where
@@ -111,6 +113,7 @@ impl Default for DevelopSettings {
             white_point: WhitePoint::AsShot,
             profile: None,
             profile_look: true,
+            profile_look_amount: 1.0,
             look_baseline: 0.0,
             demosaic: DemosaicMethod::default(),
             highlights: HighlightMode::default(),
@@ -974,12 +977,14 @@ pub fn finish(
     // exposure, the file's BaselineExposure plus the profile's offset;
     // the consumer's baseline stands for the first.
     if settings.profile_look
+        && settings.profile_look_amount > 1e-4
         && let Some(profile) = &settings.profile
         && let Some(look) = &profile.look
         && !look.is_identity()
     {
         let stops = settings.look_baseline + profile.baseline_exposure_offset.unwrap_or(0.0);
-        profile::MapStage::look((**look).clone(), stops)?.apply(&mut image);
+        profile::MapStage::look_with_amount((**look).clone(), stops, settings.profile_look_amount)?
+            .apply(&mut image);
     }
     let image = orient(image, prepared.orientation);
     let clip_level = prepared.ceiling * CLIP_FRACTION;

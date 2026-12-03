@@ -26,6 +26,7 @@ fn the_tone_curve_switch_is_laid_only_where_the_list_has_a_curve() {
                     profile: ProfileChoice::Named(name.into()),
                     look_table: true,
                     tone_curve: true,
+                    amount: 1.0,
                 },
                 ..Edit::default()
             },
@@ -63,6 +64,7 @@ fn a_paste_onto_the_open_frame_keeps_no_switch_its_profile_lacks() {
             profile: ProfileChoice::Named("Flat".into()),
             look_table: true,
             tone_curve,
+            amount: 1.0,
         },
         ..Edit::default()
     };

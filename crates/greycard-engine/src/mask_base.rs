@@ -274,6 +274,7 @@ mod tests {
             profile: ProfileChoice::Named("Natural".into()),
             look_table: false,
             tone_curve: false,
+            amount: 1.0,
         };
         let off = base_edit(&edit, Size::Full);
         assert_eq!(off.light, Edit::default().light);
@@ -283,6 +284,7 @@ mod tests {
             profile: ProfileChoice::Embedded,
             look_table: true,
             tone_curve: false,
+            amount: 1.0,
         };
         assert_eq!(base_edit(&own, Size::Full).light, Edit::default().light);
         edit.camera.look_table = true;
@@ -315,6 +317,7 @@ mod tests {
                 profile: ProfileChoice::Named("Natural".into()),
                 look_table: true,
                 tone_curve: false,
+                amount: 1.0,
             },
             ..Edit::default()
         };

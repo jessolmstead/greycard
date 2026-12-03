@@ -90,11 +90,32 @@ impl MapStage {
     /// sidecar, and a scale of infinity or zero would make every pixel
     /// NaN.
     pub fn look(table: HueSatMap, stops: f32) -> Result<Self> {
+        Self::look_with_amount(table, stops, 1.0)
+    }
+
+    /// Like [`MapStage::look`], scaling the table's hue/saturation/value
+    /// deltas by `amount` (`0.0..=2.0`, `1.0` = as authored).
+    ///
+    /// Pre-scales the LUT entries once up front (trilinear lookup is
+    /// linear in the deltas) so the per-pixel loop pays zero extra work.
+    pub fn look_with_amount(mut table: HueSatMap, stops: f32, amount: f32) -> Result<Self> {
         let stops = if stops.is_finite() {
             stops.clamp(-MAX_LOOK_STOPS, MAX_LOOK_STOPS)
         } else {
             0.0
         };
+        let amount = if amount.is_finite() {
+            amount.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        if (amount - 1.0).abs() > 1e-4 {
+            for entry in &mut table.data {
+                entry[0] *= amount;
+                entry[1] = (1.0 + (entry[1] - 1.0) * amount).max(0.0);
+                entry[2] = (1.0 + (entry[2] - 1.0) * amount).max(0.0);
+            }
+        }
         let mut stage = Self::new(table)?;
         stage.exposure = stops.exp2();
         stage.hold_gamut = true;
@@ -594,5 +615,34 @@ mod tests {
         for (got, want) in image.data.iter().zip([0.1, 0.05, 0.025, 0.025, 0.05, 0.1]) {
             assert!((got - want).abs() < 1e-5, "{got} is not {want}");
         }
+    }
+
+    #[test]
+    fn look_with_amount_scales_from_identity_to_boosted() {
+        let mut map = HueSatMap::identity(6, 3, 1);
+        for e in &mut map.data {
+            e[1] = 1.2;
+            e[2] = 0.8;
+        }
+        let px = [0.4, 0.2, 0.1];
+        let zero = MapStage::look_with_amount(map.clone(), 0.0, 0.0).unwrap();
+        let one = MapStage::look_with_amount(map.clone(), 0.0, 1.0).unwrap();
+        let plain = MapStage::look(map.clone(), 0.0).unwrap();
+        let two = MapStage::look_with_amount(map, 0.0, 2.0).unwrap();
+
+        let p0 = zero.pixel(px);
+        for (a, b) in p0.iter().zip(px) {
+            assert!((a - b).abs() < 1e-5, "0% should be identity: {p0:?}");
+        }
+        let p1 = one.pixel(px);
+        let pp = plain.pixel(px);
+        for (a, b) in p1.iter().zip(pp) {
+            assert!((a - b).abs() < 1e-5, "100% should match plain look");
+        }
+        let p2 = two.pixel(px);
+        assert!(
+            p2[0] < p1[0] && p1[0] < px[0],
+            "200% should deepen val_scale=0.8: px={px:?} p1={p1:?} p2={p2:?}"
+        );
     }
 }

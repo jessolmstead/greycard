@@ -355,6 +355,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         white_point,
         profile: chosen_profile(&camera_profile)?,
         profile_look: true,
+        profile_look_amount: 1.0,
         // Settled per file once it is decoded, as the demosaic is.
         look_baseline: 0.0,
         // Settled per file once its mosaic is known

@@ -58,6 +58,13 @@ pub const LEVELS: &[Level] = &[
         name: "lift",
         holds: |e| e.lift.is_some(),
     },
+    // 2026-11-30: a named profile's amount away from 100%. A build at
+    // 13 reads the profile at full strength and would drop the amount.
+    Level {
+        level: 14,
+        name: "camera.amount",
+        holds: |e| e.camera.writes_amount(),
+    },
 ];
 
 /// The highest level this build reads and writes under: the table's
@@ -151,5 +158,21 @@ mod tests {
         assert_eq!(write_floor([&Edit::default(), &edit]), 13);
         edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// A named profile's amount away from 100% holds level 14; at 100%,
+    /// or on the file's own profile, where it is not written, nothing.
+    #[test]
+    fn a_profile_amount_holds_level_14() {
+        use crate::camera::ProfileChoice;
+        let mut edit = Edit::default();
+        edit.camera.choose(ProfileChoice::Named("A".into()));
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.camera.amount = 1.5;
+        assert_eq!(write_floor([&edit]), 14);
+        assert!((LEVELS[3].holds)(&edit));
+        edit.camera.choose(ProfileChoice::Embedded);
+        edit.camera.amount = 1.5;
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 }

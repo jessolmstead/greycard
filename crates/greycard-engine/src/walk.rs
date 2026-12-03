@@ -1437,11 +1437,13 @@ fn turnless(steps: &[Step]) -> Vec<Step> {
             Step::Op(Stage::IntoWorking {
                 profile,
                 profile_look,
+                profile_look_amount,
                 look_baseline,
                 ..
             }) => Step::Op(Stage::IntoWorking {
                 profile: profile.clone(),
                 profile_look: *profile_look,
+                profile_look_amount: *profile_look_amount,
                 look_baseline: *look_baseline,
                 orientation: Orientation::Normal,
             }),
