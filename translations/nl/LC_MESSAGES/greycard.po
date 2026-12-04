@@ -3251,6 +3251,11 @@ msgstr ""
 msgid "Arguments; {{file}} for the files, else they come last"
 msgstr ""
 
+#. Edit in: whether a raw tool corrects the lens distortion
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "The app corrects the lens"
+msgstr ""
+
 #. Export presets: the button that adds one
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Add..."
@@ -6245,6 +6250,22 @@ msgstr "beelden maken..."
 msgid "{first} and {last}"
 msgstr "{first} en {last}"
 
+#. Status line: a Best or Fast fill whose window is past the
+#. remove's largest, made by Patch's model instead.
+#. WORDING PENDING the user's approval.
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid ""
+"developing... {name} is too large for the remove, so Patch is at work on it"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}, {at} of {of}"
+msgstr "ontwikkelen... het vulmodel werkt aan {name}, {at} van {of}"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}"
+msgstr "ontwikkelen... het vulmodel werkt aan {name}"
+
 #. Status line: the highlight fill's picture to come
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... the highlight fill is at work"
@@ -6297,14 +6318,6 @@ msgstr "{name} blijft zoals hij was: het verwijderen heeft een GPU nodig"
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
 msgstr "{name} blijft zoals hij was: het vulmodel is mislukt ({why})"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}, {at} of {of}"
-msgstr "ontwikkelen... het vulmodel werkt aan {name}, {at} van {of}"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}"
-msgstr "ontwikkelen... het vulmodel werkt aan {name}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "failed: {message}"
@@ -6516,21 +6529,34 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
 #, fuzzy
+msgid "{app} would not start"
+msgstr ", {failed} wilden niet schrijven"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
 msgid "{n} raw sent to {app}"
 msgid_plural "{n} raws sent to {app}"
 msgstr[0] "{n} foto niet op {label}"
 msgstr[1] "{n} foto's niet op {label}"
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-#, fuzzy
-msgid "{app} would not start"
-msgstr ", {failed} wilden niet schrijven"
-
-#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "{n} raw sent to {app}; it would not start for the rest"
 msgid_plural "{n} raws sent to {app}; it would not start for the rest"
 msgstr[0] ""
 msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many raws"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many folders"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{file} back from {app}"
+msgstr "{} van {}"
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
@@ -6889,6 +6915,13 @@ msgstr "de catalogus lezen..."
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "the import failed: {}"
 msgstr "de import is mislukt: {}"
+
+#: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr ""
+"Er is geen bibliotheek om in te importeren: deze installatie heeft geen "
+"gegevensmap."
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
@@ -7868,6 +7901,12 @@ msgstr "Heeft {need} GiB VRAM nodig, {have} beschikbaar. Gebruik Lap."
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr "Heeft {need} GiB VRAM nodig, {have} beschikbaar. Gebruik Lap."
+
+#. A removal too large for the card whatever is closed or freed;
+#. Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+msgid "The fill is too large for this card. Use Patch."
+msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

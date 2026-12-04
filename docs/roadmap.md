@@ -72,9 +72,12 @@ the reasoning lives in `docs/notes.md`.
       sharpen, and making the working set, each one submission still;
       and the shown picture held through a settle after the window let
       it go (about 0.8 GB at 102 MP)
-- [ ] A library's rows of Panasonic and Olympus bodies read again for
-      their lens (§798): a column to mark them, set by maker in the
-      migration, read as the lift is
+- [ ] The background readers' memory measured on a Mac (§800): the
+      log's buffer line beside the footprint, on 100 MP raws
+- [ ] A preset or a sync reading a whole raw on the window's thread
+      for its mosaic (§800)
+- [ ] A rawler source built from a caller's own map (§800), so a
+      sparse read needs no buffer at all; upstream
 - [ ] The maker note's lens name upstream to rawler (§798), then our
       reader removed
 - [ ] The CA measure on Metal and AMD: which operation parts from the
@@ -362,6 +365,30 @@ On a fanless laptop the fit view follows a slider without a wait,
 the sharpen included, and the first Subject mask is there in ten
 seconds.
 
+- [ ] Black and white on a dim, noisy frame still mottles under a
+      weight (§802): a wider mean that stops at edges on every level,
+      an à-trous of two or three passes into the held texture, where
+      the two-level mean tried bled lips into skin
+- [ ] The mixer's Luminance sliders read from the wide mean too
+      (§802): built on the issue's branch, halves their mottling on
+      skin, moves a color edit by up to 19 levels at fine colored
+      detail; the owner's call
+- [ ] A wide mean refused for want of memory stays per pixel until
+      the next develop lands; ask again when the lend gives memory
+      back (§802)
+- [ ] The live frame's cost since 0.12, about 1.4 times on lavapipe
+      (§801). First a pipeline compiled for the kind of edit, with
+      WGSL overrides, so a default edit's shader leaves out the look,
+      AgX, profile, and grain code it never runs: the picture bit for
+      bit the same. Then the gamut op's 20-step bisection, a little
+      over half the cost: a quicker reach held to a stated tolerance
+      against the CPU, the owner's call. Waits on the reporter saying
+      whether a drag is still slow a minute after the open (issue 372)
+- [ ] After a slider rests the settle's unsplit parts hold the card
+      half a second; on an integrated card the sharpen's planes are
+      remade at every develop (§745, §753); and a drag's first move
+      can meet a prefetch stage already running, up to 1.8 s on an
+      Iris Xe, since a stage gives way only at its end (§801)
 - [ ] The prefetch's mount check on a Mac (§707): `getfsstat` is
       untested there; open a folder on a share and one on a local
       disk and read the log's prefetch lines
@@ -1278,7 +1305,9 @@ clears or a tester asks for it.
       key again, kept across frame changes and not across runs; the
       frame's own Original as the reference too, for a before and
       after side by side. Asked for to match color and exposure
-      across frames (issue 339; pixls, 2026-12-02). The full version,
+      across frames (issue 339; pixls, 2026-12-02). A divider dragged
+      across one picture, before on one side and after on the other,
+      is the same view's second layout (issue 339, 2026-12-03). The full version,
       the reference redeveloped at the viewport's size and following
       a proof, waits for someone to ask
 - [ ] A menu bar: File, Edit, View, Frame and Help through Slint's
@@ -1300,6 +1329,24 @@ clears or a tester asks for it.
       mask or cut from it, and an experienced tester could not find
       the way; the Masks tab wants the next shape's entry under the
       mask it joins, with the mode in view. Asked 2026-10-18
+- [ ] A Lightroom catalog macOS will not let us read says only
+      "unable to open database file": say that macOS refused and
+      where to allow it. And the in-place note of a catalog with no
+      -wal is drawn in the warning's red though it reassures; both
+      need words signed off (issue 368)
+- [ ] The left pane's width kept for Library and for the Loupe
+      apart: narrow while editing, wide in the Library for long
+      folder names, where today one width serves both (discussion 59,
+      2026-12-03)
+- [ ] The zoom and the place looked at kept for each frame through a
+      session, so going back and forth between two frames compares
+      the same detail (discussion 311, 2026-12-03)
+- [ ] Fisheye lenses: today every fisheye in lensfun is left out,
+      since the distortion code assumes a rectilinear lens. First
+      their vignetting and chromatic aberration from the profile, the
+      projection left alone; then an optional straighten (issue 364)
+- [ ] The keys page's row for the backslash key reworded: a tester
+      found the before and after only by trying it (issue 339)
 - [ ] The left pane's gaps as a drag that wins: today a drag moves
       room only between a list cut short and one grown past its floor,
       so on a window where every list fits no gap is live (§603). The
@@ -1712,6 +1759,10 @@ clears or a tester asks for it.
       both parity floors; 4-bit fails them. A CPU branch in `Remove`
       with a RAM check, and the file in the registry (issue 153;
       asked for again on a 4 GB card, issue 316)
+- [ ] A fill too large for the card, refused before the card's budget
+      is first read (§799): today that one waits for the walk
+- [ ] The two fill words of §799 (too large for this card; Patch at
+      work on it) signed off
 - [ ] The window's loan (§786), what is left: an export from the
       window lending as a removal does; the loan kept over a slider
       move or a stroke where it now goes back and out again; and the

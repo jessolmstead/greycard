@@ -80,6 +80,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The off-card record keys on the build, its commit too
     // (`greycard_ai::runtime::set_build_label`).
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // The budget on the buffers a raw's length the library's readers
+    // hold at once, from the machine's memory, before any reads.
+    if let Some(ram) = greycard_ai::ram::physical() {
+        greycard_core::decode::set_physical_memory(ram);
+    }
     // Before anything is said. The line is for the person at the
     // terminal, not the log, which knows where it is.
     if let Some(log) = log::start(cli.verbose, greycard_version::LABEL) {
@@ -1663,6 +1668,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     let (texture, drew) = renderer.render(vw, vh, &view);
+                    if drew {
+                        crate::panel::drag::drawn(|done| renderer.when_done(done));
+                    }
                     if let Some(at) = st.develop.turn_pressed.take() {
                         tracing::info!(
                             "turn: on screen {:.0} ms after the key, the develop there read \
@@ -1744,6 +1752,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
                         crate::panel::stall::readback_asked();
+                        app.window().request_redraw();
+                    } else if renderer.wide_mean_waits() {
+                        // The black and white's mean is drawn in a frame
+                        // once the picture and its white have rested.
                         app.window().request_redraw();
                     }
                     // `--turn` has a key still to press, and the
@@ -2287,8 +2299,9 @@ pub(crate) fn save_at_quit(
             crate::panel::browser::file_name(p)
         );
     }
-    // A merge's edit whose own save failed, its file never listed (in a
-    // session that writes no sidecars, none is ever saved).
+    // A merge's edit (or a raw tool's file's) whose own save failed, its
+    // file never listed (in a session that writes no sidecars, none is
+    // ever saved).
     for p in st
         .work
         .merge_edits
@@ -2296,7 +2309,7 @@ pub(crate) fn save_at_quit(
         .filter(|_| st.window.write_sidecars)
     {
         tracing::warn!(
-            "{}: the merge's edit was never saved, and is lost at the quit",
+            "{}: its first edit was never saved, and is lost at the quit",
             crate::panel::browser::file_name(p)
         );
     }
@@ -2791,6 +2804,9 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
     let (app_weak, state, choices) = (app.as_weak(), state.clone(), choices.clone());
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, CHOICES_EVERY, move || {
+        // The buffers a raw's length pooled and unused past their idle
+        // time let go, whether or not a reader calls in.
+        greycard_core::decode::expire_pooled();
         // The stall watch's look, whoever holds the state.
         if let Some(app) = app_weak.upgrade() {
             crate::panel::stall::tick(&app);
@@ -2801,6 +2817,11 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
         choices.write(&app, &st, false);
         keep_last_file(&mut st, &app);
         crate::panel::develop_wait::tick(&st, &app);
+        crate::panel::drag::tick(std::time::Instant::now(), || {
+            if let Some(renderer) = st.develop.renderer.as_ref() {
+                renderer.poll_done();
+            }
+        });
     });
     timer
 }

@@ -3206,6 +3206,11 @@ msgstr ""
 msgid "Arguments; {{file}} for the files, else they come last"
 msgstr ""
 
+#. Edit in: whether a raw tool corrects the lens distortion
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "The app corrects the lens"
+msgstr ""
+
 #. Export presets: the button that adds one
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Add..."
@@ -6035,6 +6040,22 @@ msgstr "이미지 만드는 중..."
 msgid "{first} and {last}"
 msgstr "{first} 및 {last}"
 
+#. Status line: a Best or Fast fill whose window is past the
+#. remove's largest, made by Patch's model instead.
+#. WORDING PENDING the user's approval.
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid ""
+"developing... {name} is too large for the remove, so Patch is at work on it"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}, {at} of {of}"
+msgstr "현상 중... 채우기 모델이 {name} 처리 중, {at}/{of}"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "developing... the fill model is at work on {name}"
+msgstr "현상 중... 채우기 모델이 {name} 처리 중"
+
 #. Status line: the highlight fill's picture to come
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "developing... the highlight fill is at work"
@@ -6086,14 +6107,6 @@ msgstr "{name}은(는) 그대로입니다: 제거에는 GPU가 필요합니다"
 #, fuzzy
 msgid "{name} left as it was: the fill model failed"
 msgstr "{name}은(는) 그대로입니다: 채우기 모델 실패({why})"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}, {at} of {of}"
-msgstr "현상 중... 채우기 모델이 {name} 처리 중, {at}/{of}"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid "developing... the fill model is at work on {name}"
-msgstr "현상 중... 채우기 모델이 {name} 처리 중"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "failed: {message}"
@@ -6298,19 +6311,32 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
 #, fuzzy
+msgid "{app} would not start"
+msgstr ", {failed}장은 기록할 수 없음"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
 msgid "{n} raw sent to {app}"
 msgid_plural "{n} raws sent to {app}"
 msgstr[0] "{label}에 없는 사진 {n}장"
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-#, fuzzy
-msgid "{app} would not start"
-msgstr ", {failed}장은 기록할 수 없음"
-
-#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "{n} raw sent to {app}; it would not start for the rest"
 msgid_plural "{n} raws sent to {app}; it would not start for the rest"
 msgstr[0] ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many raws"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many folders"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{file} back from {app}"
+msgstr "{}({}에서)"
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
@@ -6654,6 +6680,11 @@ msgstr "카탈로그 읽는 중..."
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "the import failed: {}"
 msgstr "가져오기 실패: {}"
+
+#: crates/greycard-ui/src/panel/lightroom.rs
+#, fuzzy
+msgid "There is nothing to import: this catalog lists no folders."
+msgstr "가져올 라이브러리가 없습니다: 이 설치에는 데이터 폴더가 없습니다."
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "{} at {at}"
@@ -7572,6 +7603,12 @@ msgstr "VRAM {need} GiB 필요, 사용 가능 {have}. '패치'를 사용하십�
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr "VRAM {need} GiB 필요, 사용 가능 {have}. '패치'를 사용하십시오."
+
+#. A removal too large for the card whatever is closed or freed;
+#. Patch still works.
+#: crates/greycard-ui/src/panel/retouch.rs
+msgid "The fill is too large for this card. Use Patch."
+msgstr ""
 
 #: crates/greycard-ui/src/panel/sort.rs
 msgid "Sort: {}, {way}"

@@ -47,6 +47,17 @@ pub(crate) fn card_short_ours(need: u64, have: u64) -> String {
     )
 }
 
+/// What the window says of a removal too large for this card at any
+/// size it may run at, judged from its window before the walk (issue
+/// 310): no free figure, since freeing memory would not help; the
+/// figures are the log's.
+/// WORDING PENDING the user's approval.
+pub(crate) fn card_too_large() -> String {
+    // A removal too large for the card whatever is closed or freed;
+    // Patch still works.
+    tr!("The fill is too large for this card. Use Patch.")
+}
+
 /// Why a Fill choice can never run here, as the panel greys it.
 fn not_here(why: FillNotHere) -> String {
     match why {
@@ -756,11 +767,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_patch_dragged(move |_, dx, dy| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let mut st = state.borrow_mut();
             let Some((grabbed, handle, at)) = st.develop.patch_drag.clone() else {
                 return;

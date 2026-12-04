@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::geometry::{Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_TILT};
+use greycard_edit::geometry::{
+    Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+};
 use slint::ComponentHandle;
 
 use crate::panel::viewport::{
@@ -20,6 +22,8 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_angle(geometry.angle);
     app.set_geo_vertical(geometry.vertical);
     app.set_geo_horizontal(geometry.horizontal);
+    app.set_geo_stretch(geometry.stretch);
+    app.set_geo_shear(geometry.shear);
     set_crop(app, geometry.crop);
     let (name, custom) = geometry.aspect.name();
     app.set_aspect_name(name.into());
@@ -684,7 +688,7 @@ pub(crate) fn fill_outline(
 }
 
 /// Whether a change of the geometry is still in hand: the Angle or a
-/// keystone slider held (or stepped by wheel or key within its
+/// perspective slider held (or stepped by wheel or key within its
 /// second), or the Custom aspect being typed. Its develop waits for
 /// `geometry-settled`, so a pause along it makes no Fill.
 pub(crate) fn geometry_held(app: &App) -> bool {
@@ -710,6 +714,8 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         angle: app.get_geo_angle().clamp(-MAX_ANGLE, MAX_ANGLE),
         vertical: app.get_geo_vertical().clamp(-MAX_TILT, MAX_TILT),
         horizontal: app.get_geo_horizontal().clamp(-MAX_TILT, MAX_TILT),
+        stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
+        shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -749,7 +755,7 @@ pub(crate) fn leave_crop_mode(st: &mut State, app: &App) {
     app.window().request_redraw();
 }
 
-pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
+pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Straighten and crop. Entering or leaving crop mode fits the
     // view to what it shows; handles move the crop as it was when
     // pressed; the angle, aspect and portrait re-fit the crop.
@@ -807,11 +813,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_dragged(move |handle, dx, dy| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let (Some(start), Some(handle)) = (st.develop.crop_drag, Handle::from_index(handle))
             else {
@@ -879,11 +886,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_draw_dragged(move |x, y| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let Some(anchor) = st.develop.crop_draw else {
                 return;
@@ -957,6 +965,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             app.set_geo_angle(0.0);
             app.set_geo_vertical(0.0);
             app.set_geo_horizontal(0.0);
+            app.set_geo_stretch(0.0);
+            app.set_geo_shear(0.0);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);
