@@ -918,6 +918,12 @@ pub struct Rendered {
     pub width: u32,
     pub height: u32,
     pub pixels: Pixels,
+    /// The pixels of each row the picture covers, first and one past
+    /// the last, where a crop past the picture's edge
+    /// (`Geometry::past_edge`) leaves the rest empty and black; none
+    /// when the picture covers every pixel. The border's Match takes
+    /// its mean from these alone, and leaves none behind it.
+    pub picture: Option<Vec<(u32, u32)>>,
 }
 
 impl Rendered {
@@ -1051,36 +1057,68 @@ pub fn render_framed(
             )
         };
     }
-    let (pixels, (width, height)) = match settings.format {
+    let (pixels, (width, height), picture) = match settings.format {
         Format::Tiff if grey => {
-            let (p, size) = finished!(|px, _, _| [grey_sample::<u16>(px, &space)]);
-            (Pixels::Sixteen(p), size)
+            let (p, size, picture) = finished!(|px, _, _| [grey_sample::<u16>(px, &space)]);
+            (Pixels::Sixteen(p), size, picture)
         }
         _ if grey => {
-            let (p, size) = finished!(|px, x, y| [eight(space.recode(0, luma(px)), x, y, 0)]);
-            (Pixels::Eight(p), size)
+            let (p, size, picture) =
+                finished!(|px, x, y| [eight(space.recode(0, luma(px)), x, y, 0)]);
+            (Pixels::Eight(p), size, picture)
         }
         Format::Tiff => {
-            let (p, size) =
+            let (p, size, picture) =
                 finished!(|px: [f32; 3], _, _| [0, 1, 2]
                     .map(|k| (space.recode(k, px[k]) * 65535.0).round() as u16));
-            (Pixels::Sixteen(p), size)
+            (Pixels::Sixteen(p), size, picture)
         }
         Format::Jpeg | Format::Png | Format::Tiff8 | Format::WebP => {
-            let (p, size) = finished!(|px: [f32; 3], x, y| [0, 1, 2].map(|k| eight(
+            let (p, size, picture) = finished!(|px: [f32; 3], x, y| [0, 1, 2].map(|k| eight(
                 space.recode(k, px[k]),
                 x,
                 y,
                 k
             )));
-            (Pixels::Eight(p), size)
+            (Pixels::Eight(p), size, picture)
         }
     };
     Rendered {
         width,
         height,
         pixels,
+        picture,
     }
+}
+
+/// A frame's rows of picture: in each, the first pixel and one past
+/// the last ([`Rendered::picture`]).
+type PictureRows = Vec<(u32, u32)>;
+
+/// The pixels of each row of a `width` by `height` frame whose
+/// centers are on the picture, first and one past the last, where
+/// `on_picture` says which are. The picture is convex in the frame (a
+/// rectangle through a perspective), so a row's are one run.
+fn picture_rows(
+    width: usize,
+    height: usize,
+    on_picture: impl Fn(usize, usize) -> bool + Sync,
+) -> PictureRows {
+    use rayon::prelude::*;
+    (0..height)
+        .into_par_iter()
+        .map(|y| {
+            let first = (0..width).find(|&x| on_picture(x, y));
+            let Some(first) = first else {
+                return (0, 0);
+            };
+            let last = (first..width)
+                .rev()
+                .find(|&x| on_picture(x, y))
+                .unwrap_or(first);
+            (first as u32, last as u32 + 1)
+        })
+        .collect()
 }
 
 /// [`render_framed`]'s picture, each output pixel, three channels under
@@ -1102,7 +1140,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     white: Option<&greycard_edit::WhiteShift>,
     detail: Option<(&crate::detail::BandImages, &crate::detail::DetailMeta)>,
     encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
-) -> (Vec<T>, (u32, u32)) {
+) -> (Vec<T>, (u32, u32), Option<PictureRows>) {
     let settings = settings.for_edit(edit);
     let settings = &*settings;
     // The picture from before the Detail section, when it came with
@@ -1265,6 +1303,62 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .filter(|_| reads_guide(edit))
         .map(|g| (g, sw));
     let detail = detail.map(|(d, meta)| (detail_fitted.as_ref().unwrap_or(d), meta));
+    // Where a crop past the picture's edge leaves the frame empty. The
+    // picture ran on as its edge there until now
+    // (`geometry::sample_of`); here, after everything that reads a
+    // pixel's neighbors, each pixel keeps the share of it the picture
+    // covers (`geometry::covered`), by the very map the masks are
+    // placed with, so the edge is where they have it at any size and
+    // smooth along its length. A pixel the picture misses whole is
+    // written black, exactly, whatever the file's curve and with no
+    // dither; one it covers whole is as it was.
+    //
+    // The frame's corners on the source is the whole frame on it: the
+    // picture is convex in the frame. Else the rows of pixels whose
+    // centers are on it tell which pixels need counting: one whose
+    // eight neighbors' centers are on it with its own is covered
+    // whole, convex again.
+    let on_source = |x: f32, y: f32| {
+        let r = (frame.origin.0 + x * scale, frame.origin.1 + y * scale);
+        let s = edit.geometry.to_source(r, sw, sh);
+        s.0 >= 0.0 && s.1 >= 0.0 && s.0 < sw && s.1 < sh
+    };
+    let spans = (edit.geometry.past_edge
+        && ![(0.0, 0.0), (iw, 0.0), (0.0, ih), (iw, ih)]
+            .iter()
+            .all(|&(x, y)| on_source(x, y)))
+    .then(|| {
+        picture_rows(image.width, image.height, |x, y| {
+            on_source(x as f32 + 0.5, y as f32 + 0.5)
+        })
+    });
+    let share = |x: usize, y: usize| {
+        let Some(rows) = &spans else {
+            return 1.0;
+        };
+        let within = x > 0
+            && y > 0
+            && y + 1 < image.height
+            && (y - 1..=y + 1).all(|r| (x as u32) > rows[r].0 && (x as u32) + 1 < rows[r].1);
+        if within {
+            return 1.0;
+        }
+        let at = (
+            frame.origin.0 + (x as f32 + 0.5) * scale,
+            frame.origin.1 + (y as f32 + 0.5) * scale,
+        );
+        crate::geometry::covered(&edit.geometry, (sw, sh), at, scale)
+    };
+    let encode = |px: [f32; 3], x: usize, y: usize| {
+        let k = share(x, y);
+        if k <= 0.0 {
+            [T::default(); N]
+        } else if k >= 1.0 {
+            encode(px, x, y)
+        } else {
+            encode(px.map(|v| v * k), x, y)
+        }
+    };
     let pixels = finish::finish_encoded(
         image,
         reach,
@@ -1279,7 +1373,13 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         &m,
         encode,
     );
-    (pixels, (image.width as u32, image.height as u32))
+    // The rows the picture's own are in, for a mean taken of it alone
+    // (the border's Match); none when every pixel's center is on it.
+    let picture = spans.filter(|rows| {
+        rows.iter()
+            .any(|&(a, b)| a != 0 || b as usize != image.width)
+    });
+    (pixels, (image.width as u32, image.height as u32), picture)
 }
 
 /// What the finish is handed for a frame, before any pixel goes
@@ -1373,14 +1473,17 @@ pub fn border(rendered: &mut Rendered, settings: &Settings) {
     };
     let (w, h) = (rendered.width, rendered.height);
     let space = settings.file_space();
+    // The band is no part of the picture's rows, so they end here.
+    let picture = rendered.picture.take();
+    let picture = picture.as_deref();
     let (width, height) = match &mut rendered.pixels {
         Pixels::Eight(p) => {
-            let (out, ow, oh) = border.apply_in(p, w, h, |k, l| space.recode(k, l));
+            let (out, ow, oh) = border.apply_in(p, w, h, picture, |k, l| space.recode(k, l));
             *p = out;
             (ow, oh)
         }
         Pixels::Sixteen(p) => {
-            let (out, ow, oh) = border.apply_in(p, w, h, |k, l| space.recode(k, l));
+            let (out, ow, oh) = border.apply_in(p, w, h, picture, |k, l| space.recode(k, l));
             *p = out;
             (ow, oh)
         }
@@ -3819,6 +3922,7 @@ mod tests {
             width: w,
             height: h,
             pixels: Pixels::Eight(pixels.clone()),
+            picture: None,
         };
         let metadata = RawMetadata {
             exif: Default::default(),
@@ -3902,6 +4006,7 @@ mod tests {
             width: w,
             height: h,
             pixels: Pixels::Eight(vec![128; (w * h * 3) as usize]),
+            picture: None,
         };
         for (w, h) in [(WEBP_MAX_SIDE + 1, 1), (1, WEBP_MAX_SIDE + 1)] {
             let path = dir.join(format!("{w}x{h}.webp"));
@@ -4284,6 +4389,8 @@ mod grain_tests;
 mod grey_tests;
 #[cfg(test)]
 mod output_sharpen_tests;
+#[cfg(test)]
+mod past_edge_tests;
 #[cfg(test)]
 mod prophoto_tests;
 #[cfg(test)]

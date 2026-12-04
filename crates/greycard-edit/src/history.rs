@@ -358,7 +358,12 @@ fn geometry(b: &Edit, a: &Edit) -> String {
     }
     // A turn, a straighten or a perspective refits the crop, so a
     // crop that moved with one of those is that one's doing.
-    if moved.is_empty() && (x.crop != y.crop || x.aspect != y.aspect || x.portrait != y.portrait) {
+    if moved.is_empty()
+        && (x.crop != y.crop
+            || x.aspect != y.aspect
+            || x.portrait != y.portrait
+            || x.past_edge != y.past_edge)
+    {
         moved.push("Crop".to_string());
     }
     match moved.as_slice() {

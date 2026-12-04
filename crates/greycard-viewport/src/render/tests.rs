@@ -8874,6 +8874,105 @@ fn peaking_on_the_device_is_the_cpus() {
     }
 }
 
+/// Focus peaking over a frame let past the picture's edge
+/// (`Geometry::past_edge`): the step from the picture to the black
+/// beside it is not taken for the sharpest thing in the frame. A soft
+/// picture with one sharp patch paints in the patch and nowhere along
+/// the edge, and what the picture misses is still black under the
+/// paint.
+#[test]
+fn peaking_does_not_take_the_edge_of_the_picture_for_focus() {
+    use greycard_edit::geometry::{Crop, Geometry};
+    let Some((device, queue)) = device("peaking past the picture's edge") else {
+        return;
+    };
+    let (w, h) = (240usize, 160usize);
+    // The patch: a checker in the middle of a slow ramp.
+    let patch = |x: usize, y: usize| x.abs_diff(w / 2) < 30 && y.abs_diff(h / 2) < 24;
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let v = if patch(x, y) {
+                if (x / 3 + y / 3) % 2 == 0 { 0.08 } else { 0.4 }
+            } else {
+                0.2 + 0.05 * (y as f32 / h as f32)
+            };
+            data.extend_from_slice(&[v, v, v]);
+        }
+    }
+    let image = WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let (sw, sh) = (w as f32, h as f32);
+    let g = Geometry {
+        angle: 10.0,
+        crop: Some(Crop::of([0.0, 0.0, 1.0, 1.0])),
+        past_edge: true,
+        ..Geometry::default()
+    };
+    let frame = g.frame(sw, sh, None);
+    let mut view = View::blank();
+    view.center = (sw / 2.0, sh / 2.0);
+    view.matrix = g.matrix();
+    view.persp = g.perspective(sw, sh);
+    view.plane = g.plane_size(sw, sh);
+    view.cubic = g.resamples();
+    view.frame_origin = frame.origin;
+    view.frame_size = frame.size;
+    view.empty_black = true;
+    let (vw, vh) = (w as u32, h as u32);
+    let shot = |r: &mut Renderer, v: &View| {
+        let t = r.render(vw, vh, v).0;
+        r.read_back(&t).unwrap()
+    };
+    let off = shot(&mut renderer, &view);
+    // A paint no pixel of the grey picture has.
+    view.peaking = Some([1.0, 0.0, 1.0]);
+    let on = shot(&mut renderer, &view);
+    let share = |x: u32, y: u32, side: f32| {
+        let at = (
+            frame.origin.0 + x as f32 + 0.5,
+            frame.origin.1 + y as f32 + 0.5,
+        );
+        greycard_render::geometry::covered(&g, (sw, sh), at, side)
+    };
+    let (mut painted, mut empty) = (0, 0);
+    for y in 0..vh {
+        for x in 0..vw {
+            let (a, b) = (on.get_pixel(x, y), off.get_pixel(x, y));
+            if a != b && a.0 == [255, 0, 255, 255] {
+                painted += 1;
+                // In the patch as turned, by the smoothing's reach.
+                let s = g.to_source(
+                    (
+                        frame.origin.0 + x as f32 + 0.5,
+                        frame.origin.1 + y as f32 + 0.5,
+                    ),
+                    sw,
+                    sh,
+                );
+                assert!(
+                    (s.0 - sw / 2.0).abs() < 38.0 && (s.1 - sh / 2.0).abs() < 32.0,
+                    "painted at {x},{y}, off the patch"
+                );
+            } else {
+                assert_eq!(a, b, "{x},{y}: the picture as without the paint");
+            }
+            // Whole or none by a margin: a point of the count a
+            // rounding from the edge may fall either way on a card.
+            if share(x, y, 0.9) <= 0.0 && share(x, y, 1.1) <= 0.0 {
+                empty += 1;
+                assert_eq!(a.0, [0, 0, 0, 255], "{x},{y}");
+            }
+        }
+    }
+    assert!(painted > 100 && empty > 1000, "{painted} {empty}");
+}
+
 /// The shadows' paint is for black, not for a color outside the
 /// output space. A saturated green of the working space leaves the
 /// gamut op, and the AgX rail, with a channel at or near zero at any

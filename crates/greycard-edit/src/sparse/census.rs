@@ -97,6 +97,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("lift", 13, "null"),
     ("geometry.stretch", 15, "0.0"),
     ("geometry.shear", 16, "0.0"),
+    ("geometry.past_edge", 17, "false"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -668,6 +669,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
+        past_edge,
     })
 }
 
@@ -961,6 +963,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lift = Some(2.0);
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
+    e.geometry.past_edge = true;
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -1519,6 +1522,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // And nothing a later level holds.
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
+        e.geometry.past_edge = false;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

@@ -10,8 +10,9 @@ struct Params {
     frame_origin: [f32; 2],
     frame_size: [f32; 2],
     /// The plane's size, the rows of the plane-to-source matrix, the
-    /// perspective's row in its xy (`Geometry::perspective`), and
-    /// whether it resamples.
+    /// perspective's row in its xy (`Geometry::perspective`) with, in
+    /// its z, whether the frame's empty pixels are black
+    /// (`View::empty_black`), and whether it resamples.
     plane: [f32; 2],
     turn0: [f32; 2],
     turn1: [f32; 2],
@@ -499,7 +500,12 @@ impl Renderer {
             plane: [v.plane.0, v.plane.1],
             turn0: v.matrix[0],
             turn1: v.matrix[1],
-            persp: [v.persp[0], v.persp[1], 0.0, 0.0],
+            persp: [
+                v.persp[0],
+                v.persp[1],
+                if v.empty_black { 1.0 } else { 0.0 },
+                0.0,
+            ],
             cubic: [
                 if v.cubic { 1.0 } else { 0.0 },
                 if v.show_sharpen { 1.0 } else { 0.0 },
@@ -1312,10 +1318,14 @@ impl Renderer {
             self.draw_layer(&mut encoder, &target, v, true, Layer::Bare);
             let rects: Vec<_> = shown_rect(v, (0, 0, width, height)).into_iter().collect();
             self.peak(&mut encoder, &target, &rects, color);
+            // A frame let past the picture's edge is drawn bare with
+            // the picture run on over its empty part, which this draw
+            // then writes black.
             let overlays = v.warn != Warn::default()
                 || v.show_mask.is_some()
                 || v.show_sharpen
-                || self.gamut_marks;
+                || self.gamut_marks
+                || v.empty_black;
             if overlays {
                 self.draw_layer(&mut encoder, &target, v, true, Layer::Overlays);
             }

@@ -140,6 +140,12 @@ pub struct View {
     pub persp: [f32; 2],
     pub plane: (f32, f32),
     pub cubic: bool,
+    /// The frame may reach past the picture's edge
+    /// (`Geometry::past_edge`), and what of it the picture does not
+    /// cover is drawn black, as the export writes it, not as the
+    /// canvas. Off while cropping, where the frame is the bounds and
+    /// the canvas shows past the picture as it always has.
+    pub empty_black: bool,
     /// The rectangle of the leveled plane the view shows, source
     /// pixels: the crop, or the turned source's bounds while cropping.
     pub frame_origin: (f32, f32),
@@ -242,6 +248,7 @@ impl View {
             persp: [0.0, 0.0],
             plane: (1.0, 1.0),
             cubic: false,
+            empty_black: false,
             frame_origin: (0.0, 0.0),
             frame_size: (1.0, 1.0),
             curves: greycard_edit::Curves::default().bake(),

@@ -3,7 +3,7 @@
 
 import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Typing } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, Typing } from "../controls.slint";
 
 export component CropSection inherits Section {
     in-out property <bool> crop-mode;
@@ -26,6 +26,9 @@ export component CropSection inherits Section {
     in-out property <bool> portrait;
     in property <bool> portrait-shown;
     in property <bool> portrait-live: true;
+    // The crop may reach past the picture's edge (`Geometry.past_edge`).
+    in-out property <bool> past-edge;
+    callback past-edge-toggled();
     // Draw in hand: the next drag on the picture, inside the crop
     // too, draws a fresh one (`Viewport.crop-draw-armed`).
     in-out property <bool> crop-draw-armed;
@@ -180,42 +183,59 @@ export component CropSection inherits Section {
         // row's right, and the tip says what a click turns it into.
         Rectangle {
             height: Theme.control-height;
-            portrait-toggle := Toggle {
-                // Crop section: the toggle that stands the aspect upright
-                label: @tr("Portrait");
-                tip: root.aspect-name == "1:1"
-                        // Crop section: the Portrait switch's hover text under 1:1
-                        ? @tr("A square is the same either way up.")
-                    : !root.portrait-live
-                        // Crop section: the Portrait switch's hover text under Free
-                        ? @tr("Pick a ratio to turn it upright.")
-                    : root.flipped-text == ""
-                        // Crop section: the Portrait switch's hover text, no ratio named
-                        ? @tr("Stands the crop up, or lays it down.")
-                    : root.portrait-shown
-                        // Crop section, Portrait on: tall ratio now, wide ratio after
-                        ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
-                        // Crop section, Portrait off: wide ratio now, tall ratio after
-                        : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
-                checked: root.portrait-shown;
+            // The crop's way up, as two options: the stored flag under
+            // a ratio, read against the plane under "Original" (see
+            // `portrait-shown`). Under Free nothing reads it, so the
+            // row is greyed.
+            portrait-toggle := Segmented {
+                // The panel's Tab is the window's: no stop here.
+                tab-stop: false;
+                // Spoken by a screen reader: the Crop section's row that
+                // lays the crop down or stands it up
+                name: @tr("Orientation");
+                options: ["landscape", "portrait"];
+                // Crop section: the crop laid down, or stood upright
+                labels: [@tr("Landscape"), @tr("Portrait")];
+                icons: [@image-url("../icons/aspect-landscape.svg"), @image-url("../icons/aspect-portrait.svg")];
+                equal-width: true;
+                picks: false;
                 enabled: root.portrait-live;
-                follows: true;
-                toggled => {
-                    if (root.portrait-live) {
+                current: !root.portrait-live ? "" : root.portrait-shown ? "portrait" : "landscape";
+                selected(v) => {
+                    if (root.portrait-live && (v == "portrait") != root.portrait-shown) {
                         root.portrait = !root.portrait;
                         root.geometry-changed();
                     }
                 }
             }
-            Text {
-                accessible-role: none;
-                x: parent.width - self.width;
-                width: self.preferred-width;
-                height: 100%;
-                text: root.shown-text;
-                color: Theme.text-muted;
-                font-size: Theme.font-sm;
-                vertical-alignment: center;
+        }
+        // Where the crop may lie: held on the picture, or let out past
+        // it to the corners a turn or a perspective leaves empty, which
+        // the export writes black.
+        past-edge-row := Segmented {
+            // The panel's Tab is the window's: no stop here.
+            tab-stop: false;
+            // Spoken by a screen reader: the Crop section's row that holds
+            // the crop on the picture or lets it past the edge
+            name: @tr("Crop reach");
+            options: ["held", "past"];
+            // Crop section: the crop held on the picture, or let past its edge
+            labels: [@tr("On picture"), @tr("Past edge")];
+            icons: [@image-url("../icons/crop-held.svg"), @image-url("../icons/crop-past-edge.svg")];
+            tips: [
+                // Crop section: the On picture option's hover text
+                @tr("Keeps the crop on the picture."),
+                // Crop section: the Past edge option's hover text
+                @tr("Lets the crop reach past the picture after a turn or a perspective. What the picture does not cover is exported black.")
+            ];
+            equal-width: true;
+            picks: false;
+            current: root.past-edge ? "past" : "held";
+            selected(v) => {
+                if ((v == "past") != root.past-edge) {
+                    root.past-edge = v == "past";
+                    root.past-edge-toggled();
+                }
             }
         }
         // The guide over the crop in crop mode: a view's, so the

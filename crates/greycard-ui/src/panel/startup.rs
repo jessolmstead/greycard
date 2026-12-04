@@ -1606,6 +1606,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         } else {
                             show_crop_on_view(st, &app, &edit.geometry);
                         }
+                    } else if edit.geometry.past_edge {
+                        // Out of crop mode a frame let past the edge
+                        // marks the stretches of its edge that are.
+                        show_crop_on_view(st, &app, &edit.geometry);
                     }
                     // The look table, read once per choice; the export
                     // resolves the same name through the same cache and
@@ -2922,6 +2926,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         persp: edit.geometry.perspective(sw, sh),
         plane: edit.geometry.plane_size(sw, sh),
         cubic: edit.geometry.resamples(),
+        empty_black: edit.geometry.past_edge && !app.get_crop_mode(),
         frame_origin: d.frame.origin,
         frame_size: d.frame.size,
         white: d.white,

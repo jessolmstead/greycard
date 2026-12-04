@@ -2410,6 +2410,9 @@ export component PanelButton inherits Rectangle {
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in property <[string]> labels;
+    /// A picture before each option's words, by index; none for an
+    /// option past the list's end. Tinted as the words are.
+    in property <[image]> icons;
     in-out property <string> current;
     in property <bool> enabled: true;
     /// Whether a click makes its option current itself; false for a
@@ -2558,9 +2561,22 @@ export component Segmented inherits Rectangle {
             accessible-action-default => {
                 if (root.enabled && usable) { root.pick(i); }
             }
-            min-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
-            preferred-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
+            // The room its picture takes before the words, none without.
+            property <length> pictured: i < root.icons.length ? Theme.icon + Theme.space-1 : 0px;
+            min-width: root.equal-width ? 0px : label.preferred-width + pictured + 2 * root.label-margin;
+            preferred-width: root.equal-width ? 0px : label.preferred-width + pictured + 2 * root.label-margin;
+            // Just before the words, the two centered together.
+            if i < root.icons.length: Image {
+                source: root.icons[i];
+                colorize: label.color;
+                width: Theme.icon;
+                height: Theme.icon;
+                x: max(0px, (parent.width - pictured - min(label.preferred-width, parent.width - pictured)) / 2);
+                y: (parent.height - self.height) / 2;
+            }
             label := Text {
+                x: pictured;
+                width: parent.width - pictured;
                 // Said once, by its radio button.
                 accessible-role: none;
                 text: i < root.labels.length ? root.labels[i] : option;

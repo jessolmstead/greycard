@@ -2039,6 +2039,9 @@ export component App inherits Window {
     pure callback aspect-index-of(string) -> int;
     callback custom-accepted();
     in-out property <bool> portrait: false;
+    // The crop may reach past the picture's edge (`Geometry.past_edge`).
+    in-out property <bool> geo-past-edge: false;
+    callback past-edge-toggled();
     // The aspect the crop was last shown or fitted under, as
     // `panel::crop::aspect_key` writes it, so a pick from the list
     // knows what it was picked over; and the size, in plane pixels
@@ -2066,6 +2069,12 @@ export component App inherits Window {
     out property <bool> portrait-shown: root.portrait-live
         && root.portrait != (root.aspect-name == "Original" && root.plane-tall);
     in property <length> crop-left;
+    // The crop's handles that stand off the picture, by handle id
+    // (`Viewport.crop-handles-out`).
+    in property <[bool]> crop-handles-out;
+    // The stretch of each of the crop's sides on the picture
+    // (`Viewport.crop-sides-on`).
+    in property <[float]> crop-sides-on;
     in property <length> crop-top;
     in property <length> crop-width;
     in property <length> crop-height;
@@ -4331,6 +4340,9 @@ export component App inherits Window {
                 geo-moving: (root.angle-moving || root.perspective-moving)
                     && root.shown-tab == "Crop" && !root.right-hidden;
                 crop-left: root.crop-left;
+                crop-past-edge: root.geo-past-edge;
+                crop-handles-out: root.crop-handles-out;
+                crop-sides-on: root.crop-sides-on;
                 crop-top: root.crop-top;
                 crop-width: root.crop-width;
                 crop-height: root.crop-height;
@@ -5564,6 +5576,8 @@ export component App inherits Window {
                                     portrait <=> root.portrait;
                                     portrait-shown: root.portrait-shown;
                                     portrait-live: root.portrait-live;
+                                    past-edge <=> root.geo-past-edge;
+                                    past-edge-toggled => { root.past-edge-toggled(); }
                                     crop-draw-armed <=> root.crop-draw-armed;
                                     crop-overlay <=> root.crop-overlay;
                                     crop-overlay-chosen => { root.crop-overlay-chosen(); }

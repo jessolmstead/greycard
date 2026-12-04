@@ -224,6 +224,7 @@ impl Section {
                 onto.geometry.crop = from.geometry.crop;
                 onto.geometry.aspect = from.geometry.aspect;
                 onto.geometry.portrait = from.geometry.portrait;
+                onto.geometry.past_edge = from.geometry.past_edge;
                 onto.geometry.angle = from.geometry.angle;
             }
             Section::Adjustments => {
@@ -992,6 +993,7 @@ impl Preset {
                 out.edit.geometry.crop = g.crop;
                 out.edit.geometry.aspect = g.aspect;
                 out.edit.geometry.portrait = g.portrait;
+                out.edit.geometry.past_edge = g.past_edge;
                 out.edit.geometry.angle = g.angle;
             }
             None => out.sections.retain(|s| *s != Section::Crop),

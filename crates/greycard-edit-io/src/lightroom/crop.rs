@@ -198,10 +198,12 @@ pub enum NotPlaced {
     PoorFit,
 }
 
-/// A crop carried: the geometry's fields it sets, and whether it had to
-/// be drawn in to stay on the picture (its corners past the turned
-/// picture's edge by more than the geometry's own tolerance, as a crop
-/// Lightroom let run onto the blank corners of a turned frame is).
+/// A crop carried: the geometry's fields it sets, whether it reaches
+/// past the picture's edge as Lightroom had it (a crop Lightroom let
+/// run onto the blank corners of a turned or corrected frame), and
+/// whether it had to be drawn in to stay on the picture instead (one
+/// past the edge by no more than [`PAST_EDGE`], or past what a crop of
+/// ours may reach).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub turns: u8,
@@ -210,6 +212,9 @@ pub struct Placed {
     pub aspect: Aspect,
     pub portrait: bool,
     pub drawn_in: bool,
+    /// The crop reaches past the picture's edge, and the edit lets it
+    /// (`Geometry::past_edge`).
+    pub past_edge: bool,
     /// The vertical and the horizontal tilt of a Transform the crop was
     /// placed through, none for a crop with no Transform under it.
     pub keystone: Option<(f32, f32)>,
@@ -230,6 +235,7 @@ impl Placed {
             crop: Some(self.crop),
             aspect: self.aspect,
             portrait: self.portrait,
+            past_edge: self.past_edge,
             ..g.clone()
         }
     }
@@ -443,12 +449,21 @@ fn settle(
 ) -> Result<Placed, NotPlaced> {
     let (pw, ph) = g.plane_size(sw, sh);
     let ratio = (c.w * pw) / (c.h * ph).max(1e-3);
-    let drawn_in = !g.fits(&c, sw, sh);
+    // Lightroom lets a crop's corners run onto the blank past the
+    // picture when told not to hold it there, and so may ours
+    // (`Geometry::past_edge`): such a crop is carried as it was, the
+    // switch on. One past the edge by a pixel's rounding is no such
+    // crop, and one past what ours may reach cannot be carried; either
+    // is drawn in about its center to the largest of its shape that
+    // stays on the picture.
+    let free = Geometry {
+        past_edge: true,
+        ..g.clone()
+    };
+    let past_edge =
+        !g.fits(&c, sw, sh) && past_by(g, &c, (sw, sh)) > PAST_EDGE && free.holds(&c, sw, sh);
+    let drawn_in = !past_edge && !g.fits(&c, sw, sh);
     if drawn_in {
-        // Lightroom lets a turned crop's corners run onto the blank
-        // past the picture only when told not to hold it on the
-        // picture; ours never does, so it is drawn in about its center
-        // to the largest of its shape that stays on.
         c = g.largest_fit(c.center(), ratio, sw, sh);
     }
     // The shape it keeps: the frame's own when Lightroom held that one,
@@ -491,8 +506,31 @@ fn settle(
         aspect,
         portrait,
         drawn_in,
+        past_edge,
         keystone: None,
     })
+}
+
+/// How far past the picture's edge a crop's corner must stand, in
+/// source pixels, for the crop to be one Lightroom let past it: more
+/// than the pixel and a half its numbers and ours may differ by in
+/// naming the same rectangle.
+const PAST_EDGE: f32 = 1.5;
+
+/// The farthest a corner of `c` stands off the source `sw` by `sh`,
+/// source pixels; none where every corner is on it.
+fn past_by(g: &Geometry, c: &geometry::Crop, (sw, sh): (f32, f32)) -> f32 {
+    let (pw, ph) = g.plane_size(sw, sh);
+    let (x0, y0) = (c.x * pw, c.y * ph);
+    let (x1, y1) = ((c.x + c.w) * pw, (c.y + c.h) * ph);
+    [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]
+        .into_iter()
+        .map(|p| {
+            let s = g.to_source(p, sw, sh);
+            let off = |v: f32, side: f32| (-v).max(v - side).max(0.0);
+            off(s.0, sw).max(off(s.1, sh))
+        })
+        .fold(0.0, f32::max)
 }
 
 /// The turn and the tilts of ours nearest Lightroom's Transform
@@ -1059,9 +1097,10 @@ mod tests {
     }
 
     #[test]
-    fn a_crop_past_the_turned_picture_is_drawn_in_to_stay_on_it() {
+    fn a_crop_past_the_turned_picture_is_carried_past_its_edge() {
         // The whole frame at 5 degrees: its corners are off the picture,
-        // which ours never shows, so it is drawn in about its center.
+        // as Lightroom let them be, and it is carried as it was, the
+        // edit letting its crop past the edge.
         let crop = Crop {
             left: 0.0,
             top: 0.0,
@@ -1071,10 +1110,40 @@ mod tests {
         };
         let f = frame((6000.0, 4000.0), Orientation::Normal);
         let p = place(&crop, false, &f).unwrap();
-        assert!(p.drawn_in);
+        assert!(p.past_edge && !p.drawn_in);
         let g = p.applied(&Geometry::default());
-        assert!(g.fits(&p.crop, 6000.0, 4000.0));
+        assert!(g.past_edge);
+        assert!(!g.fits(&p.crop, 6000.0, 4000.0));
+        assert!(g.holds(&p.crop, 6000.0, 4000.0));
         assert_eq!(g.effective_crop(6000.0, 4000.0, None), p.crop);
+        // Laid on an edit that let its crop past the edge, a crop on
+        // the picture holds it there again.
+        let on = Crop { angle: 0.0, ..crop };
+        let q = place(&on, false, &f).unwrap();
+        assert!(!q.past_edge && !q.drawn_in);
+        assert!(!q.applied(&g).past_edge);
+    }
+
+    #[test]
+    fn a_crop_a_pixel_past_the_edge_is_drawn_in_not_let_past_it() {
+        // A turned crop whose corner stands a pixel off the picture is
+        // a rounding of one that touched it: drawn in, the switch off.
+        let g = Geometry {
+            angle: 5.0,
+            ..Geometry::default()
+        };
+        let fit = g.largest_fit((0.5, 0.5), 1.5, 6000.0, 4000.0);
+        let grown = geometry::Crop {
+            x: fit.x - 0.5 / 6000.0,
+            y: fit.y - 0.5 / 4000.0,
+            w: fit.w + 1.0 / 6000.0,
+            h: fit.h + 1.0 / 4000.0,
+        };
+        assert!(!g.fits(&grown, 6000.0, 4000.0));
+        assert!(past_by(&g, &grown, (6000.0, 4000.0)) < PAST_EDGE);
+        let p = settle(&g, grown, false, (6000.0, 4000.0)).unwrap();
+        assert!(p.drawn_in && !p.past_edge);
+        assert!(g.fits(&p.crop, 6000.0, 4000.0));
     }
 
     /// An edge finite but far past the frame, on a turned crop, runs
@@ -1397,25 +1466,25 @@ mod tests {
         // Held on its side, the strongest of the three: a tilt of
         // nearly seven on the slider, which stands as the vertical one
         // on a frame shown on its side. Lightroom's crop runs some
-        // seventy pixels past the file's edge at one corner, so ours is
-        // drawn in, at Lightroom's shape (3859 by 4856).
+        // seventy pixels past the file's edge at one corner, and ours
+        // is carried past it too, at Lightroom's shape (3859 by 4856).
         let (m, crop, held, f) = &frames[0];
         let p = place_through(crop, *held, f, m).unwrap();
         assert!(near(p.angle, -2.325, 0.01), "{p:?}");
         let (v, h) = p.keystone.unwrap();
         assert!(near(v, 6.697, 0.01) && near(h, -0.221, 0.01), "{p:?}");
-        assert_eq!((p.turns, p.aspect, p.drawn_in), (0, Aspect::Free, true));
+        assert_eq!(
+            (p.turns, p.aspect, p.drawn_in, p.past_edge),
+            (0, Aspect::Free, false, true)
+        );
         let (_, _, cw, ch) = pixels(&p, (4160.0, 6240.0));
         assert!(near(cw / ch, 3859.0 / 4856.0, 1e-3), "{cw} {ch}");
-        // Before it is drawn in, the fitted rectangle stands within
+        // The rectangle carried is the fitted one, which stands within
         // half a percent of Lightroom's side from Lightroom's own.
         let (g, c, _) = fit_through(crop, f, m).unwrap();
-        let fitted = Placed {
-            crop: c,
-            ..p.clone()
-        };
+        assert_eq!(p.crop, c);
         assert!(!g.fits(&c, 4160.0, 6240.0));
-        let apart = corners_apart(&fitted, crop, m, f);
+        let apart = corners_apart(&p, crop, m, f);
         assert!(apart < 25.0, "{apart}");
     }
 

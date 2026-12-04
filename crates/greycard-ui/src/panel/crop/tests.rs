@@ -2830,3 +2830,130 @@ fn a_typed_ratio_joins_the_list_and_outlives_the_session() {
     assert_eq!(app.get_aspect_custom(), "9:4");
     crate::testing::remove_dir_retry(&dir);
 }
+
+/// A geometry turned ten degrees with the whole plane as its crop, its
+/// corners past the turned picture, the crop let past the edge or not.
+fn past_the_edge(past_edge: bool) -> greycard_edit::Geometry {
+    greycard_edit::Geometry {
+        angle: 10.0,
+        crop: Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0])),
+        past_edge,
+        ..greycard_edit::Geometry::default()
+    }
+}
+
+/// The crop as the panel holds it, fractions of the plane.
+fn crop_of(app: &App) -> [f32; 4] {
+    [
+        app.get_geo_crop_x(),
+        app.get_geo_crop_y(),
+        app.get_geo_crop_w(),
+        app.get_geo_crop_h(),
+    ]
+}
+
+/// A crop let past the picture's edge stays where it was put when the
+/// Angle and a perspective slider move, and is the frame as set; held
+/// on the picture, the same crop is not the frame, which is the largest
+/// that fits. The panel reads the switch back into the edit.
+#[test]
+fn a_free_crop_stays_when_the_angle_moves() {
+    let app = window(1);
+    let (state, _worker) = retouch_state(&app);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let (sw, sh) = (6000.0f32, 4000.0f32);
+    let whole = greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0]);
+    show_geometry(&past_the_edge(true), &app);
+    assert!(app.get_geo_past_edge());
+    assert!(super::read_geometry(&app).past_edge);
+    for (angle, vertical) in [(14.0, 0.0), (-8.0, 0.0), (12.0, 6.0)] {
+        app.set_geo_angle(angle);
+        app.set_geo_vertical(vertical);
+        app.invoke_geometry_changed();
+        assert_eq!(crop_of(&app), [0.0, 0.0, 1.0, 1.0], "{angle} {vertical}");
+        let g = super::read_geometry(&app);
+        assert_eq!(g.effective_crop(sw, sh, None), whole, "{angle} {vertical}");
+    }
+    // Held on the picture, the frame under the same move is one that
+    // fits it.
+    show_geometry(&past_the_edge(false), &app);
+    assert!(!app.get_geo_past_edge());
+    app.set_geo_angle(14.0);
+    app.invoke_geometry_changed();
+    let g = super::read_geometry(&app);
+    assert!(!g.past_edge);
+    let frame = g.effective_crop(sw, sh, None);
+    assert!(g.fits(&frame, sw, sh));
+    assert!(frame.w < 0.95 && frame.h < 0.95, "{frame:?}");
+}
+
+/// The switch turned off draws the stored crop in onto the picture
+/// about its own center, at its own shape, no bigger; turned on, it
+/// moves nothing.
+#[test]
+fn switching_it_off_draws_the_crop_in_about_its_own_center() {
+    let app = window(1);
+    let (state, _worker) = retouch_state(&app);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let (sw, sh) = (6000.0f32, 4000.0f32);
+    let mut g = past_the_edge(true);
+    let stored = greycard_edit::geometry::Crop::of([0.3, 0.02, 0.6, 0.5]);
+    g.crop = Some(stored);
+    assert!(!g.fits(&stored, sw, sh) && g.holds(&stored, sw, sh));
+    show_geometry(&g, &app);
+
+    app.set_geo_past_edge(false);
+    app.invoke_past_edge_toggled();
+    let held = super::read_geometry(&app);
+    let drawn = held.crop.unwrap();
+    assert!(!held.past_edge && held.fits(&drawn, sw, sh));
+    assert!(drawn.w <= stored.w + 1e-6 && drawn.h <= stored.h + 1e-6);
+    let (a, b) = (drawn.center(), stored.center());
+    assert!(
+        (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4,
+        "{drawn:?}"
+    );
+    assert!((drawn.w / drawn.h - stored.w / stored.h).abs() < 1e-3);
+
+    app.set_geo_past_edge(true);
+    app.invoke_past_edge_toggled();
+    assert_eq!(super::read_geometry(&app).crop, Some(drawn));
+}
+
+/// A new shape picked for a crop let past the edge keeps its center
+/// and about its area, and may pass the edge as the crop did.
+#[test]
+fn a_new_shape_keeps_a_free_crops_center_and_area() {
+    let app = window(1);
+    let (state, _worker) = retouch_state(&app);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let (sw, sh) = (6000.0f32, 4000.0f32);
+    show_geometry(&past_the_edge(true), &app);
+    pick(&app, "1:1");
+    let g = super::read_geometry(&app);
+    let c = g.crop.unwrap();
+    assert!(g.past_edge && g.holds(&c, sw, sh));
+    let (w, h) = (c.w * sw, c.h * sh);
+    assert!((w / h - 1.0).abs() < 0.01, "{w} by {h}");
+    let center = c.center();
+    assert!((center.0 - 0.5).abs() < 1e-3 && (center.1 - 0.5).abs() < 1e-3);
+    // Larger than any square on the turned picture about its center.
+    let on = g.largest_fit((0.5, 0.5), 1.0, sw, sh);
+    assert!(c.w > on.w * 1.02, "{c:?} {on:?}");
+    assert!(!g.fits(&c, sw, sh));
+}
+
+/// Reset all holds the crop on the picture again.
+#[test]
+fn reset_all_turns_the_switch_off() {
+    let app = window(1);
+    let (state, _worker) = retouch_state(&app);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    show_geometry(&past_the_edge(true), &app);
+    app.invoke_geometry_reset();
+    assert!(!app.get_geo_past_edge());
+    assert_eq!(
+        super::read_geometry(&app),
+        greycard_edit::Geometry::default()
+    );
+}
