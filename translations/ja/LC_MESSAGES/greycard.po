@@ -972,6 +972,17 @@ msgstr "垂直方向"
 msgid "Horizontal"
 msgstr "水平方向"
 
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+msgid "Stretch"
+msgstr "強さ"
+
+#. Perspective section: the slider
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Shear"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "すべてリセット"
@@ -3207,6 +3218,11 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Arguments; {{file}} for the files, else they come last"
+msgstr ""
+
+#. Edit in: whether a raw tool corrects the lens distortion
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "The app corrects the lens"
 msgstr ""
 
 #. Export presets: the button that adds one
@@ -6311,19 +6327,32 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/edit_in.rs
 #, fuzzy
+msgid "{app} would not start"
+msgstr "、{failed}枚は書き込めませんでした"
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
 msgid "{n} raw sent to {app}"
 msgid_plural "{n} raws sent to {app}"
 msgstr[0] "{label}にない写真{n}枚"
 
 #: crates/greycard-ui/src/panel/edit_in.rs
-#, fuzzy
-msgid "{app} would not start"
-msgstr "、{failed}枚は書き込めませんでした"
-
-#: crates/greycard-ui/src/panel/edit_in.rs
 msgid "{n} raw sent to {app}; it would not start for the rest"
 msgid_plural "{n} raws sent to {app}; it would not start for the rest"
 msgstr[0] ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many raws"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+msgid "what {app} writes is not watched: too many folders"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/edit_in.rs
+#, fuzzy
+msgid "{file} back from {app}"
+msgstr "{}（{}から）"
 
 #. A profile file the export cannot use
 #: crates/greycard-ui/src/panel/export_profiles.rs
