@@ -1836,12 +1836,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     }
                     // After every `configure` this frame had, before it
                     // is presented: wgpu tags the layer sRGB at each.
+                    // From the first frame and on any Monitor change,
+                    // with a picture open or not.
                     #[cfg(target_os = "macos")]
                     if let Some(app) = app_weak.upgrade() {
-                        let monitor = state.borrow().develop.encoded_lut_for.clone();
-                        if let Some(monitor) = monitor {
-                            crate::layer_space::follow(app.window(), &monitor);
-                        }
+                        crate::layer_space::follow(&app, &state.borrow().develop.monitors);
                     }
                 }
                 slint::RenderingState::RenderingTeardown => {
