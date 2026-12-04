@@ -1037,6 +1037,8 @@ const FUJI_DYNAMIC_RANGE_SETTING: u16 = 0x1402;
 const FUJI_DEVELOPMENT_DYNAMIC_RANGE: u16 = 0x1403;
 const FUJI_AUTO_DYNAMIC_RANGE: u16 = 0x140b;
 const FUJI_D_RANGE_PRIORITY: u16 = 0x1443;
+const FUJI_D_RANGE_PRIORITY_FIXED: u16 = 0x1444;
+const FUJI_D_RANGE_PRIORITY_AUTO: u16 = 0x1445;
 
 /// A FilmMode code by the film's name, after exiv2's table.
 fn fujifilm_film_name(code: i64) -> Option<&'static str> {
@@ -1344,23 +1346,47 @@ fn fujifilm_lift_of_note(note: &[u8]) -> Result<Option<f32>> {
     }))
 }
 
+/// D-Range Priority level when `FUJI_D_RANGE_PRIORITY` (`0x1443`) is
+/// present: `0` (Auto) reads `0x1445` (`DRangePriorityAuto`), `1`
+/// (Fixed) reads `0x1444` (`DRangePriorityFixed`), each giving `1`
+/// (Weak, +1 stop) or `2` (Strong, +2 stops). Returns `Some(Ok(..))`
+/// for a known level, `Some(Err(()))` when `0x1443` is present with an
+/// unrecognized mode or level, and `None` when `0x1443` is absent.
+fn fujifilm_dr_priority(
+    get: impl Fn(u16) -> Option<i64>,
+) -> Option<std::result::Result<(&'static str, f32), ()>> {
+    let drp = get(FUJI_D_RANGE_PRIORITY)?;
+    let level = match drp {
+        0 => get(FUJI_D_RANGE_PRIORITY_AUTO),
+        1 => get(FUJI_D_RANGE_PRIORITY_FIXED),
+        _ => return Some(Err(())),
+    };
+    Some(match level {
+        Some(1) => Ok(("Weak", 1.0)),
+        Some(2) => Ok(("Strong", 2.0)),
+        _ => Err(()),
+    })
+}
+
 /// The stops a Fujifilm body exposed its raw under its rendering for
-/// its Dynamic Range setting. At DR200 and DR400 the camera meters as
-/// at DR100, exposes the raw one or two stops under to keep that much
-/// more highlight, and lifts the rest back in its own rendering; the
-/// percentage is the range kept over DR100's, so the stops are its
-/// log2 over 100. Which tag says the percentage the camera applied
-/// depends on the setting (exiv2's Fujifilm tags):
-/// DynamicRangeSetting Manual (1), or none on a body that writes only
-/// the result, is DevelopmentDynamicRange; Auto (0) is what the camera
-/// chose, AutoDynamicRange; Standard (256) is DR100. The wide modes
-/// (512 and 513, of older bodies, whose raw is not known to be exposed
-/// under), the film simulation mode (32768), a percentage other than
-/// 100, 200 or 400, and Auto with no AutoDynamicRange say no amount,
-/// and are `None`: the frame takes no lift, as before. D-Range
-/// Priority is not read for an amount: no file we have shows what it
-/// writes, so a frame with it on takes what these tags say.
+/// its Dynamic Range or D-Range Priority setting. At DR200 / D-Range
+/// Priority Weak and DR400 / D-Range Priority Strong the camera meters
+/// as at DR100, exposes the raw one or two stops under to keep that
+/// much more highlight, and lifts the rest back in its own rendering.
+/// Which tag says the amount depends on the setting (exiv2's Fujifilm
+/// tags, verified on X-H2, X-Pro2, and X-Pro1 RAFs):
+/// `DRangePriority` (`0x1443`) wins when present (`0` Auto reads
+/// `0x1445`, `1` Fixed reads `0x1444`: `1` Weak = +1 stop, `2` Strong
+/// = +2 stops; the camera omits `0x1402`/`0x1403`/`0x140b` here).
+/// Otherwise, `DynamicRangeSetting` Manual (`1`), or none on a body
+/// that writes only the result, is `DevelopmentDynamicRange` (`0x1403`);
+/// Auto (`0`) is what the camera chose, `AutoDynamicRange` (`0x140b`);
+/// Standard (`256`) is DR100. The wide modes (`512` and `513`), the
+/// film simulation mode (`32768`), or any unrecognized value give `None`.
 fn fujifilm_lift(get: impl Fn(u16) -> Option<i64>) -> Option<f32> {
+    if let Some(drp) = fujifilm_dr_priority(&get) {
+        return drp.ok().map(|(_, stops)| stops);
+    }
     let percent = match get(FUJI_DYNAMIC_RANGE_SETTING) {
         Some(1) | None => get(FUJI_DEVELOPMENT_DYNAMIC_RANGE)?,
         Some(0) => get(FUJI_AUTO_DYNAMIC_RANGE)?,
@@ -1420,32 +1446,45 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
         style.style_fixed = true;
     }
 
-    // DynamicRangeSetting: 0 Auto, 1 Manual (DevelopmentDynamicRange
-    // then says 100, 200 or 400), 256 Standard (100%), 512 Wide mode 1
-    // (230%), 513 Wide mode 2 (400%), 32768 Film simulation mode.
-    // Anything above 100 lifts the shadows; Auto picks by the scene.
+    // D-Range Priority (0x1443) wins when present: the camera omits
+    // DynamicRangeSetting (0x1402), DevelopmentDynamicRange (0x1403),
+    // and AutoDynamicRange (0x140b), forces Highlight/Shadow Tone to 0,
+    // and applies its own curve on top of the simulation. Each known
+    // level (Weak or Strong) gets a group of its own rather than mixing
+    // into the plain film simulation's group; any unrecognized mode or
+    // level is unknown and ungroups the frame.
     const DR: &str = "Dynamic Range";
-    let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
-    let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
-    style.adaptive.push(match (setting, development) {
-        (Some(0), _) => Adaptive::known(DR, true),
-        (Some(1) | None, Some(100)) => Adaptive::known(DR, false),
-        (Some(1) | None, Some(200 | 400)) => Adaptive::known(DR, true),
-        (Some(256), _) => Adaptive::known(DR, false),
-        (Some(512 | 513), _) => Adaptive::known(DR, true),
-        _ => Adaptive::unknown(DR),
-    });
-
-    // D-Range Priority: 0 Auto, 1 Fixed (Weak or Strong), both a tone
-    // compression on top of the simulation. The GFX 100S II, which has
-    // the setting, leaves the tag out with it off, and older bodies
-    // never write it, so absence is taken as off.
     const DRP: &str = "D-Range Priority";
-    style.adaptive.push(match get(FUJI_D_RANGE_PRIORITY) {
-        None => Adaptive::known(DRP, false),
-        Some(0 | 1) => Adaptive::known(DRP, true),
-        Some(_) => Adaptive::unknown(DRP),
-    });
+    match fujifilm_dr_priority(get) {
+        Some(Ok((level, _))) => {
+            if style.style_fixed
+                && let Some(name) = style.style.take()
+            {
+                style.style = Some(format!("{name} D-Range Priority {level}"));
+            }
+            style.adaptive.push(Adaptive::known(DRP, false));
+        }
+        Some(Err(())) => {
+            style.adaptive.push(Adaptive::unknown(DRP));
+        }
+        None => {
+            // DynamicRangeSetting: 0 Auto, 1 Manual (DevelopmentDynamicRange
+            // then says 100, 200 or 400), 256 Standard (100%), 512 Wide mode 1
+            // (230%), 513 Wide mode 2 (400%), 32768 Film simulation mode.
+            // Anything above 100 lifts the shadows; Auto picks by the scene.
+            let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
+            let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
+            style.adaptive.push(match (setting, development) {
+                (Some(0), _) => Adaptive::known(DR, true),
+                (Some(1) | None, Some(100)) => Adaptive::known(DR, false),
+                (Some(1) | None, Some(200 | 400)) => Adaptive::known(DR, true),
+                (Some(256), _) => Adaptive::known(DR, false),
+                (Some(512 | 513), _) => Adaptive::known(DR, true),
+                _ => Adaptive::unknown(DR),
+            });
+            style.adaptive.push(Adaptive::known(DRP, false));
+        }
+    }
 
     // Signed, in steps of 16; nonzero is a tone tweak on top of the
     // simulation.
@@ -2941,22 +2980,101 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn fujifilm_d_range_priority_is_adaptive() {
-        let dr100 = [
+    fn fujifilm_d_range_priority_gets_its_own_group_and_lift() {
+        // Real X-H2 RAFs with D-Range Priority on omit 0x1402/0x1403/0x140b
+        // and write 0x1443 plus 0x1444 (Fixed) or 0x1445 (Auto).
+        for (mode, level_tag, level_val, expected_group, expected_lift) in [
+            (
+                0,
+                FUJI_D_RANGE_PRIORITY_AUTO,
+                1,
+                "Fujifilm Reala Ace D-Range Priority Weak",
+                1.0,
+            ),
+            (
+                0,
+                FUJI_D_RANGE_PRIORITY_AUTO,
+                2,
+                "Fujifilm Reala Ace D-Range Priority Strong",
+                2.0,
+            ),
+            (
+                1,
+                FUJI_D_RANGE_PRIORITY_FIXED,
+                1,
+                "Fujifilm Reala Ace D-Range Priority Weak",
+                1.0,
+            ),
+            (
+                1,
+                FUJI_D_RANGE_PRIORITY_FIXED,
+                2,
+                "Fujifilm Reala Ace D-Range Priority Strong",
+                2.0,
+            ),
+        ] {
+            let entries = [
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, mode),
+                short(level_tag, level_val),
+            ];
+            let s = fuji(&entries);
+            assert!(s.is_fixed(), "mode={mode} level={level_val}");
+            assert_eq!(s.group_key().as_deref(), Some(expected_group));
+            assert_eq!(
+                fujifilm_lift_of_note(&fuji_note(&entries)).unwrap(),
+                Some(expected_lift)
+            );
+        }
+
+        // 0x1443 wins when present even if 0x1402/0x1403 are also present.
+        let both = [
             short(FUJI_FILM_MODE, 0xb00),
             short(FUJI_DYNAMIC_RANGE_SETTING, 1),
             short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+            short(FUJI_D_RANGE_PRIORITY, 1),
+            short(FUJI_D_RANGE_PRIORITY_FIXED, 2),
         ];
-        for (value, expected) in [
-            (0, Adaptive::known("D-Range Priority", true)),
-            (1, Adaptive::known("D-Range Priority", true)),
-            (5, Adaptive::unknown("D-Range Priority")),
+        let s = fuji(&both);
+        assert!(s.is_fixed());
+        assert_eq!(
+            s.group_key().as_deref(),
+            Some("Fujifilm Reala Ace D-Range Priority Strong")
+        );
+        assert_eq!(fujifilm_lift_of_note(&fuji_note(&both)).unwrap(), Some(2.0));
+
+        // Unknown mode, missing level tag, or unknown level ungroups
+        // the frame and gives no lift.
+        for bad in [
+            vec![
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, 5),
+            ],
+            vec![
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, 0),
+            ],
+            vec![
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, 1),
+            ],
+            vec![
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, 1),
+                short(FUJI_D_RANGE_PRIORITY_FIXED, 3),
+            ],
+            // Wrong level tag for the mode (Auto reading Fixed).
+            vec![
+                short(FUJI_FILM_MODE, 0xb00),
+                short(FUJI_D_RANGE_PRIORITY, 0),
+                short(FUJI_D_RANGE_PRIORITY_FIXED, 1),
+            ],
         ] {
-            let mut entries = dr100.to_vec();
-            entries.push(short(FUJI_D_RANGE_PRIORITY, value));
-            let s = fuji(&entries);
-            assert_eq!(s.adaptive[1], expected);
+            let s = fuji(&bad);
             assert!(!s.is_fixed());
+            assert_eq!(s.group_key(), None);
+            assert_eq!(s.adaptive, vec![Adaptive::unknown("D-Range Priority")]);
+            assert_eq!(fujifilm_lift_of_note(&fuji_note(&bad)).unwrap(), None);
         }
     }
 

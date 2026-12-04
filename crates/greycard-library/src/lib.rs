@@ -116,7 +116,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 24;
+pub const SCHEMA_VERSION: i32 = 25;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -238,7 +238,11 @@ macro_rules! taken_at {
 /// the file unchanged, a new file's probe an I/O error cut short (the
 /// row is written all the same, so the frame shows), NULL otherwise.
 /// The step marks the Panasonic and Olympus or OM rows with no lens,
-/// whose lens names a later reader finds, so each is read once.
+/// whose lens names a later reader finds, so each is read once. Schema
+/// 25 adds nothing: the reader learned Fujifilm's D-Range Priority lift
+/// and camera-match group, so every `.raf` row has its `lift` cleared
+/// and `style_read` zeroed so the next pass over its folder re-reads
+/// the file's head.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -355,6 +359,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
         23,
         "UPDATE files SET exif_unread = 1 WHERE (lens IS NULL OR lens = '')
              AND (make LIKE 'Panasonic%' OR make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%');",
+    ),
+    // Fujifilm D-Range Priority frames now carry a lift (+1/+2 stops)
+    // and their own camera-match group; mark every RAF's lift and style
+    // unread so the next pass over its folder re-reads the head.
+    (
+        24,
+        "UPDATE files SET lift = NULL, style_read = 0 WHERE lower(name) LIKE '%.raf';",
     ),
 ];
 
