@@ -342,11 +342,25 @@ fn lens(node: &roxmltree::Node) -> Option<Lens> {
                             number(&c, "k2").unwrap_or(0.0),
                             number(&c, "k3").unwrap_or(0.0),
                         ],
-                        Some("acm") => [
-                            number(&c, "alpha1").unwrap_or(0.0),
-                            number(&c, "alpha2").unwrap_or(0.0),
-                            number(&c, "alpha3").unwrap_or(0.0),
-                        ],
+                        Some("acm") => {
+                            // The `acm` alphas are per focal length: scale
+                            // them to the calibration sensor's half
+                            // diagonal, as lcp.rs does, so the polynomial
+                            // is over the same radius the engine's is.
+                            // A focal or crop factor that is not a positive
+                            // finite number gives no correction at all,
+                            // not an infinite one.
+                            let t = if focal.is_finite() && focal > 0.0 && lens.crop_factor > 0.0 {
+                                crate::FULL_FRAME_DIAGONAL / (2.0 * lens.crop_factor * focal)
+                            } else {
+                                0.0
+                            };
+                            [
+                                number(&c, "alpha1").unwrap_or(0.0) * t.powi(2),
+                                number(&c, "alpha2").unwrap_or(0.0) * t.powi(4),
+                                number(&c, "alpha3").unwrap_or(0.0) * t.powi(6),
+                            ]
+                        }
                         _ => continue,
                     };
                     lens.vignetting.push(VignettingCalibration {
