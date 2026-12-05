@@ -1168,3 +1168,31 @@ fn the_gpu_local_contrast_is_the_reference_over_random_settings() {
         compare(&ctx, what, &image, &d.options, d.clip_level);
     });
 }
+
+/// Deterministically exercises fused patch transitions (`r = 3` vs `r = 4`)
+/// and the fused/unfused cutoff (`r = 8` vs `r = 9`) across Texture, Clarity,
+/// and Structure.
+#[test]
+fn fused_boundary_radii_match_the_reference() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let options = LocalContrastOptions {
+        texture: 0.4,
+        clarity: 0.35,
+        structure: -0.3,
+    };
+    // Clarity radius ~ long * 0.025 (so long = 120 -> r=3, 160 -> r=4,
+    // 320 -> r=8, 360 -> r=9); Texture radius = 3 at 5000..7000 and 8 at 16000.
+    for (w, h, what) in [
+        (120, 73, "clarity r=3"),
+        (160, 73, "clarity r=4"),
+        (320, 73, "clarity r=8 (fused)"),
+        (360, 73, "clarity r=9 (unfused)"),
+        (7000, 19, "texture r=4"),
+        (16000, 13, "texture r=8"),
+    ] {
+        let image = drawn_scene(Scene::Soft, 42, w, h);
+        compare(&ctx, what, &image, &options, 2.0);
+    }
+}
