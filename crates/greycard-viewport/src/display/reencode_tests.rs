@@ -307,6 +307,181 @@ fn a_loaded_matrix_profile_goes_by_the_tables_too() {
     assert!(worst.iter().all(|&w| w <= 1), "{worst:?} levels off");
 }
 
+/// sRGB's primaries adapted to D50 (Bradford), from linear RGB to XYZ.
+const SRGB_D50: [[f64; 3]; 3] = [
+    [0.4360747, 0.3850649, 0.1430804],
+    [0.2225045, 0.7168786, 0.0606169],
+    [0.0139322, 0.0971045, 0.7141733],
+];
+
+/// A monitor profile with no matrix: v2, XYZ connection, both ways by
+/// 17-point lookup tables (`lut16Type`) sampled from a curve per
+/// channel whose green bends further the more red there is, which no
+/// matrix and three curves can carry.
+fn lookup_table_profile() -> Vec<u8> {
+    const GRID: usize = 17;
+    let green_gamma = |r: f64| 2.2 + 1.2 * r;
+    // Linear RGB to device values, the bent green's inverse.
+    let encode = |lin: [f64; 3]| {
+        let [r, g, b] = lin.map(|v| v.clamp(0.0, 1.0));
+        let r = r.powf(1.0 / 2.2);
+        [r, g.powf(1.0 / green_gamma(r)), b.powf(1.0 / 2.2)]
+    };
+    let decode = |dev: [f64; 3]| {
+        [
+            dev[0].powf(2.2),
+            dev[1].powf(green_gamma(dev[0])),
+            dev[2].powf(2.2),
+        ]
+    };
+    let u16_of = |v: f64| (v.clamp(0.0, 1.0) * 65535.0).round() as u16;
+    // lut16Type's XYZ: 0x8000 is 1.0.
+    let xyz_u16 = |v: f64| (v.clamp(0.0, 65535.0 / 32768.0) * 32768.0).round() as u16;
+    let lut = |clut: &mut dyn FnMut([f64; 3]) -> [u16; 3]| {
+        let mut t = b"mft2\0\0\0\0".to_vec();
+        t.extend([3, 3, GRID as u8, 0]);
+        for i in 0..9 {
+            let one: i32 = if i % 4 == 0 { 0x10000 } else { 0 };
+            t.extend(one.to_be_bytes());
+        }
+        t.extend(2u16.to_be_bytes());
+        t.extend(2u16.to_be_bytes());
+        for _ in 0..3 {
+            t.extend([0u16, 65535].iter().flat_map(|v| v.to_be_bytes()));
+        }
+        let at = |i: usize| i as f64 / (GRID - 1) as f64;
+        for i in 0..GRID * GRID * GRID {
+            // The first input varies slowest.
+            let v = [at(i / (GRID * GRID)), at(i / GRID % GRID), at(i % GRID)];
+            t.extend(clut(v).iter().flat_map(|v| v.to_be_bytes()));
+        }
+        for _ in 0..3 {
+            t.extend([0u16, 65535].iter().flat_map(|v| v.to_be_bytes()));
+        }
+        t
+    };
+    let a2b = lut(&mut |dev| apply(SRGB_D50, decode(dev)).map(xyz_u16));
+    // The input's grid spans XYZ 0 to 2.
+    let b2a = lut(&mut |xyz| {
+        let xyz = xyz.map(|v| v * 65535.0 / 32768.0);
+        encode(apply(invert(SRGB_D50), xyz)).map(u16_of)
+    });
+    let s15 = |v: f64| ((v * 65536.0).round() as i32).to_be_bytes();
+    let mut wtpt = b"XYZ \0\0\0\0".to_vec();
+    for v in [0.9642, 1.0, 0.8249] {
+        wtpt.extend(s15(v));
+    }
+    let tags: [(&[u8; 4], Vec<u8>); 3] = [(b"A2B0", a2b), (b"B2A0", b2a), (b"wtpt", wtpt)];
+    let mut body = Vec::new();
+    let mut table = (tags.len() as u32).to_be_bytes().to_vec();
+    let start = 128 + 4 + 12 * tags.len();
+    for (sig, data) in &tags {
+        table.extend(*sig);
+        table.extend(((start + body.len()) as u32).to_be_bytes());
+        table.extend((data.len() as u32).to_be_bytes());
+        body.extend(data);
+        while body.len() % 4 != 0 {
+            body.push(0);
+        }
+    }
+    let mut icc = vec![0u8; 128];
+    let size = (128 + table.len() + body.len()) as u32;
+    icc[0..4].copy_from_slice(&size.to_be_bytes());
+    icc[8..12].copy_from_slice(&0x0210_0000u32.to_be_bytes());
+    icc[12..16].copy_from_slice(b"mntr");
+    icc[16..20].copy_from_slice(b"RGB ");
+    icc[20..24].copy_from_slice(b"XYZ ");
+    icc[36..40].copy_from_slice(b"acsp");
+    for (k, v) in [0.9642, 1.0, 0.8249].into_iter().enumerate() {
+        icc[68 + 4 * k..72 + 4 * k].copy_from_slice(&s15(v));
+    }
+    icc.extend(table);
+    icc.extend(body);
+    icc
+}
+
+/// A matrix profile whose curves never reach black: each channel's
+/// light 2% at 0, sRGB's primaries under D65.
+fn black_offset_profile() -> Vec<u8> {
+    let point = |x: f64, y: f64| lcms2::CIExyY { x, y, Y: 1.0 };
+    // Y = (aX + b)^g + e above d, cX + f below.
+    let curve =
+        lcms2::ToneCurve::new_parametric(5, &[2.2, 0.98, 0.0, 0.0, 0.0, 0.02, 0.02]).unwrap();
+    Profile::new_rgb(
+        &point(0.3127, 0.3290),
+        &lcms2::CIExyYTRIPLE {
+            Red: point(0.64, 0.33),
+            Green: point(0.30, 0.60),
+            Blue: point(0.15, 0.06),
+        },
+        &[&curve, &curve, &curve],
+    )
+    .unwrap()
+    .icc()
+    .unwrap()
+}
+
+#[test]
+fn a_profile_the_model_cannot_hold_is_left_to_little_cms() {
+    let dir = std::env::temp_dir().join(format!(
+        "greycard-viewport-reencode-lut-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut found = Vec::new();
+    for (name, icc) in [
+        ("lookup tables", lookup_table_profile()),
+        ("black offset", black_offset_profile()),
+    ] {
+        let path = dir.join(format!("{}.icc", name.replace(' ', "-")));
+        std::fs::write(&path, icc).unwrap();
+        let file = MonitorProfile::File(path);
+        for (from, to) in [
+            (MonitorProfile::Srgb, file.clone()),
+            (file.clone(), MonitorProfile::Srgb),
+        ] {
+            let fell_back = Reencode::build(&from, &to, false).unwrap().unwrap();
+            // Little CMS's 8-bit transform, made here on its own.
+            let ctx = ThreadContext::new();
+            let own: Transform<u8, u8, ThreadContext> = Transform::new_flags_context(
+                &ctx,
+                &from.profile(&ctx).unwrap(),
+                PixelFormat::RGB_8,
+                &to.profile(&ctx).unwrap(),
+                PixelFormat::RGB_8,
+                Lcms::RelativeColorimetric,
+                Flags::COPY_ALPHA,
+            )
+            .unwrap();
+            let values: Vec<u8> = (0..32u32 * 32 * 32)
+                .flat_map(|i| [i % 32, i / 32 % 32, i / 1024].map(|v| v as u8 * 8 + 4))
+                .collect();
+            let (mut a, mut b) = (values.clone(), values);
+            fell_back.straight(&mut a, 3);
+            own.transform_in_place(&mut b);
+            let off = worst_against_exact(&from, &to, &fell_back);
+            eprintln!(
+                "{name}, {from:?} to {to:?}: by tables {}, {off} levels from the exact",
+                fell_back.by_tables()
+            );
+            let into_table = name == "lookup tables" && from == MonitorProfile::Srgb;
+            found.push((name, into_table, fell_back.by_tables(), a == b, off));
+        }
+    }
+    greycard_render::testing::remove_dir_retry(&dir);
+    for (name, into_table, by_tables, same, off) in found {
+        assert!(!by_tables, "{name}: the model held a profile it cannot");
+        assert!(same, "{name}: not Little CMS's own transform");
+        // Into the lookup table's profile, Little CMS's 8-bit transform
+        // resamples the profile's coarse, steep table into its own and
+        // lands up to 9 levels from the exact (dark greens); unoptimized
+        // it is exact, at 14 ms a thumbnail where the optimized one
+        // takes 1. Kept the quick one: a real display's table is finer.
+        let most = if into_table { 9 } else { 1 };
+        assert!(off <= most, "{name}: {off} levels from the exact");
+    }
+}
+
 #[test]
 fn rgb_and_rgba_agree_and_alpha_is_kept() {
     for monitor in WIDE {
