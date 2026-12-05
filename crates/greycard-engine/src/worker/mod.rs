@@ -980,10 +980,11 @@ struct Queue {
     /// How many times the worker gave the card back, for a test.
     #[cfg(test)]
     gave_back_by_test: usize,
-    /// A unified machine of so many bytes, as a test has it, in place of
-    /// the adapter's word and the machine's memory.
+    /// The machine the worker reads for the remove's room, as a test
+    /// has it, in place of the adapter's word, the maker, and the
+    /// machine's memory.
     #[cfg(test)]
-    unified_by_test: Option<u64>,
+    here_by_test: Option<unified::Here>,
     /// What the system could give without swapping, as a test has it.
     #[cfg(test)]
     available_by_test: Option<u64>,

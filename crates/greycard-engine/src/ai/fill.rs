@@ -898,7 +898,6 @@ impl Ai {
         let removal = self.held_to_card(patch, window, engine);
         let side = if removal {
             let side = self.room_for_remove(patch, window)?;
-            self.removes_ran = true;
             #[cfg(any(test, feature = "testing"))]
             self.rooms_by_test.push(self.fill_room.map(|b| b.room));
             side
@@ -913,32 +912,12 @@ impl Ai {
         self.ran_at_by_test.push((patch.name(), side));
         // A removal about to run, its remove loaded and fitted to the
         // room here; never for LaMa's fill, nor one kept, which were
-        // served above. A test's fills load no model.
+        // served above. What it leaves is counted held only once it
+        // loaded: a load that failed holds nothing.
         if removal {
-            if !self.fills_by_test()
-                && self
-                    .remove
-                    .as_ref()
-                    .is_none_or(|r| patch.fast && !r.has_fast())
-            {
-                let store = self.store.clone().expect("a store, asked above");
-                if self.providers.is_empty() {
-                    self.providers = Provider::available();
-                }
-                // The card's memory, or the machine's on unified
-                // memory: the remove keeps more open on unified memory
-                // with more. Loaded again for a Fast fill when its files
-                // came after.
-                let machine = greycard_ai::remove::Machine::here();
-                match Remove::load_on(&store, &self.providers, Some(machine)) {
-                    Ok(r) => self.remove = Some(r),
-                    Err(e) => {
-                        tracing::debug!("remove model: {e}");
-                        return Err(NoFill::Failed(e.to_string()));
-                    }
-                }
-            }
-            self.fit_removal(&patch.name());
+            self.load_remove(patch)?;
+            self.removes_ran = true;
+            self.fit_removal(&patch.name(), side);
         }
         #[cfg(any(test, feature = "testing"))]
         if let Some(v) = self.fill_by_test {

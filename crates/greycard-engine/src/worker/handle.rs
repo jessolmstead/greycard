@@ -983,11 +983,22 @@ impl Worker {
         lock.lock().expect("worker queue").gave_back_by_test
     }
 
-    /// The machine as unified memory of `ram` bytes, for a test.
+    /// The machine as a Mac's unified memory of `ram` bytes, for a test.
     #[cfg(test)]
     pub(super) fn unified_by_test(&self, ram: u64) {
+        self.machine_by_test(super::unified::Here {
+            ram: Some(ram),
+            unified: Some(true),
+            apple: true,
+        });
+    }
+
+    /// The machine the worker reads for the remove's room, for a test:
+    /// in place of the adapter's word, the maker, and the memory.
+    #[cfg(test)]
+    pub(super) fn machine_by_test(&self, here: super::unified::Here) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").unified_by_test = Some(ram);
+        lock.lock().expect("worker queue").here_by_test = Some(here);
         cv.notify_one();
     }
 

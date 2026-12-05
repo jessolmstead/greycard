@@ -1601,10 +1601,11 @@ mod tests {
     /// lets go of the UNet where the machine's way keeps it, no cell
     /// whose way fits the room changes, and none is ever more than the
     /// machine's way. A discrete card's way is the machine's whatever
-    /// the room.
+    /// the room. A run at 512 lets no more go than one at 1024, cell by
+    /// cell.
     #[test]
     fn the_fill_s_way_per_machine_and_frame() {
-        use greycard_ai::remove::{Machine as Ram, Memory, Vae, Way, fitted, policy};
+        use greycard_ai::remove::{MAX, Machine as Ram, Memory, Vae, Way, fitted, policy};
         let code = |w: Way| match (w.memory, w.vae) {
             (Memory::Resident, _) => 'R',
             (Memory::UnetResident, Vae::Whole) => 'W',
@@ -1633,48 +1634,64 @@ mod tests {
                 vae: p.vae,
             }
         };
-        let mut table = Vec::new();
-        for gib in [8, 16, 24, 32, 48, 64] {
-            let ram = gib * G;
-            let master = machine_way(ram, true);
-            let mut row = format!("{gib:>2} GB {}:", code(master));
-            for pixels in frames {
-                let mut shelf = Shelf::on(Budget::of(ram), Machine::of(ram));
-                shelf.size_for(pixels, Gpu::Unified, Uses::NONE);
-                let full = shelf.room_for(pixels * 12) * pixels * 12;
-                let beside =
-                    crate::memory::Beside::of(ram, pixels, Gpu::Unified, Uses::NONE, full, full);
-                let room = (beside.room + beside.shelf).saturating_sub(beside.during);
-                let now = fitted(master, true, false, Some(room));
-                assert!(Way::LADDER.contains(&now));
-                let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
-                assert!(at(now) >= at(master));
-                assert!(
-                    !master.memory.keeps_unet() || now.memory.keeps_unet(),
-                    "{gib} GB, {pixels} px"
-                );
-                // The way is the machine's wherever the shelf covers it,
-                // and where the machine's is the floor.
-                let floor = if master.memory.keeps_unet() {
-                    Way::LADDER[2]
-                } else {
-                    master
-                };
-                assert_eq!(
-                    now == master,
-                    master.peak() <= room || master == floor,
-                    "{gib} GB, {pixels} px"
-                );
-                // The shelf's oldest bases let go for what is still short.
-                let short = (now.peak() + beside.during).saturating_sub(beside.room);
-                let base = pixels * 12;
-                let went = short.div_ceil(base).min(full / base);
-                row.push_str(&format!(" {}{went}", code(now)));
-                // A discrete card's way stays its own.
-                let card = machine_way(ram, false);
-                assert_eq!(fitted(card, false, false, Some(beside.room)), card);
+        let of_size = |size: usize| {
+            let mut table = Vec::new();
+            let mut went_at = Vec::new();
+            for gib in [8, 16, 24, 32, 48, 64] {
+                let ram = gib * G;
+                let master = machine_way(ram, true);
+                let mut row = format!("{gib:>2} GB {}:", code(master));
+                for pixels in frames {
+                    let mut shelf = Shelf::on(Budget::of(ram), Machine::of(ram));
+                    shelf.size_for(pixels, Gpu::Unified, Uses::NONE);
+                    let full = shelf.room_for(pixels * 12) * pixels * 12;
+                    let beside = crate::memory::Beside::of(
+                        ram,
+                        pixels,
+                        Gpu::Unified,
+                        Uses::NONE,
+                        full,
+                        full,
+                    );
+                    let room = (beside.room + beside.shelf).saturating_sub(beside.during);
+                    let now = fitted(master, true, false, Some(room), size);
+                    assert!(Way::LADDER.contains(&now));
+                    let at = |w| Way::LADDER.iter().position(|&l| l == w).unwrap();
+                    assert!(at(now) >= at(master));
+                    assert!(
+                        !master.memory.keeps_unet() || now.memory.keeps_unet(),
+                        "{gib} GB, {pixels} px"
+                    );
+                    // The way is the machine's wherever the shelf covers it,
+                    // and where the machine's is the floor.
+                    let floor = if master.memory.keeps_unet() {
+                        Way::LADDER[2]
+                    } else {
+                        master
+                    };
+                    assert_eq!(
+                        now == master,
+                        master.peak(size) <= room || master == floor,
+                        "{gib} GB, {pixels} px"
+                    );
+                    // The shelf's oldest bases let go for what is still short.
+                    let short = (now.peak(size) + beside.during).saturating_sub(beside.room);
+                    let base = pixels * 12;
+                    let went = short.div_ceil(base).min(full / base);
+                    went_at.push(went);
+                    row.push_str(&format!(" {}{went}", code(now)));
+                    // A discrete card's way stays its own.
+                    let card = machine_way(ram, false);
+                    assert_eq!(fitted(card, false, false, Some(beside.room), size), card);
+                }
+                table.push(row);
             }
-            table.push(row);
+            (table, went_at)
+        };
+        let (table, at_1024) = of_size(MAX);
+        let (at_512, went_512) = of_size(512);
+        for (small, large) in went_512.iter().zip(&at_1024) {
+            assert!(small <= large, "{at_512:?}");
         }
         // Columns: 12, 24, 45, 61, and 102 MP. The open frame at 53 a
         // pixel since its upload is three planes (57 when the branch was
@@ -1687,6 +1704,20 @@ mod tests {
                 "16 GB T: T22 T11 T5 T4 T0",
                 "24 GB W: W3 W4 W5 W5 T3",
                 "32 GB R: R0 R0 R0 R0 R2",
+                "48 GB R: R0 R0 R0 R0 R0",
+                "64 GB R: R0 R0 R0 R0 R0",
+            ]
+        );
+        // At 512, each way's peak there ([`Way::peak`]): 24 GB keeps its
+        // shelf but at 61 and 102 MP; 16 GB lets fewer go at 12 and 24
+        // MP; 8 GB the same, its 5.8 GiB past the whole allowance.
+        assert_eq!(
+            at_512,
+            [
+                " 8 GB O: O7 O3 O0 O0 O0",
+                "16 GB T: T14 T10 T5 T4 T0",
+                "24 GB W: W0 W0 W0 W1 W3",
+                "32 GB R: R0 R0 R0 R0 R0",
                 "48 GB R: R0 R0 R0 R0 R0",
                 "64 GB R: R0 R0 R0 R0 R0",
             ]
@@ -1897,6 +1928,12 @@ mod tests {
         );
         shelf.size_for(open, Gpu::Unified, Uses::NONE);
         let mut ai = crate::ai::Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+        let mac = greycard_ai::remove::Machine {
+            memory: Some(24 * G),
+            unified: Some(true),
+            source: None,
+        };
+        ai.set_remove_by_test(greycard_ai::Remove::for_test(Some(mac), true));
         assert_eq!(ai.held_beside(true), 0);
         ai.set_removes_ran_by_test(true);
         let remove = ai.held_beside(true);

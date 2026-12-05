@@ -7143,19 +7143,52 @@ fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
         },
         model: None,
     };
-    // The machine, what its system could give, what was let go once the
-    // queue was over, and after the editor was left.
-    type Case = (Option<u64>, u64, Vec<usize>, Vec<usize>);
-    let cases: [Case; 4] = [
-        (Some(4 * GIB), 64 * GIB, vec![], vec![3]),
-        (Some(4 * GIB), 0, vec![3], vec![3]),
-        (Some(64 * GIB), 64 * GIB, vec![], vec![]),
+    use super::unified::Here;
+    let mac = |ram| {
+        Some(Here {
+            ram: Some(ram),
+            unified: Some(true),
+            apple: true,
+        })
+    };
+    // The machine (none for a card with room, as a test's worker reads
+    // none), what its system could give, what was let go once the queue
+    // was over, and after the editor was left.
+    type Case = (Option<Here>, u64, Vec<usize>, Vec<usize>);
+    let cases: [Case; 7] = [
+        (mac(4 * GIB), 64 * GIB, vec![], vec![3]),
+        (mac(4 * GIB), 0, vec![3], vec![3]),
+        // Short of the frame's work at the round's end, not of the
+        // margin: the frame that used the UNet keeps it.
+        (mac(4 * GIB), crate::ai::PRESSURE_MARGIN, vec![], vec![3]),
+        (mac(64 * GIB), 64 * GIB, vec![], vec![]),
         (None, 0, vec![], vec![]),
+        // Unified memory not Apple's, and a discrete card as production
+        // reads it (its memory known): master's path, nothing let go.
+        (
+            Some(Here {
+                apple: false,
+                ..mac(4 * GIB).unwrap()
+            }),
+            0,
+            vec![],
+            vec![],
+        ),
+        (
+            Some(Here {
+                unified: Some(false),
+                ..mac(64 * GIB).unwrap()
+            }),
+            0,
+            vec![],
+            vec![],
+        ),
     ];
-    for (ram, available, over, left) in cases {
+    for (here, available, over, left) in cases {
         let (worker, dir, path, rx, go) = fill_worker("unified-give-back", 0.9);
-        match ram {
-            Some(ram) => worker.unified_by_test(ram),
+        let ram = here.and_then(|h| h.ram);
+        match here {
+            Some(here) => worker.machine_by_test(here),
             None => worker.free_by_test(64 * GIB, 0, 0),
         }
         worker.available_by_test(available);

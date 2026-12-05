@@ -58,7 +58,7 @@ fn the_remove_lets_go_only_what_returns_memory() {
         ..roomy
     };
     let calm = Moment::RoundOver(Some(8 * GIB));
-    let pressed = Moment::RoundOver(Some(GIB));
+    let pressed = Moment::RoundOver(Some(GIB / 4));
     let unknown = Moment::RoundOver(None);
     let left = Moment::Left(None);
     assert_eq!(
@@ -120,12 +120,28 @@ fn the_remove_lets_go_only_what_returns_memory() {
         unified_release(pressed, roomy, held, false, true),
         Release::RemoveAndWebGpu
     );
-    // Pressure is what the room wants and the margin.
-    let edge = Moment::RoundOver(Some(roomy.need + PRESSURE_MARGIN));
-    assert_eq!(
-        unified_release(edge, roomy, held, true, false),
-        Release::Keep
-    );
+    // On leaving, pressure is what the next frame's work wants and the
+    // margin; at a round's end, with the frame that used them still
+    // open, the margin alone: short of the frame's work but not of the
+    // margin, they are kept (a 16 GB Mac's three single removals load
+    // the UNet once).
+    let need = roomy.need + PRESSURE_MARGIN;
+    for (moment, release) in [
+        (Moment::Left(Some(need)), Release::Keep),
+        (Moment::Left(Some(need - 1)), Release::Remove),
+        (Moment::RoundOver(Some(need - 1)), Release::Keep),
+        (Moment::RoundOver(Some(PRESSURE_MARGIN)), Release::Keep),
+        (
+            Moment::RoundOver(Some(PRESSURE_MARGIN - 1)),
+            Release::Remove,
+        ),
+    ] {
+        assert_eq!(
+            unified_release(moment, roomy, held, true, false),
+            release,
+            "{moment:?}"
+        );
+    }
     for moment in [left, calm, pressed] {
         for remove in [false, true] {
             for others in [false, true] {
@@ -206,7 +222,7 @@ fn the_give_back_on_unified_memory() {
         shelf: 0,
     });
     let calm = Moment::RoundOver(Some(16 * GIB));
-    let pressed = Moment::RoundOver(Some(GIB));
+    let pressed = Moment::RoundOver(Some(GIB / 4));
     let image = WorkingImage::new(200, 100);
     let unified = |freed: u64| {
         let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
@@ -285,25 +301,28 @@ fn the_give_back_on_unified_memory() {
     assert!(lama.unet_by_test.is_some() && lama.freed_by_test == GIB);
 }
 
-/// A removal about to run has its remove fitted to the room, on
-/// unified memory, and the shelf's bases let go for exactly what the
-/// way fitted is still short of; with room, none. LaMa's fill, a
-/// fill kept, and a discrete card's removal fit nothing and let none
-/// go.
+/// A removal about to run has its remove fitted to the room at the
+/// side it runs at, on a Mac's unified memory, and the shelf's bases let
+/// go for exactly what the way fitted is still short of at that side's
+/// peak; with room, none. LaMa's fill, a fill kept, a discrete card's
+/// removal, and unified memory not Apple's fit nothing and let none go.
 #[test]
 fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
     use crate::memory::Beside;
-    use greycard_ai::remove::{Machine as Here, Remove, Way};
+    use greycard_ai::remove::{MAX, Machine, Remove, Way};
     let image = WorkingImage::new(200, 100);
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let with = |unified: bool, beside: Beside| {
+    let with = |unified: bool, apple: bool, beside: Beside| {
         let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
         ai.fill_by_test = Some(0.25);
-        ai.remove = Some(Remove::for_test(Some(Here {
-            memory: Some(24 * GIB),
-            unified: Some(unified),
-            source: None,
-        })));
+        ai.remove = Some(Remove::for_test(
+            Some(Machine {
+                memory: Some(24 * GIB),
+                unified: Some(unified),
+                source: None,
+            }),
+            apple,
+        ));
         ai.set_fill_room(Some(beside));
         let asked = asked.clone();
         ai.set_shelf_let_go(Some(Box::new(move |bytes| {
@@ -315,6 +334,7 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
     let fill = |ai: &mut Ai, patch: &Patch| {
         let region = patch.region(image.width, image.height).unwrap();
         ai.fill(patch, &region, &image).expect("made");
+        ai.ran_at_by_test.last().expect("begun").1
     };
     let [_, whole, tiled, _] = Way::LADDER;
     let short = Beside {
@@ -323,12 +343,18 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
         need: 4 * GIB,
         shelf: 0,
     };
-    // Short: fitted to the UNet kept in tiles, and the shelf asked
-    // for what it still lacks.
-    let mut ai = with(true, short);
-    fill(&mut ai, &remove_patch(1));
+    // Short: fitted to the UNet kept in tiles, and the shelf asked for
+    // what it still lacks at the side it runs at: this window's is 512,
+    // and asks less than a run at 1024 would.
+    let mut ai = with(true, true, short);
+    let side = fill(&mut ai, &remove_patch(1));
+    assert_eq!(side, 512);
     assert_eq!(ai.ways_by_test, [tiled]);
-    assert_eq!(*asked.lock().unwrap(), [tiled.peak() + 2 * GIB - 5 * GIB]);
+    let lacks = tiled.peak(side) + 2 * GIB - 5 * GIB;
+    assert_eq!(*asked.lock().unwrap(), [lacks]);
+    assert!(lacks < tiled.peak(MAX) + 2 * GIB - 5 * GIB);
+    // What it holds after is that run's.
+    assert_eq!(ai.held_beside(true), tiled.peak(side));
     // Kept: nothing fitted, nothing let go.
     fill(&mut ai, &remove_patch(1));
     assert_eq!(ai.ways_by_test, [tiled]);
@@ -347,7 +373,7 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
         room: 16 * GIB,
         ..short
     };
-    let mut ai = with(true, roomy);
+    let mut ai = with(true, true, roomy);
     fill(&mut ai, &remove_patch(3));
     assert_eq!(ai.ways_by_test, [whole]);
     assert!(asked.lock().unwrap().is_empty());
@@ -358,15 +384,58 @@ fn a_removal_is_fitted_and_the_shelf_let_go_for_it() {
         shelf: 8 * GIB,
         ..short
     };
-    let mut ai = with(true, shelved);
-    fill(&mut ai, &remove_patch(5));
+    let mut ai = with(true, true, shelved);
+    let side = fill(&mut ai, &remove_patch(5));
     assert_eq!(ai.ways_by_test, [whole]);
-    assert_eq!(*asked.lock().unwrap(), [whole.peak() + 2 * GIB - 5 * GIB]);
+    assert_eq!(
+        *asked.lock().unwrap(),
+        [whole.peak(side) + 2 * GIB - 5 * GIB]
+    );
     asked.lock().unwrap().clear();
-    // A discrete card's: its own way, and nothing let go.
-    let mut card = with(false, short);
-    let way = card.remove.as_ref().unwrap().way();
-    fill(&mut card, &remove_patch(4));
-    assert_eq!(card.ways_by_test, [way]);
-    assert!(asked.lock().unwrap().is_empty());
+    // A discrete card's, and unified memory not Apple's (an integrated
+    // GPU on Linux or Windows): its own way, nothing let go, and
+    // nothing counted held, as master has it.
+    for (unified, apple) in [(false, true), (true, false), (false, false)] {
+        let mut card = with(unified, apple, short);
+        let way = card.remove.as_ref().unwrap().way();
+        fill(&mut card, &remove_patch(4));
+        assert_eq!(card.ways_by_test, [way], "{unified} {apple}");
+        assert!(asked.lock().unwrap().is_empty(), "{unified} {apple}");
+        assert_eq!(card.held_beside(true), 0);
+    }
+}
+
+/// A removal whose model will not load holds nothing: no removal is
+/// counted run, nothing is counted held beside the editor, so the
+/// prefetch is not starved, and the give-back has nothing to look at,
+/// whatever other WebGPU session (LaMa's) is open. A remove loaded with
+/// none run holds nothing either.
+#[test]
+fn a_removal_that_failed_to_load_holds_nothing() {
+    use crate::memory::Beside;
+    let image = WorkingImage::new(200, 100);
+    let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
+    ai.fill_by_test = Some(-1.0);
+    // LaMa's WebGPU session open.
+    ai.freed_by_test = GIB;
+    let patch = remove_patch(1);
+    let region = patch.region(image.width, image.height).unwrap();
+    assert!(ai.fill(&patch, &region, &image).is_err());
+    assert!(!ai.removes_ran());
+    assert_eq!(ai.held_beside(true), 0);
+    let short = Some(Beside {
+        room: GIB,
+        during: GIB,
+        need: 2 * GIB,
+        shelf: 0,
+    });
+    assert!(!give_back_unified(
+        &mut [&mut ai],
+        short,
+        Moment::Left(None)
+    ));
+    assert_eq!(ai.freed_by_test, GIB);
+    // Counted run with no remove loaded: still nothing held.
+    ai.set_removes_ran_by_test(true);
+    assert_eq!(ai.held_beside(true), 0);
 }

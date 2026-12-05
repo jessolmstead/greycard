@@ -226,12 +226,12 @@ pub(super) fn run(
     // sets again.
     #[cfg(test)]
     let mut free_by_test_at: Option<u64> = None;
-    // A test's unified machine, its memory in bytes, and what its
+    // A test's machine (its memory, its GPU, and its maker), and what its
     // system says it could give.
     #[cfg(test)]
-    let mut unified_by_test: Option<u64> = None;
+    let mut here_by_test: Option<unified::Here> = None;
     #[cfg(not(test))]
-    let unified_by_test: Option<u64> = None;
+    let here_by_test: Option<unified::Here> = None;
     #[cfg(test)]
     let mut available_by_test: Option<u64> = None;
     #[cfg(not(test))]
@@ -343,8 +343,8 @@ pub(super) fn run(
                     available_by_test = Some(available);
                 }
                 #[cfg(test)]
-                if let Some(ram) = q.unified_by_test.take() {
-                    unified_by_test = Some(ram);
+                if let Some(here) = q.here_by_test.take() {
+                    here_by_test = Some(here);
                     // Offered WebGPU, as the remove wants.
                     ai.set_providers_by_test(vec![
                         greycard_ai::Provider::WebGpu,
@@ -478,7 +478,7 @@ pub(super) fn run(
                 {
                     left_looked = true;
                     let beside = unified::unified_beside(
-                        unified_by_test,
+                        unified::Here::of(here_by_test),
                         opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),
@@ -554,7 +554,7 @@ pub(super) fn run(
                 // which no base is made into.
                 if let Some(shelf) = shelf.as_mut() {
                     shelf.set_beside(
-                        ai.held_beside(unified::unified_ram(unified_by_test).is_some()),
+                        ai.held_beside(unified::Here::of(here_by_test).fitted_ram().is_some()),
                     );
                 }
                 let now = prefetch::Idle {
@@ -1741,7 +1741,7 @@ pub(super) fn run(
                             && lock.lock().expect("worker queue").exports.is_empty()
                         {
                             let beside = unified::unified_beside(
-                                unified_by_test,
+                                unified::Here::of(here_by_test),
                                 opened_path.as_deref(),
                                 base.as_ref(),
                                 shelf.as_ref(),
@@ -2087,7 +2087,7 @@ pub(super) fn run(
                     // the machine once it is loaded, so the first fill's
                     // is fitted too.
                     ai.set_fill_room(unified::beside_of(
-                        unified::fill_ram(unified_by_test),
+                        unified::Here::of(here_by_test).fill_ram(),
                         opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),
@@ -2202,7 +2202,7 @@ pub(super) fn run(
                     // the system's real pressure alone; never while an
                     // export is under way.
                     let beside = unified::unified_beside(
-                        unified_by_test,
+                        unified::Here::of(here_by_test),
                         opened_path.as_deref(),
                         base.as_ref(),
                         shelf.as_ref(),

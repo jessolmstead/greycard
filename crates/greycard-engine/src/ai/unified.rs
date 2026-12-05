@@ -1,5 +1,6 @@
-//! The generative remove on unified memory, where the card's free
-//! figure is never known and [`give_back_card`] lets nothing go: each
+//! The generative remove on a Mac's unified memory, where the card's
+//! free figure is never known and [`give_back_card`] lets nothing go:
+//! each
 //! removal's way fitted to what the machine has free beside the editor
 //! (the shelf's oldest bases let go before the way steps down), and the
 //! remove's sessions given back once that memory is needed.
@@ -10,6 +11,10 @@
 //! in the decoder, and the removals' sessions stayed held after, as the
 //! card's give-back never runs there. A Mac swaps rather than refuse,
 //! so the cost was the whole machine's, not a refusal said.
+//!
+//! Held to Apple's hardware ([`greycard_ai::remove::fits_room`], which
+//! says why and what widening it would take): an integrated GPU on
+//! Linux or Windows is left as master leaves it.
 
 use super::*;
 
@@ -63,18 +68,25 @@ pub const PRESSURE_MARGIN: u64 = CARD_MARGIN;
 /// What is let go of the remove's on unified memory at `moment`, with
 /// `beside` free of the allowance and wanted by the open frame
 /// ([`crate::memory::Beside`]), `held` about what the removals hold
-/// while a WebGPU session lives (the last way's peak,
-/// [`greycard_ai::remove::Way::peak`]), whether the remove's own
+/// while a WebGPU session lives (the last run's peak,
+/// [`greycard_ai::remove::Remove::held`]), whether the remove's own
 /// sessions live, and whether another model's WebGPU session does.
 ///
-/// Real pressure is the system able to give less than the frame's work
-/// wants and [`PRESSURE_MARGIN`]: under it, at either moment, the
-/// remove's sessions go, and every other WebGPU session with them.
-/// Left without it: let go only where what is held leaves the frame's
-/// work short even were the whole shelf let go (`beside.room` and
-/// `beside.shelf` less `held` under `beside.need`), and only where that
-/// returns memory, no other WebGPU session open. Otherwise kept: the
-/// next fill pays no load the machine's way would not.
+/// The system's figure (`available`) is read with the remove's sessions
+/// held, so it counts them as taken. A round's end leaves the frame that
+/// used them open, and that frame's own work is no reason to let them
+/// go: a 16 GB Mac would load the UNet again for each of three single
+/// removals, and the system compresses an idle UNet before it swaps.
+/// So over a round they go only on real pressure, the system able to
+/// give less than [`PRESSURE_MARGIN`] whatever the frame wants. On
+/// leaving the frame the next frame's work does need the room now:
+/// they go where the system can give less than that work wants and the
+/// margin, or where what is held leaves it short even were the whole
+/// shelf let go (`beside.room` and `beside.shelf` less `held` under
+/// `beside.need`). Under pressure every other WebGPU session goes with
+/// them; short without it, only where letting them go returns memory,
+/// no other WebGPU session open. Otherwise kept: the next fill pays no
+/// load the machine's way would not.
 pub fn unified_release(
     moment: Moment,
     beside: crate::memory::Beside,
@@ -85,8 +97,12 @@ pub fn unified_release(
     if !remove_lives && !webgpu_others {
         return Release::Nothing;
     }
-    let (Moment::Left(available) | Moment::RoundOver(available)) = moment;
-    let pressed = available.is_some_and(|a| a < beside.need.saturating_add(PRESSURE_MARGIN));
+    let pressed = match moment {
+        Moment::Left(available) => {
+            available.is_some_and(|a| a < beside.need.saturating_add(PRESSURE_MARGIN))
+        }
+        Moment::RoundOver(available) => available.is_some_and(|a| a < PRESSURE_MARGIN),
+    };
     let short = matches!(moment, Moment::Left(_))
         && beside
             .room
@@ -138,9 +154,9 @@ pub fn give_back_unified(
     let held = ais
         .iter()
         .filter_map(|a| a.remove.as_ref())
-        .map(|r| r.way().peak())
+        .map(Remove::held)
         .max()
-        .unwrap_or(greycard_ai::remove::Way::FRUGAL.peak());
+        .unwrap_or(greycard_ai::remove::Way::FRUGAL.peak(greycard_ai::remove::MAX));
     let release = unified_release(moment, beside, held, remove_lives, webgpu_others);
     let when = match moment {
         Moment::Left(Some(a)) => {
@@ -170,9 +186,11 @@ pub fn give_back_unified(
         Release::Blocked => {
             "the remove's sessions kept: another model's WebGPU session is open, and letting them go would give nothing back"
         }
-        Release::Remove => "the remove's sessions let go, the only WebGPU ones open",
+        Release::Remove => {
+            "the remove's sessions let go, the only WebGPU ones open; the next removal loads them again"
+        }
         Release::RemoveAndWebGpu => {
-            "the remove's sessions and every other WebGPU session let go (LaMa's, the learned denoiser's, the masks' and the depth model's where on WebGPU), none of Core ML's"
+            "the remove's sessions and every other WebGPU session let go (LaMa's, the learned denoiser's, the masks' and the depth model's where on WebGPU), none of Core ML's; the next removal loads them again"
         }
     };
     tracing::info!("unified memory, {when}: {said}; {figures}");
@@ -232,44 +250,94 @@ impl Ai {
         self.removes_ran = ran;
     }
 
+    /// The remove loaded, as a test has it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_remove_by_test(&mut self, remove: Remove) {
+        self.remove = Some(remove);
+    }
+
     /// What the remove holds of the machine's memory between fills, for
-    /// the prefetch's room on `unified` memory: its last way's peak while
-    /// what a removal left is held ([`greycard_ai::remove::Way::peak`]),
-    /// nothing once let go or off unified memory. A remove not loaded
-    /// with a removal run (a test's) counts as the UNet kept in tiles.
-    pub fn held_beside(&self, unified: bool) -> u64 {
-        if !unified || !self.removes_ran {
+    /// the prefetch's room where the room is fitted (`fits`,
+    /// [`greycard_ai::remove::fits_room`]): its last run's peak while
+    /// what a removal left is held ([`greycard_ai::remove::Remove::held`]),
+    /// nothing once let go, with no remove loaded (a load that failed
+    /// holds nothing), or where the room is not fitted.
+    pub fn held_beside(&self, fits: bool) -> u64 {
+        if !fits || !self.removes_ran {
             return 0;
         }
         self.remove
             .as_ref()
-            .map_or(greycard_ai::remove::Way::LADDER[2].peak(), |r| {
-                if r.unified() { r.way().peak() } else { 0 }
-            })
+            .filter(|r| r.fits())
+            .map_or(0, Remove::held)
     }
 
-    /// The remove, loaded for a removal about to run, fitted to the
-    /// room beside the editor on unified memory, and the shelf's oldest
-    /// bases let go where the way fitted, with what the open frame's work
-    /// takes meanwhile, is still past the room: as many as cover the
-    /// shortfall, no more. Off unified memory, or with no room known,
-    /// the remove is as it was and nothing goes.
-    pub(super) fn fit_removal(&mut self, name: &str) {
+    /// The remove a removal of `patch` is about to run: loaded where it
+    /// is not, or again for a Fast fill whose files came after. A test's
+    /// fills load no model: one below nothing fails as a load fails.
+    pub(super) fn load_remove(&mut self, patch: &Patch) -> Result<(), NoFill> {
+        #[cfg(any(test, feature = "testing"))]
+        if let Some(v) = self.fill_by_test {
+            return if v < 0.0 {
+                Err(NoFill::Failed("the model would not load".into()))
+            } else {
+                Ok(())
+            };
+        }
+        if self
+            .remove
+            .as_ref()
+            .is_some_and(|r| !(patch.fast && !r.has_fast()))
+        {
+            return Ok(());
+        }
+        let store = self.store.clone().expect("a store, asked before");
+        if self.providers.is_empty() {
+            self.providers = Provider::available();
+        }
+        // The card's memory, or the machine's on unified memory: the
+        // remove keeps more open on unified memory with more.
+        let machine = greycard_ai::remove::Machine::here();
+        match Remove::load_on(&store, &self.providers, Some(machine)) {
+            Ok(r) => {
+                self.remove = Some(r);
+                Ok(())
+            }
+            Err(e) => {
+                tracing::debug!("remove model: {e}");
+                Err(NoFill::Failed(e.to_string()))
+            }
+        }
+    }
+
+    /// The remove, loaded for a removal about to run at `size`, fitted to
+    /// the room beside the editor where it is fitted, and the shelf's
+    /// oldest bases let go where the way fitted, at that size's peak with
+    /// what the open frame's work takes meanwhile, is still past the
+    /// room: as many as cover the shortfall, no more. Elsewhere, or with
+    /// no room known, the remove is as it was and nothing goes.
+    pub(super) fn fit_removal(&mut self, name: &str, size: usize) {
         let Some(remove) = self.remove.as_mut() else {
             return;
         };
         let beside = self.fill_room;
         // The shelf is let go before the way is stepped down: its bases
         // are made again at rest, a way's picture is the edit's.
-        remove.fit_to(beside.map(|b| b.room.saturating_add(b.shelf).saturating_sub(b.during)));
+        remove.fit_to(
+            beside.map(|b| b.room.saturating_add(b.shelf).saturating_sub(b.during)),
+            size,
+        );
         let way = remove.way();
-        let unified = remove.unified();
+        let unified = remove.fits();
         #[cfg(any(test, feature = "testing"))]
         self.ways_by_test.push(way);
         let Some(b) = beside.filter(|_| unified) else {
             return;
         };
-        let short = way.peak().saturating_add(b.during).saturating_sub(b.room);
+        let short = way
+            .peak(size)
+            .saturating_add(b.during)
+            .saturating_sub(b.room);
         if short == 0 {
             return;
         }
