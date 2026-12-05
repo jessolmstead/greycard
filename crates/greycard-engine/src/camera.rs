@@ -50,7 +50,8 @@ fn camera_picture_sized(
         // profile, and tag alike.
         #[cfg(target_os = "macos")]
         if greycard_core::picture::is_heif_path(path) {
-            let (decoded, icc, orientation) = greycard_core::picture::heif_samples_path(path)?;
+            let (decoded, icc, orientation) =
+                greycard_core::picture::heif_samples_path(path, long_edge)?;
             let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
             return Ok((to_srgb.rgb8(&decoded), orientation));
         }

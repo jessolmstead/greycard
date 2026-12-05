@@ -278,7 +278,11 @@ pub fn thumbnail(path: &std::path::Path, size: u32) -> anyhow::Result<(u32, u32,
         // profile, and tag alike.
         #[cfg(target_os = "macos")]
         if greycard_core::picture::is_heif_path(path) {
-            let (decoded, icc, orientation) = greycard_core::picture::heif_samples_path(path)?;
+            // The system's own thumbnail at the size, made from the
+            // image: no 48 MP decode for a grid tile.
+            let edge = u32::try_from(size).unwrap_or(u32::MAX);
+            let (decoded, icc, orientation) =
+                greycard_core::picture::heif_samples_path(path, Some(edge))?;
             let to_srgb = greycard_core::picture::ToSrgb::of_profile(icc.as_deref())?;
             return Ok(picture_thumbnail(&decoded, &to_srgb, orientation, size));
         }

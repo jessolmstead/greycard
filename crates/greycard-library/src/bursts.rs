@@ -154,7 +154,7 @@ pub(crate) fn read_preview(path: &Path) -> Option<image::RgbImage> {
     #[cfg(target_os = "macos")]
     if greycard_core::picture::is_heif_path(path) {
         return Some(
-            greycard_core::picture::heif_samples_path(path)
+            greycard_core::picture::heif_samples_path(path, None)
                 .ok()?
                 .0
                 .to_rgb8(),

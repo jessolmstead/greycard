@@ -9,8 +9,8 @@
 //! HDR gain map are all left where they are; the gain map is the
 //! roadmap's to take up with HDR as a whole.
 //!
-//! ImageIO has no binding in the tree, so its five functions and one
-//! key are declared here; Core Foundation's and Core Graphics' types
+//! ImageIO has no binding in the tree, so its seven functions and four
+//! keys are declared here; Core Foundation's and Core Graphics' types
 //! and functions come from `objc2-core-foundation` and
 //! `objc2-core-graphics`, which winit already carries on the Mac. Every
 //! object a Create or Copy function returns is held in a `CFRetained`,
@@ -30,19 +30,28 @@
 //! floats in extended linear sRGB, the system doing the conversion, and
 //! taken as linear floats are.
 //!
-//! ImageIO reads the file's bytes where the caller holds them, not a
-//! copy: the data handed to it borrows them, and every object made from
+//! A thumbnail is ImageIO's own (`CGImageSourceCreateThumbnailAtIndex`),
+//! made from the image itself, never a small one the file carries, and
+//! left as stored, not turned: it comes back in the image's own space,
+//! is drawn as above, and is turned by our orientation as the whole
+//! image is. Properties alone are read through a source over the file
+//! itself, which reads what the container's metadata needs and decodes
+//! no sample, so a stance or a probe never reads a HEIF whole.
+//!
+//! Otherwise ImageIO reads the file's bytes where the caller holds
+//! them, not a copy: the data handed to it borrows them, and every object made from
 //! it is released, and the autorelease pool around the read drained,
 //! before the read returns and the borrow ends.
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::path::Path;
 use std::ptr::NonNull;
 
 use image::{DynamicImage, ImageBuffer, Pixel, Rgb};
 use objc2_core_foundation::{
-    CFArray, CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGFloat,
-    CGPoint, CGRect, CGSize, kCFAllocatorNull,
+    CFArray, CFBoolean, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL,
+    CGFloat, CGPoint, CGRect, CGSize, kCFAllocatorNull,
 };
 
 /// The alpha bits of a bitmap's layout (`kCGBitmapAlphaInfoMask`).
@@ -56,10 +65,20 @@ use super::MatrixTrc;
 use super::imageio_map::{Sample, Value, three_of_four, unpremultiply};
 use crate::error::{Error, Result};
 
+// Each Create or Copy function below returns an object the caller owns
+// (Core Foundation's Create and Copy rules), released once, or NULL
+// when it cannot make one; the Get functions return plain values.
 #[link(name = "ImageIO", kind = "framework")]
 unsafe extern "C-unwind" {
+    /// A source over data in memory; NULL when ImageIO cannot read it.
     fn CGImageSourceCreateWithData(
         data: &CFData,
+        options: Option<&CFDictionary>,
+    ) -> Option<NonNull<CFType>>;
+    /// A source over the file a URL names, read as needed rather than
+    /// whole; NULL when ImageIO cannot open or read it.
+    fn CGImageSourceCreateWithURL(
+        url: &CFURL,
         options: Option<&CFDictionary>,
     ) -> Option<NonNull<CFType>>;
     fn CGImageSourceGetCount(source: &CFType) -> usize;
@@ -74,7 +93,17 @@ unsafe extern "C-unwind" {
         index: usize,
         options: Option<&CFDictionary>,
     ) -> Option<NonNull<CGImage>>;
+    /// A thumbnail of the image at the index, as the options say; NULL
+    /// when none can be made.
+    fn CGImageSourceCreateThumbnailAtIndex(
+        source: &CFType,
+        index: usize,
+        options: Option<&CFDictionary>,
+    ) -> Option<NonNull<CGImage>>;
     static kCGImageSourceShouldCache: &'static CFString;
+    static kCGImageSourceCreateThumbnailFromImageAlways: &'static CFString;
+    static kCGImageSourceThumbnailMaxPixelSize: &'static CFString;
+    static kCGImageSourceCreateThumbnailWithTransform: &'static CFString;
 }
 
 /// What ImageIO made of a HEIF.
@@ -91,38 +120,41 @@ pub(super) struct Decoded {
     pub converted_from: Option<String>,
 }
 
-/// The primary image's properties, without decoding a sample.
-pub(super) fn properties(bytes: &[u8]) -> Result<Value> {
+/// The primary image's properties of the file at `path`, without
+/// decoding a sample or reading the file whole.
+pub(super) fn properties_path(path: &Path) -> Result<Value> {
     objc2::rc::autoreleasepool(|_| {
-        let (_data, source, index) = open(bytes)?;
+        let url = CFURL::from_file_path(path).ok_or_else(|| refused("could not name the file"))?;
+        // SAFETY: a live URL and no options. NULL when the file will
+        // not open or is no image ImageIO reads.
+        let source = unsafe { CGImageSourceCreateWithURL(&url, None) }
+            .ok_or_else(|| refused("made no image source of the file"))?;
+        // SAFETY: the Create rule: ours to release, once.
+        let source = unsafe { CFRetained::from_raw(source) };
+        let index = primary(&source)?;
         properties_at(&source, index)
     })
 }
 
 /// The primary image, its samples drawn whole, and its properties.
 pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
+    decode_at(bytes, None)
+}
+
+/// [`decode`], or with `long_edge` ImageIO's own thumbnail of the
+/// primary image, no longer than `long_edge` on its long side, made
+/// from the image and left as stored (not turned), with the image's
+/// properties.
+pub(super) fn decode_at(bytes: &[u8], long_edge: Option<u32>) -> Result<Decoded> {
     // ImageIO may autorelease objects of its own; a worker thread has
     // no pool to drain them, so each read brings its own.
     objc2::rc::autoreleasepool(|_| {
         let (_data, source, index) = open(bytes)?;
         let properties = properties_at(&source, index)?;
-        // SAFETY: the key is an immutable string ImageIO exports for
-        // the life of the process.
-        let should_cache = unsafe { kCGImageSourceShouldCache };
-        // The draw below is the one read of the samples, so ImageIO is
-        // asked to keep no decoded copy of its own beside ours.
-        let options = CFDictionary::<CFString, CFBoolean>::from_slices(
-            &[should_cache],
-            &[CFBoolean::new(false)],
-        );
-        // SAFETY: a live source, an index under its count, and a
-        // dictionary of ImageIO's own key to a boolean.
-        let image =
-            unsafe { CGImageSourceCreateImageAtIndex(&source, index, Some(options.as_opaque())) }
-                .ok_or_else(|| refused("made no image of it"))?;
-        // SAFETY: a Create function's result is the caller's to
-        // release (Core Foundation's Create rule), once.
-        let image = unsafe { CFRetained::from_raw(image) };
+        let image = match long_edge {
+            None => whole_image(&source, index)?,
+            Some(edge) => thumbnail(&source, index, edge)?,
+        };
         let size = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
         if size.0 == 0 || size.1 == 0 {
             return Err(Error::Unsupported("an empty picture".into()));
@@ -193,6 +225,70 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Decoded> {
     })
 }
 
+/// The image at `index` of a live `source`, whole, its samples not
+/// decoded until it is drawn.
+fn whole_image(source: &CFType, index: usize) -> Result<CFRetained<CGImage>> {
+    // SAFETY: the key is an immutable string ImageIO exports for the
+    // life of the process.
+    let should_cache = unsafe { kCGImageSourceShouldCache };
+    // The draw is the one read of the samples, so ImageIO is asked to
+    // keep no decoded copy of its own beside ours.
+    let options =
+        CFDictionary::<CFString, CFBoolean>::from_slices(&[should_cache], &[CFBoolean::new(false)]);
+    // SAFETY: a live source, an index under its count, and a dictionary
+    // of ImageIO's own key to a boolean. NULL when it makes no image.
+    let image =
+        unsafe { CGImageSourceCreateImageAtIndex(source, index, Some(options.as_opaque())) }
+            .ok_or_else(|| refused("made no image of it"))?;
+    // SAFETY: the Create rule: ours to release, once.
+    Ok(unsafe { CFRetained::from_raw(image) })
+}
+
+/// ImageIO's thumbnail of the image at `index` of a live `source`, no
+/// longer than `long_edge`: made from the image itself (a small picture
+/// the file carries may be another crop or far smaller), never larger
+/// than the image, and not turned, since our orientation turns it.
+fn thumbnail(source: &CFType, index: usize, long_edge: u32) -> Result<CFRetained<CGImage>> {
+    // SAFETY: ImageIO's own keys, immutable for the process's life.
+    let keys = unsafe {
+        [
+            kCGImageSourceCreateThumbnailFromImageAlways,
+            kCGImageSourceCreateThumbnailWithTransform,
+            kCGImageSourceShouldCache,
+            kCGImageSourceThumbnailMaxPixelSize,
+        ]
+    };
+    let edge = CFNumber::new_i64(i64::from(long_edge.max(1)));
+    let values: [&CFType; 4] = [
+        CFBoolean::new(true),
+        CFBoolean::new(false),
+        CFBoolean::new(false),
+        &edge,
+    ];
+    let options = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+    // SAFETY: a live source, an index under its count, and a dictionary
+    // of ImageIO's own keys to booleans and a number. NULL when it
+    // makes no thumbnail.
+    let image =
+        unsafe { CGImageSourceCreateThumbnailAtIndex(source, index, Some(options.as_opaque())) }
+            .ok_or_else(|| refused("made no thumbnail of it"))?;
+    // SAFETY: the Create rule: ours to release, once.
+    Ok(unsafe { CFRetained::from_raw(image) })
+}
+
+/// The index of a live `source`'s primary image; refused when it has
+/// none.
+fn primary(source: &CFType) -> Result<usize> {
+    // SAFETY: a live image source; a count, no object.
+    let count = unsafe { CGImageSourceGetCount(source) };
+    if count == 0 {
+        return Err(refused("found no image in the file"));
+    }
+    // SAFETY: a live image source; an index, no object.
+    let primary = unsafe { CGImageSourceGetPrimaryImageIndex(source) };
+    Ok(if primary < count { primary } else { 0 })
+}
+
 /// The file's bytes as data that borrows them, an image source over
 /// it, and the index of its primary image. The caller drops all three,
 /// and drains its autorelease pool, while `bytes` is still borrowed.
@@ -211,14 +307,8 @@ fn open(bytes: &[u8]) -> Result<(CFRetained<CFData>, CFRetained<CFType>, usize)>
         .ok_or_else(|| refused("made no image source of the file"))?;
     // SAFETY: the Create rule, as above.
     let source = unsafe { CFRetained::from_raw(source) };
-    // SAFETY: a live image source.
-    let count = unsafe { CGImageSourceGetCount(&source) };
-    if count == 0 {
-        return Err(refused("found no image in the file"));
-    }
-    // SAFETY: a live image source.
-    let primary = unsafe { CGImageSourceGetPrimaryImageIndex(&source) };
-    Ok((data, source, if primary < count { primary } else { 0 }))
+    let index = primary(&source)?;
+    Ok((data, source, index))
 }
 
 /// The properties of the image at `index`, copied out of Core
@@ -510,10 +600,22 @@ mod tests {
         );
         let probe = super::super::probe_path(&path).unwrap();
         assert_eq!(probe.orientation, Orientation::Rotate90);
-        let (samples, icc, orientation) = super::super::heif_samples_path(&path).unwrap();
+        let (samples, icc, orientation) = super::super::heif_samples_path(&path, None).unwrap();
         assert_eq!((samples.width(), samples.height()), (W as u32, H as u32));
         assert_eq!(orientation, Orientation::Rotate90);
         assert!(icc.is_some());
+        // The system's thumbnail is the image small, as stored (not
+        // turned), with its space's profile and the same tag.
+        let (small, small_icc, small_turn) =
+            super::super::heif_samples_path(&path, Some(16)).unwrap();
+        assert_eq!(small.width(), 16, "{}x{}", small.width(), small.height());
+        assert!((10..=11).contains(&small.height()), "{}", small.height());
+        assert_eq!(small_turn, Orientation::Rotate90);
+        assert!(small_icc.is_some());
+        // Red runs across the stored image, so across the thumbnail too.
+        let px = small.to_rgb16();
+        let red = |x: u32| px.get_pixel(x, small.height() / 2).0[0];
+        assert!(red(1) < red(14), "{} {}", red(1), red(14));
         assert!(crate::decode::is_frame_path(&path));
         crate::testing::remove_dir_retry(path.parent().unwrap());
     }

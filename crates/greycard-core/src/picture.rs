@@ -197,11 +197,13 @@ fn head_stance(path: &Path) -> Result<Option<Stance>> {
         .take(PROBE_HEAD as u64)
         .read_to_end(&mut bytes)?;
     // A HEIF's properties are the system decoder's to read, from the
-    // file whole, as a TIFF's directories are.
+    // file's metadata alone: no sample decoded, the file not read whole.
     #[cfg(target_os = "macos")]
     if imageio_map::is_heif(&bytes) {
-        crate::decode::read_rest(&mut file, &mut bytes)?;
-        return Ok(Some(imageio_map::stance_of(&imageio::properties(&bytes)?)));
+        drop(file);
+        return Ok(Some(imageio_map::stance_of(&imageio::properties_path(
+            path,
+        )?)));
     }
     let container = match Container::sniff(&bytes) {
         Some(c @ (Container::Jpeg | Container::Png)) => c,
@@ -377,8 +379,8 @@ pub fn probe_path(path: &Path) -> Result<Probe> {
         None => {
             #[cfg(target_os = "macos")]
             if imageio_map::is_heif(&bytes) {
-                crate::decode::read_rest(&mut file, &mut bytes)?;
-                let tags = imageio_map::tags_of(&imageio::properties(&bytes)?);
+                drop(file);
+                let tags = imageio_map::tags_of(&imageio::properties_path(path)?);
                 return Ok(Probe::from_metadata(&tags.metadata));
             }
             return Err(Error::Decode(format!(
@@ -707,16 +709,22 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
 /// that orientation: what [`decode_picture`] takes into the working
 /// space, for a small picture of the file that has to agree with its
 /// develop (a thumbnail, the loupe's, a burst's look), made with
-/// [`ToSrgb`]. The file is opened and read once; the image crate's
+/// [`ToSrgb`]. With `long_edge`, the system's own thumbnail of the
+/// image no longer than that on its long side, made from the image in
+/// the same space and not turned, so it is taken and turned as the
+/// whole image is. The file is opened and read once; the image crate's
 /// readers of the other pictures stream theirs. A file named so that
-/// is not a HEIF within is read as [`decode_picture`] reads it, through
-/// [`picture_decoder`].
+/// is not a HEIF within is read whole as [`decode_picture`] reads it,
+/// through [`picture_decoder`].
 #[cfg(target_os = "macos")]
-pub fn heif_samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>, Orientation)> {
+pub fn heif_samples_path(
+    path: &Path,
+    long_edge: Option<u32>,
+) -> Result<(DynamicImage, Option<Vec<u8>>, Orientation)> {
     let bytes = std::fs::read(path)?;
     if imageio_map::is_heif(&bytes) {
-        let heif =
-            imageio::decode(&bytes).inspect_err(|e| log::warn!("{}: {e}", path.display()))?;
+        let heif = imageio::decode_at(&bytes, long_edge)
+            .inspect_err(|e| log::warn!("{}: {e}", path.display()))?;
         let (orientation, _) = imageio_map::stance_of(&heif.properties);
         return Ok((heif.samples, heif.icc, orientation));
     }
@@ -2287,7 +2295,9 @@ mod tests {
         assert!(probe_path(&path).is_err());
         assert!(stance_path(&path).is_err());
         #[cfg(target_os = "macos")]
-        assert!(heif_samples_path(&path).is_err());
+        assert!(heif_samples_path(&path, None).is_err());
+        #[cfg(target_os = "macos")]
+        assert!(heif_samples_path(&path, Some(64)).is_err());
         crate::testing::remove_dir_retry(path.parent().unwrap());
     }
 
