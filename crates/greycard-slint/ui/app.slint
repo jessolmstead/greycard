@@ -13,7 +13,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, ButtonKeys } from "controls.slint";
-import { GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
 import { CameraSection, LookSection } from "panel/assets.slint";
@@ -2034,6 +2034,10 @@ export component App inherits Window {
     in-out property <float> geo-crop-h: 1;
     in-out property <string> aspect-name: "Free";
     in-out property <string> aspect-custom: "65:24";
+    in-out property <[string]> aspect-labels: [];
+    in-out property <[string]> aspect-keys: [];
+    pure callback aspect-index-of(string) -> int;
+    callback custom-accepted();
     in-out property <bool> portrait: false;
     // The aspect the crop was last shown or fitted under, as
     // `panel::crop::aspect_key` writes it, so a pick from the list
@@ -3122,6 +3126,7 @@ export component App inherits Window {
     in property <bool> thumb-cache-on: false;
     in property <int> thumb-cache-entries: 0;
     in property <string> thumb-cache-words: "";
+    in property <[CacheLine]> thumb-cache-lines: [];
     in-out property <string> thumb-cache-cap: "";
     callback thumb-cache-clear();
     callback thumb-cache-cap-changed();
@@ -3132,6 +3137,7 @@ export component App inherits Window {
     /// How often a root on a network mount is passed over, in minutes
     /// as the field has it, and its change.
     in-out property <string> network-poll-minutes: "";
+    in-out property <bool> network-poll-on: true;
     callback network-poll-changed();
     /// The shipped presets the store is without, as a count and in
     /// words, and the settings' Restore that puts them back.
@@ -5551,6 +5557,10 @@ export component App inherits Window {
                                     collapsed-crop <=> root.collapsed-crop;
                                     aspect-name <=> root.aspect-name;
                                     aspect-custom <=> root.aspect-custom;
+                                    aspect-labels <=> root.aspect-labels;
+                                    aspect-keys <=> root.aspect-keys;
+                                    aspect-index-of(name) => { return root.aspect-index-of(name); }
+                                    custom-accepted => { root.custom-accepted(); }
                                     aspect-typing <=> root.aspect-typing;
                                     geometry-settled => { root.geometry-settled(); }
                                     portrait <=> root.portrait;
@@ -7432,12 +7442,14 @@ export component App inherits Window {
         thumb-cache-on: root.thumb-cache-on;
         thumb-cache-entries: root.thumb-cache-entries;
         thumb-cache-words: root.thumb-cache-words;
+        thumb-cache-lines: root.thumb-cache-lines;
         thumb-cache-cap <=> root.thumb-cache-cap;
         thumb-cache-clear => { root.thumb-cache-clear(); }
         thumb-cache-cap-changed => { root.thumb-cache-cap-changed(); }
         preview-cache-cap <=> root.preview-cache-cap;
         preview-cache-cap-changed => { root.preview-cache-cap-changed(); }
         network-poll-minutes <=> root.network-poll-minutes;
+        network-poll-on <=> root.network-poll-on;
         network-poll-changed => { root.network-poll-changed(); }
         presets-missing: root.presets-missing;
         presets-missing-words: root.presets-missing-words;

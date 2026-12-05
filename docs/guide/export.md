@@ -73,6 +73,9 @@ shows shifted tones.
 - **None**: nothing but the color profile. The camera, the time, any
   location, and your author and copyright are left out.
 
+Under **All** and **No edit**, the frame's star rating and color label
+go in too, as Lightroom writes them; a reject is not written.
+
 ### Watermark
 
 Choose **Text** to type a line, such as "© Your Name", and pick
@@ -332,7 +335,7 @@ queued twice shows twice.
 ## Edit in another app
 
 To finish a frame in another editor, add its app once with **Add...**
-under **Settings > Editing > Export > Edit in**: an application on a
+under **Settings > Export > Edit in**: an application on a
 Mac, a program on Windows, and a program or its desktop entry
 (`.desktop`) on Linux. The frame menu then offers **Edit in...**; with
 two or more apps, **Edit in** opens a submenu of them by name. An app
@@ -363,8 +366,8 @@ it is written and joins the stack at the app's first save.
 ### A raw-first tool
 
 A tool that develops raws itself, such as DxO PureRAW, wants the raw
-and not a TIFF. On its row under **Settings > Editing > Export > Edit
-in**, choose **Raw** in place of **TIFF**. **Edit in** then exports
+and not a TIFF. On its row under **Settings > Export > Edit in**,
+choose **Raw** in place of **TIFF**. **Edit in** then exports
 nothing: it starts the app with the raw's own path, and the frame's
 **HISTORY** gets a line, "Sent to" and the app's name, once the app
 has started. A raw app is greyed in the menu for a JPEG, a TIFF, or a
@@ -432,7 +435,7 @@ where they go.
 notice: EXIF Artist and Copyright, and in the XMP `dc:creator` and
 `dc:rights`, in JPEG, PNG, TIFF, and WebP. Set them once, for the
 window's exports and the command line's alike, in **Settings**,
-**Editing**: **Author** and **Copyright**, taken on Enter or as the
+**Export**: **Author** and **Copyright**, taken on Enter or as the
 sheet closes, and written into the next export. Or for one run with
 the two flags. Separate several authors with `;`. Yours replace what
 the camera wrote; with neither set, the camera's stay as they were.

@@ -3142,6 +3142,8 @@ fn the_cost_of_own_radii_in_the_window() {
         *v = 0.05 + 0.4 * (((x / 7) ^ (y / 5)) & 1) as f32 + 0.01 * (i % 3) as f32;
     }
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let whole = Mask {
         components: vec![Component {
@@ -3946,6 +3948,25 @@ fn a_profile_tone_curve_on_the_gpu_is_the_cpus() {
     for curve in greycard_edit::DisplayCurve::ALL {
         display_curve_parity(curve, Some(tone.clone()), "the profile's tone curve");
     }
+}
+
+/// The file's own render on the GPU is the CPU's: its curve read at
+/// the file's exposure, and under a negative one the ramp before it.
+#[test]
+fn the_files_own_render_on_the_gpu_is_the_cpus() {
+    let points: Vec<[f32; 2]> = (0..64)
+        .map(|i| {
+            let x = i as f32 / 63.0;
+            [x, (x * (2.0 - x)).powf(0.8)]
+        })
+        .collect();
+    let curve = std::sync::Arc::new(greycard_core::tone_curve::ToneCurve::new(&points).unwrap());
+    let tone = greycard_render::profile_tone::ProfileTone::own(curve);
+    display_curve_parity(
+        greycard_edit::DisplayCurve::default(),
+        Some(tone),
+        "the file's own render",
+    );
 }
 
 /// A frame of saturated lights: each column a hue between the working
@@ -5395,12 +5416,17 @@ fn display_curve_parity(
     // At the default baseline and at a body's own, whose display white
     // and AgX's fit reach the shader through its uniforms; and with a
     // DR400 frame's lift (`Edit::lift`), two stops on the body's zero,
-    // which reaches it through the source the edit lifts.
+    // which reaches it through the source the edit lifts; and a DNG's
+    // own negative `BaselineExposure`, which the file's own render
+    // takes as a ramp in its curve rather than a gain.
     let (make, model) = greycard_render::testing::GFX;
+    let dng =
+        Source::Scene(greycard_render::finish::Baseline::of_body(make, model).with_dng(Some(-0.3)));
     for (source, zero) in [
         (Source::SCENE, None),
         (Source::raw(make, model), None),
         (Source::raw(make, model), Some(2.0)),
+        (dng, None),
     ] {
         edit.lift = zero;
         let mut worst = (0.0f32, [0.0f32; 3], [0.0f32; 3], [0.0f32; 3], 0.0f32);
@@ -5613,6 +5639,8 @@ fn the_cost_of_a_4k_frame() {
     };
     let image = parity_frame();
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let (w, h) = (3840u32, 2160u32);
     for curve in greycard_edit::DisplayCurve::ALL {
@@ -5947,7 +5975,7 @@ struct Case {
 /// The profile tone curves the cases draw from, made once: one of
 /// Adobe's shape that ends at one, with an offset down; and one with a
 /// toe that reaches one at 0.85, flat after, with no offset.
-fn profile_tones() -> Vec<greycard_render::profile_tone::ProfileTone> {
+pub(super) fn profile_tones() -> Vec<greycard_render::profile_tone::ProfileTone> {
     use greycard_core::tone_curve::ToneCurve;
     use greycard_render::profile_tone::ProfileTone;
     let adobe: Vec<[f32; 2]> = (0..128)
@@ -6284,7 +6312,7 @@ fn random_mask(
 /// wrong corner of a cell would show: an sRGB one at 9 nodes, a
 /// linear Rec.2020 one at 5 with a domain past one, and a gamma
 /// 2.2 Display P3 one at 17.
-fn look_tables() -> Vec<Arc<lut::Lut3d>> {
+pub(super) fn look_tables() -> Vec<Arc<lut::Lut3d>> {
     let table = |size: usize,
                  encoding: lut::Encoding,
                  primaries: lut::Primaries,
@@ -6646,7 +6674,7 @@ pub(super) fn parity_planes(w: usize, h: usize) -> greycard_render::detail::Deta
 /// (the other two channels exactly zero), and highlights past
 /// white, some with one channel clipped high; a little noise over
 /// all of it so the local mean has something to do.
-fn parity_frame() -> WorkingImage {
+pub(super) fn parity_frame() -> WorkingImage {
     let (w, h) = (48usize, 32usize);
     let ok = greycard_core::color::Oklab::for_working_space();
     let from_lms = greycard_core::color::invert3(ok.to_lms).unwrap();
@@ -6976,6 +7004,8 @@ fn a_masks_detail_timed_on_the_gpu() {
             },
         });
         let mut renderer = Renderer::new(&device, &queue);
+        // Timed as the window draws, through the variants.
+        renderer.set_variant_build(VariantBuild::AtOnce);
         // Another cap on the taps below 1:1, to measure one.
         if let Some(most) = std::env::var("GREYCARD_MOST_TAPS")
             .ok()
@@ -8376,6 +8406,10 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // (`Source::lifted`), as the window's view and the export both
         // take it; covered by `display_curve_parity`.
         lift: _,
+        // Its map is the develop's, before the finish; its curve
+        // reaches the finish as the case's profile tone, covered by
+        // `the_files_own_render_on_the_gpu_is_the_cpus`.
+        own_render: _,
         // Where a state as written was placed; a copy shown has none.
         placed_under: _,
         // A mark on a copy that waits on the frame's shape, never
@@ -9142,6 +9176,8 @@ fn timing_of_peaking() {
         data: picture.into_raw(),
     };
     let mut renderer = Renderer::new(&device, &queue);
+    // Timed as the window draws, through the variants.
+    renderer.set_variant_build(VariantBuild::AtOnce);
     renderer.upload(&Halves::from_image(&image, None));
     let (vw, vh) = (2560u32, 1440u32);
     for (name, zoom) in [

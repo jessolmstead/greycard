@@ -20,7 +20,7 @@ use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
-use crate::panel::mask::{ask_for, bake_locals, chosen_shape, show_shape};
+use crate::panel::mask::{ask_for, chosen_shape, show_shape};
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
@@ -623,6 +623,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     };
     app.set_canvas_choice(render::canvas_choice(&remembered.canvas_color));
     crate::panel::crop::overlay::show(&app, &remembered);
+    crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
     app.set_filter_bar(remembered.filter_bar);
     app.set_actual_pixels(remembered.actual_pixels);
@@ -1180,7 +1181,19 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             crate::adapter::show(&app, &mut st, lines, &gpu);
                         }
                         st.develop.gpu = Some(gpu);
-                        st.develop.renderer = Some(Renderer::new(device, queue));
+                        let mut renderer = Renderer::new(device, queue);
+                        // The shader's variants for the kind of edit,
+                        // built behind the frames. The window's tests
+                        // draw through the full shader, as every
+                        // `Renderer::new` of theirs does: the same
+                        // picture whatever the timing, which the
+                        // viewport's own tests hold every variant to.
+                        renderer.set_variant_build(if cfg!(test) {
+                            crate::render::VariantBuild::Off
+                        } else {
+                            crate::render::VariantBuild::Behind
+                        });
+                        st.develop.renderer = Some(renderer);
                         st.develop.lut_for = None;
                         // The engine's GPU ops run on the same device,
                         // so what they leave is the viewport's. Handed
@@ -1486,19 +1499,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
                     let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, mut wants) = bake_locals(
-                        &edit,
-                        &mut st.develop.rasters,
-                        &mut st.develop.learned,
-                        sh / sw.max(1.0),
-                        shift.as_ref(),
-                    );
-                    let depth = crate::panel::mask::depth_held(st);
-                    wants.extend(crate::panel::mask::depth_locals(
-                        &edit,
-                        &mut locals,
-                        depth.as_ref(),
-                    ));
+                    let (mut locals, wants) =
+                        crate::panel::mask::bake_drawn(st, &edit, sh / sw.max(1.0), shift.as_ref());
                     // The refined masks, against the picture of the
                     // open frame's own develop at its turn; asked of
                     // the worker when that develop came without one.
@@ -2146,10 +2148,26 @@ pub(crate) fn profile_tone(
     st: &mut State,
     edit: &Edit,
 ) -> Option<greycard_render::profile_tone::ProfileTone> {
-    let key = (edit.camera.profile.clone(), edit.camera.wants_tone_curve());
+    // On the file's own profile the switch asks for the frame's own
+    // render, whose curve is the open frame's; on a DCP, for its curve.
+    let key = (
+        edit.camera.profile.clone(),
+        edit.camera.wants_tone_curve() || edit.wants_own_render(),
+    );
     if st.develop.profile_tone_for.as_ref() != Some(&key) {
-        st.develop.profile_tone =
-            greycard_render::profile_tone::ProfileTone::of(edit, &greycard_edit_io::Stores::user());
+        let own_curve = st
+            .develop
+            .frame
+            .as_ref()
+            .filter(|(f, _)| f.own_render())
+            .and_then(|(f, _)| f.dng.tone_curve.clone());
+        st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
+            edit,
+            &greycard_edit::ForFrame {
+                stores: &greycard_edit_io::Stores::user(),
+                own_curve,
+            },
+        );
         st.develop.profile_tone_for = Some(key);
     }
     st.develop.profile_tone.clone()
@@ -2659,6 +2677,7 @@ fn merged(
         match_unchecked,
         crop_start,
         crop_last,
+        crop_saved_aspects,
         crop_overlay,
         crop_overlay_turn,
         fill_choice,
@@ -2737,6 +2756,7 @@ fn merged(
     settings.match_unchecked = match_unchecked;
     settings.crop_start = crop_start;
     settings.crop_last = crop_last;
+    settings.crop_saved_aspects = crop_saved_aspects;
     settings.crop_overlay = crop_overlay;
     settings.crop_overlay_turn = crop_overlay_turn;
     settings.fill_choice = fill_choice;
@@ -3076,6 +3096,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // aspect is picked from the crop's list.
         crop_start: String::new(),
         crop_last: String::new(),
+        crop_saved_aspects: Vec::new(),
         // Written as a guide is chosen or turned, in the crop's list
         // or by its keys.
         crop_overlay: String::new(),

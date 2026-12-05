@@ -5978,6 +5978,7 @@ fn the_edits_pictures_are_refined() {
             white: developed.white.clone(),
             detail: developed.detail.clone(),
             camera: developed.camera,
+            own_curve: developed.own_curve.clone(),
         };
         (
             developed.guide.picture.is_some(),
@@ -10607,7 +10608,11 @@ fn keep_moving(
         worker.window_at_work();
         gap = gap.max(last.elapsed());
         last = Instant::now();
-        std::thread::sleep(every);
+        // Not a sleep: a Mac's runner coalesces a 5 ms sleep into 45,
+        // longer than the quiet under test, at every try.
+        while last.elapsed() < every {
+            std::thread::yield_now();
+        }
     }
     gap.max(last.elapsed())
 }
