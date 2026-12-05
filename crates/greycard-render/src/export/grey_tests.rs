@@ -35,7 +35,7 @@ fn photo() -> WorkingImage {
 fn settings(format: Format, space: Space) -> Settings {
     Settings {
         format,
-        space,
+        space: space.into(),
         quality: 100,
         ..Settings::default()
     }
@@ -74,7 +74,7 @@ fn encoded(image: &WorkingImage, edit: &Edit, settings: &Settings) -> Vec<[f32; 
         finish::Source::SCENE,
         None,
         None,
-        |px| px,
+        |px, _, _| px,
     );
     floats.as_chunks::<3>().0.to_vec()
 }
@@ -87,8 +87,9 @@ fn samples(r: &Rendered) -> Vec<f32> {
     }
 }
 
-/// A scratch folder of the test's own, emptied first.
-fn scratch(name: &str) -> PathBuf {
+/// A scratch folder of the test's own, emptied first; the ProPhoto
+/// tests' too.
+pub(super) fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("greycard-{name}-{}", std::process::id()));
     crate::testing::remove_dir_retry(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -206,14 +207,17 @@ fn toned() -> Vec<(&'static str, WorkingImage, Edit)> {
 /// channel only for a frame with no color: the merged rule's check
 /// (every pixel's channels within 1/4096, encoded) passes on each, and
 /// the grey sample is that version's arithmetic on the finish's floats,
-/// to the bit.
+/// to the bit: rounded in sixteen bits, dithered at its pixel in eight.
 #[test]
 fn a_neutral_frame_is_as_before() {
-    let before = |px: &[f32; 3], space: Space, levels: f32| {
+    let before = |i: usize, px: &[f32; 3], space: Space, levels: f32| {
         let [r, g, b] = *px;
-        (space.recode(0.2126 * r + 0.7152 * g + 0.0722 * b) * levels)
-            .round()
-            .clamp(0.0, levels)
+        let v = space.recode(0.2126 * r + 0.7152 * g + 0.0722 * b);
+        if levels == 255.0 {
+            f32::from(dithered(v, i % W, i / W, 0))
+        } else {
+            (v * levels).round().clamp(0.0, levels)
+        }
     };
     for (name, edit) in neutral_edits() {
         for format in [Format::Jpeg, Format::Png, Format::Tiff] {
@@ -228,8 +232,16 @@ fn a_neutral_frame_is_as_before() {
                 let r = rendered(&plane(), &edit, &s);
                 assert!(r.is_grey(), "{name}");
                 let want: Vec<f32> = match format {
-                    Format::Tiff => floats.iter().map(|p| before(p, space, 65535.0)).collect(),
-                    _ => floats.iter().map(|p| before(p, space, 255.0)).collect(),
+                    Format::Tiff => floats
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| before(i, p, space, 65535.0))
+                        .collect(),
+                    _ => floats
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| before(i, p, space, 255.0))
+                        .collect(),
                 };
                 let got: Vec<f32> = match &r.pixels {
                     Pixels::Eight(p) => p.iter().map(|v| *v as f32).collect(),
@@ -243,8 +255,9 @@ fn a_neutral_frame_is_as_before() {
 
 /// The CPU reference of the grey encode: a picture in color is one
 /// channel in every format, each sample its pixel's luma on the
-/// space's curve, rounded once; and a WebP, which has no one channel,
-/// holds the luma under the sRGB curve.
+/// space's curve, rounded once (dithered at its pixel in eight bits);
+/// and a WebP, which has no one channel, holds the luma under the sRGB
+/// curve.
 #[test]
 fn a_toned_picture_is_one_channel_of_its_luma() {
     for (name, image, edit) in toned() {
@@ -264,12 +277,19 @@ fn a_toned_picture_is_one_channel_of_its_luma() {
                 let curve = s.file_space();
                 let want = |px: &[f32; 3], levels: f32| {
                     let v = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
-                    (curve.recode(v) * levels).round().clamp(0.0, levels)
+                    (curve.recode(0, v) * levels).round().clamp(0.0, levels)
                 };
                 let (got, want): (Vec<f32>, Vec<f32>) = match &r.pixels {
                     Pixels::Eight(p) => (
                         p.iter().map(|v| *v as f32).collect(),
-                        floats.iter().map(|px| want(px, 255.0)).collect(),
+                        floats
+                            .iter()
+                            .enumerate()
+                            .map(|(i, px)| {
+                                let v = 0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2];
+                                f32::from(dithered(curve.recode(0, v), i % W, i / W, 0))
+                            })
+                            .collect(),
                     ),
                     Pixels::Sixteen(p) => (
                         p.iter().map(|v| *v as f32).collect(),
@@ -297,9 +317,15 @@ fn a_grey_file_is_the_light_of_the_srgb_export_made_grey() {
             } else {
                 255.0
             };
-            let srgb = samples(&rendered(image, edit, &settings(format, Space::Srgb)));
+            // Rounded, not dithered: each file's sample within half a
+            // level of its value.
+            let at = |space| Settings {
+                dither: false,
+                ..settings(format, space)
+            };
+            let srgb = samples(&rendered(image, edit, &at(Space::Srgb)));
             for space in Space::GREY {
-                let grey = samples(&rendered(image, edit, &settings(format, space)));
+                let grey = samples(&rendered(image, edit, &at(space)));
                 assert_eq!(grey.len() * 3, srgb.len());
                 let profile = Profile::new_icc(&space.icc().unwrap()).unwrap();
                 let to_xyz: Transform<f32, [f64; 3]> = Transform::new(
@@ -415,7 +441,9 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             };
             assert_eq!(back.color(), color, "{what}");
             match (&r.pixels, format) {
-                (Pixels::Eight(p), Format::Png) => assert_eq!(back.as_bytes(), p, "{what}"),
+                (Pixels::Eight(p), Format::Png | Format::Tiff8) => {
+                    assert_eq!(back.as_bytes(), p, "{what}")
+                }
                 (Pixels::Eight(p), Format::WebP) => {
                     let rgb = back.as_bytes().as_chunks::<3>().0;
                     assert!(rgb.iter().zip(p).all(|(c, v)| *c == [*v; 3]), "{what}");
@@ -425,7 +453,7 @@ fn a_grey_file_is_one_channel_under_its_profile() {
             // The image crate reads no profile out of a TIFF this small.
             let icc = wrote.icc().unwrap();
             let embedded = |path: &Path, bytes: &[u8]| match format {
-                Format::Tiff => carries(bytes, &icc).then(|| icc.clone()),
+                Format::Tiff | Format::Tiff8 => carries(bytes, &icc).then(|| icc.clone()),
                 _ => {
                     let mut d = image::ImageReader::open(path)
                         .unwrap()
@@ -522,7 +550,7 @@ fn the_border_and_the_mark_on_a_grey_picture() {
             } else {
                 255.0
             };
-            let want = (s.file_space().recode(luma([1.0, 0.0, 0.0])) * levels).round() / levels;
+            let want = (s.file_space().recode(0, luma([1.0, 0.0, 0.0])) * levels).round() / levels;
             assert_eq!(px[cy * r.width as usize + cx], want, "{}", format.name());
             let path = dir.join(format!("m.{}", format.extension()));
             write(&r, &s, &path, None, &Origin::default()).unwrap();

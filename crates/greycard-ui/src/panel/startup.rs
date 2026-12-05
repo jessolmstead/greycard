@@ -20,7 +20,7 @@ use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
-use crate::panel::mask::{ask_for, bake_locals, chosen_shape, show_shape};
+use crate::panel::mask::{ask_for, chosen_shape, show_shape};
 use crate::panel::retouch::{patch_handles, pending_outlines, shown_outlines};
 use crate::panel::viewport::{
     display_key, drawn_kind, effective_zoom, picture_up, proof_settings, settle_source_size,
@@ -30,7 +30,7 @@ use crate::panel::viewport::{
 use crate::render::{Renderer, View};
 use crate::worker::{Job, WhiteBase, Worker};
 use crate::{
-    App, Cli, MaskBox, MaskPick, Pt, STATE, Shared, State, WORKER, chooser, cull, display, export,
+    App, Cli, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display, export,
     files, filter, finder, finish, grid, install_callbacks, instance, log, render, report, scope,
     settings, sheet, tr, worker,
 };
@@ -42,9 +42,20 @@ pub(crate) use crate::preset_fit::preset_at_start;
 pub(crate) use greycard_engine::headless::Overrides;
 
 pub(crate) fn main() -> Result<std::process::ExitCode> {
+    // `WGPU_BACKEND` read, and on Wayland one leaving GL alone set aside,
+    // before any thread exists or anything reads it (`backend_env`).
+    let backend_env = crate::backend_env::take();
     // A start again after a lost device waits for the run before it to
     // end, first of all: before any thread, the claim, or the log.
+    // So does one after a refused device, whose depth is read before
+    // that thread.
+    crate::software_start::take();
     let waited = crate::gpu_lost::wait_for_the_last_run();
+    let again = if crate::software_start::is_restart() {
+        "after the window's device was refused"
+    } else {
+        "after a lost device"
+    };
     let cli = Cli::parse();
     // A launch with a path alone, or with nothing, hands it to the
     // editor this user has running, and ends. Before the log starts,
@@ -69,19 +80,26 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The off-card record keys on the build, its commit too
     // (`greycard_ai::runtime::set_build_label`).
     greycard_ai::runtime::set_build_label(greycard_version::KEY);
+    // The budget on the buffers a raw's length the library's readers
+    // hold at once, from the machine's memory, before any reads.
+    if let Some(ram) = greycard_ai::ram::physical() {
+        greycard_core::decode::set_physical_memory(ram);
+    }
     // Before anything is said. The line is for the person at the
     // terminal, not the log, which knows where it is.
     if let Some(log) = log::start(cli.verbose, greycard_version::LABEL) {
         eprintln!("log: {}", log.display());
     }
+    // As soon as the log is there, ahead of the window's `adapter:`
+    // line: the runs with no window make instances of their own too.
+    backend_env.say();
     match waited {
         Some((took, true)) => tracing::info!(
-            "started again after a lost device; the last run ended {:.1} s into its wait",
+            "started again {again}; the last run ended {:.1} s into its wait",
             took.as_secs_f64()
         ),
         Some((took, false)) => tracing::warn!(
-            "started again after a lost device; the last run had not ended after {:.0} s, \
-             going on",
+            "started again {again}; the last run had not ended after {:.0} s, going on",
             took.as_secs_f64()
         ),
         None => {}
@@ -91,6 +109,14 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // out; it loads at the first model (`greycard_ai::runtime`).
     if let Err(why) = greycard_ai::runtime::status() {
         tracing::warn!("{why}");
+    }
+    // Read once, before any thread could set it, and kept for the
+    // launch.
+    if greycard_ai::runtime::models_on_cpu() {
+        tracing::info!(
+            "models: on the CPU alone ({}); the picture keeps its GPU",
+            greycard_ai::runtime::MODELS_CPU
+        );
     }
     greycard_ai::Store::sweep_user_in_background();
     let instance = claimed.and_then(said);
@@ -268,8 +294,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // next goes round the backend it died on where there is another:
     // set now, before `WGPUSettings` reads the environment. Once the
     // window's renderer is set up it is taken off, or on DX12 made the
-    // pin (`gpu_marker`).
-    let _gpu_marker = crate::gpu_marker::start();
+    // pin (`gpu_marker`). Not on a start again after a refused device,
+    // whose rung its chain chose and which leaves the marker as the
+    // launch left it (`software_start`).
+    let _gpu_marker = (!crate::software_start::is_restart()).then(crate::gpu_marker::start);
+    let software_start = crate::software_start::software();
 
     // The power preference `WGPU_POWER_PREF` names, as Slint's default
     // reads it, and high performance where it names nothing: Slint's
@@ -301,6 +330,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             max_texture_dimension_2d: 16384,
             ..wgpu::Limits::default()
         };
+        // The software rung makes its device itself, the switch with it.
+        if !software_start {
+            settings.device_required_limits =
+                crate::software_start::limits_for_test(settings.device_required_limits);
+        }
         settings
     };
     let mut settings = wgpu_settings();
@@ -308,10 +342,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // fitted before the window is created: a handler a selector, its
     // slot filled once the window is made. The same handler holds the
     // window's scale to the system's times the setting.
-    let select_backend = |settings: WGPUSettings| {
+    let select_backend = |config: WGPUConfiguration| {
         let (fit, fit_slot) = crate::window_fit::handler(ui_scale, memory.clone());
         slint::BackendSelector::new()
-            .require_wgpu_30(WGPUConfiguration::Automatic(settings))
+            .require_wgpu_30(config)
             .with_winit_custom_application_handler(fit)
             .with_winit_window_attributes_hook(opaque_window)
             .select()
@@ -324,51 +358,73 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // by.
     use crate::adapter::Drawing;
     let asked = crate::adapter::asked();
-    let mut selected = select_backend(settings.clone());
-    // A select on the backend a marker sent this start to that comes
-    // back an error is no death: the default backends next, before any
-    // software adapter is looked for, so a pinned machine is not shut
-    // out of its GPU or sent to WARP by it.
-    if let Err(first) = &selected
-        && crate::gpu_marker::fallback_failed(first)
-    {
-        settings = wgpu_settings();
-        selected = select_backend(settings.clone());
-    }
-    // The default backends' select an error on their try from a DX12
-    // pin: the pin is kept, whatever draws next.
-    if selected.is_err() {
-        crate::gpu_marker::default_select_failed();
-    }
-    let (fit_slot, drawing) = match selected {
-        Ok(slot) => (
-            slot,
-            if asked {
+    // Read now, while this thread is the environment's only reader: a
+    // start chosen by hand never starts again (`software_start`).
+    let by_hand = crate::software_start::by_hand(asked);
+    // The software rung hands Slint the software adapter's device,
+    // made here: drawn in software, as `Drawing::Gpu` on a CPU device
+    // has it, the ops on the CPU. One that cannot be made ends the
+    // start, said.
+    let (fit_slot, drawing) = if software_start {
+        let config = match crate::software_start::software_config(&settings) {
+            Ok(config) => config,
+            Err(why) => {
+                tracing::error!("the software rung failed: {why}; greycard ends");
+                anyhow::bail!(why);
+            }
+        };
+        (
+            select_backend(config)
+                .context("selecting Slint's wgpu backend on the software adapter")?,
+            Drawing::Gpu,
+        )
+    } else {
+        let mut selected = select_backend(WGPUConfiguration::Automatic(settings.clone()));
+        // A select on the backend a marker sent this start to that
+        // comes back an error is no death: the default backends next,
+        // before any software adapter is looked for, so a pinned
+        // machine is not shut out of its GPU or sent to WARP by it.
+        if let Err(first) = &selected
+            && crate::gpu_marker::fallback_failed(first)
+        {
+            settings = wgpu_settings();
+            selected = select_backend(WGPUConfiguration::Automatic(settings.clone()));
+        }
+        // The default backends' select an error on their try from a
+        // DX12 pin: the pin is kept, whatever draws next.
+        if selected.is_err() {
+            crate::gpu_marker::default_select_failed();
+        }
+        match selected {
+            Ok(slot) => (
+                slot,
+                if asked {
+                    Drawing::AsAsked
+                } else {
+                    Drawing::Gpu
+                },
+            ),
+            Err(first) => match if asked {
                 Drawing::AsAsked
             } else {
-                Drawing::Gpu
+                crate::adapter::probe()
+            } {
+                Drawing::Software => (
+                    select_backend(WGPUConfiguration::Automatic(settings))
+                        .context("selecting Slint's wgpu backend on a software adapter")?,
+                    Drawing::Software,
+                ),
+                Drawing::Nothing => {
+                    // Slint's own cause names a variable that would do
+                    // nothing here; it goes to the log.
+                    tracing::info!("Slint's select failed: {first}");
+                    anyhow::bail!(crate::adapter::nothing_error());
+                }
+                Drawing::Gpu | Drawing::AsAsked => {
+                    return Err(first).context("selecting Slint's wgpu backend");
+                }
             },
-        ),
-        Err(first) => match if asked {
-            Drawing::AsAsked
-        } else {
-            crate::adapter::probe()
-        } {
-            Drawing::Software => (
-                select_backend(settings)
-                    .context("selecting Slint's wgpu backend on a software adapter")?,
-                Drawing::Software,
-            ),
-            Drawing::Nothing => {
-                // Slint's own cause names a variable that would do
-                // nothing here; it goes to the log.
-                tracing::info!("Slint's select failed: {first}");
-                anyhow::bail!(crate::adapter::nothing_error());
-            }
-            Drawing::Gpu | Drawing::AsAsked => {
-                return Err(first).context("selecting Slint's wgpu backend");
-            }
-        },
+        }
     };
     // The select came back; the GPU marker stays until the window's
     // renderer is set up: one driver died after the select.
@@ -567,6 +623,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     };
     app.set_canvas_choice(render::canvas_choice(&remembered.canvas_color));
     crate::panel::crop::overlay::show(&app, &remembered);
+    crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
     app.set_filter_bar(remembered.filter_bar);
     app.set_actual_pixels(remembered.actual_pixels);
@@ -790,8 +847,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.sheets.models.asked = models_asked;
         st.work.export_presets = export_presets;
         st.work.export_last_folder = export_last_folder;
-        let apps = remembered.edit_in.iter().map(PathBuf::from).collect();
-        crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, apps);
+        crate::panel::export_profiles::remember_at_start(
+            &mut st,
+            &app,
+            remembered.export_profiles.clone(),
+        );
+        crate::panel::edit_in::set_apps(&app, &mut st.work.edit_in, remembered.edit_in.clone());
         st.culling.cull_move_on = cull_move_on;
         crate::panel::cull::take_remembered_mode(&mut st, loupe_cull, show_developed);
         // `--cull-developed`, over whatever the last run left.
@@ -808,6 +869,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.develop.zoom = zoom;
         st.develop.mat = remembered.mat;
         st.develop.scope = scope;
+        app.set_depth_offered(greycard_engine::ai::depth_offered(store.as_ref()));
+        st.develop.depth_in_store = store.as_ref().is_some_and(|s| s.have(&greycard_ai::DEPTH));
         st.develop.store = store;
         st.develop.monitors = monitors;
         st.develop.presets = presets;
@@ -892,6 +955,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             });
         })
     };
+    // A removal the card is still short of once the engine has let go
+    // of what it can has the window lend its pictures (issue 310).
+    worker.set_window_card(std::sync::Arc::new(crate::panel::card_loan::Lender::new(
+        app.as_weak(),
+    )));
     let worker = Rc::new(worker);
     // The thumbnail cache, before the first thumbnail is asked for. A
     // cap of zero is the cache off, and the cache is still handed over
@@ -1034,6 +1102,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         }
     }
     app.set_mask_handles(ModelRc::from(state.borrow().develop.mask_handles.clone()));
+    app.set_mask_line_angles(ModelRc::from(
+        state.borrow().develop.mask_line_angles.clone(),
+    ));
     app.set_mask_boxes(ModelRc::from(state.borrow().develop.mask_boxes.clone()));
     app.set_mask_picks(ModelRc::from(state.borrow().develop.mask_picks.clone()));
     app.set_person_boxes(ModelRc::from(state.borrow().develop.person_boxes.clone()));
@@ -1062,23 +1133,23 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // launch's check if a day has gone.
     crate::update::start(&app, state.borrow().window.batch, &remembered.update);
 
+    // Frames drawn, said in the log on a timer from launch: a report
+    // of a GPU or memory kept busy by an idle window names the cause.
+    let _frame_count = crate::panel::stall::count_frames(&app, &state);
     // The viewport is rendered inside Slint's frame, on its device.
     {
         let timing = std::env::var_os("GREYCARD_UI_TIMING").is_some();
         let cpu_ops = cli.cpu_ops;
         let state = state.clone();
         let app_weak = app.as_weak();
-        // Frames drawn, counted by the minute. A window at rest draws
-        // none; one that draws hundreds has something marking it dirty
-        // every frame. Said in the log with what was on, so a report
-        // of a GPU kept busy by an idle window names the cause.
-        // Frames since the count began, those that drew the viewport
-        // anew, and those a scope readback asked for: the last two say
-        // what a window drawing at rest is drawing for.
-        let mut frames: (std::time::Instant, u32, u32, u32) = (std::time::Instant::now(), 0, 0, 0);
         app.window()
             .set_rendering_notifier(move |phase, api| match phase {
                 slint::RenderingState::RenderingSetup => {
+                    // Slint's device and surface are made: from here our
+                    // own handler and GPU code run, and nothing that
+                    // fails is a driver refusing the device
+                    // (`software_start`).
+                    crate::software_start::setup_begun();
                     if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api {
                         // Once per renderer, on its first frame drawn
                         // (a surface texture acquired): the line a "black
@@ -1110,7 +1181,19 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             crate::adapter::show(&app, &mut st, lines, &gpu);
                         }
                         st.develop.gpu = Some(gpu);
-                        st.develop.renderer = Some(Renderer::new(device, queue));
+                        let mut renderer = Renderer::new(device, queue);
+                        // The shader's variants for the kind of edit,
+                        // built behind the frames. The window's tests
+                        // draw through the full shader, as every
+                        // `Renderer::new` of theirs does: the same
+                        // picture whatever the timing, which the
+                        // viewport's own tests hold every variant to.
+                        renderer.set_variant_build(if cfg!(test) {
+                            crate::render::VariantBuild::Off
+                        } else {
+                            crate::render::VariantBuild::Behind
+                        });
+                        st.develop.renderer = Some(renderer);
                         st.develop.lut_for = None;
                         // The engine's GPU ops run on the same device,
                         // so what they leave is the viewport's. Handed
@@ -1210,33 +1293,6 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 }
                 slint::RenderingState::BeforeRendering => {
                     crate::panel::stall::frame_drawn(std::time::Instant::now());
-                    frames.1 += 1;
-                    if frames.0.elapsed() >= FRAMES_COUNTED_OVER {
-                        let (since, n, drawn, for_scopes) =
-                            std::mem::replace(&mut frames, (std::time::Instant::now(), 0, 0, 0));
-                        // Over the span the frames came in: a window
-                        // left at rest for an hour reaches here on its
-                        // next frame with that hour behind it.
-                        let seconds = since.elapsed().as_secs_f64();
-                        if f64::from(n) >= FRAMES_A_SECOND_SAID * seconds
-                            && let Some(app) = app_weak.upgrade()
-                        {
-                            let pictures = state
-                                .try_borrow()
-                                .map(|st| st.views.thumb_run.is_some())
-                                .unwrap_or(false);
-                            tracing::info!(
-                                "window: {n} frames in the last {:.0} s, {drawn} drawing the \
-                                 viewport, {for_scopes} for a scope readback; grid {}, busy {}, \
-                                 queue busy {}, pictures coming {pictures}, status \"{}\"",
-                                seconds,
-                                app.get_grid_open(),
-                                app.get_busy(),
-                                app.get_queue_busy(),
-                                app.get_status(),
-                            );
-                        }
-                    }
                     // On a lost device the viewport draws nothing until
                     // the quit the loss asked for.
                     if crate::gpu_lost::lost() {
@@ -1302,23 +1358,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     let edit = view_edit(st, &panel);
                     let handles = patch_handles(st, &app, &edit);
                     sync_rows(&st.develop.patch_handles, handles);
-                    // The guide's kept stroke follows the view: it is
-                    // held in source pixels and mapped here, so a zoom
-                    // or a pan between the two strokes moves the line
-                    // with the picture.
-                    let kept: Vec<Pt> = match st.develop.guiding.first {
-                        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
-                            let sw = st.develop.source_size.0 as f32;
-                            ends.iter()
-                                .map(|&(x, y)| {
-                                    let (vx, vy) = source_to_view(st, &app, x / sw, y / sw);
-                                    Pt { x: vx, y: vy }
-                                })
-                                .collect()
-                        }
-                        _ => Vec::new(),
-                    };
-                    sync_rows(&st.develop.guide_kept, kept);
+                    // The guide's kept stroke follows the view.
+                    crate::panel::crop::show_guide_kept(st, &app);
                     // The filmstrip's picture of this file follows its turns.
                     if let Some(i) = st.current
                         && st.views.thumb_base.get(i).is_some_and(|b| b.is_some())
@@ -1404,6 +1445,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         app.set_fill_painted(waiting);
                     }
                     show_shape(st, &app, &edit);
+                    crate::panel::mask::show_failed(st, &app, &edit);
                     let chosen = chosen_shape(st, &app, &edit);
                     // An object's boxes and picks, or a sky's picks:
                     // the chosen one's, or, with the tool in hand, the
@@ -1457,13 +1499,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     sync_rows(&st.develop.person_boxes, people);
                     let st = &mut *st;
                     let shift = crate::panel::color::local_white_shift(st, white_key);
-                    let (mut locals, wants) = bake_locals(
-                        &edit,
-                        &mut st.develop.rasters,
-                        &mut st.develop.learned,
-                        sh / sw.max(1.0),
-                        shift.as_ref(),
-                    );
+                    let (mut locals, wants) =
+                        crate::panel::mask::bake_drawn(st, &edit, sh / sw.max(1.0), shift.as_ref());
                     // The refined masks, against the picture of the
                     // open frame's own develop at its turn; asked of
                     // the worker when that develop came without one.
@@ -1476,7 +1513,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         guide.picture.as_ref().filter(|_| own),
                         sh / sw.max(1.0),
                         edit.light.exposure,
-                        st.develop.drawn_kind.baseline(&edit.light) + edit.light.exposure,
+                        st.develop.drawn_kind.lifted(&edit).baseline(&edit.light)
+                            + edit.light.exposure,
                     );
                     if crate::panel::mask::picture_wanted(st, &edit) {
                         let generation = st.develop.drawn_generation;
@@ -1632,6 +1670,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     let (texture, drew) = renderer.render(vw, vh, &view);
+                    if drew {
+                        crate::panel::drag::drawn(|done| renderer.when_done(done));
+                    }
                     if let Some(at) = st.develop.turn_pressed.take() {
                         tracing::info!(
                             "turn: on screen {:.0} ms after the key, the develop there read \
@@ -1712,7 +1753,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     }
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
-                        frames.3 += 1;
+                        crate::panel::stall::readback_asked();
+                        app.window().request_redraw();
+                    } else if renderer.wide_mean_waits() {
+                        // The black and white's mean is drawn in a frame
+                        // once the picture and its white have rested.
                         app.window().request_redraw();
                     }
                     // `--turn` has a key still to press, and the
@@ -1722,8 +1767,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // A capture asked of a placeholder is never of a
                     // develop: the culling path takes that one.
                     // Nor of a first round whose settle is to come: the
-                    // picture at rest is the settle's.
+                    // picture at rest is the settle's. Nor of the
+                    // stand-in drawn while the card has the picture
+                    // (issue 310): the capture waits for it back.
                     let ready = renderer.has_image()
+                        && !renderer.lent()
                         && quiet
                         && st.develop.settle_for != Some(st.develop.generation)
                         && !st.launch.awaiting_turn
@@ -1750,7 +1798,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // one handed over again would mark the window dirty
                     // and have it draw another frame, without end.
                     if drew {
-                        frames.2 += 1;
+                        crate::panel::stall::viewport_drawn();
                         app.set_texture(
                             slint::Image::try_from(texture).expect("the texture imports"),
                         );
@@ -1879,7 +1927,17 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // error is the run's at the end.
     // A panic of Slint's drawing on a lost device ends the loop as a
     // quit would, so the saves below and the start again still come.
-    let ran = match crate::gpu_lost::survive(|| app.run(), Ok(())) {
+    // wgpu's own panic, or femtovg's on the surface, before the window's
+    // rendering setup began is the loop's error (`software_start`).
+    // Never in a run the command line owns, which fails as it did, nor
+    // in one chosen by hand.
+    let owned = crate::open_note::scripted(&cli);
+    crate::software_start::watch_surface();
+    let ran = match crate::software_start::survive_setup(
+        || crate::gpu_lost::survive(|| app.run(), Ok(())),
+        owned,
+        by_hand,
+    ) {
         // The surface's error on the lost device is the loss's, said.
         Err(e) if crate::gpu_lost::lost() => {
             tracing::warn!("the window's event loop ended on the lost device: {e}");
@@ -1888,8 +1946,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         ran => ran,
     };
     crate::gpu_lost::leaving();
+    // The worker's asks of the window answer at once from here.
+    crate::panel::card_loan::leaving();
     // If the loop's exit did not already.
     crate::panel::handed::leave();
+    // The window's device refused before the rendering setup began: the
+    // next rung of this launch's chain, for the start again below
+    // (`software_start`). The marker hears it as any event loop's
+    // error, next.
+    let refused = crate::software_start::refused(&ran, owned, by_hand);
     // An event loop that failed before the renderer's setup, on DX12
     // we chose, is DX12 refused; one that ended cleanly (a window
     // closed before it was drawn, a lost device survived) says nothing
@@ -1904,7 +1969,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // is the frames' it was typed for, as a click away would have
     // made it. First, while the index is open to hear of the saves;
     // a frame still standing in is read for it here.
-    crate::panel::words::send_title(&state, &app);
+    crate::panel::words::send_texts(&state, &app);
     // A batch of sidecars still being saved is waited for while it
     // moves, and landed while the index and the worker are there to
     // hear of it.
@@ -1961,6 +2026,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     let scripted = cli.snapshot.is_some() || cli.screenshot.is_some() || cli.keys.is_some();
     let lost_scripted =
         crate::gpu_lost::start_again(cli.path.as_deref(), open_now.as_deref(), scripted);
+    // A window whose device was refused starts again on its chain's
+    // next rung; the start again carries on, so this run ends without a
+    // failure, its error in the log. A run the command line owns never
+    // starts again, and fails as it did.
+    let ran = if crate::software_start::start_again(refused) {
+        Ok(())
+    } else {
+        ran
+    };
     // A batch run whose picture never developed is a failure a script
     // can see, as is a window lost under the run.
     let failed = state.borrow().launch.failed || ran.is_err() || lost_scripted;
@@ -2066,10 +2140,26 @@ pub(crate) fn profile_tone(
     st: &mut State,
     edit: &Edit,
 ) -> Option<greycard_render::profile_tone::ProfileTone> {
-    let key = (edit.camera.profile.clone(), edit.camera.wants_tone_curve());
+    // On the file's own profile the switch asks for the frame's own
+    // render, whose curve is the open frame's; on a DCP, for its curve.
+    let key = (
+        edit.camera.profile.clone(),
+        edit.camera.wants_tone_curve() || edit.wants_own_render(),
+    );
     if st.develop.profile_tone_for.as_ref() != Some(&key) {
-        st.develop.profile_tone =
-            greycard_render::profile_tone::ProfileTone::of(edit, &greycard_edit_io::Stores::user());
+        let own_curve = st
+            .develop
+            .frame
+            .as_ref()
+            .filter(|(f, _)| f.own_render())
+            .and_then(|(f, _)| f.dng.tone_curve.clone());
+        st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
+            edit,
+            &greycard_edit::ForFrame {
+                stores: &greycard_edit_io::Stores::user(),
+                own_curve,
+            },
+        );
         st.develop.profile_tone_for = Some(key);
     }
     st.develop.profile_tone.clone()
@@ -2227,8 +2317,9 @@ pub(crate) fn save_at_quit(
             crate::panel::browser::file_name(p)
         );
     }
-    // A merge's edit whose own save failed, its file never listed (in a
-    // session that writes no sidecars, none is ever saved).
+    // A merge's edit (or a raw tool's file's) whose own save failed, its
+    // file never listed (in a session that writes no sidecars, none is
+    // ever saved).
     for p in st
         .work
         .merge_edits
@@ -2236,7 +2327,7 @@ pub(crate) fn save_at_quit(
         .filter(|_| st.window.write_sidecars)
     {
         tracing::warn!(
-            "{}: the merge's edit was never saved, and is lost at the quit",
+            "{}: its first edit was never saved, and is lost at the quit",
             crate::panel::browser::file_name(p)
         );
     }
@@ -2453,6 +2544,7 @@ pub(crate) fn take_state_choices(settings: &mut settings::Settings, st: &State) 
         .as_ref()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
+    settings.export_profiles = crate::panel::export_profiles::keys(&st.work.export_profiles);
 }
 
 /// How often the panel's choices are compared with those last written.
@@ -2470,6 +2562,7 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
     let (app_weak, held, at_exit) = (app.as_weak(), state.clone(), choices.clone());
     AT_EXIT.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
+            crate::panel::card_loan::leaving();
             let (Some(app), Ok(mut st)) = (app_weak.upgrade(), held.try_borrow_mut()) else {
                 return;
             };
@@ -2576,6 +2669,7 @@ fn merged(
         match_unchecked,
         crop_start,
         crop_last,
+        crop_saved_aspects,
         crop_overlay,
         crop_overlay_turn,
         fill_choice,
@@ -2593,6 +2687,7 @@ fn merged(
         hide_right,
         hide_strip,
         export_last_folder: _,
+        export_profiles: _,
         scope: _,
         curve_mode: _,
         warn_shadows: _,
@@ -2653,6 +2748,7 @@ fn merged(
     settings.match_unchecked = match_unchecked;
     settings.crop_start = crop_start;
     settings.crop_last = crop_last;
+    settings.crop_saved_aspects = crop_saved_aspects;
     settings.crop_overlay = crop_overlay;
     settings.crop_overlay_turn = crop_overlay_turn;
     settings.fill_choice = fill_choice;
@@ -2720,12 +2816,6 @@ impl Choices {
     }
 }
 
-/// How long the window's frames are counted over before the count is
-/// weighed, and the rate over that span from which it is said in the
-/// log: five a second, averaged, where a window at rest draws none.
-const FRAMES_COUNTED_OVER: std::time::Duration = std::time::Duration::from_secs(60);
-const FRAMES_A_SECOND_SAID: f64 = 5.0;
-
 /// A timer that writes the panel's choices whenever they differ from
 /// the last written, so a run that ends without the close's write (a
 /// Mac's Quit, a crash) keeps them. Polled rather than wired to each
@@ -2734,6 +2824,9 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
     let (app_weak, state, choices) = (app.as_weak(), state.clone(), choices.clone());
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, CHOICES_EVERY, move || {
+        // The buffers a raw's length pooled and unused past their idle
+        // time let go, whether or not a reader calls in.
+        greycard_core::decode::expire_pooled();
         // The stall watch's look, whoever holds the state.
         if let Some(app) = app_weak.upgrade() {
             crate::panel::stall::tick(&app);
@@ -2744,6 +2837,11 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
         choices.write(&app, &st, false);
         keep_last_file(&mut st, &app);
         crate::panel::develop_wait::tick(&st, &app);
+        crate::panel::drag::tick(std::time::Instant::now(), || {
+            if let Some(renderer) = st.develop.renderer.as_ref() {
+                renderer.poll_done();
+            }
+        });
     });
     timer
 }
@@ -2754,7 +2852,13 @@ pub(crate) fn keep_choices(app: &App, state: &Rc<Shared>, choices: &Choices) -> 
 /// nothing shows English under another language.
 pub(crate) fn show_unopened(app: &App) {
     crate::panel::edit::show_names(&Edit::default(), app);
-    crate::panel::assets::show_lens_rows(&[], &greycard_edit::LensChoice::FromFile, app);
+    crate::panel::assets::show_lens_rows(
+        &crate::worker::LensReport::Unread,
+        &[],
+        &greycard_edit::LensChoice::FromFile,
+        &[],
+        app,
+    );
 }
 
 /// What the last run painted over the picture, the clipping warnings
@@ -2837,7 +2941,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         mask_alone: false,
         weigh_by: None,
         canvas: render::canvas_rgb(app.get_canvas_choice()),
-        source: d.kind,
+        source: d.kind.lifted(edit),
         display_curve,
         profile_tone: d.tone,
         source_turn: d.lag,
@@ -2880,6 +2984,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         },
         // Kept by the caller: written when a chooser answers.
         export_last_folder: String::new(),
+        // Kept by the caller: written when a profile is loaded.
+        export_profiles: Vec::new(),
         // Written as the first export starts; the caller keeps the file's.
         exported: false,
         // Written as an app is added or taken off; the caller keeps the
@@ -2982,6 +3088,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // aspect is picked from the crop's list.
         crop_start: String::new(),
         crop_last: String::new(),
+        crop_saved_aspects: Vec::new(),
         // Written as a guide is chosen or turned, in the crop's list
         // or by its keys.
         crop_overlay: String::new(),

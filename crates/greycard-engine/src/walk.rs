@@ -180,6 +180,14 @@ pub struct Meta {
     /// after it, so Highlights and Whites read the frame as it was
     /// (notes §719 §1a). None where no fill changed what it reads.
     pub range_shift: Option<[f32; 2]>,
+    /// A picture whose file had 8 bits a sample: its values are on the
+    /// 8-bit grid already, and an 8-bit export of it is rounded, never
+    /// dithered (`export::Settings::dither`).
+    pub eight_bit: bool,
+    /// The tone curve of the frame's own render, for a raw that offers
+    /// one (`RawFrame::own_render`): what the finish renders with when
+    /// the edit asks for that render (`ProfileTone::of`).
+    pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
 }
 
 impl Meta {
@@ -198,6 +206,8 @@ impl Meta {
             picture: None,
             monochrome: false,
             range_shift: None,
+            eight_bit: false,
+            own_curve: None,
         }
     }
 
@@ -346,7 +356,7 @@ fn with_sharpen(
 }
 
 /// The rasters of the learned masks, by adjustment id and component.
-pub type Rasters = std::collections::HashMap<(u64, usize), Arc<greycard_edit::brush::Raster>>;
+pub type Rasters = greycard_render::finish::Learned;
 
 /// Why the learned denoiser did not run.
 #[derive(Debug, Clone)]
@@ -401,6 +411,20 @@ pub trait Models {
         frame: &RawFrame,
         prepared: &Prepared,
     ) -> Result<Vec<f32>, NoLearned>;
+
+    /// [`Models::denoise`], asking `stop` as it goes whether the answer
+    /// is still wanted, where the model can stop part way: the walk
+    /// takes a failure once `stop` says so for its give-way, never for a
+    /// failure of the model's.
+    fn denoise_until(
+        &mut self,
+        model: &'static greycard_ai::Model,
+        frame: &RawFrame,
+        prepared: &Prepared,
+        _stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<f32>, NoLearned> {
+        self.denoise(model, frame, prepared)
+    }
 
     /// A fill's pixels for `patch` over `region` of `picture`; none
     /// leaves the patch as it was.
@@ -504,9 +528,22 @@ pub trait Hold {
         false
     }
 
+    /// Asked before step `at` of `steps`, an op to run at `plan[at]`:
+    /// whether to stop the walk there. A hold that weighs what the walk
+    /// would keep ahead of it against what a newer request needs reads
+    /// the list; any other answers as [`Hold::give_way`] does.
+    fn give_way_at(&self, steps: &Steps, plan: &[Place], at: usize) -> bool {
+        let _ = plan;
+        match &steps.steps[at] {
+            Step::Op(stage) => self.give_way(stage),
+            _ => false,
+        }
+    }
+
     /// Asked inside a stage that can stop part way and leave its
-    /// picture as it was (the highlight fill, between its parts):
-    /// whether to stop the walk there.
+    /// picture as it was (the highlight fill, between its parts, the
+    /// learned denoiser between its tiles, the viewport's sharpen
+    /// between its submissions): whether to stop the walk there.
     fn give_way_inside(&self, _stage: &Stage) -> bool {
         false
     }
@@ -540,13 +577,24 @@ pub struct NoHold;
 
 impl Hold for NoHold {}
 
-/// An export's walk: nothing to hold and never a give-way, and a device
-/// error on its frame, short of a lost device, runs that frame on the
-/// CPU and leaves the session its context, so one large file never puts
-/// the viewport on the CPU.
-pub struct ExportHold;
+/// An export's walk: nothing to hold, a give-way only once `stop` is
+/// set (its set canceled), between stages and inside those that can
+/// stop part way; and a device error on its frame, short of a lost
+/// device, runs that frame on the CPU and leaves the session its
+/// context, so one large file never puts the viewport on the CPU.
+pub struct ExportHold {
+    pub stop: greycard_core::stop::Stop,
+}
 
 impl Hold for ExportHold {
+    fn give_way(&self, _next: &Stage) -> bool {
+        self.stop.is_stopped()
+    }
+
+    fn give_way_inside(&self, _stage: &Stage) -> bool {
+        self.stop.is_stopped()
+    }
+
     fn keeps_device(&self) -> bool {
         true
     }
@@ -815,6 +863,37 @@ fn align(kept: &[Step], steps: &[Step]) -> Option<(usize, Vec<Option<usize>>)> {
         j += 1;
     }
     Some((j, map))
+}
+
+/// Whether a point a walk would keep after `kept` (run at `places`),
+/// at `keep`, would be one a walk of `steps` under `plan` starts from:
+/// as [`Kept::resume`] finds a point, its steps the start of the walk's
+/// picture and its places allowed, or as [`Kept::turned`] turns a base
+/// or a pair made at another turn. What a point holds (a picture on
+/// the device, a retouch's unmade fills) is not weighed: an answer of
+/// yes where the point would not serve only lets a walk go on as it
+/// would have.
+pub(crate) fn would_resume(
+    kept: &[Step],
+    places: &[Place],
+    keep: Keep,
+    steps: &Steps,
+    plan: &[Place],
+) -> bool {
+    if align(kept, &steps.steps).is_some_and(|(_, map)| allowed_at(places, &map, plan)) {
+        return true;
+    }
+    let (have, want) = (turnless(kept), turnless(&steps.steps));
+    matches!(keep, Keep::Base | Keep::Pair)
+        && allowed(places, plan)
+        && have.len() <= want.len()
+        && have == want[..have.len()]
+        && commutes_after_turn(kept)
+        && steps.at(keep).is_some()
+        && turn_of(kept)
+            .zip(turn_of(&steps.steps))
+            .and_then(|(from, to)| relative(from, to))
+            .is_some()
 }
 
 impl Kept {
@@ -1364,11 +1443,13 @@ fn turnless(steps: &[Step]) -> Vec<Step> {
                 profile,
                 profile_look,
                 look_baseline,
+                gain_table,
                 ..
             }) => Step::Op(Stage::IntoWorking {
                 profile: profile.clone(),
                 profile_look: *profile_look,
                 look_baseline: *look_baseline,
+                gain_table: *gain_table,
                 orientation: Orientation::Normal,
             }),
             s => s.clone(),
@@ -1833,6 +1914,11 @@ fn start(
                 picture: None,
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
+                eight_bit: false,
+                own_curve: frame
+                    .own_render()
+                    .then(|| frame.dng.tone_curve.clone())
+                    .flatten(),
             },
         ),
         Input::Picture { image, meta } => (
@@ -1850,6 +1936,8 @@ fn start(
                 picture: Some((meta.own_white(), meta.own_white())),
                 monochrome: false,
                 range_shift: None,
+                eight_bit: meta.bits == 8,
+                own_curve: None,
             },
         ),
     };
@@ -1912,7 +2000,7 @@ fn attempt(
         let step = &steps.steps[i];
         if let Step::Op(stage) = step
             && !matches!(stage, Stage::Finish(_))
-            && hold.give_way(stage)
+            && hold.give_way_at(steps, plan, i)
         {
             return Err(Retry::Stop(Stopped::GaveWay(stage.name())));
         }
@@ -2129,7 +2217,7 @@ fn attempt(
                         }
                         places.push(Place::Cpu);
                         let started = Instant::now();
-                        cpu_op(stage, input, &mut st, models, &mut walked)?;
+                        cpu_op(stage, input, &mut st, models, &mut walked, hold)?;
                         walked
                             .seconds
                             .push((stage.name(), started.elapsed().as_secs_f64()));
@@ -2169,7 +2257,7 @@ fn attempt(
             Step::Op(stage) => {
                 places.push(Place::Cpu);
                 let started = Instant::now();
-                cpu_op(stage, input, &mut st, models, &mut walked)?;
+                cpu_op(stage, input, &mut st, models, &mut walked, hold)?;
                 walked
                     .seconds
                     .push((stage.name(), started.elapsed().as_secs_f64()));
@@ -2303,13 +2391,15 @@ thread_local! {
     pub(crate) static FAIL_AT_BY_TEST: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A stage on the CPU.
+/// A stage on the CPU; the learned denoiser asks `hold` between its
+/// tiles whether to give way.
 fn cpu_op(
     stage: &Stage,
     input: &Input,
     st: &mut Carried,
     models: &mut dyn Models,
     walked: &mut Walked,
+    hold: &dyn Hold,
 ) -> Result<(), Retry> {
     let take =
         |buf: &mut Buf| std::mem::replace(buf, Buf::Working(Arc::new(WorkingImage::new(0, 0))));
@@ -2425,6 +2515,7 @@ fn cpu_op(
                     width,
                     height,
                     pattern: None,
+                    gain_table: prepared.gain_table.clone().map(|at| at.binned(*bin)),
                     // The clip codes, when read, stay the full-size
                     // mosaic's.
                     ..prepared
@@ -2439,9 +2530,18 @@ fn cpu_op(
             let Buf::Mosaic(prepared) = take(&mut st.buf) else {
                 unreachable!("the learned denoiser is the mosaic's")
             };
+            let stop = || hold.give_way_inside(stage);
+            // Stopped part way, it is the walk's give-way, never the
+            // model's failure: nothing stands in, nothing is kept.
             let network = models
-                .denoise(model, frame, &prepared)
-                .map_err(Retry::Learned)?;
+                .denoise_until(model, frame, &prepared, &stop)
+                .map_err(|why| {
+                    if stop() {
+                        Retry::Stop(Stopped::GaveWay(stage.name()))
+                    } else {
+                        Retry::Learned(why)
+                    }
+                })?;
             // The network is the demosaic: the one the edit chose gave
             // way to nothing.
             st.meta.gave_way = None;
@@ -2488,7 +2588,14 @@ fn cpu_op(
                 _ => unreachable!("the file's warp is camera RGB's"),
             }
         }
-        Stage::IntoWorking { orientation, .. } => {
+        Stage::IntoWorking {
+            orientation,
+            gain_table,
+            ..
+        } => {
+            // The map is the move's alone: the prepare before it is the
+            // same with the map or without, and keeps its key.
+            st.settings.gain_table = *gain_table;
             let swapped = |o: Orientation| {
                 matches!(
                     o,

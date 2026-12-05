@@ -10,6 +10,7 @@
 
 use std::path::Path;
 
+pub use greycard_edit::baseline::FrameStart;
 use greycard_edit::mask::Shape;
 use greycard_edit::{Edit, Line, Placement, Sidecar};
 
@@ -92,10 +93,133 @@ pub fn load_sidecar_said(
     sidecars: Option<Placement>,
     fresh: Fresh,
     shape: FrameShape,
+    lift: Lift,
+) -> (Sidecar, Option<Trouble>) {
+    load_sidecar_stars(f, sidecars, fresh, shape, lift, CameraStars::Read)
+}
+
+/// Where a read of a raw with no `.gcd` takes the stars its camera
+/// wrote ([`xmp::camera_under`]): laid into the sidecar as it is
+/// loaded, as read, so no reader ever holds one whose stars are still
+/// to come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraStars {
+    /// From the raw's head, once, at the load. A raw that will not read
+    /// (a share away) loads with none, and the next load reads again.
+    Read,
+    /// As a reader that knows them has them (the index's row), with no
+    /// raw read.
+    Given(Option<u8>),
+}
+
+/// [`load_sidecar_said`] with the camera's stars taken as `stars`
+/// says.
+pub fn load_sidecar_stars(
+    f: &Path,
+    sidecars: Option<Placement>,
+    fresh: Fresh,
+    shape: FrameShape,
+    lift: Lift,
+    stars: CameraStars,
 ) -> (Sidecar, Option<Trouble>) {
     match sidecars {
-        Some(placement) => load(f, Some(placement), fresh, true, shape),
-        None => (fresh_sidecar(f, fresh), None),
+        Some(placement) => load(f, Some(placement), fresh, true, shape, lift, stars),
+        None => {
+            let mut sidecar = fresh_sidecar(f, fresh);
+            lift_unrecorded(f, &mut sidecar, lift);
+            (sidecar, None)
+        }
+    }
+}
+
+/// What a reader of a frame's sidecar knows of the frame's start fact
+/// ([`FrameStart`]: its capture lift, its file's own render), which
+/// every line of it that holds no state carries from the moment it is
+/// read ([`lift_unrecorded`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Lift {
+    /// Known, from the frame's index row.
+    Known(FrameStart),
+    /// Not known: read from a RAF's or a DNG's head when a line holds
+    /// no state, and never otherwise.
+    Read,
+    /// Not wanted: a reader that shows nothing of a line with no state
+    /// (a thumbnail's key check, the index's Lightroom take). Its lines
+    /// are left as they read, and nothing is opened.
+    Left,
+}
+
+/// Every line of `sidecar` that holds no state (§724) given the frame's
+/// capture lift, as `lift` knows it: the one place a line in memory
+/// takes it, so a first state recorded on any line, by anything, starts
+/// from it. A line with a recorded state is never touched, and with
+/// none such the frame is not opened. Picture files have no lift.
+///
+/// The sidecar's start ([`Sidecar::start`]) takes it too, whenever it
+/// is known: a line with no state this copy never read (a version
+/// another writer made from the Original) starts from it when a save
+/// or a join reads the file, and so carries the lift as well.
+pub fn lift_unrecorded(f: &Path, sidecar: &mut Sidecar, lift: Lift) {
+    let lines = || std::iter::once(&sidecar.line).chain(sidecar.versions.iter().map(|v| &v.line));
+    let unrecorded = lines().any(|l| !l.recorded());
+    let start = match lift {
+        Lift::Left => return,
+        Lift::Known(start) => start,
+        Lift::Read if unrecorded => frame_start(f),
+        Lift::Read => return,
+    };
+    let start = if greycard_core::picture::is_picture_path(f) {
+        FrameStart::default()
+    } else {
+        start
+    };
+    sidecar.start = start.start(std::mem::take(&mut sidecar.start));
+    if !unrecorded {
+        return;
+    }
+    for line in
+        std::iter::once(&mut sidecar.line).chain(sidecar.versions.iter_mut().map(|v| &mut v.line))
+    {
+        line.frame_start(start);
+    }
+}
+
+/// [`Lift::Known`] of the start a line nobody developed holds.
+pub fn start_of(edit: &Edit) -> Lift {
+    Lift::Known(FrameStart::of(edit))
+}
+
+/// The stars the camera wrote into raw `f`, read from its head; none
+/// for a file that is not a raw, or says none. Off the window's thread.
+pub fn camera_stars_of(f: &Path) -> Option<u8> {
+    camera_stars_read(f).flatten()
+}
+
+/// [`camera_stars_of`], none when the raw could not be read at all (a
+/// share away, no permission), which says nothing of its stars: said
+/// in the log.
+pub fn camera_stars_read(f: &Path) -> Option<Option<u8>> {
+    match greycard_core::decode::camera_rating_read(f) {
+        Ok(found) => Some(xmp::camera_stars(&found)),
+        Err(e) => {
+            log::warn!("{}: its camera's rating not read: {e}", f.display());
+            None
+        }
+    }
+}
+
+/// The camera's stars laid into `sidecar`, the first sidecar a writer
+/// makes for raw `f` from an edit of its own (an import of another
+/// tool's develop) rather than an open's read, which lays them itself:
+/// read from the raw's head, as read; none for a frame with a `.gcd`,
+/// and none over a rating the writer has already said.
+pub fn camera_stars_on_first(f: &Path, sidecar: &mut Sidecar) {
+    if sidecar.meta.rating == 0
+        && greycard_core::decode::is_raw_path(f)
+        && Sidecar::find(f).is_none()
+        && let Some(Some(stars)) = camera_stars_read(f)
+    {
+        sidecar.rating_as_read(stars);
     }
 }
 
@@ -150,32 +274,113 @@ pub fn fresh_sidecar(f: &Path, fresh: Fresh) -> Sidecar {
     starts[start].clone()
 }
 
+/// Raw `f`'s sidecar, held since it was read, brought to what `fresh`
+/// says now: each line nobody developed (§724) restarted as
+/// [`fresh_sidecar`] would start it (its seed and lift kept), and the
+/// start a line read later takes. A line with a recorded state, and a
+/// picture that is not a raw, are left as they are. Nothing is recorded,
+/// so nothing is written and the frame stays untouched. True when a
+/// line's start changed.
+pub fn follow_fresh(f: &Path, sidecar: &mut Sidecar, fresh: Fresh) -> bool {
+    if greycard_core::picture::is_picture_path(f) {
+        return false;
+    }
+    let lens = |e: &mut Edit| e.lens.enabled = fresh.lens;
+    lens(&mut sidecar.start);
+    // Asked of every frame a list holds: what already follows costs a
+    // look, not a copy.
+    let follows = |l: &Line| l.recorded() || l.current().lens.enabled == fresh.lens;
+    if sidecar.lines().all(follows) {
+        return false;
+    }
+    let mut changed = false;
+    for line in sidecar.lines_mut() {
+        if !follows(line) {
+            changed |= line.restart(lens);
+        }
+    }
+    changed
+}
+
+/// [`fresh_sidecar`] with its line given the frame's lift as `lift`
+/// knows it ([`lift_unrecorded`]): the sidecar of a frame nothing has
+/// been written for, as a reader that holds no file makes it.
+pub fn fresh_sidecar_lifted(f: &Path, fresh: Fresh, lift: Lift) -> Sidecar {
+    let mut s = fresh_sidecar(f, fresh);
+    lift_unrecorded(f, &mut s, lift);
+    s
+}
+
+/// The start fact of the frame at `f` ([`FrameStart`]): the lift its
+/// capture gives a new edit of it ([`greycard_edit::Edit::lift`],
+/// `baseline::lift`) read from a RAF's head, and whether a DNG carries
+/// its own render, read from its IFDs. What [`Lift::Read`] reads, and
+/// what a maker of a first state with no line to start from asks
+/// (Reset's fallback, a version from the Original). Nothing for a
+/// picture and any other raw, which are not opened.
+pub fn frame_start(f: &Path) -> FrameStart {
+    if greycard_core::picture::is_picture_path(f) {
+        return FrameStart::default();
+    }
+    FrameStart {
+        lift: greycard_edit::baseline::lift(greycard_core::decode::exposure_lift_path(f)),
+        own_render: greycard_core::decode::own_render_path(f),
+    }
+}
+
 /// [`load_sidecar_said`] for a reader that does not know where
 /// sidecars go (the reduced develop, the masks): the sidecar as it is,
 /// nothing taken and nothing written, a raw with none at the default.
-/// Each of those readers gives up on a sidecar that is not there. Off
+/// Each of those readers gives up on a sidecar that is not there, and
+/// takes only the edit, so no raw is read for its camera's stars. Off
 /// the window's thread: what waits on the frame's shape asks the
 /// frame's header ([`frame_shape`]).
-pub fn read_sidecar_said(f: &Path) -> (Sidecar, Option<Trouble>) {
-    load(f, None, Fresh::default(), true, frame_shape)
+pub fn read_sidecar_said(f: &Path, lift: Lift) -> (Sidecar, Option<Trouble>) {
+    read_edit_fresh(f, Fresh::default(), frame_shape, lift)
 }
 
 /// [`read_sidecar_said`] with a raw with no sidecar starting as
-/// `fresh` says, and the frame's shape said by `shape`: for a reader
-/// that holds the editor's settings (a merge's frame the window has not
-/// read).
-pub fn read_sidecar_fresh(f: &Path, fresh: Fresh, shape: FrameShape) -> (Sidecar, Option<Trouble>) {
-    load(f, None, fresh, true, shape)
+/// `fresh` says, and the frame's shape said by `shape`, for a reader
+/// that writes what it read (an export's record, a preset from the
+/// command line): the camera's stars read in, as an open lays them.
+pub fn read_sidecar_fresh(
+    f: &Path,
+    fresh: Fresh,
+    shape: FrameShape,
+    lift: Lift,
+) -> (Sidecar, Option<Trouble>) {
+    load(f, None, fresh, true, shape, lift, CameraStars::Read)
+}
+
+/// [`read_sidecar_fresh`] for a reader that takes only the edit (a
+/// merge's frame the window has not read): no raw read for its stars.
+pub fn read_edit_fresh(
+    f: &Path,
+    fresh: Fresh,
+    shape: FrameShape,
+    lift: Lift,
+) -> (Sidecar, Option<Trouble>) {
+    load(f, None, fresh, true, shape, lift, CameraStars::Given(None))
 }
 
 /// [`read_sidecar_said`] for a reader that only looks ahead (the
 /// prefetch of a neighbor), which says for itself what it does about a
 /// sidecar that will not read, and says nothing else of it: nothing
 /// starts from the default edit and nothing is turned or left out, so
-/// the reader says none of what it says for an open. The window's own
-/// read says it when the frame is opened.
-pub fn peek_sidecar(f: &Path) -> (Sidecar, Option<Trouble>) {
-    load(f, None, Fresh::default(), false, frame_shape)
+/// the reader says none of what it says for an open, nor reads the
+/// raw for its stars. The window's own read says it when the frame is
+/// opened. A raw's line nobody developed starts as `fresh` says, the
+/// edit the open will send.
+pub fn peek_sidecar(f: &Path, fresh: Fresh, lift: Lift) -> (Sidecar, Option<Trouble>) {
+    load(
+        f,
+        None,
+        fresh,
+        false,
+        frame_shape,
+        lift,
+        CameraStars::Given(None),
+    )
 }
 
 /// The sidecar read, and with `takes` a Lightroom develop beside it
@@ -183,13 +388,18 @@ pub fn peek_sidecar(f: &Path) -> (Sidecar, Option<Trouble>) {
 /// sidecar that will not read, shapes this build does not know, a turn
 /// taken from an XMP, an orientation that could not be read) is said in
 /// the log ([`said`]). `shape` says the frame's shape where a state, or a
-/// turn the XMP asks for, waits on it.
+/// turn the XMP asks for, waits on it. `lift` is what the reader knows
+/// of the frame's capture lift, which every line with no state takes
+/// ([`lift_unrecorded`]); `stars` where the camera's stars come from
+/// ([`load_sidecar_stars`]).
 fn load(
     f: &Path,
     takes: Option<Placement>,
     fresh: Fresh,
     say: bool,
     shape: FrameShape,
+    lift: Lift,
+    stars: CameraStars,
 ) -> (Sidecar, Option<Trouble>) {
     let mut trouble = None;
     // A picture that is not a raw starts from its own default.
@@ -284,6 +494,17 @@ fn load(
         |turn| shape(f, turn),
         say,
     );
+    // The camera's rating, for a raw with no `.gcd`: read from the
+    // pieces a metadata read kept, where one did, or from the raw's
+    // head; or as `stars` gives it.
+    if matches!(trouble, Some(Trouble::Missing)) && !took.rated {
+        match stars {
+            CameraStars::Read => {
+                xmp::camera_under(&mut sidecar, took, || camera_stars_read(f).flatten())
+            }
+            CameraStars::Given(given) => xmp::camera_under(&mut sidecar, took, || given),
+        }
+    }
     // A turn taken from somebody else's file turns the
     // picture under the user without their having pressed
     // anything, and records no state to undo it with, so it
@@ -336,6 +557,9 @@ fn load(
             trouble = None;
         }
     }
+    // Last, over whatever a take recorded: a line still holding no state
+    // carries the frame's lift.
+    lift_unrecorded(f, &mut sidecar, lift);
     (sidecar, trouble)
 }
 
@@ -363,6 +587,11 @@ thread_local! {
 pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Option<String>) {
     let mut edit = Edit::default();
     edit.noise.learned_strength = greycard_edit::Noise::blend_for_iso(probe.and_then(|p| p.iso));
+    let edit = FrameStart {
+        lift: probe.and_then(|p| p.exposure_lift),
+        own_render: probe.is_some_and(|p| p.own_render),
+    }
+    .start(edit);
     let camera = probe.map(|p| greycard_core::raw::camera_name(&p.make, &p.model));
     (edit, camera)
 }
@@ -381,7 +610,7 @@ pub fn never_developed(sidecar: &Sidecar) -> bool {
 /// for its ISO on its own; one made from an edited version, or edited
 /// since, is not.
 ///
-/// A raw's default is either of [`Edit::raw_defaults`]: one with the
+/// A raw's default is any of [`Edit::raw_defaults`]: one with the
 /// lens section off is how a fresh edit starts with lens corrections
 /// off for new edits.
 pub fn line_never_developed(line: &Line) -> bool {
@@ -414,6 +643,57 @@ pub fn migrate_from_file(sidecar: &mut Sidecar, frame: &Path, shape: FrameShape)
 mod tests {
     use super::*;
 
+    /// A frame whose file offers its own render: every line nobody
+    /// developed starts with it on, and the start too, with no lift and
+    /// still untouched; a recorded line is left as it was, as an edit
+    /// made before keeps its picture; and the fact goes back and forth
+    /// from a start ([`start_of`], [`FrameStart::start`]).
+    #[test]
+    fn a_frame_offering_its_own_render_starts_with_it_on() {
+        let own = FrameStart {
+            lift: None,
+            own_render: true,
+        };
+        let dng = Path::new("/nowhere/IMG_0001.DNG");
+        let s = fresh_sidecar_lifted(dng, Fresh::default(), Lift::Known(own));
+        let start = s.line.current();
+        assert!(start.wants_own_render() && start.lift.is_none());
+        assert!(s.start.wants_own_render());
+        assert!(never_developed(&s));
+        assert!(Edit::raw_defaults().iter().any(|d| start.develops_as(d)));
+        assert_eq!(start_of(start), Lift::Known(own));
+        assert_eq!(own.start(Edit::default()), *start);
+        // A picture has none.
+        let jpg = Path::new("/nowhere/IMG_0001.JPG");
+        let p = fresh_sidecar_lifted(jpg, Fresh::default(), Lift::Known(own));
+        assert_eq!(p.line.current().own_render, None);
+        // A recorded line keeps what it was recorded with: every state
+        // made before the own render, none.
+        let mut recorded = Sidecar::default();
+        let mut step = Edit::default();
+        step.light.exposure = 0.5;
+        assert!(recorded.record(step));
+        lift_unrecorded(dng, &mut recorded, Lift::Known(own));
+        assert_eq!(recorded.line.current().own_render, None);
+        assert!(recorded.start.wants_own_render());
+    }
+
+    /// An import starts a phone's DNG with its own render on, as an
+    /// open does: the probe says the file carries one. Any other raw
+    /// starts with none.
+    #[test]
+    fn an_import_starts_a_phones_dng_with_its_own_render() {
+        let probe = |own_render| greycard_core::decode::Probe {
+            own_render,
+            ..Default::default()
+        };
+        let (phone, _) = starting_of(Some(&probe(true)));
+        assert!(phone.wants_own_render());
+        let (other, _) = starting_of(Some(&probe(false)));
+        assert_eq!(other.own_render, None);
+        assert_eq!(starting_of(None).0.own_render, None);
+    }
+
     /// With sidecars off nothing is read, and a picture still starts
     /// from its own default, lens corrections and capture sharpen off;
     /// a raw from the raw's.
@@ -424,6 +704,7 @@ mod tests {
             None,
             Fresh::default(),
             frame_shape,
+            Lift::Read,
         );
         assert_eq!(*picture.line.current(), Edit::for_picture());
         assert!(!picture.line.current().lens.wants_profile());
@@ -432,6 +713,7 @@ mod tests {
             None,
             Fresh::default(),
             frame_shape,
+            Lift::Read,
         );
         assert_eq!(raw, Sidecar::default());
     }
@@ -451,13 +733,52 @@ mod tests {
         back.lens.enabled = true;
         assert_eq!(back, Edit::default(), "only the switch moves");
         assert!(never_developed(&without));
-        let (read, _) = load_sidecar_said(raw, None, off, frame_shape);
+        let (read, _) = load_sidecar_said(raw, None, off, frame_shape, Lift::Read);
         assert_eq!(read, without);
         let picture = Path::new("/nowhere/IMG_0001.JPG");
         assert_eq!(
             fresh_sidecar(picture, off),
             fresh_sidecar(picture, Fresh::default())
         );
+    }
+
+    /// A sidecar held since it was read follows the setting as it
+    /// changes, both ways, its lift and its ISO's seed kept and nothing
+    /// recorded; a line with a recorded state, and a picture, do not.
+    #[test]
+    fn a_held_start_follows_the_setting_and_a_recorded_line_does_not() {
+        let raw = Path::new("/nowhere/IMG_0003.CR3");
+        let off = Fresh { lens: false };
+        let mut held = fresh_sidecar_lifted(
+            raw,
+            Fresh::default(),
+            Lift::Known(FrameStart::lifted(Some(1.0))),
+        );
+        held.line.seed(|e| e.noise.learned_strength = 0.25);
+        let seeded = held.line.current().clone();
+        assert!(follow_fresh(raw, &mut held, off));
+        assert!(!held.line.recorded());
+        assert!(!held.start.lens.enabled);
+        let mut want = seeded.clone();
+        want.lens.enabled = false;
+        assert_eq!(held.line.current(), &want, "only the switch moves");
+        assert!(!follow_fresh(raw, &mut held, off), "nothing more to do");
+        assert!(follow_fresh(raw, &mut held, Fresh::default()));
+        assert_eq!(held.line.current(), &seeded, "and back");
+
+        let mut recorded = fresh_sidecar(raw, Fresh::default());
+        let mut brighter = Edit::default();
+        brighter.light.exposure = 0.5;
+        recorded.record(brighter);
+        assert!(recorded.line.recorded());
+        assert!(!follow_fresh(raw, &mut recorded, off));
+        assert!(recorded.line.current().lens.enabled, "its own");
+
+        let picture = Path::new("/nowhere/IMG_0003.JPG");
+        let mut shown = fresh_sidecar(picture, Fresh::default());
+        let was = shown.clone();
+        assert!(!follow_fresh(picture, &mut shown, off));
+        assert_eq!(shown, was);
     }
 
     /// A sidecar with an edit recorded keeps its lens section whatever
@@ -469,13 +790,15 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let raw = dir.join("IMG_0002.CR3");
         let off = Fresh { lens: false };
-        let (missing, trouble) = load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape);
+        let (missing, trouble) =
+            load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape, Lift::Read);
         assert_eq!(trouble, Some(Trouble::Missing));
         assert!(!missing.line.current().lens.enabled);
         let mut written = Sidecar::default();
         written.meta.rating = 3;
         written.save(&raw).unwrap();
-        let (read, trouble) = load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape);
+        let (read, trouble) =
+            load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape, Lift::Read);
         assert_eq!(trouble, None);
         assert!(!read.line.recorded());
         assert!(
@@ -487,10 +810,205 @@ mod tests {
         brighter.light.exposure = 0.5;
         written.record(brighter);
         written.save(&raw).unwrap();
-        let (read, _) = load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape);
+        let (read, _) =
+            load_sidecar_said(&raw, Some(Placement::Beside), off, frame_shape, Lift::Read);
         assert!(read.line.current().lens.enabled, "the file's own");
-        let (read, _) = read_sidecar_fresh(&raw, off, frame_shape);
+        let (read, _) = read_sidecar_fresh(&raw, off, frame_shape, Lift::Read);
         assert!(read.line.current().lens.enabled);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Every line a reader brings into memory with no state carries its
+    /// frame's capture lift from that moment, as the reader knows it:
+    /// from the row (nothing opened), read from a RAF's head (once a
+    /// frame, a picture or another maker's raw never opened), or not
+    /// wanted (a key's check: nothing opened, nothing given). A frame
+    /// with no sidecar and one with a rating alone take it; a line with
+    /// a recorded state never does, its history ending at the default
+    /// included, and the head is not even read for it. A first state
+    /// recorded on a lifted start keeps the lift through the file.
+    #[test]
+    fn every_line_with_no_state_carries_its_frames_lift_from_its_read() {
+        use greycard_core::testing::raf::raf_head;
+        use greycard_edit::{Preset, Section};
+        let dir = std::env::temp_dir().join(format!("greycard-fresh-lift-{}", std::process::id()));
+        let heads = || greycard_core::decode::lift_heads_read_under(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dr400 = dir.join("DSCF0400.RAF");
+        std::fs::write(&dr400, raf_head(Some(1), Some(400), None)).unwrap();
+        let dr100 = dir.join("DSCF0100.RAF");
+        std::fs::write(&dr100, raf_head(Some(1), Some(100), None)).unwrap();
+        let auto = dir.join("DSCF0200.raf");
+        std::fs::write(&auto, raf_head(Some(0), Some(100), Some(200))).unwrap();
+        let before = heads();
+        assert_eq!(frame_start(&dr400).lift, Some(2.0));
+        assert_eq!(frame_start(&auto).lift, Some(1.0));
+        assert_eq!(frame_start(&dr100).lift, None);
+        assert_eq!(heads() - before, 3, "one head each");
+        assert_eq!(frame_start(Path::new("/nowhere/IMG_0001.CR3")).lift, None);
+        assert_eq!(frame_start(Path::new("/nowhere/IMG_0001.JPG")).lift, None);
+        assert_eq!(heads() - before, 3, "no other file opened");
+
+        let load = |f: &Path, lift: Lift| {
+            let (s, _) = load_sidecar_said(
+                f,
+                Some(Placement::Beside),
+                Fresh::default(),
+                frame_shape,
+                lift,
+            );
+            s
+        };
+        let lift_of = |s: &Sidecar| s.line.current().lift;
+        // No sidecar: the row's lift, nothing opened; read, once; or
+        // not wanted, nothing opened and nothing given.
+        let before = heads();
+        assert_eq!(
+            lift_of(&load(&dr400, Lift::Known(FrameStart::lifted(Some(2.0))))),
+            Some(2.0)
+        );
+        assert_eq!(
+            lift_of(&load(&dr400, Lift::Known(FrameStart::default()))),
+            None
+        );
+        assert_eq!(lift_of(&read_sidecar_said(&dr400, Lift::Left).0), None);
+        assert_eq!(heads(), before, "nothing opened");
+        assert_eq!(lift_of(&load(&dr400, Lift::Read)), Some(2.0));
+        assert_eq!(
+            lift_of(&peek_sidecar(&dr400, Fresh::default(), Lift::Read).0),
+            Some(2.0)
+        );
+        assert_eq!(lift_of(&load(&auto, Lift::Read)), Some(1.0));
+        assert_eq!(heads() - before, 3, "one head a read");
+        let (off, _) = load_sidecar_said(&dr400, None, Fresh::default(), frame_shape, Lift::Read);
+        assert_eq!(lift_of(&off), Some(2.0), "sidecars off too");
+        let jpg = Path::new("/nowhere/IMG_0001.JPG");
+        let picture = fresh_sidecar_lifted(
+            jpg,
+            Fresh::default(),
+            Lift::Known(FrameStart::lifted(Some(2.0))),
+        );
+        assert_eq!(lift_of(&picture), None, "a picture has none");
+        let s = fresh_sidecar_lifted(
+            &dr400,
+            Fresh::default(),
+            Lift::Known(FrameStart::lifted(Some(2.0))),
+        );
+        assert!(never_developed(&s), "the frame untouched");
+
+        // A hundred frames with no sidecar: from their rows, no head;
+        // with rows not read for it, a head each.
+        let many: Vec<std::path::PathBuf> = (0..100)
+            .map(|i| {
+                let f = dir.join(format!("DSCF1{i:03}.RAF"));
+                std::fs::write(&f, raf_head(Some(1), Some(400), None)).unwrap();
+                f
+            })
+            .collect();
+        let before = heads();
+        for f in &many {
+            assert_eq!(
+                lift_of(&load(f, Lift::Known(FrameStart::lifted(Some(2.0))))),
+                Some(2.0)
+            );
+        }
+        assert_eq!(heads(), before, "a hundred from their rows: none read");
+        for f in &many {
+            assert_eq!(lift_of(&load(f, Lift::Read)), Some(2.0));
+        }
+        assert_eq!(heads() - before, 100, "a hundred read: one head each");
+
+        // A step recorded on the lifted start (a sync of the Noise
+        // section, which seeds nothing) keeps the lift through the file.
+        let mut s = load(&dr400, Lift::Read);
+        let mut noisy = Edit::default();
+        noisy.noise.strength = 0.9;
+        let sync = Preset::from_edit("", &noisy, &[Section::Noise]);
+        assert!(s.record(sync.applied(s.line.current())));
+        s.save(&dr400).unwrap();
+        let before = heads();
+        let back = load(&dr400, Lift::Read);
+        assert!(back.line.recorded());
+        assert_eq!(lift_of(&back), Some(2.0));
+        assert_eq!(back.line.current().noise.strength, 0.9);
+        assert_eq!(heads(), before, "a recorded line: the head not read");
+
+        // A rating alone holds no state: lifted.
+        let mut rated = Sidecar::default();
+        rated.meta.rating = 2;
+        rated.save(&dr400).unwrap();
+        let read = load(&dr400, Lift::Read);
+        assert_eq!(read.meta.rating, 2);
+        assert_eq!(lift_of(&read), Some(2.0));
+        // An earlier build's edit, and one whose history ends back at
+        // the default: recorded, never lifted, the head never read.
+        let mut earlier = Sidecar::default();
+        let mut e = Edit::default();
+        e.light.exposure = 0.3;
+        earlier.record(e);
+        earlier.save(&dr400).unwrap();
+        let before = heads();
+        assert_eq!(lift_of(&load(&dr400, Lift::Read)), None);
+        assert!(earlier.record(Edit::default()));
+        earlier.save(&dr400).unwrap();
+        let back = load(&dr400, Lift::Read);
+        assert!(back.line.recorded());
+        assert_eq!(back.line.current(), &Edit::default());
+        assert_eq!(lift_of(&back), None);
+        assert_eq!(heads(), before, "no head read for a recorded line");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A version another writer made with no state (one from the
+    /// Original), met by a save of a copy read before it: the file is
+    /// taken or joined, and that version's line, which the copy never
+    /// read, still carries the frame's lift, so its first state does.
+    #[test]
+    fn a_version_with_no_state_met_by_a_save_carries_the_lift() {
+        use greycard_core::testing::raf::raf_head;
+        let dir = std::env::temp_dir().join(format!("greycard-met-lift-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dr400 = dir.join("DSCF0400.RAF");
+        std::fs::write(&dr400, raf_head(Some(1), Some(400), None)).unwrap();
+        let mut rated = Sidecar::default();
+        rated.meta.rating = 1;
+        rated.save(&dr400).unwrap();
+        let load = || {
+            load_sidecar_said(
+                &dr400,
+                Some(Placement::Beside),
+                Fresh::default(),
+                frame_shape,
+                Lift::Read,
+            )
+            .0
+        };
+        for meta_too in [false, true] {
+            let mut ours = load();
+            assert_eq!(ours.line.current().lift, Some(2.0));
+            let mut theirs = load();
+            let id = theirs
+                .new_version_from_original(
+                    Edit {
+                        lift: frame_start(&dr400).lift,
+                        ..Edit::default()
+                    },
+                    None,
+                )
+                .unwrap();
+            let stamp = greycard_edit::sync::Stamp::now();
+            theirs
+                .save_checked(&dr400, Placement::Beside, &stamp)
+                .unwrap();
+            if meta_too {
+                ours.meta.rating = 4;
+            }
+            ours.save_checked(&dr400, Placement::Beside, &stamp)
+                .unwrap();
+            let v = ours.version(&id).expect("their version taken");
+            assert!(!v.line.recorded());
+            assert_eq!(v.line.current().lift, Some(2.0), "meta {meta_too}");
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -539,10 +1057,10 @@ mod tests {
         .unwrap();
         let said_now = || SAID.with(|s| std::mem::take(&mut *s.borrow_mut()));
         said_now();
-        let (_, trouble) = peek_sidecar(&raw);
+        let (_, trouble) = peek_sidecar(&raw, Fresh::default(), Lift::Read);
         assert!(matches!(trouble, Some(Trouble::Unreadable(_))));
         assert_eq!(said_now(), Vec::<String>::new(), "the peek says nothing");
-        let (_, trouble) = read_sidecar_said(&raw);
+        let (_, trouble) = read_sidecar_said(&raw, Lift::Read);
         assert!(matches!(trouble, Some(Trouble::Unreadable(_))));
         let lines = said_now();
         assert!(
@@ -560,9 +1078,9 @@ mod tests {
         let broken = dir.join("IMG_0002.CR3");
         std::fs::write(&broken, b"not a raw").unwrap();
         std::fs::write(xmp::short_path(&broken), b"<x:xmpmeta <<< not xml").unwrap();
-        peek_sidecar(&broken);
+        peek_sidecar(&broken, Fresh::default(), Lift::Read);
         assert_eq!(said_now(), Vec::<String>::new(), "the peek says nothing");
-        read_sidecar_said(&broken);
+        read_sidecar_said(&broken, Lift::Read);
         let lines = said_now();
         assert!(
             lines.iter().any(|l| l.starts_with("greycard_edit_io::xmp ")
@@ -631,12 +1149,17 @@ mod tests {
         std::fs::write(Sidecar::path_for(&raw), cut.to_json()).unwrap();
         let headers = || HEADERS_READ.with(std::cell::Cell::get);
         let was = headers();
-        let (read, _) = read_sidecar_said(&raw);
+        let (read, _) = read_sidecar_said(&raw, Lift::Read);
         assert!(!read.needs_frame());
         assert_eq!(read.line.current(), s.line.current());
         assert_eq!(headers(), was + 1);
-        let (later, _) =
-            load_sidecar_said(&raw, Some(Placement::Beside), Fresh::default(), |_, _| None);
+        let (later, _) = load_sidecar_said(
+            &raw,
+            Some(Placement::Beside),
+            Fresh::default(),
+            |_, _| None,
+            Lift::Read,
+        );
         assert!(later.current_waits(), "measured later, by its reader");
         assert_eq!(headers(), was + 1, "no header read");
         // Nothing waiting: nothing read.
@@ -646,7 +1169,7 @@ mod tests {
         cropped.record(crop);
         assert!(cropped.turn_by(1, None).is_some());
         cropped.save(&raw).unwrap();
-        let (read, _) = read_sidecar_said(&raw);
+        let (read, _) = read_sidecar_said(&raw, Lift::Read);
         assert_eq!(read.turn, 1);
         assert_eq!(headers(), was + 1, "no header read");
         greycard_core::testing::remove_dir_retry(&dir);

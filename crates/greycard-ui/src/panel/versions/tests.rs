@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::testing::{folder, state_for, window};
-use greycard_edit::Sidecar;
+use greycard_edit::{Edit, Sidecar};
 
 /// A version named `name` of file `file`, made in its sidecar as the
 /// edit crate makes one, and the cells put in step: its id.
@@ -422,6 +422,7 @@ fn an_export_from_a_version_is_named_for_it() {
         version: frames[1].4.clone(),
         turn: 0,
         time_shift: 0,
+        said: Default::default(),
         seed_blend: false,
         out: named[1].0.clone(),
         moved_from: None,
@@ -946,6 +947,8 @@ fn a_row_with_other_versions_moves_the_cells() {
         edited_at: None,
         focus: None,
         camera_frame: None,
+        start: None,
+        camera_stars: None,
     };
     let mut st = state.borrow_mut();
     assert!(crate::rows::apply_row(&mut st, 0, &row));

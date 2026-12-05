@@ -86,8 +86,9 @@ impl Aspect {
     }
 
     /// The aspect a name from the panel's list stands for, with the text
-    /// of the custom box for when the name is "Custom". An unknown name,
-    /// or a custom box that will not read, is Free.
+    /// of the custom box for when the name is "Custom". A ratio kept in
+    /// the list by its text ("7:3") is named by that text. An unknown
+    /// name, or a custom box that will not read, is Free.
     pub fn from_name(name: &str, custom: &str) -> Self {
         match name {
             "Free" => Aspect::Free,
@@ -97,6 +98,7 @@ impl Aspect {
                 .iter()
                 .find(|(n, _)| *n == other)
                 .map(|(_, a)| *a)
+                .or_else(|| Self::parse_ratio(other))
                 .unwrap_or(Aspect::Free),
         }
     }
@@ -131,16 +133,24 @@ impl Aspect {
         };
         (w > 0.0 && h > 0.0 && w.is_finite() && h.is_finite()).then_some(Aspect::Ratio { w, h })
     }
+
+    /// Whether this is a square ratio, which is the same either way
+    /// up and so holds no `portrait` flag.
+    pub fn is_square(self) -> bool {
+        matches!(self, Aspect::Ratio { w, h } if (w - h).abs() <= 1e-4 * w.max(h))
+    }
 }
 
 /// The presets the panel offers, by name; "Free", "Original" and a
 /// custom ratio besides.
-pub const PRESETS: [(&str, Aspect); 6] = [
+pub const PRESETS: [(&str, Aspect); 8] = [
     ("1:1", Aspect::Ratio { w: 1.0, h: 1.0 }),
     ("3:2", Aspect::Ratio { w: 3.0, h: 2.0 }),
     ("4:3", Aspect::Ratio { w: 4.0, h: 3.0 }),
     ("5:4", Aspect::Ratio { w: 5.0, h: 4.0 }),
+    ("7:5", Aspect::Ratio { w: 7.0, h: 5.0 }),
     ("16:9", Aspect::Ratio { w: 16.0, h: 9.0 }),
+    ("16:10", Aspect::Ratio { w: 16.0, h: 10.0 }),
     ("65:24", Aspect::Ratio { w: 65.0, h: 24.0 }),
 ];
 
@@ -163,6 +173,19 @@ pub struct Geometry {
     /// positive for a camera that looked to the right, whose
     /// horizontals converge there.
     pub horizontal: f32,
+    /// The picture stretched along one axis, percent: positive that
+    /// much wider, negative that much taller, the other axis as it
+    /// was. What a strong tilt stretches out of proportion, this
+    /// takes back. ±[`MAX_STRETCH`]. Left out of a state at zero, as
+    /// the shear is, so a state from before them reads, writes, and
+    /// is keyed as it was.
+    #[serde(skip_serializing_if = "unset")]
+    pub stretch: f32,
+    /// The picture sheared along its diagonals, as the lean of each
+    /// axis toward the other in degrees: positive draws it out toward
+    /// the top right and the bottom left. ±[`MAX_SHEAR`].
+    #[serde(skip_serializing_if = "unset")]
+    pub shear: f32,
     /// The crop, none for the whole frame (the largest that fits, when
     /// turned). Read leniently: a crop with a null or infinite side,
     /// which a build before §585 wrote from a fit into an unknown
@@ -174,6 +197,11 @@ pub struct Geometry {
     pub portrait: bool,
 }
 
+/// Whether a stretch or a shear is none.
+fn unset(v: &f32) -> bool {
+    *v == 0.0
+}
+
 impl Default for Geometry {
     fn default() -> Self {
         Self {
@@ -182,6 +210,8 @@ impl Default for Geometry {
             angle: 0.0,
             vertical: 0.0,
             horizontal: 0.0,
+            stretch: 0.0,
+            shear: 0.0,
             crop: None,
             aspect: Aspect::Free,
             portrait: false,
@@ -194,6 +224,13 @@ pub const MAX_ANGLE: f32 = 45.0;
 /// The largest keystone allowed, degrees of tilt: the far edge of the
 /// plane shown at nearly six times the near one.
 pub const MAX_TILT: f32 = 40.0;
+/// The largest stretch allowed, percent: one axis 2.4 times as long.
+/// Lightroom's Vertical or Horizontal at its end stretches the picture
+/// by up to 131 percent, and the strongest Transform in the Lightroom
+/// test catalog by 138.
+pub const MAX_STRETCH: f32 = 140.0;
+/// The largest shear allowed, degrees.
+pub const MAX_SHEAR: f32 = 20.0;
 /// Where a plane point is taken as beyond the horizon: the
 /// perspective's divisor is held above this, so the point lands far
 /// outside the source rather than nowhere or, worse, mirrored back
@@ -210,12 +247,116 @@ pub const BOUNDS_REACH: f32 = 8.0;
 /// The smallest crop, as a fraction of the source's shorter side.
 pub const MIN_CROP: f32 = 0.02;
 
+/// What a crop laid on another frame under an angle or a keystone
+/// keeps clear of the source's edge, as a fraction of the picture's
+/// shorter side ([`Geometry::crop_laid`]): ten times what a fit at its
+/// made-up size may overshoot, so it fits at any real size.
+const LAID_MARGIN: f32 = 1e-4;
+
+/// The product of two matrices, rows.
+fn times(a: &[[f32; 2]; 2], b: &[[f32; 2]; 2]) -> [[f32; 2]; 2] {
+    let mut m = [[0.0f32; 2]; 2];
+    for i in 0..2 {
+        for j in 0..2 {
+            m[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j];
+        }
+    }
+    m
+}
+
 /// A rectangle of the leveled plane in source pixels: what the
 /// viewport shows or the export writes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Frame {
     pub origin: (f32, f32),
     pub size: (f32, f32),
+}
+
+/// How a picture as shown faces the scene the sensor saw: the sensor's
+/// picture mirrored left to right when `mirrored`, then turned
+/// `quarters` quarter turns counter-clockwise on the screen. The
+/// square's eight symmetries, as the camera's orientation tag and an
+/// edit's quarter turns and mirror each make one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Facing {
+    pub quarters: u8,
+    pub mirrored: bool,
+}
+
+impl Facing {
+    /// An edit's: its mirror, then its quarter turns ([`Geometry::matrix`]
+    /// mirrors the source before it turns it).
+    pub fn of_edit(g: &Geometry) -> Self {
+        Self {
+            quarters: g.turns % 4,
+            mirrored: g.flip,
+        }
+    }
+
+    /// A camera's orientation tag as greycard reads one: `mirrored`,
+    /// then `clockwise` quarter turns.
+    pub fn clockwise(clockwise: u8, mirrored: bool) -> Self {
+        Self {
+            quarters: (4 - clockwise % 4) % 4,
+            mirrored,
+        }
+    }
+
+    /// A camera's orientation tag (with the frame's own turn on it,
+    /// `Orientation::turned`): each tag is a quarter turn or three
+    /// clockwise after an optional mirror.
+    pub fn of_orientation(o: greycard_core::raw::Orientation) -> Self {
+        use greycard_core::raw::Orientation;
+        match o.turns_from(Orientation::Normal) {
+            Some(q) => Self::clockwise(q, false),
+            None => Self::clockwise(o.turns_from(Orientation::FlipHorizontal).unwrap_or(0), true),
+        }
+    }
+
+    /// This, then `next` on what it shows.
+    pub fn then(self, next: Facing) -> Self {
+        // A turn followed by a mirror is the mirror followed by the
+        // turn the other way.
+        let q = if next.mirrored {
+            (4 - self.quarters % 4) % 4
+        } else {
+            self.quarters % 4
+        };
+        Self {
+            quarters: (q + next.quarters) % 4,
+            mirrored: self.mirrored != next.mirrored,
+        }
+    }
+
+    /// What undoes this.
+    pub fn inverse(self) -> Self {
+        if self.mirrored {
+            // A mirror then a turn, twice over, is nothing.
+            self
+        } else {
+            Self {
+                quarters: (4 - self.quarters % 4) % 4,
+                mirrored: false,
+            }
+        }
+    }
+
+    /// What takes a picture facing as `from` does to one facing as
+    /// `to`: undo `from`, then do `to`.
+    pub fn between(from: Facing, to: Facing) -> Self {
+        from.inverse().then(to)
+    }
+}
+
+/// Where a frame's picture stands, as far as is known, before its
+/// edit: the source's width over its height under the frame's own turn,
+/// and how that faces the scene (the camera's orientation tag and the
+/// frame's turn together). What [`Geometry::crop_laid`] fits a crop
+/// by.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Stood {
+    pub shape: Option<f32>,
+    pub facing: Option<Facing>,
 }
 
 /// Whether a camera's frame (fractions of the source) is centered on
@@ -233,7 +374,8 @@ pub fn framed_by_camera(uncropped: bool, by_ratio: bool, camera: Option<Crop>) -
 
 impl Geometry {
     /// Whether the geometry leaves a source `w` by `h` as it is: no
-    /// turn, mirror, angle, keystone, or crop, and no aspect that fits
+    /// turn, mirror, angle, keystone, stretch, shear, or crop, and no
+    /// aspect that fits
     /// a crop of its own ([`Geometry::effective_crop`]) to less than
     /// the whole of it. A ratio over no crop frames the picture as a
     /// crop does, so the size is needed to say: 3:2 over a 4:3 source
@@ -245,6 +387,7 @@ impl Geometry {
             || self.flip
             || self.angle != 0.0
             || self.keystoned()
+            || self.skewed()
             || self.crop.is_some()
         {
             return false;
@@ -273,10 +416,10 @@ impl Geometry {
     }
 
     /// Whether a plane pixel lands between source pixels: the fine
-    /// angle and the keystone do that; quarter turns and the mirror
-    /// land on them.
+    /// angle, the keystone, the stretch, and the shear do that;
+    /// quarter turns and the mirror land on them.
     pub fn resamples(&self) -> bool {
-        self.angle != 0.0 || self.keystoned()
+        self.angle != 0.0 || self.keystoned() || self.skewed()
     }
 
     /// Whether the perspective does anything.
@@ -284,13 +427,55 @@ impl Geometry {
         self.vertical != 0.0 || self.horizontal != 0.0
     }
 
+    /// Whether the stretch or the shear does anything.
+    pub fn skewed(&self) -> bool {
+        self.stretch != 0.0 || self.shear != 0.0
+    }
+
+    /// The stretch and the shear as one matrix, rows: where a point of
+    /// the plane about its center stands before the perspective and
+    /// the turn take it to the source. The stretched axis reads less
+    /// of the source and the other all it did, so a stretch only ever
+    /// magnifies; the shear is its tangent off the diagonal. Symmetric,
+    /// so the plane turned a quarter or mirrored has one of the same
+    /// kind ([`Geometry::turned`], [`Geometry::flipped`]), and a
+    /// stretch moves no vanishing point: a line the tilts stood up
+    /// stays up.
+    fn skew(&self) -> [[f32; 2]; 2] {
+        let s = self.stretch.clamp(-MAX_STRETCH, MAX_STRETCH) / 100.0;
+        let c = self.shear.clamp(-MAX_SHEAR, MAX_SHEAR).to_radians().tan();
+        let (ax, ay) = if s >= 0.0 {
+            (1.0 / (1.0 + s), 1.0)
+        } else {
+            (1.0, 1.0 / (1.0 - s))
+        };
+        [[ax, c], [c, ay]]
+    }
+
     /// The perspective's row: the divisor for a plane point about
     /// the center is one plus this dotted with the point, in plane
     /// pixels. Tangents of the tilts over the half sides, so the
     /// plane's edges sit at one plus or minus the tangent: the far
     /// edge (the top for a camera that looked up) divides by more
-    /// and so reaches less of the source, spreading it out.
+    /// and so reaches less of the source, spreading it out. The tilts
+    /// act on the point the stretch and the shear leave
+    /// ([`Self::skew`]), so under those the row is theirs taken back
+    /// through that matrix.
     pub fn perspective(&self, w: f32, h: f32) -> [f32; 2] {
+        let k = self.tilts(w, h);
+        if !self.skewed() {
+            return k;
+        }
+        let a = self.skew();
+        [
+            a[0][0] * k[0] + a[1][0] * k[1],
+            a[0][1] * k[0] + a[1][1] * k[1],
+        ]
+    }
+
+    /// The tilts' own row, for a point the stretch and the shear have
+    /// placed.
+    fn tilts(&self, w: f32, h: f32) -> [f32; 2] {
         let (pw, ph) = self.plane_size(w, h);
         let kh = self
             .horizontal
@@ -308,9 +493,36 @@ impl Geometry {
     }
 
     /// The matrix taking a point of the plane, about its center, to
-    /// the source about its center: the fine turn, then the quarter
-    /// turns (exact), then the mirror. Rows.
+    /// the source about its center: the stretch and the shear, the
+    /// fine turn, then the quarter turns (exact), then the mirror.
+    /// Rows.
     pub fn matrix(&self) -> [[f32; 2]; 2] {
+        let m = self.rigid();
+        if !self.skewed() {
+            return m;
+        }
+        times(&m, &self.skew())
+    }
+
+    /// What undoes [`Self::matrix`]: the turns' transpose, they being
+    /// orthogonal, after the stretch and the shear undone.
+    fn unmatrix(&self) -> [[f32; 2]; 2] {
+        let m = self.rigid();
+        let back = [[m[0][0], m[1][0]], [m[0][1], m[1][1]]];
+        if !self.skewed() {
+            return back;
+        }
+        let a = self.skew();
+        let det = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        let unskew = [
+            [a[1][1] / det, -a[0][1] / det],
+            [-a[1][0] / det, a[0][0] / det],
+        ];
+        times(&unskew, &back)
+    }
+
+    /// The matrix's turns and mirror alone, which keep every length.
+    fn rigid(&self) -> [[f32; 2]; 2] {
         let (s, c) = self.angle.to_radians().sin_cos();
         // The fine turn as `to_source` had it.
         let r = [[c, -s], [s, c]];
@@ -320,12 +532,7 @@ impl Geometry {
             2 => [[-1.0, 0.0], [0.0, -1.0]],
             _ => [[0.0, 1.0], [-1.0, 0.0]],
         };
-        let mut m = [[0.0f32; 2]; 2];
-        for i in 0..2 {
-            for j in 0..2 {
-                m[i][j] = q[i][0] * r[0][j] + q[i][1] * r[1][j];
-            }
-        }
+        let mut m = times(&q, &r);
         if self.flip {
             m[0] = [-m[0][0], -m[0][1]];
         }
@@ -358,18 +565,38 @@ impl Geometry {
     }
 
     /// The point of the leveled plane over a source point: the
-    /// inverse of `to_source`, the matrix's transpose since it is
-    /// orthogonal, then the perspective undone (its inverse has the
-    /// row negated). A source point beyond the plane's horizon lands
-    /// far out in the plane.
+    /// inverse of `to_source`, the matrix undone, then the
+    /// perspective (its inverse has the row negated). A source point
+    /// beyond the plane's horizon lands far out in the plane.
     pub fn to_plane(&self, s: (f32, f32), w: f32, h: f32) -> (f32, f32) {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.unmatrix();
         let k = self.perspective(w, h);
         let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
-        let (ux, uy) = (m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy);
+        let (ux, uy) = (m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy);
         let d = (1.0 - k[0] * ux - k[1] * uy).max(HORIZON);
         (pw / 2.0 + ux / d, ph / 2.0 + uy / d)
+    }
+
+    /// How [`Self::to_plane`] moves a direction at source point `s`:
+    /// its derivative there, rows, plane pixels per source pixel. A
+    /// direction measured by mapping a second point instead goes wrong
+    /// once that point passes the horizon, where the divisor is held.
+    pub fn plane_jacobian(&self, s: (f32, f32), w: f32, h: f32) -> [[f32; 2]; 2] {
+        let m = self.unmatrix();
+        let k = self.perspective(w, h);
+        let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
+        let u = [m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy];
+        let d = (1.0 - k[0] * u[0] - k[1] * u[1]).max(HORIZON);
+        // r = u / d: dr/du = (I d + u kᵀ) / d², then du/ds = M⁻¹.
+        let mut a = [[0.0f32; 2]; 2];
+        for (i, row) in a.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                let id = if i == j { d } else { 0.0 };
+                *v = (id + u[i] * k[j]) / (d * d);
+            }
+        }
+        times(&a, &m)
     }
 
     /// The geometry turned by `quarters` more quarter turns
@@ -393,6 +620,13 @@ impl Geometry {
             2 => (zeroed(-kh), zeroed(-kv)),
             _ => (kv, zeroed(-kh)),
         };
+        // So do the stretch and the shear: on its side the wider
+        // picture is the taller, and the diagonal it was drawn out
+        // along is the other one.
+        if q % 2 == 1 {
+            g.stretch = zeroed(-self.stretch);
+            g.shear = zeroed(-self.shear);
+        }
         if let Some(c) = self.crop {
             g.crop = Some(match q {
                 0 => c,
@@ -422,7 +656,8 @@ impl Geometry {
         // says so. `Original` needs no flip: the plane it is read
         // against turns too, and turning the flag as well would turn
         // it twice.
-        if q % 2 == 1 && matches!(self.aspect, Aspect::Ratio { .. }) {
+        // A square stands the same either way, so it is left be.
+        if q % 2 == 1 && matches!(self.aspect, Aspect::Ratio { .. }) && !self.aspect.is_square() {
             g.portrait = !self.portrait;
         }
         g
@@ -451,6 +686,13 @@ impl Geometry {
     /// it be. The same aspect picked again, and a source of no size,
     /// change nothing.
     ///
+    /// A square is the same either way up, so picking one clears the
+    /// flag, and a flag left on a square (saved before the switch was
+    /// greyed under it) is read as off when another ratio is picked
+    /// over it: the crop comes up wide, as the switch showed it. We
+    /// clear it here, at the pick, so it is one step with the aspect
+    /// and a sidecar is never rewritten just by being opened.
+    ///
     /// On a frame the camera framed (`camera`), the way up is its
     /// frame's: a 3:4 frame of a 4:3 sensor stands a ratio on end.
     pub fn with_aspect(&self, aspect: Aspect, w: f32, h: f32, camera: Option<Crop>) -> Self {
@@ -459,7 +701,11 @@ impl Geometry {
             return g;
         }
         g.aspect = aspect;
+        if self.aspect.is_square() {
+            g.portrait = false;
+        }
         match aspect {
+            Aspect::Ratio { .. } if aspect.is_square() => g.portrait = false,
             Aspect::Ratio { .. }
                 if !matches!(self.aspect, Aspect::Ratio { .. }) || self.crop.is_none() =>
             {
@@ -472,6 +718,211 @@ impl Geometry {
             Aspect::Ratio { .. } | Aspect::Free => {}
         }
         g
+    }
+
+    /// Width over height of the picture as shown, for a source of
+    /// `shape` width over height: turned on its side by an odd quarter
+    /// turn.
+    pub fn shown_shape(&self, shape: f32) -> f32 {
+        if self.turns % 2 == 1 {
+            1.0 / shape
+        } else {
+            shape
+        }
+    }
+
+    /// Whether the crop reads the same in both: its rectangle, the
+    /// aspect it keeps and which way up, and the straighten angle.
+    pub fn same_crop(&self, other: &Geometry) -> bool {
+        self.crop == other.crop
+            && self.aspect == other.aspect
+            && self.portrait == other.portrait
+            && self.angle == other.angle
+    }
+
+    /// `onto` with this geometry's crop laid over it: the rectangle,
+    /// the aspect and its way up, and the straighten angle. `onto`'s
+    /// quarter turns, mirror and keystone stay: they are how that
+    /// frame stands and was shot. `at` is where this geometry's frame
+    /// stands, `onto_at` where `onto`'s does ([`Stood`]).
+    ///
+    /// The crop is fractions of the picture as shown, so on a frame
+    /// facing the scene as this one does it frames the same part at
+    /// any size, as darktable and Lightroom paste it. Onto a frame that
+    /// faces it otherwise (the camera held another way, other quarter
+    /// turns, a mirror) it is moved by the difference
+    /// ([`Facing::between`]) so it keeps the same part of the scene: a
+    /// quarter turn turns the rectangle and a held ratio's way up, a
+    /// mirror mirrors the rectangle and its angle. Where either frame's
+    /// facing is not known, a frame standing the other way (one wider
+    /// than high, the other higher than wide) takes a quarter turn, and
+    /// a mirror on one edit and not the other a mirror. Then:
+    ///
+    /// - a held ratio is kept: on a frame of another shape (3:2 onto
+    ///   4:3) the crop keeps its center and its share of the picture
+    ///   at the ratio, inside the frame;
+    /// - a crop that does not lie on the frame (an angle or a keystone
+    ///   of its own) is the largest of its shape about its own center,
+    ///   moved toward the frame's only as far as it must to stay at
+    ///   least [`MIN_CROP`] a side.
+    ///
+    /// `None` where either frame's shape is not known, so a crop is
+    /// never laid as fractions that may disagree with its aspect, and
+    /// where no crop of at least [`MIN_CROP`] fits the frame.
+    pub fn crop_laid(&self, at: Stood, onto: &Geometry, onto_at: Stood) -> Option<Geometry> {
+        let shape = |a: Option<f32>| a.filter(|a| a.is_finite() && *a > 0.0);
+        let from_plane = self.shown_shape(shape(at.shape)?);
+        let onto_shape = shape(onto_at.shape)?;
+        // The source in pixels of a size the fit's tolerances are made
+        // for, its shorter side a thousand whatever its shape, so the
+        // fit's slack and the margin below stay in proportion to it.
+        let (w, h) = if onto_shape >= 1.0 {
+            (1000.0 * onto_shape, 1000.0)
+        } else {
+            (1000.0, 1000.0 / onto_shape)
+        };
+        let (pw, ph) = onto.plane_size(w, h);
+        let onto_plane = pw / ph;
+        let moved = match (at.facing, onto_at.facing) {
+            (Some(from), Some(to)) => Facing::between(
+                from.then(Facing::of_edit(self)),
+                to.then(Facing::of_edit(onto)),
+            ),
+            _ => Facing {
+                quarters: if (from_plane - 1.0) * (onto_plane - 1.0) < 0.0 {
+                    // Onto a tall frame a quarter one way and onto a
+                    // wide one the other, so there and back is home.
+                    if onto_plane < 1.0 { 1 } else { 3 }
+                } else {
+                    0
+                },
+                mirrored: self.flip != onto.flip,
+            },
+        };
+        let mut laid = Geometry {
+            crop: self.crop,
+            aspect: self.aspect,
+            portrait: self.portrait,
+            angle: self.angle,
+            ..Geometry::default()
+        };
+        if moved.mirrored {
+            // A mirror leaves a held ratio's way up as it is.
+            let portrait = laid.portrait;
+            laid = laid.flipped(false);
+            laid.portrait = portrait;
+        }
+        // A held ratio turns its way up; `Original` reads against the
+        // frame's own shape, which has turned already.
+        let laid = laid.turned(i32::from(moved.quarters));
+        let mut g = onto.clone();
+        g.crop = laid.crop;
+        g.aspect = laid.aspect;
+        g.portrait = laid.portrait;
+        // A keystone acts on the leveled picture, so another angle under
+        // it would turn its axis and lean the verticals it stood up:
+        // a frame with one keeps its own angle. So does one with a
+        // stretch or a shear, which act on the leveled picture too.
+        if !onto.keystoned() && !onto.skewed() {
+            g.angle = laid.angle;
+        }
+        let Some(c) = g.crop else {
+            return Some(g);
+        };
+        let least = MIN_CROP * w.min(h);
+        let held = g.aspect.ratio(pw, ph, g.portrait);
+        let ratio = held.unwrap_or(c.w * pw / (c.h * ph).max(1e-6));
+        let mut fitted = c;
+        if held.is_some() && ((c.w * pw) / (c.h * ph) / ratio - 1.0).abs() > 1e-3 {
+            // Its share of the picture, at the ratio, about its center.
+            let area = (c.w * c.h).clamp(0.0, 1.0) * pw * ph;
+            let (mut fw, mut fh) = ((area * ratio).sqrt() / pw, (area / ratio).sqrt() / ph);
+            // No side under the least a crop may be, none past the
+            // frame.
+            let under = (least / (fw * pw)).max(least / (fh * ph));
+            if under > 1.0 {
+                (fw, fh) = (fw * under, fh * under);
+            }
+            let over = fw.max(fh);
+            if over > 1.0 {
+                (fw, fh) = (fw / over, fh / over);
+            }
+            let (cx, cy) = c.center();
+            fitted = Crop {
+                x: (cx - fw / 2.0).clamp(0.0, 1.0 - fw),
+                y: (cy - fh / 2.0).clamp(0.0, 1.0 - fh),
+                w: fw,
+                h: fh,
+            };
+        }
+        // Under an angle or a keystone the fit is found to a hair of
+        // the edge, and a hair at this made-up size is pixels at a real
+        // one, where `effective_crop` would find it off the source and
+        // refit it about the frame's center: so here a crop must fit
+        // with [`LAID_MARGIN`] of the short side to spare, and one
+        // fitted is drawn in by twice that. Unturned, the edges are
+        // exact at any size.
+        let margin = LAID_MARGIN * pw.min(ph);
+        let spared = |c: &Crop| {
+            if !g.resamples() {
+                return g.fits(c, w, h);
+            }
+            let (mx, my) = (margin / pw, margin / ph);
+            let grown = Crop {
+                x: c.x - mx,
+                y: c.y - my,
+                w: c.w + 2.0 * mx,
+                h: c.h + 2.0 * my,
+            };
+            g.fits(&grown, w, h)
+        };
+        if !spared(&fitted) {
+            // About its own center; where the angle has turned that
+            // too near the source's edge to leave a crop at all, the
+            // first center on the way to the frame's that does.
+            let (cx, cy) = fitted.center();
+            fitted = (0..=10)
+                .map(|i| {
+                    let t = i as f32 / 10.0;
+                    let center = (cx + (0.5 - cx) * t, cy + (0.5 - cy) * t);
+                    g.largest_fit(center, ratio, w, h)
+                })
+                .find(|f| f.w * pw >= least && f.h * ph >= least)
+                .unwrap_or_else(|| g.largest_fit((0.5, 0.5), ratio, w, h));
+            if g.resamples() {
+                // Drawn in about its center, its shape kept.
+                let k = 1.0 - 4.0 * margin / (fitted.w * pw).min(fitted.h * ph).max(1e-6);
+                let k = k.max(0.5);
+                let (cx, cy) = fitted.center();
+                let (fw, fh) = (fitted.w * k, fitted.h * k);
+                fitted = Crop {
+                    x: cx - fw / 2.0,
+                    y: cy - fh / 2.0,
+                    w: fw,
+                    h: fh,
+                };
+            }
+        }
+        // Never under the least a crop may be: grown about its center to
+        // it where that still fits with the margin, else no crop is laid
+        // at all, as onto a frame of no known shape.
+        let short = (fitted.w * pw).min(fitted.h * ph);
+        if short < least {
+            let k = least / short.max(1e-6) * 1.0001;
+            let (cx, cy) = fitted.center();
+            let (fw, fh) = (fitted.w * k, fitted.h * k);
+            fitted = Crop {
+                x: cx - fw / 2.0,
+                y: cy - fh / 2.0,
+                w: fw,
+                h: fh,
+            };
+            if (fitted.w * pw).min(fitted.h * ph) < least || !spared(&fitted) {
+                return None;
+            }
+        }
+        g.crop = Some(fitted);
+        Some(g)
     }
 
     /// The geometry for a source that has itself been turned
@@ -528,12 +979,14 @@ impl Geometry {
         g.flip = !self.flip;
         g.angle = -self.angle;
         g.turns = (4 - self.turns + if vertical { 2 } else { 0 }) % 4;
-        // A mirror reverses the keystone along its own axis.
+        // A mirror reverses the keystone along its own axis, and
+        // swaps the diagonals a shear draws along.
         if vertical {
             g.vertical = -self.vertical;
         } else {
             g.horizontal = -self.horizontal;
         }
+        g.shear = -self.shear;
         if let Some(c) = self.crop {
             g.crop = Some(if vertical {
                 Crop {
@@ -645,7 +1098,9 @@ impl Geometry {
     /// exactly by a distance-preserving map. A keystone bends that a
     /// little, the source's edges no longer straight lines in the
     /// plane, but the clamp still lands on the source, which is what
-    /// a fresh crop needs before it needs to be the nearest.
+    /// a fresh crop needs before it needs to be the nearest. A
+    /// stretch or a shear does the same, the two axes no longer
+    /// measured alike.
     ///
     /// The nearest point can be a corner of the turned source itself,
     /// where no upright rectangle of even [`MIN_CROP`] fits any way
@@ -868,13 +1323,16 @@ impl Geometry {
             }
         }
         let mut crop = at(lo);
-        if self.angle == 0.0 {
+        if self.angle == 0.0 && self.shear == 0.0 {
             // Unturned, the fit is against the source's own edges:
             // land on them exactly rather than a hair inside or out.
-            let x1 = (crop.x + crop.w).min(1.0);
-            let y1 = (crop.y + crop.h).min(1.0);
-            crop.x = crop.x.max(0.0);
-            crop.y = crop.y.max(0.0);
+            // A stretch puts them that much past the plane's.
+            let a = self.skew();
+            let (rx, ry) = (0.5 / a[0][0], 0.5 / a[1][1]);
+            let x1 = (crop.x + crop.w).min(0.5 + rx);
+            let y1 = (crop.y + crop.h).min(0.5 + ry);
+            crop.x = crop.x.max(0.5 - rx);
+            crop.y = crop.y.max(0.5 - ry);
             crop.w = x1 - crop.x;
             crop.h = y1 - crop.y;
         }
@@ -1039,12 +1497,12 @@ impl Geometry {
     /// those reaches the corners as it always did.
     pub fn bounds(&self, w: f32, h: f32) -> Frame {
         let (pw, ph) = self.plane_size(w, h);
-        let m = self.matrix();
+        let m = self.unmatrix();
         let k = self.perspective(w, h);
         // The divisor `to_plane` takes for a source point: linear in it.
         let divisor = |s: (f32, f32)| {
             let (dx, dy) = (s.0 - w / 2.0, s.1 - h / 2.0);
-            let (ux, uy) = (m[0][0] * dx + m[1][0] * dy, m[0][1] * dx + m[1][1] * dy);
+            let (ux, uy) = (m[0][0] * dx + m[0][1] * dy, m[1][0] * dx + m[1][1] * dy);
             1.0 - k[0] * ux - k[1] * uy
         };
         let corners = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
@@ -1079,9 +1537,25 @@ impl Geometry {
     /// on the screen: the nearer of horizontal and vertical is taken,
     /// and the result added to the turn in force, within its limit.
     pub fn leveled_by(&self, degrees: f32) -> f32 {
-        let mut d = degrees.rem_euclid(360.0);
+        let line = degrees.rem_euclid(360.0);
+        let mut d = line;
         while d > 45.0 {
             d -= 90.0;
+        }
+        if self.skewed() {
+            // A stretch or a shear leans a line on the screen, so the
+            // turn is what lies between the line and its axis where
+            // those two place them, not between the pair as drawn.
+            let a = self.skew();
+            let placed = |degrees: f32| {
+                // Counter-clockwise on a screen whose y runs down.
+                let (s, c) = degrees.to_radians().sin_cos();
+                (a[1][0] * c - a[1][1] * s)
+                    .atan2(a[0][0] * c - a[0][1] * s)
+                    .to_degrees()
+            };
+            let off = (placed(line - d) - placed(line)).rem_euclid(360.0);
+            d = if off > 180.0 { off - 360.0 } else { off };
         }
         (self.angle - d).clamp(-MAX_ANGLE, MAX_ANGLE)
     }
@@ -1102,8 +1576,15 @@ impl Geometry {
     /// not a correction to the one in force, so the tool run twice on
     /// its own result says the same thing.
     ///
+    /// A stretch or a shear in force is kept: the plane's axis is taken
+    /// where they place it ([`Self::skew`]), and since a shear leans
+    /// that axis into the other, the other axis's tilt comes into the
+    /// answer too.
+    ///
     /// The turns and the mirror are read from `self`, which is where
-    /// the matrix's fixed part comes from; nothing else is. `None` when
+    /// the matrix's fixed part comes from, and under a stretch or a
+    /// shear those two and the other axis's tilt; nothing else is.
+    /// `None` when
     /// a stroke is shorter than a pixel, when the two lie on one line,
     /// or when they cross within a pixel of the center, where the
     /// answer would be a tilt of a quarter turn.
@@ -1157,26 +1638,39 @@ impl Geometry {
             2 => (-vx, -v[1]),
             _ => (-v[1], vx),
         };
-        // The turn that puts the point on the plane's own axis, taken
-        // the way round that turns least: a line is the same line
-        // either way up.
-        let mut t = match axis {
-            Guide::Vertical => (-wx).atan2(wy),
-            Guide::Horizontal => wy.atan2(wx),
+        // The plane's axis where the stretch and the shear place it:
+        // the axis itself with neither.
+        let skew = self.skew().map(|row| row.map(f64::from));
+        let (ax, ay) = match axis {
+            Guide::Vertical => (skew[0][1], skew[1][1]),
+            Guide::Horizontal => (skew[0][0], skew[1][0]),
         };
-        if t > std::f64::consts::FRAC_PI_2 {
+        // The turn that puts the point on that axis, taken the way
+        // round that turns least: a line is the same line either way
+        // up.
+        let mut t = match axis {
+            Guide::Vertical => (-wx).atan2(wy) - (-ax).atan2(ay),
+            Guide::Horizontal => wy.atan2(wx) - ay.atan2(ax),
+        };
+        while t > std::f64::consts::FRAC_PI_2 {
             t -= std::f64::consts::PI;
-        } else if t <= -std::f64::consts::FRAC_PI_2 {
+        }
+        while t <= -std::f64::consts::FRAC_PI_2 {
             t += std::f64::consts::PI;
         }
         let (s, c) = t.sin_cos();
-        // What is left of the point along the other axis: the whole of
-        // it, since the turn zeroed the one axis and the turn is rigid.
-        // The tilt is the one whose `perspective` row has this for its
-        // reciprocal, half a side and a sign apart.
+        // The point with the turn undone lies along the placed axis,
+        // the turn being rigid, at that axis over the row's dot with
+        // it: so the dot is the axis's square over its dot with the
+        // point.
+        let (ux, uy) = (c * wx + s * wy, c * wy - s * wx);
+        let dot = (ax * ax + ay * ay) * v[2] / (ax * ux + ay * uy);
+        // The tilt is the one whose row gives that dot with the other
+        // axis's tilt held, half a side and a sign apart.
+        let held = self.tilts(w, h).map(f64::from);
         let tan = match axis {
-            Guide::Vertical => -f64::from(ph) / 2.0 * v[2] / (c * wy - s * wx),
-            Guide::Horizontal => f64::from(pw) / 2.0 * v[2] / (c * wx + s * wy),
+            Guide::Vertical => -f64::from(ph) / 2.0 * (dot - held[0] * ax) / ay,
+            Guide::Horizontal => f64::from(pw) / 2.0 * (dot - held[1] * ay) / ax,
         };
         Some(Guided {
             angle: (t.to_degrees() as f32).clamp(-MAX_ANGLE, MAX_ANGLE),
@@ -1510,6 +2004,52 @@ mod tests {
         assert_eq!(f.size, (W, H));
         assert_eq!(g.to_source((123.0, 45.0), W, H), (123.0, 45.0));
         assert_eq!(g.bounds(W, H), f);
+    }
+
+    #[test]
+    fn the_plane_jacobian_is_to_planes_derivative() {
+        let (w, h) = (6000.0, 4000.0);
+        for g in [
+            Geometry::default(),
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: 7.0,
+                vertical: 25.0,
+                horizontal: -12.0,
+                ..Default::default()
+            },
+            Geometry {
+                vertical: -40.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 3,
+                angle: -5.0,
+                vertical: 12.0,
+                horizontal: 20.0,
+                stretch: -30.0,
+                shear: 11.0,
+                ..Default::default()
+            },
+        ] {
+            for s in [(1000.0, 500.0), (4500.0, 3200.0), (3000.0, 2000.0)] {
+                let j = g.plane_jacobian(s, w, h);
+                let e = 0.5;
+                for (c, (ex, ey)) in [(e, 0.0), (0.0, e)].into_iter().enumerate() {
+                    let a = g.to_plane((s.0 - ex, s.1 - ey), w, h);
+                    let b = g.to_plane((s.0 + ex, s.1 + ey), w, h);
+                    for r in 0..2 {
+                        let want = ([b.0, b.1][r] - [a.0, a.1][r]) / (2.0 * e);
+                        assert!(
+                            (j[r][c] - want).abs() < 2e-3 * (1.0 + want.abs()),
+                            "{g:?} at {s:?}: [{r}][{c}] {} vs {want}",
+                            j[r][c]
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2559,11 +3099,27 @@ mod tests {
         // The names the panel's list is made of, and their inverses.
         assert_eq!(Aspect::from_name("Free", ""), Aspect::Free);
         assert_eq!(Aspect::from_name("Original", ""), Aspect::Original);
-        assert_eq!(Aspect::from_name("16:9", ""), PRESETS[4].1);
+        assert_eq!(Aspect::from_name("16:9", ""), PRESETS[5].1);
         assert_eq!(Aspect::from_name("what", ""), Aspect::Free);
         assert_eq!(Aspect::Free.name(), ("Free", None));
         assert_eq!(Aspect::Original.name(), ("Original", None));
-        assert_eq!(PRESETS[5].1.name(), ("65:24", None));
+        assert_eq!(PRESETS[7].1.name(), ("65:24", None));
+        // 7:5 and 16:10 are named too, not shown as a custom ratio.
+        for name in ["7:5", "16:10"] {
+            let preset = Aspect::from_name(name, "");
+            assert_ne!(preset, Aspect::Free, "{name}");
+            assert_eq!(preset.name(), (name, None), "{name}");
+        }
+        // A 5:7 typed in the Custom box before 7:5 was listed stays
+        // Custom 5:7, so reading the panel back gives the same ratio;
+        // read long side first, it frames the crop 7:5 does.
+        let typed = Aspect::Ratio { w: 5.0, h: 7.0 };
+        assert_eq!(typed.name(), ("Custom", Some("5:7".into())));
+        assert_eq!(Aspect::from_name("Custom", "5:7"), typed);
+        assert_eq!(
+            typed.ratio(6000.0, 4000.0, true),
+            Aspect::from_name("7:5", "").ratio(6000.0, 4000.0, true)
+        );
         assert_eq!(
             Aspect::Ratio { w: 7.0, h: 3.0 }.name(),
             ("Custom", Some("7:3".into()))
@@ -2695,6 +3251,42 @@ mod tests {
                 .with_aspect(three_two, 0.0, 0.0, None)
                 .portrait
         );
+    }
+
+    /// A square holds no way up: picked, it clears the flag, even on
+    /// a frame shot on end; a flag left on one reads as off when a
+    /// ratio is picked over it; and a quarter turn leaves it be.
+    #[test]
+    fn a_square_holds_no_way_up() {
+        let square = Aspect::from_name("1:1", "");
+        let three_two = Aspect::from_name("3:2", "");
+        assert!(square.is_square() && !three_two.is_square());
+        assert!(Aspect::Ratio { w: 2.0, h: 2.0 }.is_square());
+        assert!(!Aspect::Free.is_square() && !Aspect::Original.is_square());
+        let crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.5,
+            h: 0.5,
+        });
+        let tall = Geometry {
+            aspect: Aspect::from_name("5:4", ""),
+            portrait: true,
+            crop,
+            ..Default::default()
+        };
+        assert!(!tall.with_aspect(square, W, H, None).portrait);
+        assert!(!Geometry::default().with_aspect(square, H, W, None).portrait);
+        let saved = Geometry {
+            aspect: square,
+            portrait: true,
+            crop,
+            ..Default::default()
+        };
+        assert!(!saved.with_aspect(three_two, W, H, None).portrait);
+        // Read and left alone, it is as it was saved.
+        assert_eq!(saved.with_aspect(square, W, H, None), saved);
+        assert!(saved.turned(1).portrait);
     }
 
     #[test]
@@ -3341,5 +3933,1059 @@ mod tests {
             ..Geometry::default()
         };
         assert_eq!(set.with_camera_frame(FW, FH, Some(BAND)), set);
+    }
+
+    /// Width over height of `c` in pixels of a plane `pw` by `ph`.
+    fn pixel_ratio(c: Crop, pw: f32, ph: f32) -> f32 {
+        c.w * pw / (c.h * ph)
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    fn near4(a: Crop, b: Crop) -> bool {
+        near(a.x, b.x) && near(a.y, b.y) && near(a.w, b.w) && near(a.h, b.h)
+    }
+
+    /// A frame of `shape` under its frame turn, facing as `facing` says.
+    fn stood(shape: f32, facing: Facing) -> Stood {
+        Stood {
+            shape: Some(shape),
+            facing: Some(facing),
+        }
+    }
+
+    /// A frame of `shape` whose facing is not known.
+    fn unfaced(shape: f32) -> Stood {
+        Stood {
+            shape: Some(shape),
+            facing: None,
+        }
+    }
+
+    /// A point of a picture (fractions) as the picture is shown after
+    /// `f`: the square's own map, apart from [`Facing`]'s arithmetic.
+    fn shown(f: Facing, (x, y): (f32, f32)) -> (f32, f32) {
+        let (mut x, mut y) = if f.mirrored { (1.0 - x, y) } else { (x, y) };
+        for _ in 0..f.quarters {
+            // A quarter counter-clockwise: the top left goes to the
+            // bottom left.
+            (x, y) = (y, 1.0 - x);
+        }
+        (x, y)
+    }
+
+    /// The part of the scene (the sensor's picture, fractions) a crop
+    /// shown on a frame facing `f` covers.
+    fn scene(f: Facing, c: Crop) -> Crop {
+        let back = f.inverse();
+        let (a, b) = (shown(back, (c.x, c.y)), shown(back, (c.x + c.w, c.y + c.h)));
+        Crop {
+            x: a.0.min(b.0),
+            y: a.1.min(b.1),
+            w: (a.0 - b.0).abs(),
+            h: (a.1 - b.1).abs(),
+        }
+    }
+
+    #[test]
+    fn a_facing_is_what_the_render_and_the_camera_tag_do() {
+        use greycard_core::raw::{FocusPoint, Orientation};
+        let p = (0.2, 0.7);
+        // An edit's: its plane point over the source point the
+        // render's own map finds.
+        for turns in 0..4 {
+            for flip in [false, true] {
+                let g = Geometry {
+                    turns,
+                    flip,
+                    ..Geometry::default()
+                };
+                let (w, h) = (300.0, 200.0);
+                let (pw, ph) = g.plane_size(w, h);
+                let s = g.to_source((p.0 * pw, p.1 * ph), w, h);
+                let back = shown(Facing::of_edit(&g).inverse(), p);
+                assert!(near(s.0 / w, back.0) && near(s.1 / h, back.1), "{g:?}");
+            }
+        }
+        // A camera's tag: as the camera's own frame is turned by it.
+        let tags = [
+            Orientation::Normal,
+            Orientation::FlipHorizontal,
+            Orientation::Rotate180,
+            Orientation::FlipVertical,
+            Orientation::Transpose,
+            Orientation::Rotate90,
+            Orientation::Transverse,
+            Orientation::Rotate270,
+        ];
+        for o in tags {
+            let point = FocusPoint {
+                area: [p.0, p.1, 0.0, 0.0],
+                aspect: 1.5,
+            };
+            let [x, y, _, _] = point.oriented(o);
+            let got = shown(Facing::of_orientation(o), p);
+            assert!(near(got.0, x) && near(got.1, y), "{o:?}");
+        }
+        // The arithmetic: then and inverse.
+        for q in 0..4 {
+            for m in [false, true] {
+                let f = Facing {
+                    quarters: q,
+                    mirrored: m,
+                };
+                assert_eq!(f.then(f.inverse()), Facing::default());
+                for q2 in 0..4 {
+                    for m2 in [false, true] {
+                        let g = Facing {
+                            quarters: q2,
+                            mirrored: m2,
+                        };
+                        let (a, b) = (shown(g, shown(f, p)), shown(f.then(g), p));
+                        assert!(near(a.0, b.0) && near(a.1, b.1));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_crop_laid_on_a_frame_facing_alike_is_the_same_fractions() {
+        let from = Geometry {
+            crop: Some(Crop::of([0.1, 0.2, 0.5, 0.6])),
+            aspect: Aspect::Free,
+            angle: 2.0,
+            vertical: 7.0,
+            ..Geometry::default()
+        };
+        let onto = Geometry {
+            horizontal: -3.0,
+            ..Geometry::default()
+        };
+        // Known facings or not, the same shape facing alike takes the
+        // same fractions; the frame's own keystone stays and none of
+        // the source's comes.
+        for (at, onto_at) in [
+            (unfaced(1.5), unfaced(1.5)),
+            (stood(1.5, Facing::default()), stood(1.5, Facing::default())),
+        ] {
+            let laid = from.crop_laid(at, &onto, onto_at).unwrap();
+            assert_eq!(laid.crop, from.crop);
+            // Its keystone keeps its own angle.
+            assert_eq!(laid.angle, 0.0);
+            assert_eq!(laid.aspect, Aspect::Free);
+            assert_eq!((laid.turns, laid.flip), (0, false));
+            assert_eq!((laid.vertical, laid.horizontal), (0.0, -3.0));
+            let plain = from.crop_laid(at, &Geometry::default(), onto_at).unwrap();
+            assert!(plain.same_crop(&from));
+        }
+        // A held ratio on a frame of the same shape: fractions too.
+        let held = Geometry {
+            crop: Some(Crop::of([0.2, 0.1, 0.6, 0.6])),
+            aspect: Aspect::Ratio { w: 3.0, h: 2.0 },
+            ..Geometry::default()
+        };
+        let at = stood(1.5, Facing::default());
+        assert_eq!(held.crop_laid(at, &onto, at).unwrap().crop, held.crop);
+        // No crop goes as no crop, its aspect with it.
+        let none = Geometry {
+            aspect: Aspect::Ratio { w: 1.0, h: 1.0 },
+            ..Geometry::default()
+        };
+        let mut cropped = onto.clone();
+        cropped.crop = Some(Crop::of([0.0, 0.0, 0.5, 0.5]));
+        let laid = none.crop_laid(at, &cropped, at).unwrap();
+        assert_eq!(laid.crop, None);
+        assert_eq!(laid.aspect, none.aspect);
+        // A shape not known, either side: nothing laid.
+        assert_eq!(from.crop_laid(Stood::default(), &onto, at), None);
+        assert_eq!(from.crop_laid(at, &onto, Stood::default()), None);
+    }
+
+    #[test]
+    fn a_crop_keeps_its_part_of_the_scene_whatever_the_turns_and_mirrors() {
+        // The scene's left, on a 3:2 frame with no turns, onto the same
+        // scene turned three quarters (a quarter clockwise): its left
+        // is at the top, and so is the crop.
+        let left = Geometry {
+            crop: Some(Crop::of([0.0, 0.0, 0.3, 1.0])),
+            ..Geometry::default()
+        };
+        let three = Geometry {
+            turns: 3,
+            ..Geometry::default()
+        };
+        let at = stood(1.5, Facing::default());
+        let laid = left.crop_laid(at, &three, at).unwrap();
+        assert!(
+            near4(laid.crop.unwrap(), Crop::of([0.0, 0.0, 1.0, 0.3])),
+            "{laid:?}"
+        );
+        // Every difference of turns and of mirrors, either side: the
+        // same part of the scene, a held ratio still its ratio, the
+        // angle mirrored with the picture.
+        for s_turns in 0..4 {
+            for s_flip in [false, true] {
+                for t_turns in 0..4 {
+                    for t_flip in [false, true] {
+                        let mut from = Geometry {
+                            aspect: Aspect::Ratio { w: 4.0, h: 5.0 },
+                            portrait: true,
+                            turns: s_turns,
+                            flip: s_flip,
+                            ..Geometry::default()
+                        };
+                        // A tall 4:5 crop off the source's center, at
+                        // its ratio on the plane it is shown on.
+                        let (spw, sph) = from.plane_size(1.5, 1.0);
+                        let w = 0.3;
+                        let c = Crop {
+                            x: 0.05,
+                            y: 0.1,
+                            w,
+                            h: w * spw / (4.0 / 5.0) / sph,
+                        };
+                        from.crop = Some(c);
+                        // The source's crop is drawn on its shown plane:
+                        // the same scene shape seen through its turns.
+                        let from_at = stood(1.5, Facing::default());
+                        let onto = Geometry {
+                            turns: t_turns,
+                            flip: t_flip,
+                            ..Geometry::default()
+                        };
+                        let laid = from.crop_laid(from_at, &onto, from_at).unwrap();
+                        let what = format!("{s_turns} {s_flip} onto {t_turns} {t_flip}");
+                        let want = scene(Facing::of_edit(&from), c);
+                        let got = scene(Facing::of_edit(&onto), laid.crop.unwrap());
+                        assert!(near4(got, want), "{what}: {got:?} {want:?}");
+                        let (pw, ph) = onto.plane_size(1.5, 1.0);
+                        assert!(
+                            near(
+                                pixel_ratio(laid.crop.unwrap(), pw, ph),
+                                laid.aspect.ratio(pw, ph, laid.portrait).unwrap()
+                            ),
+                            "{what}"
+                        );
+                        let angled = Geometry {
+                            angle: 3.0,
+                            crop: None,
+                            ..from.clone()
+                        };
+                        let laid = angled.crop_laid(from_at, &onto, from_at).unwrap();
+                        let want = if s_flip == t_flip { 3.0 } else { -3.0 };
+                        assert_eq!(laid.angle, want, "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_crop_onto_a_frame_the_camera_held_on_end_keeps_its_scene() {
+        use greycard_core::raw::Orientation;
+        // A 3:2 sensor; the target held a quarter clockwise, its tag
+        // saying so, no turns of its own: shown 2:3.
+        let held = Facing::of_orientation(Orientation::Rotate90);
+        let wide = stood(1.5, Facing::default());
+        let tall = stood(2.0 / 3.0, held);
+        let c = Crop::of([0.6, 0.1, 0.35, 0.5]);
+        let from = Geometry {
+            crop: Some(c),
+            ..Geometry::default()
+        };
+        let laid = from.crop_laid(wide, &Geometry::default(), tall).unwrap();
+        let got = scene(held, laid.crop.unwrap());
+        assert!(near4(got, c), "{got:?}");
+        // And back the other way round.
+        let tall_crop = laid.clone();
+        let back = tall_crop
+            .crop_laid(tall, &Geometry::default(), wide)
+            .unwrap();
+        assert!(near4(back.crop.unwrap(), c), "{back:?}");
+        // The tag's turn and an edit's are one: a frame held on end and
+        // turned back by its edit faces as the sensor does.
+        let turned_back = Geometry {
+            turns: 1,
+            ..Geometry::default()
+        };
+        let laid = from.crop_laid(wide, &turned_back, tall).unwrap();
+        assert!(near4(laid.crop.unwrap(), c), "{laid:?}");
+    }
+
+    #[test]
+    fn a_crop_onto_a_frame_standing_the_other_way_turns_when_facing_is_not_known() {
+        // A wide 16:9 crop of a 3:2 landscape frame.
+        let (pw, ph) = (1.5, 1.0);
+        let mut c = Crop::of([0.1, 0.25, 0.8, 0.0]);
+        c.h = c.w * pw / (16.0 / 9.0) / ph;
+        let from = Geometry {
+            crop: Some(c),
+            aspect: Aspect::Ratio { w: 16.0, h: 9.0 },
+            ..Geometry::default()
+        };
+        let laid = from
+            .crop_laid(unfaced(1.5), &Geometry::default(), unfaced(2.0 / 3.0))
+            .unwrap();
+        assert!(laid.portrait, "the ratio stands up");
+        let got = laid.crop.unwrap();
+        let want = Geometry {
+            crop: Some(c),
+            ..Geometry::default()
+        }
+        .turned(1)
+        .crop
+        .unwrap();
+        assert_eq!(got, want);
+        assert!(near(pixel_ratio(got, 2.0 / 3.0, 1.0), 9.0 / 16.0));
+        // Back onto a landscape frame it lands where it was.
+        let back = laid
+            .crop_laid(unfaced(2.0 / 3.0), &Geometry::default(), unfaced(1.5))
+            .unwrap();
+        assert!(!back.portrait);
+        assert!(near4(back.crop.unwrap(), c), "{back:?}");
+        // A mirror on one edit and not the other mirrors it.
+        let mirrored = Geometry {
+            flip: true,
+            ..Geometry::default()
+        };
+        let laid = from
+            .crop_laid(unfaced(1.5), &mirrored, unfaced(1.5))
+            .unwrap();
+        assert!(near4(
+            laid.crop.unwrap(),
+            Crop {
+                x: 1.0 - c.x - c.w,
+                ..c
+            }
+        ));
+    }
+
+    #[test]
+    fn a_held_ratio_stays_on_a_frame_of_another_shape() {
+        // A square crop of a 3:2 frame, right of center.
+        let (pw, ph) = (1.5, 1.0);
+        let c = Crop {
+            x: 0.5,
+            y: 0.2,
+            w: 0.4,
+            h: 0.4 * pw / ph,
+        };
+        let from = Geometry {
+            crop: Some(c),
+            aspect: Aspect::Ratio { w: 1.0, h: 1.0 },
+            ..Geometry::default()
+        };
+        let wide = stood(1.5, Facing::default());
+        // Onto a 4:3 frame: square still, about the same center, the
+        // same share of the picture.
+        let laid = from
+            .crop_laid(
+                wide,
+                &Geometry::default(),
+                stood(4.0 / 3.0, Facing::default()),
+            )
+            .unwrap();
+        let got = laid.crop.unwrap();
+        assert!(near(pixel_ratio(got, 4.0 / 3.0, 1.0), 1.0), "{got:?}");
+        assert!(near(got.center().0, c.center().0) && near(got.center().1, c.center().1));
+        assert!(near(got.w * got.h, c.w * c.h));
+        // A free crop goes as the fractions it is.
+        let free = Geometry {
+            aspect: Aspect::Free,
+            ..from.clone()
+        };
+        let laid = free
+            .crop_laid(
+                wide,
+                &Geometry::default(),
+                stood(4.0 / 3.0, Facing::default()),
+            )
+            .unwrap();
+        assert_eq!(laid.crop, Some(c));
+        // A crop that would run off a much wider frame is pulled
+        // inside it, its ratio kept.
+        let laid = from
+            .crop_laid(wide, &Geometry::default(), stood(3.0, Facing::default()))
+            .unwrap();
+        let got = laid.crop.unwrap();
+        assert!(got.x >= 0.0 && got.y >= 0.0 && got.x + got.w <= 1.0 && got.y + got.h <= 1.0);
+        assert!(near(pixel_ratio(got, 3.0, 1.0), 1.0), "{got:?}");
+    }
+
+    #[test]
+    fn a_crop_off_a_turned_frame_is_refitted_about_its_own_center() {
+        // A small crop near the top left, onto a frame with an angle
+        // of its own that leaves it off the source.
+        let from = Geometry {
+            crop: Some(Crop::of([0.02, 0.02, 0.2, 0.2])),
+            angle: 10.0,
+            ..Geometry::default()
+        };
+        let at = stood(1.5, Facing::default());
+        let laid = from.crop_laid(at, &Geometry::default(), at).unwrap();
+        let got = laid.crop.unwrap();
+        let (w, h) = (1500.0, 1000.0);
+        assert!(laid.fits(&got, w, h));
+        // Nearer its own center than the frame's.
+        let (cx, cy) = got.center();
+        assert!(cx < 0.4 && cy < 0.4, "{got:?}");
+    }
+
+    /// A source `shape` wide over high with its shorter side `short`.
+    fn sized(shape: f32, short: f32) -> (f32, f32) {
+        if shape >= 1.0 {
+            (short * shape, short)
+        } else {
+            (short, short / shape)
+        }
+    }
+
+    /// The real sizes a laid crop is checked at, by the shorter side.
+    const SHORT_SIDES: [f32; 4] = [2000.0, 4000.0, 6000.0, 12000.0];
+
+    /// That `laid` lies on a source of `shape` at every real size: it
+    /// fits, `effective_crop` gives it back as it is, and no side is
+    /// under [`MIN_CROP`].
+    fn holds(laid: &Geometry, shape: f32, what: &str) {
+        let got = laid.crop.unwrap();
+        for short in SHORT_SIDES {
+            let (w, h) = sized(shape, short);
+            let (pw, ph) = laid.plane_size(w, h);
+            assert!(laid.fits(&got, w, h), "{what} at {short}: {got:?}");
+            assert_eq!(laid.effective_crop(w, h, None), got, "{what} at {short}");
+            let least = MIN_CROP * w.min(h);
+            assert!(
+                got.w * pw >= least && got.h * ph >= least,
+                "{what} at {short}: {got:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_laid_crop_always_lies_on_the_frame_and_is_never_too_small() {
+        let crops = [
+            Crop::of([0.0, 0.0, 1.0, 1.0]),
+            Crop::of([0.0, 0.0, 0.05, 0.05]),
+            Crop::of([0.9, 0.9, 0.1, 0.1]),
+            Crop::of([0.3, 0.0, 0.2, 1.0]),
+        ];
+        let aspects = [
+            Aspect::Free,
+            Aspect::Original,
+            Aspect::Ratio { w: 65.0, h: 24.0 },
+            Aspect::Ratio { w: 4.0, h: 5.0 },
+        ];
+        let shapes = [0.25, 2.0 / 3.0, 1.0, 1.5, 4.0];
+        let facings = [
+            None,
+            Some(Facing::default()),
+            Some(Facing {
+                quarters: 1,
+                mirrored: true,
+            }),
+        ];
+        let (mut laid_n, mut none_n) = (0, 0);
+        for c in crops {
+            for aspect in aspects {
+                for portrait in [false, true] {
+                    for angle in [0.0, 12.0, -45.0] {
+                        let from = Geometry {
+                            crop: Some(c),
+                            aspect,
+                            portrait,
+                            angle,
+                            ..Geometry::default()
+                        };
+                        for &from_shape in &shapes {
+                            for &shape in &shapes {
+                                for turns in [0, 1] {
+                                    for facing in facings {
+                                        let onto = Geometry {
+                                            turns,
+                                            vertical: 10.0,
+                                            ..Geometry::default()
+                                        };
+                                        let at = |s: f32| Stood {
+                                            shape: Some(s),
+                                            facing,
+                                        };
+                                        let what = format!(
+                                            "{from:?} {from_shape} onto {shape} {turns} {facing:?}"
+                                        );
+                                        // Laid, or left off where no crop
+                                        // of the least size fits.
+                                        match from.crop_laid(at(from_shape), &onto, at(shape)) {
+                                            Some(laid) => {
+                                                laid_n += 1;
+                                                holds(&laid, shape, &what);
+                                            }
+                                            None => none_n += 1,
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(none_n * 100 < laid_n, "{none_n} left off, {laid_n} laid");
+    }
+
+    /// A crop refitted under an angle or a keystone stays as laid at
+    /// any real size, on any shape of frame however it stands:
+    /// `effective_crop` gives it back, same center, same size.
+    #[test]
+    fn a_laid_crop_holds_at_every_real_size() {
+        let targets = [
+            ("plain", Geometry::default()),
+            (
+                "turned",
+                Geometry {
+                    turns: 1,
+                    ..Geometry::default()
+                },
+            ),
+            (
+                "mirrored",
+                Geometry {
+                    flip: true,
+                    ..Geometry::default()
+                },
+            ),
+            (
+                "keystoned",
+                Geometry {
+                    vertical: 8.0,
+                    angle: 3.0,
+                    ..Geometry::default()
+                },
+            ),
+        ];
+        // A crop a hair past the edge of a turned panorama, as one fitted
+        // at its real size and nudged out: within the fit's slack at a
+        // made-up size whose short side is tiny, so kept there, and off
+        // the source at the real size, where it would be refitted about
+        // the frame's center.
+        for shape in [1.0f32 / 20.0, 20.0] {
+            let g = Geometry {
+                angle: 6.0,
+                ..Geometry::default()
+            };
+            let (w, h) = sized(shape, 2000.0);
+            let (pw, ph) = g.plane_size(w, h);
+            let fit = g.largest_fit((0.5, 0.4), 1.0, w, h);
+            let grow = 0.5e-4 * pw.min(ph);
+            let (gx, gy) = (grow / pw, grow / ph);
+            let from = Geometry {
+                crop: Some(Crop {
+                    x: fit.x - gx,
+                    y: fit.y - gy,
+                    w: fit.w + 2.0 * gx,
+                    h: fit.h + 2.0 * gy,
+                }),
+                ..g.clone()
+            };
+            let at = stood(shape, Facing::default());
+            let laid = from.crop_laid(at, &g, at).unwrap();
+            holds(&laid, shape, &format!("nudged {shape}"));
+        }
+        for shape in [1.5f32, 1.0 / 20.0, 20.0] {
+            let at = stood(shape, Facing::default());
+            for (name, target) in &targets {
+                for angle in [2.0, 4.0, 6.0, 10.0, -7.0] {
+                    for (cx, cy) in [(0.3f32, 0.3f32), (0.45, 0.6), (0.6, 0.4), (0.05, 0.05)] {
+                        for aspect in [
+                            Aspect::Free,
+                            Aspect::Ratio { w: 1.0, h: 1.0 },
+                            Aspect::Ratio { w: 16.0, h: 9.0 },
+                        ] {
+                            // The crop drawn on a frame standing as the
+                            // target does, so it lands as drawn, near
+                            // the source's edge once turned.
+                            let mut from = target.clone();
+                            from.angle = angle;
+                            from.aspect = aspect;
+                            let (pw, ph) = from.plane_size(shape, 1.0);
+                            let r = aspect.ratio(pw, ph, false).unwrap_or(pw / ph);
+                            let side = 0.4 * pw.min(ph);
+                            let (cw, ch) = ((side * r / pw).min(1.0), (side / ph).min(1.0));
+                            from.crop = Some(Crop {
+                                x: (cx - cw / 2.0).clamp(0.0, 1.0 - cw),
+                                y: (cy - ch / 2.0).clamp(0.0, 1.0 - ch),
+                                w: cw,
+                                h: ch,
+                            });
+                            let what = format!("{name} {shape} {angle} {cx},{cy} {aspect:?}");
+                            let laid = from
+                                .crop_laid(at, target, at)
+                                .unwrap_or_else(|| panic!("{what}: left off"));
+                            holds(&laid, shape, &what);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_camera_tag_and_an_edit_mirror_keep_the_scene() {
+        use greycard_core::raw::Orientation;
+        let c = Crop::of([0.05, 0.1, 0.3, 0.4]);
+        let tags = [
+            Orientation::Normal,
+            Orientation::FlipHorizontal,
+            Orientation::FlipVertical,
+            Orientation::Transpose,
+            Orientation::Transverse,
+            Orientation::Rotate90,
+        ];
+        for from_tag in tags {
+            for onto_tag in tags {
+                for from_flip in [false, true] {
+                    for onto_flip in [false, true] {
+                        let shape = |o: Orientation| {
+                            if Facing::of_orientation(o).quarters % 2 == 1 {
+                                2.0 / 3.0
+                            } else {
+                                1.5
+                            }
+                        };
+                        let from = Geometry {
+                            crop: Some(c),
+                            flip: from_flip,
+                            turns: 1,
+                            ..Geometry::default()
+                        };
+                        let onto = Geometry {
+                            flip: onto_flip,
+                            ..Geometry::default()
+                        };
+                        let (ff, of) = (
+                            Facing::of_orientation(from_tag),
+                            Facing::of_orientation(onto_tag),
+                        );
+                        let laid = from
+                            .crop_laid(
+                                stood(shape(from_tag), ff),
+                                &onto,
+                                stood(shape(onto_tag), of),
+                            )
+                            .unwrap();
+                        let what =
+                            format!("{from_tag:?} {from_flip} onto {onto_tag:?} {onto_flip}");
+                        let want = scene(ff.then(Facing::of_edit(&from)), c);
+                        let got = scene(of.then(Facing::of_edit(&onto)), laid.crop.unwrap());
+                        assert!(near4(got, want), "{what}: {got:?} {want:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_with_a_keystone_keeps_its_own_angle() {
+        let at = stood(1.5, Facing::default());
+        let from = Geometry {
+            crop: Some(Crop::of([0.3, 0.3, 0.4, 0.4])),
+            angle: 3.0,
+            ..Geometry::default()
+        };
+        let keystoned = Geometry {
+            vertical: 8.0,
+            angle: -1.0,
+            ..Geometry::default()
+        };
+        let laid = from.crop_laid(at, &keystoned, at).unwrap();
+        assert_eq!(laid.angle, -1.0);
+        assert_eq!(laid.vertical, 8.0);
+        assert!(laid.crop.is_some());
+        // Without one, the angle goes.
+        let laid = from.crop_laid(at, &Geometry::default(), at).unwrap();
+        assert_eq!(laid.angle, 3.0);
+    }
+
+    /// Geometries with a stretch and a shear among everything else a
+    /// frame can hold.
+    fn skewed() -> [Geometry; 5] {
+        [
+            Geometry {
+                stretch: 30.0,
+                ..Default::default()
+            },
+            Geometry {
+                shear: -12.0,
+                ..Default::default()
+            },
+            Geometry {
+                angle: 6.0,
+                stretch: -18.0,
+                shear: 7.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: -9.0,
+                vertical: 22.0,
+                horizontal: -14.0,
+                stretch: 40.0,
+                shear: -5.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 2,
+                vertical: -30.0,
+                stretch: -MAX_STRETCH,
+                shear: 20.0,
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn a_stretch_widens_one_axis_and_a_shear_draws_out_a_diagonal() {
+        let (cx, cy) = (W / 2.0, H / 2.0);
+        let near =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 0.05 && (a.1 - b.1).abs() < 0.05;
+        // A quarter wider: what stood 1000 px right of the center is
+        // shown 1250 right of it, and nothing moves up or down.
+        let wide = Geometry {
+            stretch: 25.0,
+            ..Default::default()
+        };
+        assert!(near(
+            wide.to_plane((cx + 1000.0, cy + 700.0), W, H),
+            (cx + 1250.0, cy + 700.0)
+        ));
+        // A quarter taller is the other axis, by as much.
+        let tall = Geometry {
+            stretch: -25.0,
+            ..Default::default()
+        };
+        assert!(near(
+            tall.to_plane((cx + 1000.0, cy + 700.0), W, H),
+            (cx + 1000.0, cy + 875.0)
+        ));
+        // A positive shear draws the top right and the bottom left out
+        // along their diagonal, and the other two corners in along
+        // theirs.
+        let sheared = Geometry {
+            shear: 10.0,
+            ..Default::default()
+        };
+        let out = |s: (f32, f32)| {
+            let p = sheared.to_plane((cx + s.0, cy + s.1), W, H);
+            (
+                (p.0 - cx).hypot(p.1 - cy),
+                (p.0 - cx) * s.1 - (p.1 - cy) * s.0,
+            )
+        };
+        for s in [(1000.0f32, -1000.0f32), (-1000.0, 1000.0)] {
+            let (far, off) = out(s);
+            assert!(far > 1600.0 && off.abs() < 1.0, "{s:?}: {far} {off}");
+        }
+        for s in [(1000.0f32, 1000.0f32), (-1000.0, -1000.0)] {
+            let (far, off) = out(s);
+            assert!(far < 1250.0 && off.abs() < 1.0, "{s:?}: {far} {off}");
+        }
+        // Each resamples, and none is the identity.
+        for g in [&wide, &tall, &sheared] {
+            assert!(g.resamples() && !g.is_identity_on(W, H, None), "{g:?}");
+        }
+        // Stretched alone, the frame with no crop is still the plane,
+        // the picture reaching past it along the stretch.
+        for g in [&wide, &tall] {
+            let f = g.frame(W, H, None);
+            assert_eq!(f.size, (W, H), "{g:?}");
+            assert!(f.origin.0.abs() < 0.5 && f.origin.1.abs() < 0.5, "{f:?}");
+        }
+        let b = wide.bounds(W, H);
+        assert!(
+            (b.size.0 - 1.25 * W).abs() <= 1.0 && (b.size.1 - H).abs() <= 1.0,
+            "{b:?}"
+        );
+        // Sheared, it is smaller: the corners drawn in are off the
+        // plane's own.
+        let c = sheared.effective_crop(W, H, None);
+        assert!(sheared.fits(&c, W, H) && c.w < 0.95 && c.w > 0.5, "{c:?}");
+    }
+
+    /// The stretch moves no vanishing point: the lines the tilts stand
+    /// up are the same lines of the source with it as without.
+    #[test]
+    fn a_stretch_leaves_the_tilts_lines_standing() {
+        let tilted = Geometry {
+            angle: 3.0,
+            vertical: 20.0,
+            horizontal: -8.0,
+            ..Default::default()
+        };
+        for stretch in [-40.0f32, 35.0] {
+            let g = Geometry {
+                stretch,
+                ..tilted.clone()
+            };
+            // A plumb line and a level one of the stretched plane are
+            // plumb and level in the unstretched one too.
+            for (a, b) in [
+                ((2000.0f32, 500.0f32), (2000.0f32, 3500.0f32)),
+                ((500.0, 1200.0), (5500.0, 1200.0)),
+            ] {
+                let p = tilted.to_plane(g.to_source(a, W, H), W, H);
+                let q = tilted.to_plane(g.to_source(b, W, H), W, H);
+                let off = if a.0 == b.0 { p.0 - q.0 } else { p.1 - q.1 };
+                assert!(off.abs() < 0.05, "{stretch}: {p:?} {q:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_stretch_and_a_shear_come_back_through_to_plane() {
+        for g in skewed() {
+            for (w, h) in [(W, H), (H, W)] {
+                let (pw, ph) = g.plane_size(w, h);
+                for (u, v) in [(0.1f32, 0.15f32), (0.5, 0.5), (0.85, 0.3), (0.3, 0.9)] {
+                    let p = (u * pw, v * ph);
+                    assert!(g.in_front(p, w, h), "{g:?}");
+                    let back = g.to_plane(g.to_source(p, w, h), w, h);
+                    assert!(
+                        (back.0 - p.0).abs() < 0.05 && (back.1 - p.1).abs() < 0.05,
+                        "{g:?}: {p:?} came back {back:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_stretch_and_the_shear_turn_and_mirror_with_the_picture() {
+        let g = Geometry {
+            angle: 4.0,
+            vertical: 18.0,
+            horizontal: -9.0,
+            stretch: 20.0,
+            shear: 6.0,
+            ..Default::default()
+        };
+        let close =
+            |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-1 && (a.1 - b.1).abs() < 1e-1;
+        let points = [(100.0f32, 300.0f32), (2000.0, 2500.0), (3900.0, 150.0)];
+        // On its side the wider picture is the taller, drawn out along
+        // the other diagonal: each point is the old plane's a quarter
+        // clockwise of it.
+        let t = g.turned(1);
+        assert_eq!((t.stretch, t.shear, t.angle), (-20.0, -6.0, 4.0));
+        for p in points {
+            let old = (W - p.1, p.0);
+            assert!(close(t.to_source(p, W, H), g.to_source(old, W, H)), "{p:?}");
+        }
+        let t2 = g.turned(2);
+        assert_eq!((t2.stretch, t2.shear), (20.0, 6.0));
+        for p in points {
+            let old = (W - p.0, H - p.1);
+            assert!(
+                close(t2.to_source(p, W, H), g.to_source(old, W, H)),
+                "{p:?}"
+            );
+        }
+        assert_eq!(g.turned(1).turned(3), g);
+        assert_eq!(g.under_turned_source(1).under_turned_source(-1), g);
+        // A mirror either way swaps the diagonals and leaves the
+        // stretch.
+        for vertical in [false, true] {
+            let m = g.flipped(vertical);
+            assert_eq!((m.stretch, m.shear), (20.0, -6.0));
+            for p in points {
+                let old = if vertical {
+                    (p.0, H - p.1)
+                } else {
+                    (W - p.0, p.1)
+                };
+                assert!(close(m.to_source(p, W, H), g.to_source(old, W, H)), "{p:?}");
+            }
+            assert_eq!(m.flipped(vertical), g);
+        }
+        // With neither, a turn leaves a zero a file reads as it wrote.
+        let plain = Geometry::default().turned(1);
+        assert!(plain.stretch.is_sign_positive() && plain.shear.is_sign_positive());
+    }
+
+    /// The guide solves the turn and its axis's tilt with a stretch, a
+    /// shear, and the other axis's tilt in force, and the lines then
+    /// run true.
+    #[test]
+    fn a_guide_keeps_a_stretch_and_a_shear_in_force() {
+        for (turns, flip) in [(0, false), (1, false), (3, true)] {
+            for (stretch, shear) in [(30.0f32, 0.0f32), (0.0, 9.0), (-22.0, -14.0)] {
+                for axis in [Guide::Vertical, Guide::Horizontal] {
+                    for &turn in &[-10.0f32, -1.0, 6.5] {
+                        for &tilt in &[-30.0f32, -5.0, 0.0, 18.0] {
+                            let held = Geometry {
+                                turns,
+                                flip,
+                                vertical: if axis == Guide::Vertical { 0.0 } else { 12.0 },
+                                horizontal: if axis == Guide::Vertical { 12.0 } else { 0.0 },
+                                stretch,
+                                shear,
+                                ..Default::default()
+                            };
+                            let mut g = held.clone();
+                            g.angle = turn;
+                            match axis {
+                                Guide::Vertical => g.vertical = tilt,
+                                Guide::Horizontal => g.horizontal = tilt,
+                            }
+                            let (a, b) = strokes(&g, axis, W, H);
+                            let got = held.guided_by(a, b, axis, W, H).expect("a solution");
+                            assert!(
+                                (got.angle - turn).abs() < 0.05 && (got.tilt - tilt).abs() < 0.05,
+                                "{axis:?} turn {turn} tilt {tilt} gave {got:?} under {held:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A line drawn on a stretched and sheared picture is level, or
+    /// plumb, once the picture is turned by what the level tool says.
+    #[test]
+    fn a_line_is_leveled_under_a_stretch_and_a_shear() {
+        let (cx, cy) = (W / 2.0, H / 2.0);
+        for g in [
+            Geometry {
+                angle: 5.0,
+                stretch: 30.0,
+                shear: 8.0,
+                ..Default::default()
+            },
+            Geometry {
+                turns: 1,
+                flip: true,
+                angle: -3.0,
+                stretch: -45.0,
+                shear: -15.0,
+                ..Default::default()
+            },
+        ] {
+            // Lines of the source a few degrees off each axis.
+            for degrees in [4.0f32, -7.0, 86.0, 97.0] {
+                let (s, c) = degrees.to_radians().sin_cos();
+                let ends = [
+                    (cx - 900.0 * c, cy - 900.0 * s),
+                    (cx + 900.0 * c, cy + 900.0 * s),
+                ];
+                let shown = |g: &Geometry| {
+                    let (p, q) = (g.to_plane(ends[0], W, H), g.to_plane(ends[1], W, H));
+                    (q.0 - p.0, q.1 - p.1)
+                };
+                // Its angle counter-clockwise on the screen.
+                let (dx, dy) = shown(&g);
+                let drawn = (-dy).atan2(dx).to_degrees();
+                let leveled = Geometry {
+                    angle: g.leveled_by(drawn),
+                    ..g.clone()
+                };
+                let (dx, dy) = shown(&leveled);
+                let off = dx.abs().min(dy.abs()) / dx.hypot(dy);
+                assert!(off < 1e-3, "{g:?}: a line at {degrees} left {off} off true");
+            }
+        }
+    }
+
+    /// At every stretch and shear, with tilts, turns, and mirrors: the
+    /// bounds are finite and hold the frame, and the frame with no crop
+    /// lies on the picture.
+    #[test]
+    fn the_frame_holds_at_every_stretch_and_shear() {
+        let steps =
+            |lo: f32, hi: f32, n: i32| (0..=n).map(move |i| lo + (hi - lo) * i as f32 / n as f32);
+        let mut seen = 0;
+        for (w, h) in [(W, H), (H, W)] {
+            for stretch in steps(-MAX_STRETCH, MAX_STRETCH, 8) {
+                for shear in steps(-MAX_SHEAR, MAX_SHEAR, 8) {
+                    for (vertical, horizontal) in [(0.0, 0.0), (25.0, -15.0), (-40.0, 40.0)] {
+                        for angle in [-45.0, -10.0, 0.0, 30.0] {
+                            for turns in 0..4 {
+                                for flip in [false, true] {
+                                    let g = Geometry {
+                                        turns,
+                                        flip,
+                                        angle,
+                                        vertical,
+                                        horizontal,
+                                        stretch,
+                                        shear,
+                                        ..Default::default()
+                                    };
+                                    let (pw, ph) = g.plane_size(w, h);
+                                    let b = g.bounds(w, h);
+                                    assert!(
+                                        b.origin.0.is_finite()
+                                            && b.origin.1.is_finite()
+                                            && b.size.0 >= 1.0
+                                            && b.size.1 >= 1.0
+                                            && b.size.0 <= BOUNDS_REACH * pw + 1.0
+                                            && b.size.1 <= BOUNDS_REACH * ph + 1.0,
+                                        "{g:?}: {b:?}"
+                                    );
+                                    let c = g.effective_crop(w, h, None);
+                                    assert!(g.fits(&c, w, h), "{g:?}: {c:?}");
+                                    let f = g.frame(w, h, None);
+                                    assert!(
+                                        f.origin.0 >= b.origin.0 - 0.5
+                                            && f.origin.1 >= b.origin.1 - 0.5
+                                            && f.origin.0 + f.size.0 <= b.origin.0 + b.size.0 + 1.0
+                                            && f.origin.1 + f.size.1 <= b.origin.1 + b.size.1 + 1.0,
+                                        "{g:?}: the frame {f:?} outside the bounds {b:?}"
+                                    );
+                                    seen += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen > 10_000);
+    }
+
+    #[test]
+    fn a_frame_with_a_stretch_or_a_shear_keeps_them_and_its_own_angle() {
+        let at = stood(1.5, Facing::default());
+        let from = Geometry {
+            crop: Some(Crop::of([0.3, 0.3, 0.4, 0.4])),
+            angle: 3.0,
+            stretch: 25.0,
+            shear: 4.0,
+            ..Geometry::default()
+        };
+        for onto in [
+            Geometry {
+                stretch: -10.0,
+                angle: -1.0,
+                ..Geometry::default()
+            },
+            Geometry {
+                shear: 2.0,
+                angle: -1.0,
+                ..Geometry::default()
+            },
+        ] {
+            let laid = from.crop_laid(at, &onto, at).unwrap();
+            assert_eq!(
+                (laid.angle, laid.stretch, laid.shear),
+                (-1.0, onto.stretch, onto.shear)
+            );
+            assert!(laid.crop.is_some());
+        }
+        // And a crop laid from a frame that has them brings neither.
+        let laid = from.crop_laid(at, &Geometry::default(), at).unwrap();
+        assert_eq!((laid.angle, laid.stretch, laid.shear), (3.0, 0.0, 0.0));
     }
 }

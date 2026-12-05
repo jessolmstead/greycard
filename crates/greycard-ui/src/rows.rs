@@ -57,10 +57,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-#[cfg(test)]
 use greycard_edit::Sidecar;
-use greycard_edit_io::on_disk::{Trouble, line_never_developed};
+use greycard_edit_io::on_disk::{Lift, Trouble, line_never_developed};
 use greycard_library::RowMeta;
+use greycard_library::held::Knows;
 #[cfg(test)]
 pub(crate) use greycard_library::held::{DISK_READS, from_nothing};
 pub(crate) use greycard_library::held::{FromRow, Held, from_row, versions_of_row};
@@ -69,13 +69,72 @@ pub(crate) use greycard_library::held::{FromRow, Held, from_row, versions_of_row
 /// its own thread: what waits on the frame's shape asks the frame's
 /// header through a memory map (`browser::header_shape`), as the window
 /// measures a frame, never the unmapped read that takes a raw whole
-/// (§724).
+/// (§724). The frame's lift is read for a line holding no state, and
+/// the camera's stars for a raw with no `.gcd` ([`from_disk_knowing`]
+/// with what is known of them). A test's.
+#[cfg(test)]
 pub(crate) fn from_disk(
     path: &std::path::Path,
     sidecars: Option<greycard_edit::Placement>,
     fresh: greycard_edit_io::on_disk::Fresh,
 ) -> Held {
-    greycard_library::held::from_disk(path, sidecars, fresh, crate::panel::browser::header_shape)
+    from_disk_knowing(path, sidecars, fresh, Knows::NOTHING)
+}
+
+/// File `file`, standing in from a row a pass has not read for its
+/// lift (a row from before the column), given the lift read from its
+/// head now, once, and kept for its sidecar's read: for an open, whose
+/// panel and first develop take the stand-in's edit before that read
+/// lands. Nothing for a loaded frame, nor for a row that knows it.
+pub(crate) fn lift_standing_in(st: &mut State, file: usize) {
+    let (Some(row), Some(path)) = (st.from_row.get(file), st.files.get(file)) else {
+        return;
+    };
+    if row.read || row.start.is_some() {
+        return;
+    }
+    let start = greycard_edit_io::on_disk::frame_start(path);
+    let path = path.clone();
+    st.from_row[file].start = Some(start);
+    greycard_edit_io::on_disk::lift_unrecorded(&path, &mut st.sidecars[file], Lift::Known(start));
+}
+
+/// [`from_disk`] with what is known of the frame's capture lift and
+/// its camera's stars: its row's (`FromRow::knows`), so a frame whose
+/// row has them opens nothing.
+pub(crate) fn from_disk_knowing(
+    path: &std::path::Path,
+    sidecars: Option<greycard_edit::Placement>,
+    fresh: greycard_edit_io::on_disk::Fresh,
+    knows: Knows,
+) -> Held {
+    greycard_library::held::from_disk_knowing(
+        path,
+        sidecars,
+        fresh,
+        crate::panel::browser::header_shape,
+        knows,
+    )
+}
+
+/// `sidecar`, about to become file `file`'s in place of what memory
+/// holds (another writer's copy, a join, a copy read before the lens
+/// switch for new edits flipped), with its lines that hold no state
+/// given the frame's start: the lift the one memory's own line holds,
+/// when that holds no state either, else the row's, else read from the
+/// file; and the lens section the switch says now ([`follow_fresh`]).
+pub(crate) fn held_start(st: &State, file: usize, sidecar: &mut Sidecar) {
+    let Some(path) = st.files.get(file) else {
+        return;
+    };
+    let line = st.sidecars.get(file).map(|s| &s.line);
+    let lift = match (line, st.from_row.get(file)) {
+        (Some(l), _) if !l.recorded() => greycard_edit_io::on_disk::start_of(l.current()),
+        (_, Some(row)) => row.lift(),
+        _ => Lift::Read,
+    };
+    greycard_edit_io::on_disk::lift_unrecorded(path, sidecar, lift);
+    greycard_edit_io::on_disk::follow_fresh(path, sidecar, st.window.fresh());
 }
 
 use crate::panel::browser::file_name;
@@ -154,13 +213,70 @@ pub(crate) fn bring(
                 from_row(path, row, sidecars.is_some(), fresh)
             }
             None => {
-                let mut held = greycard_library::held::from_disk(path, sidecars, fresh, shape);
+                // No row: the frame's lift read from a RAF's head, for a
+                // line holding no state, and its camera's stars from the
+                // raw's head, for one with no `.gcd`.
+                let mut held = greycard_library::held::from_disk_knowing(
+                    path,
+                    sidecars,
+                    fresh,
+                    shape,
+                    Knows::NOTHING,
+                );
                 hold_unreadable(&mut held, path);
                 if let Some(read) = read {
                     read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
                 held
             }
+        })
+        .collect()
+}
+
+/// Each of `paths` read from disk on the rayon pool, as [`bring`] reads
+/// a file with no row, with what its row knows of its lift and its
+/// camera's stars (`knows`, one a path: [`knows_of`]).
+pub(crate) fn bring_knowing(
+    paths: &[PathBuf],
+    knows: &[Knows],
+    sidecars: Option<greycard_edit::Placement>,
+    fresh: greycard_edit_io::on_disk::Fresh,
+    read: Option<&AtomicUsize>,
+    shape: greycard_edit_io::on_disk::FrameShape,
+) -> Vec<Held> {
+    use rayon::prelude::*;
+    debug_assert_eq!(paths.len(), knows.len());
+    paths
+        .par_iter()
+        .zip(knows.par_iter())
+        .map(|(path, knows)| {
+            let mut held =
+                greycard_library::held::from_disk_knowing(path, sidecars, fresh, shape, *knows);
+            hold_unreadable(&mut held, path);
+            if let Some(read) = read {
+                read.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+            held
+        })
+        .collect()
+}
+
+/// What each of `paths`' rows knows of its frame's lift and its
+/// camera's stars ([`FromRow::knows`]); a path not in the list has none
+/// to say, and is read.
+pub(crate) fn knows_of(st: &State, paths: &[PathBuf]) -> Vec<Knows> {
+    let at: HashMap<&Path, usize> = st
+        .files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.as_path(), i))
+        .collect();
+    paths
+        .iter()
+        .map(|p| {
+            at.get(p.as_path())
+                .and_then(|&f| st.from_row.get(f))
+                .map_or(Knows::NOTHING, FromRow::knows)
         })
         .collect()
 }
@@ -356,9 +472,13 @@ pub(crate) enum Request {
     LabelKey,
     Keyword,
     Title,
+    /// A caption, or a part of the location.
+    Words,
     TimeShift,
     Turn,
     Export,
+    /// A raw handed to the app by its name, with no export.
+    Send(String),
     Queue,
     Reset,
     Preset,
@@ -378,9 +498,11 @@ impl Request {
             Request::LabelKey => "label key".into(),
             Request::Keyword => "keyword".into(),
             Request::Title => "title".into(),
+            Request::Words => "caption or location".into(),
             Request::TimeShift => "time shift".into(),
             Request::Turn => "turn".into(),
             Request::Export => "export".into(),
+            Request::Send(app) => format!("raw hand-over to {app}"),
             Request::Queue => "queue".into(),
             Request::Reset => "reset".into(),
             Request::Preset => "preset".into(),
@@ -401,9 +523,11 @@ impl Request {
             Request::LabelKey => tr!("the label key"),
             Request::Keyword => tr!("the keyword"),
             Request::Title => tr!("the title"),
+            Request::Words => tr!("the metadata"),
             Request::TimeShift => tr!("the time shift"),
             Request::Turn => tr!("the turn"),
             Request::Export => tr!("the export"),
+            Request::Send(_) => self.counted(1),
             Request::Queue => tr!("the queue"),
             Request::Reset => tr!("the reset"),
             Request::Preset => tr!("the preset"),
@@ -424,9 +548,14 @@ impl Request {
             Request::LabelKey => tr!("{n} label key" | "{n} label keys" % n),
             Request::Keyword => tr!("{n} keyword" | "{n} keywords" % n),
             Request::Title => tr!("{n} title" | "{n} titles" % n),
+            Request::Words => tr!("{n} metadata change" | "{n} metadata changes" % n),
             Request::TimeShift => tr!("{n} time shift" | "{n} time shifts" % n),
             Request::Turn => tr!("{n} turn" | "{n} turns" % n),
             Request::Export => tr!("{n} export" | "{n} exports" % n),
+            Request::Send(app) => {
+                // Raws Edit in was to hand to the app {app}, with no export
+                tr!("{n} raw for {app}" | "{n} raws for {app}" % n, app = app)
+            }
             Request::Queue => tr!("{n} queue" | "{n} queues" % n),
             Request::Reset => tr!("{n} reset" | "{n} resets" % n),
             Request::Preset => tr!("{n} preset" | "{n} presets" % n),
@@ -459,6 +588,10 @@ impl Request {
             Request::Title => {
                 tr!("the title was not applied to it" | "the title was not applied to them" % n)
             }
+            Request::Words => {
+                tr!("the metadata was not applied to it"
+                    | "the metadata was not applied to them" % n)
+            }
             Request::TimeShift => tr!("the time shift was not applied to it"
                 | "the time shift was not applied to them" % n),
             Request::Turn => {
@@ -467,6 +600,7 @@ impl Request {
             Request::Export => {
                 tr!("the export was not applied to it" | "the export was not applied to them" % n)
             }
+            Request::Send(_) => tr!("it was not sent" | "they were not sent" % n),
             Request::Queue => {
                 tr!("the queue was not applied to it" | "the queue was not applied to them" % n)
             }
@@ -587,6 +721,7 @@ impl Loads {
                     | Request::LabelKey
                     | Request::Keyword
                     | Request::Title
+                    | Request::Words
                     | Request::TimeShift
                     | Request::Undo
                     | Request::Redo
@@ -792,13 +927,32 @@ pub(crate) fn request_in(
     }
 }
 
-/// `action` on `frames` once `paths`' mosaics are known, for a request
-/// whose action is running and finds it needs them (a sync carrying a
-/// demosaic onto frames the library has not indexed yet). Run now when
-/// there are none to read; else queued at the front, ahead of every
-/// request behind the one running, the mosaics read on a thread of
-/// their own and kept for the session (`browser::learn_mosaic`), and
-/// the action run on the window's thread once they are in.
+/// What a request reads of a frame's file off the window's thread
+/// before its action runs: its mosaic, or how it stands
+/// (`decode::stance_path`: its orientation and its size).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Wanted {
+    Mosaic(PathBuf),
+    Stance(PathBuf),
+}
+
+/// What a [`Wanted`] read found.
+#[derive(Debug, Clone)]
+pub(crate) enum Found {
+    Mosaic(PathBuf, crate::panel::browser::OpenMosaic),
+    /// None where the file would not say, said in the log.
+    Stance(PathBuf, Option<greycard_core::decode::Stance>),
+}
+
+/// `action` on `frames` once `paths` are read, for a request whose
+/// action is running and finds it needs them (a sync carrying a
+/// demosaic onto frames the library has not indexed yet, a paste or a
+/// sync carrying a crop onto frames whose stance is not known). Run now
+/// when there are none to read; else queued at the front, ahead of
+/// every request behind the one running, read on a thread of their own
+/// and kept for the session (`browser::learn_mosaic`, the stances
+/// beside the panel's), and the action run on the window's thread once
+/// they are in.
 // A request's frames, scope, words, and action, passed apart in every
 // call of this module, and the paths to read.
 #[allow(clippy::too_many_arguments)]
@@ -806,7 +960,7 @@ pub(crate) fn after_mosaics(
     state: &Rc<Shared>,
     app: &App,
     worker: &Rc<Worker>,
-    paths: Vec<PathBuf>,
+    paths: Vec<Wanted>,
     frames: Vec<Key>,
     scope: Scope,
     what: Request,
@@ -817,11 +971,9 @@ pub(crate) fn after_mosaics(
     let paths = if HOLD_MOSAICS.with(|h| h.get()) {
         paths
     } else {
-        let read = read_mosaics(paths);
+        let read = read_mosaics_here(paths);
         let mut st = state.borrow_mut();
-        for (path, m) in read {
-            crate::panel::browser::learn_mosaic(&mut st, app, &path, m);
-        }
+        learn(&mut st, app, read);
         Vec::new()
     };
     if paths.is_empty() {
@@ -842,7 +994,18 @@ pub(crate) fn after_mosaics(
         landed: false,
         at: greycard_edit::Order::act(),
     });
-    let line = tr!("reading {n} frame..." | "reading {n} frames..." % paths.len());
+    let files = {
+        let mut files: Vec<&Path> = paths
+            .iter()
+            .map(|w| match w {
+                Wanted::Mosaic(p) | Wanted::Stance(p) => p.as_path(),
+            })
+            .collect();
+        files.sort();
+        files.dedup();
+        files.len()
+    };
+    let line = tr!("reading {n} frame..." | "reading {n} frames..." % files);
     app.set_status(line.as_str().into());
     st.views.reading_line = Some(line);
     #[cfg(test)]
@@ -887,31 +1050,62 @@ pub(crate) fn after_mosaics(
                 ) else {
                     return;
                 };
-                mosaics_landed(&state, &app, &worker, id, read_mosaics(kept));
+                mosaics_landed(&state, &app, &worker, id, read_mosaics_here(kept));
             });
         }
     }
 }
 
-/// Each of `paths`' mosaics, read from its image description
-/// (`decode::mosaic_path`, a millisecond or two locally); a file that
-/// will not say is unreadable, said in the log.
-fn read_mosaics(paths: Vec<PathBuf>) -> Vec<(PathBuf, crate::panel::browser::OpenMosaic)> {
+/// [`read_mosaics`] on the window's thread, which must never wait at
+/// the gate on the buffers a file's length.
+fn read_mosaics_here(paths: Vec<Wanted>) -> Vec<Found> {
+    greycard_core::decode::foreground(|| read_mosaics(paths))
+}
+
+/// Each of `paths` read: a mosaic from its image description
+/// (`decode::mosaic_path`, a millisecond or two locally), a file that
+/// will not say unreadable; a stance from the file's header
+/// (`decode::stance_path`), none where it will not say. Each said in
+/// the log when it fails.
+fn read_mosaics(paths: Vec<Wanted>) -> Vec<Found> {
     use crate::panel::browser::OpenMosaic;
     paths
         .into_iter()
-        .map(|path| {
-            let m = match greycard_core::decode::mosaic_path(&path) {
-                Ok(Some(m)) => OpenMosaic::Known(m),
-                Ok(None) => OpenMosaic::NotMosaic,
-                Err(e) => {
-                    tracing::warn!("{}: its mosaic: {e}", file_name(&path));
-                    OpenMosaic::Unreadable
-                }
-            };
-            (path, m)
+        .map(|wanted| match wanted {
+            Wanted::Mosaic(path) => {
+                let m = match greycard_core::decode::mosaic_path(&path) {
+                    Ok(Some(m)) => OpenMosaic::Known(m),
+                    Ok(None) => OpenMosaic::NotMosaic,
+                    Err(e) => {
+                        tracing::warn!("{}: its mosaic: {e}", file_name(&path));
+                        OpenMosaic::Unreadable
+                    }
+                };
+                Found::Mosaic(path, m)
+            }
+            Wanted::Stance(path) => {
+                let s = greycard_core::decode::stance_path(&path)
+                    .inspect_err(|e| {
+                        tracing::warn!("{}: how the frame stands: {e}", file_name(&path))
+                    })
+                    .ok();
+                Found::Stance(path, s)
+            }
         })
         .collect()
+}
+
+/// What `read` found, kept for the session.
+fn learn(st: &mut State, app: &App, read: Vec<Found>) {
+    for found in read {
+        match found {
+            Found::Mosaic(path, m) => crate::panel::browser::learn_mosaic(st, app, &path, m),
+            Found::Stance(path, Some(s)) => {
+                st.develop.stances.insert(path, s);
+            }
+            Found::Stance(_, None) => {}
+        }
+    }
 }
 
 /// The mosaics read for request `id`, on the window's thread: kept,
@@ -921,13 +1115,11 @@ fn mosaics_landed(
     app: &App,
     worker: &Rc<Worker>,
     id: u64,
-    results: Vec<(PathBuf, crate::panel::browser::OpenMosaic)>,
+    results: Vec<Found>,
 ) {
     {
         let mut st = state.borrow_mut();
-        for (path, m) in results {
-            crate::panel::browser::learn_mosaic(&mut st, app, &path, m);
-        }
+        learn(&mut st, app, results);
         match st.views.loads.queue.iter_mut().find(|p| p.id == id) {
             Some(p) => p.landed = true,
             None => tracing::debug!("a mosaics read came in for a request since dropped"),
@@ -943,13 +1135,12 @@ fn mosaics_landed(
 
 /// A held test's mosaic reads, each read in place, not yet landed.
 #[cfg(test)]
-pub(crate) type HeldMosaics = Vec<(u64, Vec<(PathBuf, crate::panel::browser::OpenMosaic)>)>;
+pub(crate) type HeldMosaics = Vec<(u64, Vec<Found>)>;
 
 /// The mosaic reads a held test asked for, read here.
 #[cfg(test)]
 pub(crate) fn read_held_mosaics() -> HeldMosaics {
-    let held: Vec<(u64, Vec<PathBuf>)> =
-        MOSAICS_QUEUED.with(|q| q.borrow_mut().drain(..).collect());
+    let held: Vec<(u64, Vec<Wanted>)> = MOSAICS_QUEUED.with(|q| q.borrow_mut().drain(..).collect());
     held.into_iter()
         .map(|(id, paths)| (id, read_mosaics(paths)))
         .collect()
@@ -969,7 +1160,7 @@ thread_local! {
     /// the window's thread they would; else they are read in place.
     pub(crate) static HOLD_MOSAICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The mosaic reads a held test's requests asked for, by id.
-    static MOSAICS_QUEUED: std::cell::RefCell<Vec<(u64, Vec<PathBuf>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static MOSAICS_QUEUED: std::cell::RefCell<Vec<(u64, Vec<Wanted>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A read a test's request asked for: the request's id, the list's
@@ -980,6 +1171,7 @@ type QueuedRead = (
     u64,
     u64,
     Vec<PathBuf>,
+    Vec<Knows>,
     Option<greycard_edit::Placement>,
     greycard_edit_io::on_disk::Fresh,
 );
@@ -1000,11 +1192,17 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
     let write = st.window.sidecars();
     let fresh = st.window.fresh();
     let generation = st.views.view_generation;
+    // What each frame's row knows of its lift and its camera's stars,
+    // so a read opens no raw for them.
+    let lifts = knows_of(st, &to_read);
     bar_started(st, app, to_read.len());
     st.views.loads.in_flight.insert(id, to_read.clone());
     #[cfg(test)]
     {
-        QUEUED.with(|q| q.borrow_mut().push((id, generation, to_read, write, fresh)));
+        QUEUED.with(|q| {
+            q.borrow_mut()
+                .push((id, generation, to_read, lifts, write, fresh))
+        });
     }
     #[cfg(not(test))]
     {
@@ -1015,12 +1213,11 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
             .name("greycard sidecars read".into())
             .spawn(move || {
                 let started = Instant::now();
-                let none = vec![None; to_read.len()];
                 // Nothing waits on it: the frame's header unmapped, as
                 // every reader off the window's thread asks it.
-                let held = bring(
+                let held = bring_knowing(
                     &to_read,
-                    &none,
+                    &lifts,
                     write,
                     fresh,
                     progress.as_deref().map(|p| &p.read),
@@ -1047,11 +1244,11 @@ fn read(st: &mut State, app: &App, id: u64, to_read: Vec<PathBuf>) {
             // No thread to be had: read here, on the window's thread.
             tracing::warn!("{e}; the sidecars read on the window's thread");
             st.views.loads.in_flight.remove(&id);
-            let none = vec![None; paths.len()];
             // The window waits on it: its mapped header read.
-            let held = bring(
+            let lifts = knows_of(st, &paths);
+            let held = bring_knowing(
                 &paths,
-                &none,
+                &lifts,
                 write,
                 fresh,
                 None,
@@ -1101,11 +1298,10 @@ pub(crate) fn land_pending(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) -
         }
         n += mosaics.len();
         land_mosaics(state, app, worker, mosaics);
-        for (id, generation, to_read, write, fresh) in reads {
-            let none = vec![None; to_read.len()];
-            let held = bring(
+        for (id, generation, to_read, lifts, write, fresh) in reads {
+            let held = bring_knowing(
                 &to_read,
-                &none,
+                &lifts,
                 write,
                 fresh,
                 None,
@@ -1422,16 +1618,31 @@ pub(crate) fn load_file(st: &mut State, app: &App, file: usize) -> bool {
         app.set_status(why.into());
         return false;
     }
-    let held = from_disk(&st.files[file], st.window.sidecars(), st.window.fresh());
+    let knows = st.from_row[file].knows();
+    let held = from_disk_knowing(
+        &st.files[file],
+        st.window.sidecars(),
+        st.window.fresh(),
+        knows,
+    );
     take(st, app, file, held)
 }
 
-/// File `file`'s sidecar read again from the disk and taken, whatever
-/// the window held of it: another writer (the Lightroom import) wrote
-/// it. False when the read did not take.
+/// File `file`'s sidecar read again from the disk on the window's
+/// thread and taken, as [`retake_file`] takes it: for a test.
+#[cfg(test)]
 pub(crate) fn reread_file(st: &mut State, app: &App, file: usize) -> bool {
     let path = st.files[file].clone();
-    let held = from_disk(&path, st.window.sidecars(), st.window.fresh());
+    let knows = st.from_row[file].knows();
+    let held = from_disk_knowing(&path, st.window.sidecars(), st.window.fresh(), knows);
+    retake_file(st, app, file, held)
+}
+
+/// File `file`'s sidecar, read again off the window's thread, taken
+/// whatever the window held of it: another writer (an import) wrote
+/// it. False when the read did not take.
+pub(crate) fn retake_file(st: &mut State, app: &App, file: usize, held: Held) -> bool {
+    let path = st.files[file].clone();
     crate::sidecars::reread(st, &path);
     take(st, app, file, held)
 }
@@ -1493,7 +1704,13 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         0 => {}
         1 => {
             let file = to_read[0];
-            let held = from_disk(&st.files[file], st.window.sidecars(), st.window.fresh());
+            let knows = st.from_row[file].knows();
+            let held = from_disk_knowing(
+                &st.files[file],
+                st.window.sidecars(),
+                st.window.fresh(),
+                knows,
+            );
             if !take(st, app, file, held) {
                 failed.push(file);
             }
@@ -1501,12 +1718,13 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
         n => {
             let started = std::time::Instant::now();
             let paths: Vec<PathBuf> = to_read.iter().map(|&f| st.files[f].clone()).collect();
-            let rows = vec![None; n];
+            let lifts: Vec<Knows> = to_read.iter().map(|&f| st.from_row[f].knows()).collect();
             // The window waits on the pool: its mapped header read,
-            // never a raw read whole.
-            let held = bring(
+            // never a raw read whole; each frame's lift and stars its
+            // row's.
+            let held = bring_knowing(
                 &paths,
-                &rows,
+                &lifts,
                 st.window.sidecars(),
                 st.window.fresh(),
                 None,
@@ -1538,7 +1756,7 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
 pub(crate) fn land_read(st: &mut State, app: &App, file: usize, sidecar: Sidecar) -> bool {
     let held = Held {
         sidecar,
-        ..from_nothing(&st.files[file], st.window.fresh())
+        ..from_nothing(&st.files[file], st.window.fresh(), Lift::Left)
     };
     take(st, app, file, held)
 }
@@ -1591,6 +1809,9 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         return false;
     }
     st.sidecars[file] = sidecar;
+    // A read that was out when the lens setting for new edits flipped
+    // starts as it says now.
+    follow_fresh_file(st, file);
     // A read that was out when a look it names was renamed: it takes the
     // new name, the open frame's too, before the panel is opened on it.
     crate::panel::look_rename::caught_up(st, file);
@@ -1627,6 +1848,30 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         crate::panel::browser::open_frame(st, app, &worker, c);
     }
     true
+}
+
+/// Every frame held brought to what a raw's new edit starts with now
+/// (`Window::fresh`): each line nobody developed (§724), read or
+/// standing in, restarted as the setting says, its seed kept; a line
+/// with a recorded state keeps its own. Nothing is recorded or written,
+/// and the frames stay untouched. What a frame held since its list was
+/// read would otherwise keep the setting as it was then. The files whose
+/// start changed.
+pub(crate) fn follow_fresh(st: &mut State) -> Vec<usize> {
+    (0..st.files.len().min(st.sidecars.len()))
+        .filter(|&file| follow_fresh_file(st, file))
+        .collect()
+}
+
+/// [`follow_fresh`] for file `file` alone; whether its start changed.
+fn follow_fresh_file(st: &mut State, file: usize) -> bool {
+    let fresh = st.window.fresh();
+    match (st.files.get(file), st.sidecars.get_mut(file)) {
+        (Some(path), Some(sidecar)) => {
+            greycard_edit_io::on_disk::follow_fresh(path, sidecar, fresh)
+        }
+        _ => false,
+    }
 }
 
 /// Whether file `file`'s cells are not its sidecar's versions, in
@@ -1683,6 +1928,19 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     let mut moved = st.sidecars[file].meta != row.meta;
     if moved {
         st.sidecars[file].meta = row.meta.clone();
+    }
+    // The capture's lift a pass read since (a row from before the
+    // column), on the stand-in's lines; a row not read for it changes
+    // nothing.
+    if let (Some(start), Some(path)) = (row.start, st.files.get(file)) {
+        let path = path.clone();
+        let was = st.sidecars[file].line.current().clone();
+        greycard_edit_io::on_disk::lift_unrecorded(
+            &path,
+            &mut st.sidecars[file],
+            Lift::Known(start),
+        );
+        moved |= *st.sidecars[file].line.current() != was;
     }
     // The versions as the row lists them now, on the stand-in: a name
     // changed shows on its cell, and one made or deleted elsewhere
@@ -1762,7 +2020,7 @@ pub(crate) fn ask_reframed(st: &mut State, worker: &Worker, first: usize, last: 
         let path = st.path_of(c);
         if st.views.reframed.contains(path) && st.views.thumb_made.get(c).is_some_and(|&m| m > 0) {
             asked.push(path.clone());
-            worker.send(thumb_job(st, c));
+            ask_shown(st, worker, c);
         }
     }
     for path in asked {
@@ -1782,6 +2040,20 @@ fn note_camera_of_row(path: &std::path::Path, row: &RowMeta) -> bool {
             false
         }
     }
+}
+
+/// Cell `c`, which may show a picture already, asked for it again:
+/// the ask noted by frame, with when, until a picture the worker began
+/// after it lands (`deliver::take_thumbnail`). A list renumbered before
+/// then drops what the pool has queued or in hand, and asks again only
+/// for the cells it owes (`roots::owed_thumbnails`), which a tile still
+/// showing its old picture would not be without the note. Every ask
+/// for a picture past a cell's first goes through here.
+pub(crate) fn ask_shown(st: &mut State, worker: &Worker, c: usize) {
+    if let Some(frame) = st.key_of(c) {
+        st.views.asked_again.insert(frame, Instant::now());
+    }
+    worker.send(thumb_job(st, c));
 }
 
 /// The thumbnail job for cell `c`: its frame's picture made from the
@@ -1835,7 +2107,7 @@ pub(crate) fn roots_changed(
             if small {
                 st.views.thumb_asked[c] = want;
             }
-            worker.send(thumb_job(st, c));
+            ask_shown(st, worker, c);
             again += 1;
         }
     }
@@ -1899,6 +2171,563 @@ mod unreadable {
         remove_dir_retry(&dir);
     }
 
+    /// `n` raws their camera rated 3, none read, with no row, under a
+    /// scratch folder named for `what`; the window over them, sidecars
+    /// on.
+    fn rated_never_read(
+        what: &str,
+        n: usize,
+    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+        rated_in(
+            what,
+            n,
+            Some(&greycard_library::fixture::camera_packet("3")),
+        )
+    }
+
+    /// [`rated_never_read`] with `packet` as each raw's camera XMP, none for none.
+    fn rated_in(
+        what: &str,
+        n: usize,
+        packet: Option<&[u8]>,
+    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+        let dir = scratch_dir(what);
+        let rated = greycard_library::fixture::Rated { packet, tag: None };
+        let raws: Vec<PathBuf> = (0..n)
+            .map(|i| dir.join(format!("IMG_{i:04}.dng")))
+            .collect();
+        for raw in &raws {
+            greycard_library::fixture::write_rated_dng(raw, (320, 240), &rated);
+        }
+        let app = window(n);
+        let (state, worker) = state_for(&app, raws.clone());
+        {
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = true;
+            for row in &mut st.from_row {
+                *row = FromRow {
+                    read: false,
+                    ..FromRow::read()
+                };
+            }
+        }
+        (dir, raws, app, state, worker)
+    }
+
+    fn meta_on_disk(raw: &Path) -> greycard_edit::meta::Meta {
+        Sidecar::load_as_file(raw).unwrap().unwrap().meta
+    }
+
+    /// Keys on raws their camera rated, never read and with no row: the
+    /// load of each sidecar reads its raw's head once and lays the
+    /// stars, as read, so the first `.gcd` has them. A rating given
+    /// stands.
+    #[test]
+    fn a_key_on_a_frame_never_read_writes_the_camera_s_stars_in_its_first_gcd() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("first-gcd-stars", 2);
+        let mut st = state.borrow_mut();
+        watch_reads_under(&dir, Duration::ZERO);
+        assert!(load_file(&mut st, &app, 0) && load_file(&mut st, &app, 1));
+        let loaded: Vec<u64> = raws.iter().map(|r| reads_of(r)).collect();
+        let shown = st.sidecars[0].meta.rating;
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
+        crate::panel::browser::set_meta(&mut st, &app, &[1], Change::Rating(1));
+        let read: Vec<u64> = raws.iter().map(|r| reads_of(r)).collect();
+        unwatch_reads_under(&dir);
+        let a = meta_on_disk(&raws[0]);
+        let b = meta_on_disk(&raws[1]).rating;
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(loaded, [1, 1], "one head read at each load");
+        assert_eq!(shown, 3, "laid at the load");
+        assert_eq!(read, [1, 1], "none at the save");
+        assert_eq!((a.rating, a.label), (3, Label::Green), "the first .gcd");
+        assert_eq!(b, 1, "the rating given stands");
+    }
+
+    /// Another writer saves the frame's `.gcd` with the rating cleared,
+    /// after the window laid the camera's stars: read again, the 0
+    /// stands, in the window and on disk.
+    #[test]
+    fn another_writer_s_cleared_rating_stands_over_the_stars() {
+        let (dir, raws, app, state, _worker) = rated_never_read("stars-after-gcd", 1);
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        assert_eq!(st.sidecars[0].meta.rating, 3);
+        let mut other = greycard_edit_io::on_disk::load_sidecar_said(
+            &raws[0],
+            Some(greycard_edit::Placement::Beside),
+            Default::default(),
+            greycard_edit_io::on_disk::frame_shape,
+            greycard_edit_io::on_disk::Lift::Read,
+        )
+        .0;
+        assert_eq!(other.meta.rating, 3);
+        other.meta.set_rating(0);
+        other
+            .save_checked_said(
+                &raws[0],
+                greycard_edit::Placement::Beside,
+                &greycard_edit::sync::Stamp::now(),
+            )
+            .unwrap();
+        assert!(reread_file(&mut st, &app, 0));
+        let held = st.sidecars[0].meta.rating;
+        crate::sidecars::write_file(&mut st, 0);
+        let on_disk = meta_on_disk(&raws[0]).rating;
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!((held, on_disk), (0, 0), "the cleared rating stands");
+    }
+
+    /// A key on forty frames never read goes as one batch: their loads
+    /// lay the stars, and every first `.gcd` the batch writes has them.
+    #[test]
+    fn a_batch_key_on_frames_never_read_writes_every_first_gcd_with_the_stars() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("batch-stars", 40);
+        let mut st = state.borrow_mut();
+        let all: Vec<usize> = (0..raws.len()).collect();
+        crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Green));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let on_disk: Vec<(u8, Label)> = raws
+            .iter()
+            .map(|r| {
+                let m = meta_on_disk(r);
+                (m.rating, m.label)
+            })
+            .collect();
+        let held: Vec<u8> = all.iter().map(|&f| st.sidecars[f].meta.rating).collect();
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(on_disk, vec![(3, Label::Green); 40]);
+        assert_eq!(held, vec![3; 40]);
+    }
+
+    /// An action on frames the index has rows for, read with their
+    /// camera's stars (`camera_stars`), reads no raw; on as many frames of
+    /// a folder the index never saw, with no `.gcd`, each raw's head is
+    /// read once, at its load, and a second action reads none.
+    #[test]
+    fn an_action_reads_a_raw_s_head_only_for_a_frame_no_row_says() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_edit::meta::{Change, Label};
+        const N: usize = 100;
+        let reads = |raws: &[PathBuf]| raws.iter().map(|r| reads_of(r)).sum::<u64>();
+        // Indexed: every frame stands in from its row.
+        let (dir, raws, app, state, _worker) = rated_never_read("count-indexed", N);
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let indexed = {
+            let mut st = state.borrow_mut();
+            let rows = lib.rows_of_with(&raws, &mut |p| p.to_path_buf()).unwrap();
+            for (i, (raw, row)) in raws.iter().zip(rows).enumerate() {
+                let row = row.unwrap();
+                assert_eq!((row.camera_stars, row.meta.rating), (Some(3), 3));
+                let held = from_row(raw, &row, true, Default::default());
+                st.sidecars[i] = held.sidecar;
+                st.from_row[i] = held.from_row;
+            }
+            watch_reads_under(&dir, Duration::ZERO);
+            let all: Vec<usize> = (0..N).collect();
+            crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Green));
+            assert!(crate::panel::saves::finish(&mut st, None));
+            let ratings: Vec<u8> = raws.iter().map(|r| meta_on_disk(r).rating).collect();
+            assert_eq!(ratings, vec![3; N], "the row's stars in each first .gcd");
+            reads(&raws)
+        };
+        unwatch_reads_under(&dir);
+        drop((state, app));
+        remove_dir_retry(&dir);
+        // Never indexed.
+        let (dir, raws, app, state, _worker) = rated_never_read("count-unindexed", N);
+        let mut st = state.borrow_mut();
+        watch_reads_under(&dir, Duration::ZERO);
+        let all: Vec<usize> = (0..N).collect();
+        crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Green));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let first = reads(&raws);
+        let each: Vec<u64> = raws.iter().map(|r| reads_of(r)).collect();
+        crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Red));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let second = reads(&raws) - first;
+        unwatch_reads_under(&dir);
+        let ratings: Vec<u8> = raws.iter().map(|r| meta_on_disk(r).rating).collect();
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(indexed, 0, "no raw read for frames the index read");
+        assert!(each.iter().all(|&n| n == 1), "{each:?}");
+        assert_eq!((first, second), (N as u64, 0));
+        assert_eq!(ratings, vec![3; N]);
+    }
+
+    /// A label on every frame of a folder the index never saw goes as a
+    /// batch; a rating on one of them while it is out is saved on the
+    /// window's thread at once, as on master, and waits on no batch.
+    #[test]
+    fn a_rating_after_a_label_on_an_unindexed_folder_waits_on_no_batch() {
+        use crate::panel::saves::{finish, out, tests::HOLD, tests::wait_moved};
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("no-wait", 6);
+        HOLD.set(true);
+        let mut st = state.borrow_mut();
+        let all: Vec<usize> = (0..raws.len()).collect();
+        crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Green));
+        wait_moved(&st);
+        let before = out(&st);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(2));
+        let after = out(&st);
+        let saved_here = meta_on_disk(&raws[0]);
+        HOLD.set(false);
+        assert!(finish(&mut st, None));
+        let on_disk = meta_on_disk(&raws[0]);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!((before, after), (true, true), "the batch left out");
+        assert_eq!((saved_here.rating, saved_here.label), (2, Label::Green));
+        assert_eq!((on_disk.rating, on_disk.label), (2, Label::Green));
+    }
+
+    /// A key, then the window gone before its save lands: the `.gcd` the
+    /// saver wrote has the stars the load laid.
+    #[test]
+    fn a_key_then_the_window_gone_leaves_the_stars_in_the_gcd() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, worker) = rated_never_read("window-gone", 1);
+        crate::panel::saves::tests::HOLD.set(true);
+        {
+            let mut st = state.borrow_mut();
+            crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
+            crate::panel::saves::tests::wait_moved(&st);
+        }
+        crate::panel::saves::tests::HOLD.set(false);
+        drop((state, worker, app));
+        let m = meta_on_disk(&raws[0]);
+        remove_dir_retry(&dir);
+        assert_eq!((m.rating, m.label), (3, Label::Green));
+    }
+
+    /// A key, then the frame moved before its save landed (a reject, out
+    /// to the rejects folder): the `.gcd` that goes with the frame has
+    /// the stars.
+    #[test]
+    fn a_move_between_the_key_and_its_save_keeps_the_stars() {
+        use greycard_edit::meta::{Change, Flag};
+        let (dir, raws, app, state, worker) = rated_never_read("moved-stars", 2);
+        crate::panel::saves::tests::HOLD.set(true);
+        let mut st = state.borrow_mut();
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Flag(Flag::Reject));
+        crate::panel::saves::tests::HOLD.set(false);
+        crate::panel::cull::move_rejects(&mut st, &app, &worker);
+        let moved = greycard_ui::cull::rejects_dir(&dir).join(raws[0].file_name().unwrap());
+        let found = Sidecar::find(&moved).is_some();
+        let rating = found.then(|| meta_on_disk(&moved).rating);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(rating, Some(3), "{}", moved.display());
+    }
+
+    /// A label set on a frame never read, then undone: the stars the
+    /// load laid stay, and the label goes back.
+    #[test]
+    fn an_undo_of_a_key_keeps_the_stars_the_load_laid() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("undo-stars", 1);
+        let mut st = state.borrow_mut();
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
+        assert_eq!(st.sidecars[0].meta.rating, 3);
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, true, None);
+        let held = (st.sidecars[0].meta.rating, st.sidecars[0].meta.label);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let m = meta_on_disk(&raws[0]);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(held, (3, Label::None), "the label taken back");
+        assert_eq!((m.rating, m.label), (3, Label::None));
+    }
+
+    /// A label on two frames never read goes as a batch; before it
+    /// lands, a rating is given to one. The rating stands, on disk and
+    /// in the window, and the other keeps the camera's stars.
+    #[test]
+    fn a_rating_given_while_a_batch_is_out_stands() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("rate-mid-batch", 2);
+        crate::panel::saves::tests::HOLD.set(true);
+        let mut st = state.borrow_mut();
+        crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Green));
+        crate::panel::saves::tests::wait_moved(&st);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(2));
+        crate::panel::saves::tests::HOLD.set(false);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let held = (st.sidecars[0].meta.rating, st.sidecars[1].meta.rating);
+        let (a, b) = (meta_on_disk(&raws[0]), meta_on_disk(&raws[1]));
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(held, (2, 3));
+        assert_eq!((a.rating, a.label, b.rating), (2, Label::Green, 3));
+    }
+
+    /// As above, the 0 key pressed instead: the frame shows the stars
+    /// the load laid, so the 0 is a change, written, and window and
+    /// disk agree.
+    #[test]
+    fn a_clear_given_while_a_batch_is_out_is_written() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("clear-mid-batch", 2);
+        crate::panel::saves::tests::HOLD.set(true);
+        let mut st = state.borrow_mut();
+        crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Green));
+        crate::panel::saves::tests::wait_moved(&st);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(0));
+        crate::panel::saves::tests::HOLD.set(false);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let held = (st.sidecars[0].meta.rating, st.sidecars[1].meta.rating);
+        let on_disk = (meta_on_disk(&raws[0]).rating, meta_on_disk(&raws[1]).rating);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!((held, on_disk), ((0, 3), (0, 3)));
+    }
+
+    /// The 0 key on a frame whose camera rated it 3 (finding 6.3): the
+    /// load laid the 3, so the 0 is a change, written; read again, the
+    /// frame still says 0.
+    #[test]
+    fn a_zero_over_the_camera_s_stars_holds_across_a_reread() {
+        use greycard_edit::meta::Change;
+        let (dir, raws, app, state, _worker) = rated_never_read("zero-then-stars", 1);
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        assert_eq!(st.sidecars[0].meta.rating, 3);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(0));
+        let shown = st.sidecars[0].meta.rating;
+        assert!(reread_file(&mut st, &app, 0));
+        let again = st.sidecars[0].meta.rating;
+        let on_disk = meta_on_disk(&raws[0]).rating;
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!((shown, again, on_disk), (0, 0, 0));
+    }
+
+    /// The first key on a frame its camera rated is a rating, then
+    /// undone: the frame goes back to the camera's stars the load laid,
+    /// as master's undo goes back to any earlier rating, stamped as the
+    /// user's. A redo gives the rating again.
+    #[test]
+    fn an_undo_of_the_first_rating_given_goes_back_to_the_camera_s_stars() {
+        use greycard_edit::meta::Change;
+        let (dir, raws, app, state, _worker) = rated_never_read("undo-first-rating", 1);
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Rating(4));
+        assert_eq!(meta_on_disk(&raws[0]).rating, 4);
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, true, None);
+        let undone = (st.sidecars[0].meta.rating, meta_on_disk(&raws[0]).rating);
+        let rating_at = Sidecar::load_as_file(&raws[0])
+            .unwrap()
+            .unwrap()
+            .meta_at
+            .rating;
+        let _ = crate::panel::browser::step_tags_at(&mut st, &app, false, None);
+        let redone = (st.sidecars[0].meta.rating, meta_on_disk(&raws[0]).rating);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(undone, (3, 3), "the undo");
+        let mut four = greycard_edit::meta::Facts::default();
+        four.meta.set_rating(4);
+        assert!(!rating_at.rev.is_empty(), "the undo stamped");
+        assert_eq!(
+            rating_at.was,
+            greycard_edit::meta::Field::Rating.value_hash(&four),
+            "as replacing the 4"
+        );
+        assert_eq!(redone, (4, 4), "the redo");
+    }
+
+    /// `--preset` at launch on a raw its camera rated and the index has
+    /// no row for: the launch's read lays the stars, and the preset's
+    /// save writes the first `.gcd` with them.
+    #[test]
+    fn a_preset_at_launch_keeps_the_camera_s_stars() {
+        let (dir, raws, app, state, _worker) = rated_never_read("preset-at-launch", 1);
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        let mut edit = greycard_edit::Edit::default();
+        edit.light.exposure = 0.5;
+        let preset =
+            greycard_edit::Preset::from_edit("Faded film", &edit, &[greycard_edit::Section::Light]);
+        let st = &mut *st;
+        assert!(crate::panel::startup::preset_at_start(
+            &mut st.sidecars[0],
+            None,
+            &st.files[0],
+            &preset,
+            Some(greycard_edit::Placement::Beside),
+        ));
+        let on_disk = meta_on_disk(&raws[0]).rating;
+        remove_dir_retry(&dir);
+        assert_eq!(on_disk, 3, "the first .gcd has {on_disk}");
+    }
+
+    /// A single save of a frame its camera rated and never saved is done
+    /// when it returns, with the stars, as the hook at a Mac's Quit
+    /// (which ends the process in the loop, with no batch landed)
+    /// relies on.
+    #[test]
+    fn a_single_first_save_is_done_when_it_returns() {
+        let (dir, raws, app, state, _worker) = rated_never_read("single-first-save", 1);
+        crate::panel::saves::tests::HOLD.set(true);
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        let mut e = greycard_edit::Edit::default();
+        e.light.exposure = 0.5;
+        st.sidecars[0].record(e);
+        assert!(crate::sidecars::save_file(&mut st, 0));
+        let out = crate::panel::saves::out(&st);
+        let on_disk = Sidecar::find(&raws[0]).map(|_| meta_on_disk(&raws[0]).rating);
+        crate::panel::saves::tests::HOLD.set(false);
+        assert!(crate::panel::saves::finish(&mut st, None));
+        drop(st);
+        remove_dir_retry(&dir);
+        assert!(!out, "the save is still on a batch's thread");
+        assert_eq!(on_disk, Some(3));
+    }
+
+    /// The raw cannot be read when its sidecar is loaded (no
+    /// permission): the frame loads with no stars, and a load once the
+    /// raw reads again, its `.gcd` not yet written, lays them. A key
+    /// pressed while it would not read writes the `.gcd` as master
+    /// does, rating 0 with no time on it.
+    #[cfg(unix)]
+    #[test]
+    fn a_raw_unreadable_at_its_load_loads_unrated_and_is_read_again() {
+        use greycard_edit::meta::{Change, Label};
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, raws, app, state, _worker) = rated_never_read("unreadable-at-load", 2);
+        let mut st = state.borrow_mut();
+        let mode =
+            |raw: &Path, m| std::fs::set_permissions(raw, std::fs::Permissions::from_mode(m));
+        for raw in &raws {
+            mode(raw, 0o000).unwrap();
+        }
+        assert!(load_file(&mut st, &app, 0) && load_file(&mut st, &app, 1));
+        let unread = (st.sidecars[0].meta.rating, st.sidecars[1].meta.rating);
+        crate::panel::browser::set_meta(&mut st, &app, &[1], Change::Label(Label::Green));
+        for raw in &raws {
+            mode(raw, 0o644).unwrap();
+        }
+        assert!(reread_file(&mut st, &app, 0));
+        let again = st.sidecars[0].meta.rating;
+        let written = Sidecar::load_as_file(&raws[1]).unwrap().unwrap();
+        let first = (
+            written.meta.rating,
+            written.meta.label,
+            written.meta_at.rating.is_unset(),
+        );
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(unread, (0, 0), "loaded with none");
+        assert_eq!(again, 3, "read again at the next load");
+        assert_eq!(first, (0, Label::Green, true), "as master writes it");
+    }
+
+    /// The folder is away (an unmounted share) when a key is pressed on
+    /// a frame loaded with its stars: the save fails and writes nothing,
+    /// and the save made once the folder is back has the stars.
+    #[test]
+    fn a_first_save_that_failed_with_the_share_away_keeps_the_stars() {
+        use greycard_edit::meta::{Change, Label};
+        let (dir, raws, app, state, _worker) = rated_never_read("share-away", 1);
+        let away = dir.with_extension("away");
+        let mut st = state.borrow_mut();
+        assert!(load_file(&mut st, &app, 0));
+        greycard_core::testing::rename_retry(&dir, &away);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
+        let failed = Sidecar::find(&raws[0]).is_none();
+        greycard_core::testing::rename_retry(&away, &dir);
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Red));
+        let held = st.sidecars[0].meta.rating;
+        let m = meta_on_disk(&raws[0]);
+        drop(st);
+        remove_dir_retry(&dir);
+        assert!(failed, "the save with the share away wrote nothing");
+        assert_eq!((held, m.rating, m.label), (3, 3, Label::Red));
+    }
+
+    /// Two batches on the same frames never read, the second before the
+    /// first lands: the second's revisions go on from the first's, as on
+    /// master, so nothing is kept aside as another writer's.
+    #[test]
+    fn a_second_batch_before_the_first_lands_keeps_nothing_aside() {
+        use crate::panel::saves::{finish, tests::HOLD, tests::wait_moved};
+        use greycard_edit::meta::{Change, Label};
+        for (what, packet) in [
+            (
+                "two-batches",
+                Some(greycard_library::fixture::camera_packet("3")),
+            ),
+            ("two-batches-unrated", None),
+        ] {
+            let (dir, raws, app, state, _worker) = rated_in(what, 2, packet.as_deref());
+            HOLD.set(true);
+            let mut st = state.borrow_mut();
+            crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Green));
+            wait_moved(&st);
+            crate::panel::browser::set_meta(&mut st, &app, &[0, 1], Change::Label(Label::Red));
+            wait_moved(&st);
+            HOLD.set(false);
+            assert!(finish(&mut st, None));
+            let labels: Vec<Label> = raws.iter().map(|r| meta_on_disk(r).label).collect();
+            drop(st);
+            let extra = kept_aside(&dir);
+            remove_dir_retry(&dir);
+            assert_eq!(labels, vec![Label::Red; 2], "{what}");
+            assert_eq!(extra, Vec::<String>::new(), "{what}: nothing kept aside");
+        }
+    }
+
+    /// Every file under `dir`, at any depth, that is neither a raw nor a
+    /// `.gcd`: what a save kept aside.
+    fn kept_aside(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    let n = e.file_name().to_string_lossy().into_owned();
+                    if !n.ends_with(".dng") && !n.ends_with(".gcd") {
+                        out.push(n);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// Sidecars off: nothing is read beside a raw, but the camera's stars
+    /// are, read from the raw's head for a frame no row knows, so the
+    /// window shows what a search on the rating finds (an indexed frame:
+    /// `with_sidecars_off_an_indexed_frame_shows_the_camera_s_stars`).
+    #[test]
+    fn with_sidecars_off_the_window_shows_the_camera_s_stars() {
+        let (dir, raws, app, state, _worker) = rated_never_read("sidecars-off", 2);
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = false;
+        assert!(load_file(&mut st, &app, 0));
+        let read = st.sidecars[0].meta.rating;
+        let written = raws.iter().any(|r| Sidecar::find(r).is_some());
+        drop(st);
+        remove_dir_retry(&dir);
+        assert_eq!(read, 3);
+        assert!(!written, "nothing written with sidecars off");
+    }
+
     /// A frame already loaded whose `.gcd` turned unreadable before a
     /// read again (another writer's, as the Lightroom import's): the
     /// read is not taken, the frame keeps what it held and is held,
@@ -1929,6 +2758,284 @@ mod unreadable {
         }
         remove_dir_retry(&dir);
     }
+
+    /// Frames standing in from rows the index read with the camera's
+    /// stars, under the window, as an open of an indexed folder leaves
+    /// them.
+    fn indexed_frames(
+        what: &str,
+        n: usize,
+        sidecars: bool,
+    ) -> (PathBuf, Vec<PathBuf>, App, Rc<crate::Shared>, Rc<Worker>) {
+        let (dir, raws, app, state, worker) = rated_never_read(what, n);
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        {
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = sidecars;
+            let rows = lib.rows_of_with(&raws, &mut |p| p.to_path_buf()).unwrap();
+            for (i, (raw, row)) in raws.iter().zip(rows).enumerate() {
+                let row = row.unwrap();
+                assert_eq!((row.camera_stars, row.meta.rating), (Some(3), 3));
+                let held = from_row(raw, &row, sidecars, Default::default());
+                st.sidecars[i] = held.sidecar;
+                st.from_row[i] = held.from_row;
+            }
+        }
+        (dir, raws, app, state, worker)
+    }
+
+    /// Sidecars off: a frame of an indexed folder shows the camera's
+    /// stars its row has, as one of a folder never indexed shows those
+    /// its head gives (`with_sidecars_off_...`).
+    #[test]
+    fn with_sidecars_off_an_indexed_frame_shows_the_camera_s_stars() {
+        let (dir, _raws, _app, state, _worker) = indexed_frames("off-indexed", 1, false);
+        let shown = state.borrow().sidecars[0].meta.rating;
+        crate::testing::remove_scratch(state, &dir);
+        assert_eq!(shown, 3);
+    }
+
+    /// A row summed from a `.gcd` that rated the frame 5 (the camera
+    /// says 3), the `.gcd` since deleted: the load lays the camera's 3,
+    /// never the row's 5, and with sidecars off the frame shows 3 too.
+    #[test]
+    fn a_row_rated_by_a_deleted_gcd_lays_only_the_camera_s_stars() {
+        let (dir, raws, app, state, _worker) = rated_never_read("deleted-gcd", 1);
+        let mut five = Sidecar::default();
+        five.meta.set_rating(5);
+        five.save(&raws[0]).unwrap();
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let row = lib
+            .rows_of_with(&raws, &mut |p| p.to_path_buf())
+            .unwrap()
+            .remove(0)
+            .unwrap();
+        assert_eq!((row.meta.rating, row.camera_stars), (5, Some(3)));
+        std::fs::remove_file(Sidecar::find(&raws[0]).unwrap()).unwrap();
+        let off = from_row(&raws[0], &row, false, Default::default())
+            .sidecar
+            .meta
+            .rating;
+        let mut st = state.borrow_mut();
+        let held = from_row(&raws[0], &row, true, Default::default());
+        st.sidecars[0] = held.sidecar;
+        st.from_row[0] = held.from_row;
+        assert!(load_file(&mut st, &app, 0));
+        let loaded = st.sidecars[0].meta.rating;
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+        assert_eq!((loaded, off), (3, 3));
+    }
+
+    /// A request (a sync, a reset, an export) over frames
+    /// standing in from rows that read the camera's stars reads their
+    /// sidecars on the pool: no raw's head is read for them.
+    #[test]
+    fn a_request_on_indexed_frames_reads_no_raw() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        const N: usize = 8;
+        let (dir, raws, app, state, worker) = indexed_frames("request-indexed", N, true);
+        watch_reads_under(&dir, Duration::ZERO);
+        let keys: Vec<_> = (0..N).map(|i| state.borrow().key_of(i).unwrap()).collect();
+        let ran = Rc::new(std::cell::Cell::new(false));
+        let r = ran.clone();
+        request(
+            &state,
+            &app,
+            &worker,
+            keys,
+            Scope::File,
+            Request::RatingKey,
+            Box::new(move |_, _, _, _| r.set(true)),
+        );
+        land_pending(&state, &app, &worker);
+        let reads: u64 = raws.iter().map(|r| reads_of(r)).sum();
+        unwatch_reads_under(&dir);
+        let shown: Vec<u8> = (0..N)
+            .map(|i| state.borrow().sidecars[i].meta.rating)
+            .collect();
+        crate::testing::remove_scratch(state, &dir);
+        assert!(ran.get());
+        assert_eq!(shown, vec![3; N]);
+        assert_eq!(reads, 0, "a head read for each indexed frame");
+    }
+
+    /// A frame its camera rated, opened and left, and the
+    /// window's saves finished: no `.gcd` is written, as on master.
+    #[test]
+    fn an_open_of_a_rated_frame_writes_nothing() {
+        let (dir, raws, app, state, _worker) = rated_never_read("open-writes-nothing", 2);
+        app.invoke_select(0);
+        app.invoke_select(1);
+        app.invoke_select(0);
+        let shown = {
+            let mut st = state.borrow_mut();
+            assert!(load_file(&mut st, &app, 0) && load_file(&mut st, &app, 1));
+            assert!(crate::panel::saves::finish(&mut st, None));
+            (st.sidecars[0].meta.rating, st.sidecars[1].meta.rating)
+        };
+        let written = raws.iter().any(|r| Sidecar::find(r).is_some());
+        let unsaved = !state.borrow().work.unsaved.edits.is_empty();
+        crate::testing::remove_scratch(state, &dir);
+        assert_eq!(shown, (3, 3));
+        assert!(!written && !unsaved);
+    }
+
+    /// A DR400 RAF's head whose embedded JPEG carries the camera's XMP
+    /// rating `stars`, after its EXIF, as Fujifilm writes it.
+    fn rated_dr400(stars: &str) -> Vec<u8> {
+        let mut raf = greycard_core::testing::raf::raf_head(Some(1), Some(400), None);
+        let packet = greycard_library::fixture::camera_packet(stars);
+        let tag = b"http://ns.adobe.com/xap/1.0/\0";
+        let sos = raf.len() - 4;
+        assert_eq!(raf[sos..], [0xff, 0xda, 0, 2]);
+        let mut app1 = vec![0xff, 0xe1];
+        app1.extend(((packet.len() + tag.len() + 2) as u16).to_be_bytes());
+        app1.extend(tag);
+        app1.extend(&packet);
+        raf.splice(sos..sos, app1.iter().copied());
+        let jpeg = u32::from_be_bytes(raf[88..92].try_into().unwrap()) + app1.len() as u32;
+        raf[88..92].copy_from_slice(&jpeg.to_be_bytes());
+        raf
+    }
+
+    /// One DR400 frame its camera rated 3, no `.gcd`, never indexed: its
+    /// load holds the lift and the stars; opening writes nothing; the
+    /// first save writes the stars, its line still holding no state
+    /// (which every reader lifts); and a save after another writer's
+    /// `.gcd` came keeps that writer's rating and the lift.
+    #[test]
+    fn a_dr400_frame_s_lift_and_camera_stars_both_ride_to_its_first_gcd() {
+        use greycard_edit::meta::{Change, Label};
+        let dir = scratch_dir("dr400-stars");
+        let raws: Vec<PathBuf> = (0..2)
+            .map(|i| dir.join(format!("DSCF{i:04}.RAF")))
+            .collect();
+        for raw in &raws {
+            std::fs::write(raw, rated_dr400("3")).unwrap();
+        }
+        let app = window(2);
+        let (state, _worker) = state_for(&app, raws.clone());
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        for row in &mut st.from_row {
+            *row = FromRow {
+                read: false,
+                ..FromRow::read()
+            };
+        }
+        assert!(load_file(&mut st, &app, 0) && load_file(&mut st, &app, 1));
+        for (f, s) in st.sidecars.iter().enumerate() {
+            assert_eq!((s.current().lift, s.meta.rating), (Some(2.0), 3), "{f}");
+            assert!(!s.line.recorded(), "{f}");
+        }
+        assert!(crate::panel::saves::finish(&mut st, None));
+        assert!(
+            raws.iter().all(|r| Sidecar::find(r).is_none()),
+            "an open writes nothing"
+        );
+        // The first save: a label.
+        crate::panel::browser::set_meta(&mut st, &app, &[0], Change::Label(Label::Green));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let first = Sidecar::load_as_file(&raws[0]).unwrap().unwrap();
+        // Another writer's `.gcd` for the other frame, rated 1.
+        let mut other = greycard_edit_io::on_disk::load_sidecar_said(
+            &raws[1],
+            Some(greycard_edit::Placement::Beside),
+            Default::default(),
+            greycard_edit_io::on_disk::frame_shape,
+            Lift::Read,
+        )
+        .0;
+        other.meta.set_rating(1);
+        other
+            .save_checked_said(
+                &raws[1],
+                greycard_edit::Placement::Beside,
+                &greycard_edit::sync::Stamp::now(),
+            )
+            .unwrap();
+        crate::panel::browser::set_meta(&mut st, &app, &[1], Change::Label(Label::Red));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let taken = Sidecar::load_as_file(&raws[1]).unwrap().unwrap();
+        let held = (st.sidecars[1].meta.rating, st.sidecars[1].current().lift);
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+        assert_eq!((first.meta.rating, first.meta.label), (3, Label::Green));
+        assert!(!first.line.recorded(), "a line with no state: read lifted");
+        assert_eq!((taken.meta.rating, taken.meta.label), (1, Label::Red));
+        assert_eq!(held, (1, Some(2.0)), "their rating, and the lift");
+    }
+
+    /// A hundred DR400 frames an index read, each row holding the lift
+    /// and the camera's stars: listing them, with sidecars on or off,
+    /// reads no raw, nor does an action that loads them all.
+    #[test]
+    fn indexed_dr400_frames_list_and_load_reading_no_raw() {
+        use greycard_core::kept::{reads_of, unwatch_reads_under, watch_reads_under};
+        use greycard_edit::meta::{Change, Label};
+        const N: usize = 100;
+        let dir = scratch_dir("dr400-indexed");
+        let raws: Vec<PathBuf> = (0..N)
+            .map(|i| dir.join(format!("DSCF{i:04}.RAF")))
+            .collect();
+        for raw in &raws {
+            std::fs::write(raw, rated_dr400("3")).unwrap();
+        }
+        let mut lib = greycard_library::Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+        let mut rows = lib.rows_of_with(&raws, &mut |p| p.to_path_buf()).unwrap();
+        for row in &mut rows {
+            let row = row.as_mut().unwrap();
+            assert_eq!((row.camera_stars, row.meta.rating), (Some(3), 3));
+            // The lift as a pass reads it into the row: this head is
+            // too bare for the probe that gives a new row its own.
+            row.start = Some(greycard_edit::baseline::FrameStart::lifted(Some(2.0)));
+        }
+        let app = window(N);
+        let (state, _worker) = state_for(&app, raws.clone());
+        let heads = greycard_core::decode::lift_heads_read_under(&dir);
+        watch_reads_under(&dir, Duration::ZERO);
+        let fresh = Default::default();
+        let shape = greycard_edit_io::on_disk::frame_shape;
+        let off = bring(&raws, &rows, None, fresh, None, shape);
+        let beside = Some(greycard_edit::Placement::Beside);
+        let held = bring(&raws, &rows, beside, fresh, None, shape);
+        let listed = raws.iter().map(|r| reads_of(r)).sum::<u64>();
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        for (i, h) in held.into_iter().enumerate() {
+            st.sidecars[i] = h.sidecar;
+            st.from_row[i] = h.from_row;
+        }
+        let all: Vec<usize> = (0..N).collect();
+        // Loaded for an action, each with what its row knows.
+        assert_eq!(load_frames(&mut st, &app, &all), all);
+        assert!(st.from_row.iter().all(|r| r.read), "all loaded");
+        crate::panel::browser::set_meta(&mut st, &app, &all, Change::Label(Label::Green));
+        assert!(crate::panel::saves::finish(&mut st, None));
+        let acted = raws.iter().map(|r| reads_of(r)).sum::<u64>() - listed;
+        unwatch_reads_under(&dir);
+        let lift_heads = greycard_core::decode::lift_heads_read_under(&dir) - heads;
+        let shown: Vec<(u8, Option<f32>)> = st
+            .sidecars
+            .iter()
+            .map(|s| (s.meta.rating, s.current().lift))
+            .collect();
+        let off: Vec<(u8, Option<f32>)> = off
+            .iter()
+            .map(|h| (h.sidecar.meta.rating, h.sidecar.current().lift))
+            .collect();
+        let first = Sidecar::load_as_file(&raws[0]).unwrap().unwrap();
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+        assert_eq!((listed, acted, lift_heads), (0, 0, 0), "no raw read");
+        assert_eq!(off, vec![(3, Some(2.0)); N], "sidecars off");
+        assert_eq!(shown, vec![(3, Some(2.0)); N]);
+        assert_eq!(first.meta.rating, 3);
+    }
 }
 
 #[cfg(test)]
@@ -1954,6 +3061,8 @@ mod camera_frames {
             edited_at: None,
             focus: None,
             camera_frame,
+            start: None,
+            camera_stars: None,
         }
     }
 
@@ -2032,5 +3141,29 @@ mod camera_frames {
         drop(st);
         crate::edited_pictures::forget_camera(&raw);
         crate::testing::remove_scratch(state, &dir);
+    }
+}
+
+#[cfg(test)]
+mod gate {
+    use super::*;
+
+    /// The mosaics read on the window's thread go through a full gate
+    /// on the buffers a file's length: the window never waits there.
+    #[test]
+    fn the_window_s_mosaics_go_through_a_full_gate() {
+        let dir = crate::testing::scratch_dir("mosaics-full-gate");
+        let raw = dir.join("A.CR3");
+        std::fs::write(&raw, b"no mosaic in here").unwrap();
+        let held = greycard_core::decode::hold_budget();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let found = read_mosaics_here(vec![Wanted::Mosaic(raw)]);
+            let _ = tx.send(found.len());
+        });
+        let through = rx.recv_timeout(Duration::from_secs(5));
+        drop(held);
+        assert_eq!(through.ok(), Some(1), "waited at the gate");
+        crate::testing::remove_dir_retry(&dir);
     }
 }

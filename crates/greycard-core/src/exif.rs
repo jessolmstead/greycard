@@ -24,9 +24,14 @@
 //! over whatever the camera wrote, and the XMP says the same as
 //! `dc:creator` and `dc:rights`. Unsaid, the camera's (when not blank)
 //! travel as the rest of its tags do, and the XMP says nothing of
-//! them. They are the one thing an export with no other metadata still
-//! carries ([`rights_payload`], [`rights_xmp`]): a statement the user
-//! made, not a detail of the exposure.
+//! them. A frame's own title, caption, and location ride with them
+//! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
+//! `XPTitle` and `ImageDescription` in the EXIF), `photoshop:City`,
+//! `photoshop:State`, `photoshop:Country`, and `Iptc4xmpCore:Location`;
+//! and its stars and color label ([`Rights::with_marks`]), `xmp:Rating`
+//! and `xmp:Label`, in the XMP alone. They are what an export with no
+//! source's tags still carries ([`rights_payload`], [`rights_xmp`]):
+//! statements the user made, not details of the exposure.
 
 use std::io::{Cursor, Seek, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -65,8 +70,13 @@ pub struct Provenance<'a> {
 }
 
 /// Who made a picture and who holds its rights, as the user says
-/// them: each none when unsaid, and then the camera's tag, if any,
-/// stands. [`Rights::new`] reads typed text as [`statement`] does.
+/// them, and what the user says the picture is, where it was taken,
+/// and how it is marked: each none when unsaid, and then the camera's
+/// tag, if any, stands. [`Rights::new`] reads typed text as
+/// [`statement`] does. The author and the copyright are the settings'
+/// (set once for every export); the rest are a frame's own
+/// ([`Rights::with_frame`], [`Rights::with_marks`]), laid over them by
+/// [`Rights::over`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rights {
     /// EXIF `Artist`, XMP `dc:creator`. Several people go in as one
@@ -75,6 +85,22 @@ pub struct Rights {
     pub author: Option<String>,
     /// EXIF `Copyright`, XMP `dc:rights` in its default language.
     pub copyright: Option<String>,
+    /// XMP `dc:title` in its default language, and EXIF `XPTitle`.
+    pub title: Option<String>,
+    /// XMP `dc:description` in its default language, and EXIF
+    /// `ImageDescription`. Its line breaks are kept ([`passage`]).
+    pub caption: Option<String>,
+    /// The location in words, IPTC's: `Iptc4xmpCore:Location`,
+    /// `photoshop:City`, `photoshop:State`, `photoshop:Country`.
+    pub sublocation: Option<String>,
+    pub city: Option<String>,
+    pub state: Option<String>,
+    pub country: Option<String>,
+    /// XMP `xmp:Rating`: the frame's stars, 1 to 5.
+    pub rating: Option<u8>,
+    /// XMP `xmp:Label`: the frame's color label by name, as Lightroom
+    /// writes it.
+    pub label: Option<String>,
 }
 
 /// No author and no copyright: a picture the user said nothing of,
@@ -82,6 +108,14 @@ pub struct Rights {
 pub static NO_RIGHTS: Rights = Rights {
     author: None,
     copyright: None,
+    title: None,
+    caption: None,
+    sublocation: None,
+    city: None,
+    state: None,
+    country: None,
+    rating: None,
+    label: None,
 };
 
 impl Rights {
@@ -90,11 +124,89 @@ impl Rights {
             // A list of no names is no author.
             author: statement(author).filter(|a| a.split(';').any(|n| !n.trim().is_empty())),
             copyright: statement(copyright),
+            ..Rights::default()
+        }
+    }
+
+    /// These with a frame's own words: its title, its caption, and
+    /// its location's four (the sublocation, the city, the state or
+    /// province, and the country), each read as [`statement`] does but
+    /// the caption, which is a [`passage`]. An empty one is unsaid.
+    pub fn with_frame(mut self, title: &str, caption: &str, place: [&str; 4]) -> Self {
+        let [sublocation, city, state, country] = place;
+        self.title = statement(title);
+        self.caption = passage(caption);
+        self.sublocation = statement(sublocation);
+        self.city = statement(city);
+        self.state = statement(state);
+        self.country = statement(country);
+        self
+    }
+
+    /// These with a frame's stars and the name of its color label: the
+    /// stars 1 to 5, none for 0 (unrated) or past 5; the label read as
+    /// [`statement`] does, empty for none. A reject is the consumer's
+    /// to leave out: it has no place here, and no `-1`.
+    pub fn with_marks(mut self, stars: u8, label: &str) -> Self {
+        self.rating = (1..=5).contains(&stars).then_some(stars);
+        self.label = statement(label);
+        self
+    }
+
+    /// Each field of these, and where one is unsaid, `under`'s: a
+    /// frame's words over the settings' author and copyright.
+    pub fn over(self, under: &Rights) -> Rights {
+        let or = |a: Option<String>, b: &Option<String>| a.or_else(|| b.clone());
+        Rights {
+            author: or(self.author, &under.author),
+            copyright: or(self.copyright, &under.copyright),
+            title: or(self.title, &under.title),
+            caption: or(self.caption, &under.caption),
+            sublocation: or(self.sublocation, &under.sublocation),
+            city: or(self.city, &under.city),
+            state: or(self.state, &under.state),
+            country: or(self.country, &under.country),
+            rating: self.rating.or(under.rating),
+            label: or(self.label, &under.label),
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.author.is_none() && self.copyright.is_none()
+        *self == NO_RIGHTS
+    }
+
+    /// Whether any `dc:` property is said: the author, the copyright,
+    /// the title, or the caption.
+    fn says_dc(&self) -> bool {
+        self.author.is_some()
+            || self.copyright.is_some()
+            || self.title.is_some()
+            || self.caption.is_some()
+    }
+
+    /// Whether any of the city, the state, and the country is said,
+    /// which are `photoshop:` properties.
+    fn says_photoshop(&self) -> bool {
+        self.city.is_some() || self.state.is_some() || self.country.is_some()
+    }
+
+    /// Whether the stars or the label is said, which are `xmp:`
+    /// properties.
+    fn says_xmp(&self) -> bool {
+        self.rating.is_some() || self.label.is_some()
+    }
+
+    /// Only what the EXIF carries: the author, the copyright, the
+    /// title, and the caption. The location, the stars, and the label
+    /// are the XMP's alone.
+    fn in_exif(&self) -> Rights {
+        Rights {
+            author: self.author.clone(),
+            copyright: self.copyright.clone(),
+            title: self.title.clone(),
+            caption: self.caption.clone(),
+            ..Rights::default()
+        }
     }
 
     /// The names `author` lists, for `dc:creator`'s sequence.
@@ -134,9 +246,40 @@ pub fn statement(text: &str) -> Option<String> {
             }
         })
         .collect();
-    let mut s = spaced.trim();
-    if s.len() > STATEMENT_MAX {
-        let mut end = STATEMENT_MAX;
+    cut(&spaced, STATEMENT_MAX)
+}
+
+/// The most of a caption kept, in bytes: IPTC's own limit for a
+/// description, and still room in a JPEG's 64 KB segments for the
+/// EXIF's copy and the XMP's.
+pub const PASSAGE_MAX: usize = 2000;
+
+/// A caption the user gave, as it is written: [`statement`]'s rules,
+/// but its line breaks kept, each a line feed (a carriage return before
+/// one dropped), and cut at [`PASSAGE_MAX`] bytes. None for nothing left.
+pub fn passage(text: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
+    let spaced: String = text
+        .chars()
+        .map(|c| {
+            if c == '\n' {
+                c
+            } else if c.is_control() || !xml_char(c) {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    cut(&spaced, PASSAGE_MAX)
+}
+
+/// `s`, trimmed, cut at `max` bytes on a character's boundary; None
+/// when nothing is left.
+fn cut(s: &str, max: usize) -> Option<String> {
+    let mut s = s.trim();
+    if s.len() > max {
+        let mut end = max;
         while !s.is_char_boundary(end) {
             end -= 1;
         }
@@ -147,9 +290,15 @@ pub fn statement(text: &str) -> Option<String> {
 
 /// The Dublin Core namespace, `dc:creator`'s and `dc:rights`'.
 const DC: &str = "http://purl.org/dc/elements/1.1/";
+/// Photoshop's, for the city, the state, and the country.
+const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
+/// IPTC Core's, for the sublocation (`Iptc4xmpCore:Location`).
+const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+/// XMP basic's, for the stars and the label.
+const XMP_NS: &str = "http://ns.adobe.com/xap/1.0/";
 
-/// The `dc:` properties for `rights`, at the packet's indent; empty for
-/// none.
+/// The properties for `rights`, at the packet's indent: the `dc:`
+/// ones, the location's, and the stars and the label; empty for none.
 fn dc_properties(rights: &Rights) -> String {
     let mut p = String::new();
     let creators = rights.creators();
@@ -168,11 +317,54 @@ fn dc_properties(rights: &Rights) -> String {
         ));
         p.push_str("    </rdf:Alt>\n   </dc:rights>\n");
     }
+    for (name, text) in [("title", &rights.title), ("description", &rights.caption)] {
+        if let Some(t) = text {
+            p.push_str(&format!("   <dc:{name}>\n    <rdf:Alt>\n"));
+            p.push_str(&format!(
+                "     <rdf:li xml:lang=\"x-default\">{}</rdf:li>\n",
+                escape(t)
+            ));
+            p.push_str(&format!("    </rdf:Alt>\n   </dc:{name}>\n"));
+        }
+    }
+    for (name, text) in [
+        ("photoshop:City", &rights.city),
+        ("photoshop:State", &rights.state),
+        ("photoshop:Country", &rights.country),
+        ("Iptc4xmpCore:Location", &rights.sublocation),
+    ] {
+        if let Some(t) = text {
+            p.push_str(&format!("   <{name}>{}</{name}>\n", escape(t)));
+        }
+    }
+    if let Some(r) = rights.rating {
+        p.push_str(&format!("   <xmp:Rating>{r}</xmp:Rating>\n"));
+    }
+    if let Some(l) = &rights.label {
+        p.push_str(&format!("   <xmp:Label>{}</xmp:Label>\n", escape(l)));
+    }
     p
 }
 
-/// The XMP packet of an export that carries nothing else: the author
-/// and the copyright alone. None when neither is said.
+/// The namespaces [`dc_properties`] uses for `rights`, each on a line
+/// of its own at the packet's indent; all but `xmp:`, which [`xmp`]
+/// declares whatever it carries.
+fn rights_namespaces(rights: &Rights) -> String {
+    let mut p = String::new();
+    if rights.says_dc() {
+        p.push_str(&format!("\n    xmlns:dc=\"{DC}\""));
+    }
+    if rights.says_photoshop() {
+        p.push_str(&format!("\n    xmlns:photoshop=\"{PHOTOSHOP}\""));
+    }
+    if rights.sublocation.is_some() {
+        p.push_str(&format!("\n    xmlns:Iptc4xmpCore=\"{IPTC_CORE}\""));
+    }
+    p
+}
+
+/// The XMP packet of an export that carries nothing else: what the
+/// user said alone. None when nothing is.
 pub fn rights_xmp(rights: &Rights) -> Option<String> {
     if rights.is_empty() {
         return None;
@@ -181,18 +373,23 @@ pub fn rights_xmp(rights: &Rights) -> Option<String> {
     p.push_str("<?xpacket begin=\"\u{feff}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n");
     p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
     p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
-    p.push_str("  <rdf:Description rdf:about=\"\"\n");
-    p.push_str(&format!("    xmlns:dc=\"{DC}\">\n"));
+    p.push_str("  <rdf:Description rdf:about=\"\"");
+    if rights.says_xmp() {
+        p.push_str(&format!("\n    xmlns:xmp=\"{XMP_NS}\""));
+    }
+    p.push_str(&rights_namespaces(rights));
+    p.push_str(">\n");
     p.push_str(&dc_properties(rights));
     p.push_str("  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>");
     Some(p)
 }
 
 /// The EXIF payload of an export that carries nothing else, laid out
-/// as [`payload`]'s: `Artist` and `Copyright` in the root directory and
-/// no other tag. None when neither is said.
+/// as [`payload`]'s: `Artist`, `Copyright`, `ImageDescription`, and
+/// `XPTitle` in the root directory, as said, and no other tag. None
+/// when none of them is said; a location alone makes no EXIF.
 pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
-    if rights.is_empty() {
+    if rights.in_exif().is_empty() {
         return Ok(None);
     }
     let mut buffer = Cursor::new(Vec::new());
@@ -206,13 +403,26 @@ pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
 }
 
 /// The said author and copyright into the root directory, over
-/// whatever is there.
+/// whatever is there; and the caption as `ImageDescription` and the
+/// title as Windows' `XPTitle` (UTF-16, little-endian, ended by a NUL).
+/// The location has no EXIF tag of its own.
 fn put_rights(root: &mut DirectoryWriter, rights: &Rights) {
     if let Some(a) = &rights.author {
         root.add_tag(ExifTag::Artist, a.as_str());
     }
     if let Some(c) = &rights.copyright {
         root.add_tag(ExifTag::Copyright, c.as_str());
+    }
+    if let Some(c) = &rights.caption {
+        root.add_tag(ExifTag::ImageDescription, c.as_str());
+    }
+    if let Some(t) = &rights.title {
+        let bytes: Vec<u8> = t
+            .encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        root.add_tag(ExifTag::XPTitle, Value::Byte(bytes));
     }
 }
 
@@ -234,11 +444,9 @@ pub fn xmp(provenance: &Provenance<'_>, limit: Option<usize>) -> String {
         p.push_str("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n");
         p.push_str(" <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n");
         p.push_str("  <rdf:Description rdf:about=\"\"\n");
-        p.push_str("    xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n");
-        if !provenance.rights.is_empty() {
-            p.push_str(&format!("    xmlns:dc=\"{DC}\"\n"));
-        }
-        p.push_str(&format!("    xmlns:greycard=\"{NAMESPACE}\">\n"));
+        p.push_str(&format!("    xmlns:xmp=\"{XMP_NS}\""));
+        p.push_str(&rights_namespaces(provenance.rights));
+        p.push_str(&format!("\n    xmlns:greycard=\"{NAMESPACE}\">\n"));
         p.push_str(&format!(
             "   <xmp:CreatorTool>{}</xmp:CreatorTool>\n",
             escape(provenance.software)
@@ -448,7 +656,7 @@ pub fn write_rgb16_tiff_tagged<W: Write + Seek>(
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
-    write_16_tiff(out, (width, height), 3, data, icc, tags)
+    write_tiff(out, (width, height), 3, Samples::Sixteen(data), icc, tags)
 }
 
 /// [`write_rgb16_tiff_tagged`] of one channel, black at 0.
@@ -460,27 +668,65 @@ pub fn write_grey16_tiff_tagged<W: Write + Seek>(
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
-    write_16_tiff(out, (width, height), 1, data, icc, tags)
+    write_tiff(out, (width, height), 1, Samples::Sixteen(data), icc, tags)
 }
 
-/// A 16-bit TIFF of three channels, RGB, or of one.
-fn write_16_tiff<W: Write + Seek>(
+/// [`write_rgb16_tiff_tagged`] of 8-bit samples: the same file, its
+/// strips, predictor, profile, and tags, but for the samples' size.
+pub fn write_rgb8_tiff_tagged<W: Write + Seek>(
+    out: W,
+    width: u32,
+    height: u32,
+    data: &[u8],
+    icc: Option<&[u8]>,
+    tags: Tags<'_>,
+) -> Result<()> {
+    write_tiff(out, (width, height), 3, Samples::Eight(data), icc, tags)
+}
+
+/// [`write_rgb8_tiff_tagged`] of one channel, black at 0.
+pub fn write_grey8_tiff_tagged<W: Write + Seek>(
+    out: W,
+    width: u32,
+    height: u32,
+    data: &[u8],
+    icc: Option<&[u8]>,
+    tags: Tags<'_>,
+) -> Result<()> {
+    write_tiff(out, (width, height), 1, Samples::Eight(data), icc, tags)
+}
+
+/// A TIFF's samples, of one size or the other.
+#[derive(Clone, Copy)]
+enum Samples<'a> {
+    Eight(&'a [u8]),
+    Sixteen(&'a [u16]),
+}
+
+/// The rows in a strip of an 8-bit TIFF, as rawler strips a 16-bit one.
+const STRIP_ROWS: usize = 256;
+
+/// A TIFF of three channels, RGB, or of one, 8 or 16 bits a sample.
+fn write_tiff<W: Write + Seek>(
     out: W,
     (width, height): (u32, u32),
     channels: usize,
-    data: &[u16],
+    data: Samples<'_>,
     icc: Option<&[u8]>,
     tags: Tags<'_>,
 ) -> Result<()> {
     let (w, h) = (width as usize, height as usize);
-    if data.len() != w * h * channels {
+    let (len, bits) = match data {
+        Samples::Eight(d) => (d.len(), 8u16),
+        Samples::Sixteen(d) => (d.len(), 16),
+    };
+    if len != w * h * channels {
         return Err(Error::Encode(format!(
-            "{}x{} {} wants {} samples, got {}",
+            "{}x{} {}{bits} wants {} samples, got {len}",
             width,
             height,
-            if channels == 1 { "grey16" } else { "RGB16" },
+            if channels == 1 { "grey" } else { "RGB" },
             w * h * channels,
-            data.len()
         )));
     }
     if w == 0 || h == 0 {
@@ -490,15 +736,22 @@ fn write_16_tiff<W: Write + Seek>(
     let mut root = DirectoryWriter::new();
     let mut exif = DirectoryWriter::new();
 
-    let differenced = horizontal_differences(data, w * channels, channels);
-    let (rows_per_strip, strips) = tiff
-        .write_strips_lzw(&differenced, channels, Dim2 { w, h }, 0)
-        .map_err(encode)?;
+    let (rows_per_strip, strips) = match data {
+        Samples::Sixteen(data) => {
+            let differenced = horizontal_differences(data, w * channels, channels);
+            tiff.write_strips_lzw(&differenced, channels, Dim2 { w, h }, 0)
+                .map_err(encode)?
+        }
+        Samples::Eight(data) => {
+            let differenced = horizontal_differences(data, w * channels, channels);
+            write_strips_lzw8(&mut tiff, &differenced, w * channels, h)?
+        }
+    };
     let offsets: Vec<u32> = strips.iter().map(|s| s.0).collect();
     let counts: Vec<u32> = strips.iter().map(|s| s.1).collect();
     root.add_tag(TiffCommonTag::ImageWidth, width);
     root.add_tag(TiffCommonTag::ImageLength, height);
-    root.add_tag(TiffCommonTag::BitsPerSample, &[16u16; 3][..channels]);
+    root.add_tag(TiffCommonTag::BitsPerSample, &[bits; 3][..channels]);
     // 5 is LZW; 2 is RGB, and 1 grey with black at 0.
     root.add_tag(TiffCommonTag::Compression, 5u16);
     root.add_tag(
@@ -541,14 +794,58 @@ pub const ORIGINAL_RAW_FILE_NAME: u16 = 0xC68B;
 /// TIFF's horizontal predictor: each sample as its difference from the
 /// same channel one pixel to the left, wrapping, rows of `row` samples
 /// with `channels` to a pixel.
-fn horizontal_differences(data: &[u16], row: usize, channels: usize) -> Vec<u16> {
+fn horizontal_differences<S: Wrapping>(data: &[S], row: usize, channels: usize) -> Vec<S> {
     let mut out = data.to_vec();
     for line in out.chunks_exact_mut(row) {
         for i in (channels..line.len()).rev() {
-            line[i] = line[i].wrapping_sub(line[i - channels]);
+            line[i] = line[i].wrapping_less(line[i - channels]);
         }
     }
     out
+}
+
+/// A sample the predictor takes differences of, wrapping.
+trait Wrapping: Copy {
+    fn wrapping_less(self, other: Self) -> Self;
+}
+
+impl Wrapping for u8 {
+    fn wrapping_less(self, other: Self) -> Self {
+        self.wrapping_sub(other)
+    }
+}
+
+impl Wrapping for u16 {
+    fn wrapping_less(self, other: Self) -> Self {
+        self.wrapping_sub(other)
+    }
+}
+
+/// 8-bit samples into LZW strips of [`STRIP_ROWS`] rows of `row` bytes,
+/// as rawler's `write_strips_lzw` writes 16-bit ones: TIFF's LZW, the
+/// code size switched early, each strip on its own. The rows a strip
+/// holds, and each strip's offset and length.
+fn write_strips_lzw8<W: Write + Seek>(
+    tiff: &mut TiffWriter<W>,
+    data: &[u8],
+    row: usize,
+    height: usize,
+) -> Result<(u32, Vec<(u32, u32)>)> {
+    use rayon::prelude::*;
+    let rows = STRIP_ROWS.min(height);
+    let encoded = data
+        .par_chunks(row * rows)
+        .map(|strip| {
+            weezl::encode::Encoder::with_tiff_size_switch(weezl::BitOrder::Msb, 8).encode(strip)
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    let mut strips = Vec::with_capacity(encoded.len());
+    for strip in encoded {
+        let offset = tiff.write_data(&strip).map_err(encode)?;
+        strips.push((offset, strip.len() as u32));
+    }
+    Ok((rows as u32, strips))
 }
 
 /// The source's tags into the directories, then the export's own over
@@ -678,6 +975,14 @@ pub fn seconds_of(date: &str) -> Option<i64> {
         return None;
     }
     Some(days_from_civil(y, m as u32, d as u32) * 86_400 + hh * 3600 + mm * 60 + ss)
+}
+
+/// A zone `minutes` east of UTC as EXIF's `OffsetTime` tags spell it:
+/// `+HH:MM` or `-HH:MM`, UTC itself `+00:00`.
+pub fn zone_text(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let m = minutes.unsigned_abs();
+    format!("{sign}{:02}:{:02}", m / 60, m % 60)
 }
 
 /// `date` (as [`seconds_of`] reads it) moved by `by` seconds, in
@@ -1083,6 +1388,87 @@ mod tests {
         assert!(write_rgb16_tiff(Cursor::new(Vec::new()), w, h, &data[1..], None, None).is_err());
     }
 
+    /// An 8-bit TIFF is the 16-bit one's file, tag for tag and value for
+    /// value, but for its BitsPerSample and its strips' places and
+    /// sizes; its samples read back as written, in RGB and in grey.
+    #[test]
+    fn an_8_bit_tiff_is_the_16_bit_one_but_for_its_samples() {
+        let (w, h) = (37u32, 300u32);
+        let m = metadata();
+        let icc = b"not really a profile".to_vec();
+        let rights = Rights {
+            author: Some("A. Author".into()),
+            copyright: Some("(c) A. Author".into()),
+            caption: Some("A caption".into()),
+            city: Some("A city".into()),
+            ..Rights::default()
+        };
+        let provenance = Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: w,
+            height: h,
+            srgb: false,
+            written: None,
+            source_name: Some("a.dng"),
+            output: Some("TIFF, ProPhoto RGB"),
+            edit: Some("{\"version\": 2}"),
+            rights: &rights,
+        };
+        let tags = Tags::Provenance(&provenance);
+        // Offsets differ with the strips' sizes, and so where each value
+        // lies; the tags and their values must not.
+        let placed = [
+            u16::from(TiffCommonTag::BitsPerSample),
+            TiffCommonTag::StripOffsets.into(),
+            TiffCommonTag::StripByteCounts.into(),
+            TiffCommonTag::ExifIFDPointer.into(),
+            ExifTag::GPSInfo.into(),
+        ];
+        let kept = |ifd: &IFD| -> Vec<(u16, Value)> {
+            ifd.entries()
+                .values()
+                .filter(|e| !placed.contains(&e.tag))
+                .map(|e| (e.tag, e.value.clone()))
+                .collect()
+        };
+        for channels in [3usize, 1] {
+            let n = (w * h) as usize * channels;
+            let eight: Vec<u8> = (0..n)
+                .map(|i| (i.wrapping_mul(2654435761) >> 8) as u8)
+                .collect();
+            let sixteen: Vec<u16> = eight.iter().map(|&v| u16::from(v) * 257).collect();
+            let (mut a, mut b) = (Cursor::new(Vec::new()), Cursor::new(Vec::new()));
+            if channels == 3 {
+                write_rgb8_tiff_tagged(&mut a, w, h, &eight, Some(&icc), tags).unwrap();
+                write_rgb16_tiff_tagged(&mut b, w, h, &sixteen, Some(&icc), tags).unwrap();
+            } else {
+                write_grey8_tiff_tagged(&mut a, w, h, &eight, Some(&icc), tags).unwrap();
+                write_grey16_tiff_tagged(&mut b, w, h, &sixteen, Some(&icc), tags).unwrap();
+            }
+            let (a, b) = (a.into_inner(), b.into_inner());
+            let back = image::load_from_memory(&a).unwrap();
+            assert_eq!(back.color().bits_per_pixel(), 8 * channels as u16);
+            assert_eq!(back.as_bytes(), &eight[..], "{channels} channels");
+            let ((root8, exif8), (root16, exif16)) = (read(&a), read(&b));
+            assert_eq!(kept(&root8), kept(&root16), "{channels} channels");
+            assert_eq!(kept(&exif8), kept(&exif16), "{channels} channels");
+            let bits = root8.get_entry(TiffCommonTag::BitsPerSample).unwrap();
+            assert_eq!(bits.count() as usize, channels);
+            assert!((0..channels).all(|i| bits.force_u16(i) == 8));
+            for tag in [TiffCommonTag::Compression, TiffCommonTag::Predictor] {
+                assert!(root8.get_entry(tag).is_some(), "{tag:?}");
+            }
+            // As many strips as the 16-bit file's, so as many rows to one.
+            let strips = |root: &IFD| root.get_entry(TiffCommonTag::StripOffsets).unwrap().count();
+            assert_eq!(strips(&root8), strips(&root16));
+            assert!(strips(&root8) > 1);
+        }
+        assert!(
+            write_rgb8_tiff_tagged(Cursor::new(Vec::new()), w, h, &[0; 3], None, tags).is_err()
+        );
+    }
+
     /// A grey TIFF is one channel, read back sample for sample with its
     /// profile and its tags.
     #[test]
@@ -1480,5 +1866,219 @@ mod tests {
             Value::Byte(b) => assert_eq!(b, &rights_xmp(&r).unwrap().into_bytes()),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A frame's words: hard text, in every script, and a long caption
+    /// of several lines.
+    fn framed() -> Rights {
+        let caption = format!(
+            "Boats & nets at <dusk>, \"the\" last 'one';\r\nline two: 港の夕暮れ, Ελλάδα\n{}",
+            "and the long tail of it. ".repeat(40)
+        );
+        Rights::new("Jo Doe", "").with_frame(
+            " Fish & <chips> \"to go\" ",
+            &caption,
+            ["Bryggen & quay", "Bergen", "Vestland", "Norge \"NO\""],
+        )
+    }
+
+    /// The text of the one property named `name` in `packet`, which a
+    /// strict reader parses; for an `rdf:Alt` its `x-default`.
+    fn property(packet: &str, ns: &str, name: &str) -> Option<String> {
+        let doc = roxmltree::Document::parse(packet).unwrap_or_else(|e| panic!("{e}: {packet}"));
+        let node = doc
+            .descendants()
+            .find(|n| n.tag_name().namespace() == Some(ns) && n.tag_name().name() == name)?;
+        let li = node.descendants().find(|n| n.has_tag_name("li"));
+        if let Some(li) = li.filter(|li| li.parent().is_some_and(|p| p.has_tag_name("Alt"))) {
+            assert_eq!(
+                li.attribute(("http://www.w3.org/XML/1998/namespace", "lang")),
+                Some("x-default")
+            );
+        }
+        li.unwrap_or(node).text().map(str::to_string)
+    }
+
+    /// A frame's title, caption, and location go into the XMP in the
+    /// standard places, escaped, the caption's lines kept, and the title
+    /// and the caption into the EXIF too; in the packet that carries
+    /// the source's tags and in the one that carries nothing else.
+    #[test]
+    fn a_frames_words_go_where_every_reader_looks() {
+        let m = metadata();
+        let r = framed();
+        assert_eq!(r.title.as_deref(), Some("Fish & <chips> \"to go\""));
+        let caption = r.caption.clone().unwrap();
+        assert!(caption.starts_with("Boats & nets at <dusk>, \"the\" last 'one';\nline two:"));
+        assert!(!caption.contains('\r'));
+        assert!(caption.len() > STATEMENT_MAX && caption.len() <= PASSAGE_MAX);
+        let p = Provenance {
+            rights: &r,
+            ..provenance(&m, None)
+        };
+        for packet in [xmp(&p, None), rights_xmp(&r).unwrap()] {
+            assert_eq!(property(&packet, DC, "title"), r.title, "{packet}");
+            assert_eq!(property(&packet, DC, "description"), r.caption);
+            assert_eq!(property(&packet, PHOTOSHOP, "City"), r.city);
+            assert_eq!(property(&packet, PHOTOSHOP, "State"), r.state);
+            assert_eq!(
+                property(&packet, PHOTOSHOP, "Country").as_deref(),
+                Some("Norge \"NO\"")
+            );
+            assert_eq!(
+                property(&packet, IPTC_CORE, "Location").as_deref(),
+                Some("Bryggen & quay")
+            );
+            assert_eq!(property(&packet, DC, "creator").as_deref(), Some("Jo Doe"));
+        }
+        for bytes in [payload(&p).unwrap(), rights_payload(&r).unwrap().unwrap()] {
+            let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+            let root = reader.root_ifd();
+            assert_eq!(text(root, ExifTag::ImageDescription), r.caption);
+            match &root.get_entry(ExifTag::XPTitle).expect("a title").value {
+                Value::Byte(b) => {
+                    let units: Vec<u16> = b
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
+                        .map(|c| u16::from_le_bytes(*c))
+                        .collect();
+                    assert_eq!(units.last(), Some(&0));
+                    assert_eq!(String::from_utf16(&units[..units.len() - 1]).ok(), r.title);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        // A location alone: no EXIF, and a packet of it alone.
+        let place = Rights::default().with_frame("", " ", ["", "Oslo", "", ""]);
+        assert!(rights_payload(&place).unwrap().is_none());
+        let packet = rights_xmp(&place).unwrap();
+        assert_eq!(
+            property(&packet, PHOTOSHOP, "City").as_deref(),
+            Some("Oslo")
+        );
+        assert!(!packet.contains("xmlns:dc") && !packet.contains("Iptc4xmpCore"));
+    }
+
+    /// The frame's words over the settings': each field the frame says
+    /// is its own, and the rest are the settings'.
+    #[test]
+    fn a_frames_words_go_over_the_settings() {
+        let settings = Rights::new("Jo Doe", "© Jo");
+        let frame = Rights::default().with_frame("Dusk", "", ["", "", "", "Norway"]);
+        let both = frame.over(&settings);
+        assert_eq!(both.author.as_deref(), Some("Jo Doe"));
+        assert_eq!(both.copyright.as_deref(), Some("© Jo"));
+        assert_eq!(both.title.as_deref(), Some("Dusk"));
+        assert_eq!(both.country.as_deref(), Some("Norway"));
+        assert_eq!(both.caption, None);
+        assert!(Rights::default().over(&NO_RIGHTS).is_empty());
+        assert_eq!(passage(" \r\n "), None);
+        assert_eq!(passage("a\r\nb\u{1}").as_deref(), Some("a\nb"));
+    }
+
+    /// The two packets of `r`: the one beside a source's tags and the
+    /// one that carries nothing else, each parsed by a strict reader.
+    fn packets(r: &Rights) -> Vec<String> {
+        let m = metadata();
+        let p = Provenance {
+            rights: r,
+            ..provenance(&m, None)
+        };
+        let mut out = vec![xmp(&p, None)];
+        out.extend(rights_xmp(r));
+        out
+    }
+
+    /// A rated frame's stars are `xmp:Rating`, and its label nothing.
+    #[test]
+    fn a_rated_frame_writes_its_stars() {
+        let r = Rights::default().with_marks(4, "");
+        assert_eq!((r.rating, r.label.as_deref()), (Some(4), None));
+        let all = packets(&r);
+        assert_eq!(all.len(), 2);
+        for packet in all {
+            assert_eq!(
+                property(&packet, XMP_NS, "Rating").as_deref(),
+                Some("4"),
+                "{packet}"
+            );
+            assert_eq!(property(&packet, XMP_NS, "Label"), None, "{packet}");
+            assert_eq!(packet.matches("xmlns:xmp=").count(), 1, "{packet}");
+        }
+        // The stars are the XMP's alone: no EXIF for them.
+        assert!(rights_payload(&r).unwrap().is_none());
+        for stars in 1..=5 {
+            assert_eq!(Rights::default().with_marks(stars, "").rating, Some(stars));
+        }
+    }
+
+    /// An unrated frame, or one whose stars are past five, writes no
+    /// `xmp:Rating`; with nothing else said, no packet at all.
+    #[test]
+    fn an_unrated_frame_writes_no_rating() {
+        for stars in [0, 6, u8::MAX] {
+            let r = Rights::default().with_marks(stars, " ");
+            assert!(r.is_empty(), "{stars}");
+            assert!(rights_xmp(&r).is_none(), "{stars}");
+            for packet in packets(&r) {
+                assert!(!packet.contains("Rating") && !packet.contains("Label"));
+            }
+        }
+    }
+
+    /// A rejected frame comes in as its stars alone (the consumer says no
+    /// reject): unrated, nothing, and never Bridge's `-1`.
+    #[test]
+    fn a_rejected_frame_writes_no_minus_one() {
+        let r = Rights::new("Jo Doe", "").with_marks(0, "");
+        for packet in packets(&r) {
+            assert_eq!(property(&packet, XMP_NS, "Rating"), None, "{packet}");
+            assert!(!packet.contains("Rating"), "{packet}");
+        }
+    }
+
+    /// A label's name is `xmp:Label`, escaped, in both packets; alone it
+    /// makes no EXIF, and a packet of it declares `xmp:` once.
+    #[test]
+    fn a_labeled_frame_writes_its_label() {
+        let r = Rights::default().with_marks(0, " Purple ");
+        assert_eq!((r.rating, r.label.as_deref()), (None, Some("Purple")));
+        for packet in packets(&r) {
+            assert_eq!(
+                property(&packet, XMP_NS, "Label").as_deref(),
+                Some("Purple"),
+                "{packet}"
+            );
+            assert_eq!(property(&packet, XMP_NS, "Rating"), None, "{packet}");
+            assert_eq!(packet.matches("xmlns:xmp=").count(), 1, "{packet}");
+        }
+        assert!(rights_payload(&r).unwrap().is_none());
+        let odd = Rights::default().with_marks(0, "Red & <Blue>");
+        for packet in packets(&odd) {
+            assert_eq!(
+                property(&packet, XMP_NS, "Label").as_deref(),
+                Some("Red & <Blue>")
+            );
+        }
+    }
+
+    /// Stars and a label together, beside a frame's words and the
+    /// settings' author; the settings never say either, so the frame's
+    /// stand over them.
+    #[test]
+    fn a_rated_and_labeled_frame_writes_both() {
+        let r = framed()
+            .with_marks(5, "Green")
+            .over(&Rights::new("Someone Else", "© Them"));
+        for packet in packets(&r) {
+            assert_eq!(property(&packet, XMP_NS, "Rating").as_deref(), Some("5"));
+            assert_eq!(property(&packet, XMP_NS, "Label").as_deref(), Some("Green"));
+            assert_eq!(property(&packet, DC, "creator").as_deref(), Some("Jo Doe"));
+            assert_eq!(property(&packet, DC, "title"), r.title);
+        }
+        let under = Rights::default().with_marks(2, "Red");
+        let over = Rights::default().with_marks(0, "").over(&under);
+        assert_eq!((over.rating, over.label.as_deref()), (Some(2), Some("Red")));
     }
 }

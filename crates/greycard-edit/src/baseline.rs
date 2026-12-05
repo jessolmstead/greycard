@@ -96,6 +96,60 @@ pub fn for_frame(frame: &greycard_core::RawFrame) -> f32 {
     for_make_model(&frame.make, &frame.model)
 }
 
+/// The stops a frame's capture puts its meant brightness over its
+/// samples, by a dynamic-range setting whose amount its file states
+/// (`Shot::exposure_lift`, `decode::exposure_lift_path`: a Fujifilm
+/// frame's DR200 one stop, DR400 two): what a new edit of the frame
+/// carries in [`crate::Edit::lift`], added to the zero its Exposure
+/// rests at. None for DR100 and a frame that says nothing; held to
+/// four stops, past any setting a camera has. The one rule every maker
+/// of a frame's first state goes by.
+pub fn lift(stops: Option<f32>) -> Option<f32> {
+    stops
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .map(|s| s.min(4.0))
+}
+
+/// What a frame gives a new edit of it: its capture's lift ([`lift`])
+/// and whether its file carries its own render (a phone's DNG,
+/// `RawFrame::own_render`). Read from the index row, the file's head,
+/// or a probe, and laid on a start by [`FrameStart::start`], the one
+/// way every maker of a frame's first state takes it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FrameStart {
+    pub lift: Option<f32>,
+    pub own_render: bool,
+}
+
+impl FrameStart {
+    /// A frame's start with a lift alone, as every frame but a phone's
+    /// DNG has.
+    pub fn lifted(stops: Option<f32>) -> Self {
+        FrameStart {
+            lift: stops,
+            own_render: false,
+        }
+    }
+
+    /// `edit` as the frame starts it: its lift as [`lift`] holds it,
+    /// and the file's own render on where the file carries one
+    /// ([`crate::Edit::own_render`]), none otherwise.
+    pub fn start(self, mut edit: crate::Edit) -> crate::Edit {
+        edit.lift = lift(self.lift);
+        edit.own_render = self.own_render.then_some(true);
+        edit
+    }
+
+    /// The fact a start holds (a line nobody developed): its lift, and
+    /// whether it carries the file's own render, on or off.
+    pub fn of(edit: &crate::Edit) -> Self {
+        FrameStart {
+            lift: edit.lift,
+            own_render: edit.own_render.is_some(),
+        }
+    }
+}
+
 /// The stops below our baseline that a raw carrying no
 /// `BaselineExposure` of its maker's (every format but DNG) is read at
 /// under a camera profile's own tone curve, since Adobe's own numbers
@@ -164,6 +218,143 @@ mod tests {
         assert_eq!(for_body(Some("Some Other Body")), DEFAULT);
         assert_eq!(for_body(None), DEFAULT);
         assert_eq!(DEFAULT, BEFORE_BODIES);
+    }
+
+    /// A frame its dynamic range exposed under lifts by that many
+    /// stops, DR400 two, DR200 one; DR100 and a frame that says
+    /// nothing, none; past four stops is no setting, and is held.
+    #[test]
+    fn a_dr_frame_lifts_by_its_stops() {
+        assert_eq!(lift(Some(2.0)), Some(2.0));
+        assert_eq!(lift(Some(1.0)), Some(1.0));
+        assert_eq!(lift(Some(0.0)), None);
+        assert_eq!(lift(None), None);
+        assert_eq!(lift(Some(f32::NAN)), None);
+        assert_eq!(lift(Some(-1.0)), None);
+        assert_eq!(lift(Some(9.0)), Some(4.0));
+    }
+
+    /// The lift is the frame's: a Light preset laid on a DR400 frame's
+    /// edit keeps the frame's two stops, and a paste or sync of the
+    /// Light, or of its exposure alone, from a DR100 frame onto a DR400
+    /// frame and back keeps each frame's own, the exposure going across.
+    /// Nor is it a develop: an edit with only its lift is a default.
+    #[test]
+    fn no_preset_paste_or_sync_carries_a_frames_lift() {
+        use crate::preset::{Choice, Part};
+        use crate::{Edit, Preset, Section};
+        let dr400 = Edit {
+            lift: lift(Some(2.0)),
+            ..Edit::default()
+        };
+        let mut dr100 = Edit::default();
+        dr100.light.exposure = 0.7;
+        let preset = Preset::from_edit("Bright", &dr100, &[Section::Light]);
+        let laid = preset.applied(&dr400);
+        assert_eq!(laid.lift, Some(2.0));
+        assert_eq!(laid.light.exposure, 0.7);
+        for choice in [
+            Choice::whole(&[Section::Light]),
+            Choice {
+                parts: vec![Part::LightExposure],
+                ..Choice::default()
+            },
+        ] {
+            let onto_dr400 = Preset::between_frames(&dr100, &choice).applied(&dr400);
+            assert_eq!(onto_dr400.lift, Some(2.0), "{choice:?}");
+            assert_eq!(onto_dr400.light.exposure, 0.7);
+            let mut source = dr400.clone();
+            source.light.exposure = -0.4;
+            let onto_dr100 = Preset::between_frames(&source, &choice).applied(&dr100);
+            assert_eq!(onto_dr100.lift, None, "{choice:?}");
+            assert_eq!(onto_dr100.light.exposure, -0.4);
+        }
+        assert!(Edit::raw_defaults().iter().any(|d| dr400.develops_as(d)));
+        let mut off = Edit::raw_without_lens();
+        off.lift = dr400.lift;
+        assert!(Edit::raw_defaults().iter().any(|d| off.develops_as(d)));
+    }
+
+    /// The file's own render is the frame's as the lift is: a preset, a
+    /// paste, or a sync of the whole edit's sections, or of the camera
+    /// alone, from an ordinary raw onto a phone's frame keeps the
+    /// phone's own render, on or off, and one from the phone's frame onto
+    /// an ordinary raw gives it none and so no level of it. On is a
+    /// frame's start and no develop; off is a develop.
+    #[test]
+    fn no_preset_paste_or_sync_carries_a_frames_own_render() {
+        use crate::preset::Choice;
+        use crate::{Edit, Preset, Section};
+        let ordinary = Edit::default();
+        for own in [Some(true), Some(false)] {
+            let phone = Edit {
+                own_render: own,
+                ..Edit::default()
+            };
+            for sections in [Section::ALL, &[Section::Camera][..]] {
+                let preset = Preset::from_edit("Look", &ordinary, sections);
+                assert_eq!(preset.applied(&phone).own_render, own, "{sections:?}");
+                let choice = Choice::whole(sections);
+                let across = Preset::between_frames(&ordinary, &choice).applied(&phone);
+                assert_eq!(across.own_render, own, "{sections:?}");
+                let back = Preset::between_frames(&phone, &choice).applied(&ordinary);
+                assert_eq!(back.own_render, None, "{sections:?}");
+                assert!(crate::levels::write_floor([&back]) < 17, "{sections:?}");
+                let made = Preset::from_edit("Phone", &phone, sections);
+                let laid = made.applied(&ordinary);
+                assert_eq!(laid.own_render, None, "{sections:?}");
+                assert!(crate::levels::write_floor([&laid]) < 17, "{sections:?}");
+            }
+        }
+        let start = FrameStart {
+            lift: None,
+            own_render: true,
+        }
+        .start(Edit::default());
+        assert!(start.wants_own_render());
+        assert!(Edit::raw_defaults().iter().any(|d| start.develops_as(d)));
+        let mut off = start.clone();
+        off.own_render = Some(false);
+        assert!(!Edit::raw_defaults().iter().any(|d| off.develops_as(d)));
+        assert!(!off.develops_as(&start) && !start.develops_as(&off));
+        assert_eq!(FrameStart::of(&start), FrameStart::of(&off));
+    }
+
+    /// A lift a file holds is read by the same rule: none for zero,
+    /// under, or not a number (so the file is not held at its level),
+    /// held to the bound past it.
+    #[test]
+    fn a_lift_is_normalized_on_read() {
+        let read = |lift: &str| {
+            serde_json::from_str::<crate::Edit>(&format!(r#"{{"version": 10, "lift": {lift}}}"#))
+                .unwrap()
+                .lift
+        };
+        assert_eq!(read("2.0"), Some(2.0));
+        assert_eq!(read("0"), None);
+        assert_eq!(read("-1.5"), None);
+        assert_eq!(read("null"), None);
+        assert_eq!(read(r#""x""#), None);
+        assert_eq!(read("9.5"), Some(4.0));
+        let e = crate::Edit {
+            lift: read("0"),
+            ..crate::Edit::default()
+        };
+        assert_eq!(crate::levels::write_floor([&e]), crate::VERSION);
+    }
+
+    /// An edit a build before the bodies' baselines migrated (its zero
+    /// kept at [`BEFORE_BODIES`]) with lens corrections off is not a
+    /// default: the zero it was made against is a develop, as on master.
+    #[test]
+    fn a_pre_v6_lens_off_edit_is_not_a_default() {
+        let mut old = crate::Edit::raw_without_lens();
+        old.light.baseline = Some(BEFORE_BODIES);
+        assert!(
+            !crate::Edit::raw_defaults()
+                .iter()
+                .any(|d| old.develops_as(d))
+        );
     }
 
     /// Until its neutral is measured, a DNG's own baseline is carried

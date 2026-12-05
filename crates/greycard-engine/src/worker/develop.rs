@@ -71,6 +71,11 @@ pub(super) struct Round {
     /// A first round for a zoom in past what the picture on screen ran,
     /// which gives way as the settle does.
     pub under_hold: bool,
+    /// A window's first round that asks the round's hold before each
+    /// stage, and inside those that can stop part way, whether a newer
+    /// request has made what it would keep next of no use
+    /// (`engine::Superseded`).
+    pub supersede: bool,
 }
 
 /// What a round does with a learned highlight fill its walk would have
@@ -103,6 +108,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 
@@ -119,6 +125,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 
@@ -127,6 +134,15 @@ impl Round {
         Self {
             seen,
             ..Self::first()
+        }
+    }
+
+    /// This first round, giving way to a newer request that has no use
+    /// for what it would make next ([`Round::supersede`]).
+    pub(super) fn superseded(self) -> Self {
+        Self {
+            supersede: true,
+            ..self
         }
     }
 
@@ -163,6 +179,7 @@ impl Round {
             quick: None,
             settle: false,
             under_hold: false,
+            supersede: false,
         }
     }
 }
@@ -253,6 +270,9 @@ pub(super) fn develop_round(
                 .fill()
                 .is_some_and(|k| k.steps[..] == steps.steps[..=at])
     });
+    // What a first round's walk asks whether to give way: the round's
+    // hold where it gives way to a newer request, else nothing.
+    let first: &dyn Hold = if round.supersede { hold } else { &NoHold };
     let Some(at) = pending else {
         // The settle, the rest of a round that sharpened only what was
         // shown, which gives way to a newer develop.
@@ -264,7 +284,17 @@ pub(super) fn develop_round(
             Walk::Plain
         };
         return develop_with(
-            input, edit, turn, generation, h, ai, stores, gpu, deliver, round, how,
+            input,
+            edit,
+            turn,
+            generation,
+            h,
+            ai,
+            stores,
+            gpu,
+            deliver,
+            round,
+            (how, first),
         );
     };
     if round.highlight == Highlight::Make {
@@ -279,7 +309,7 @@ pub(super) fn develop_round(
             gpu,
             deliver,
             round,
-            Walk::Fill(hold),
+            (Walk::Fill(hold), first),
         );
     }
     let stand = h
@@ -312,7 +342,7 @@ pub(super) fn develop_round(
                 gpu,
                 deliver,
                 round,
-                Walk::StandIn(k),
+                (Walk::StandIn(k), first),
             );
             h.kept.take_camera(&mut aside.kept);
             landed
@@ -328,7 +358,7 @@ pub(super) fn develop_round(
             gpu,
             deliver,
             round,
-            Walk::Unfilled,
+            (Walk::Unfilled, first),
         ),
     };
     tracing::debug!(
@@ -347,7 +377,8 @@ pub(super) fn develop_round(
 }
 
 /// [`develop_round`]'s walk of `edit` on the frame kept `h`, as `how`
-/// says.
+/// says; a first round's walk (`Plain`, `Unfilled`, `StandIn`) asks
+/// `first` whether to give way.
 #[allow(clippy::too_many_arguments)]
 fn develop_with(
     input: &Input,
@@ -363,7 +394,7 @@ fn develop_with(
     gpu: &mut Option<greycard_gpu::Context>,
     deliver: &Deliver,
     round: &mut Round,
-    how: Walk<'_>,
+    (how, first): (Walk<'_>, &dyn Hold),
 ) -> (Outcome, Option<Arc<WorkingImage>>) {
     let start = Instant::now();
     let walking = input.walked();
@@ -467,6 +498,12 @@ fn develop_with(
     // log: what the window's own develop takes without asking, which
     // the floor the models' sessions are kept over is measured from.
     let free_before = gpu.as_ref().and_then(|_| crate::ai::card_free_for_log());
+    // The base the frame keeps before the walk: one a walk that gives
+    // way leaves in its place is a new base, which the frame takes up.
+    // Held weakly, by its address alone: the fill's round sets the
+    // frame's picture without the fill aside to be let go once the fill
+    // is made, which a strong copy here would keep.
+    let base_before = h.kept.picture(Keep::Base).map(Arc::downgrade);
     let (walked, unfilled) = match how {
         Walk::Settle(hold) | Walk::Part(hold) => (
             walk(&steps, &plan, &walking, &mut h.kept, &mut models, gpu, hold),
@@ -480,7 +517,7 @@ fn develop_with(
                 &mut h.kept,
                 &mut models,
                 gpu,
-                &NoHold,
+                first,
             ),
             None,
         ),
@@ -522,6 +559,30 @@ fn develop_with(
         Err(crate::walk::Stopped::GaveWay(stage)) => {
             tracing::debug!("the round gave way before or in the {stage}");
             round.gave_way = true;
+            // A first round that made a base and gave way after it, for
+            // a newer request that starts from it: the frame's base is
+            // that one, as a walk through would have left it, so the
+            // masks see it as new and under the edit it was made for.
+            if !fill_round
+                && let Some(base) = h.kept.picture(Keep::Base).cloned()
+                && !base_before
+                    .as_ref()
+                    .is_some_and(|b| std::ptr::eq(b.as_ptr(), Arc::as_ptr(&base)))
+            {
+                h.stamp += 1;
+                h.edit = edit.clone();
+                h.turn = turn;
+                h.print = print;
+                if let Some(meta) = h.kept.meta(Keep::Base) {
+                    h.meta = meta.clone();
+                }
+                h.image = base;
+                // What the frame held of the base before is not this
+                // base's: made again by the next develop.
+                h.planes = None;
+                h.mask_picture = None;
+                h.guide = Arc::new(greycard_render::finish::Guide::NONE);
+            }
             return (
                 Outcome::Failed {
                     generation,
@@ -703,18 +764,33 @@ fn develop_with(
     for (name, why) in stood_down(&steps) {
         tracing::debug!("{name} stood down: {why}");
     }
-    models.pending_after(&h.kept);
+    models.unmade_after(&h.kept);
     round.ahead = models.ahead;
     let mut fills = std::mem::take(&mut models.fills);
+    fills.regions = slow_regions(edit);
     // What the card keeps from the picture shown, worked out afresh on
     // every develop, one that started past the retouch too.
     let failed: Vec<String> = fills.failed.iter().map(|(n, _)| n.clone()).collect();
-    fills.short = models.card_shorts(
+    let shorts = models.card_shorts(
         &edit.retouch,
         walked.unmade.as_deref(),
         &fills.pending,
         &failed,
     );
+    fills.short_ours = shorts
+        .iter()
+        .filter(|(.., ours, _)| *ours)
+        .map(|(name, ..)| name.clone())
+        .collect();
+    fills.too_large = shorts
+        .iter()
+        .filter(|(.., large)| *large)
+        .map(|(name, ..)| name.clone())
+        .collect();
+    fills.short = shorts
+        .into_iter()
+        .map(|(name, need, have, ..)| (name, need, have))
+        .collect();
     h.filling = !fills.pending.is_empty();
     let mut stages: Stages = walked
         .seconds
@@ -850,9 +926,11 @@ pub(super) fn stood_down(
 }
 
 /// What the learned denoiser did for a walk of `edit`'s `steps`, as
-/// the window says it: its answer kept when the walk started past it,
-/// none on a mosaic it has no version for, why the engine's own stood
-/// in, or how `ran` had the network's answer.
+/// the window says it: none on a mosaic it has no version for, why the
+/// engine's own stood in, its answer kept when the walk started past
+/// it, or how `ran` had the network's answer. A walk past a base that
+/// stood in says the stand-in again, never `Kept`: the window keeps
+/// saying the learned denoiser did not run for as long as it did not.
 fn learned_report(
     edit: &Edit,
     steps: &crate::stages::Steps,
@@ -862,9 +940,6 @@ fn learned_report(
     if edit.noise.tier().is_none() {
         return LearnedReport::Off;
     }
-    if walked.from.is_some() {
-        return LearnedReport::Kept;
-    }
     let unavailable = steps.skipped.iter().find_map(|(name, why)| match why {
         Skip::Unavailable(why) if *name == LEARNED_DENOISER => Some(*why),
         _ => None,
@@ -872,6 +947,7 @@ fn learned_report(
     match (&walked.meta.stood_in, unavailable) {
         (_, Some(why)) => LearnedReport::Unavailable(why),
         (Some(no), _) => stood_in_report(no),
+        (None, None) if walked.from.is_some() => LearnedReport::Kept,
         (None, None) => ran,
     }
 }
@@ -998,7 +1074,30 @@ pub(super) fn fill_parts(fills: &FillReport) -> Vec<String> {
     if !fills.pending.is_empty() {
         parts.push(format!("{} fill(s) to make after", fills.pending.len()));
     }
+    // A region slow to work out, past a tenth of a second (issue 310).
+    for (name, s) in &fills.regions {
+        parts.push(format!("region of {name} {s:.2} s"));
+    }
     parts
+}
+
+/// The regions of `edit`'s patches slow to work out and not yet said
+/// ([`greycard_edit::retouch::Regions::take_slow`]), on whichever thread
+/// they were worked out, by the patch's name and the seconds.
+fn slow_regions(edit: &Edit) -> Vec<(String, f64)> {
+    slow_regions_of(greycard_edit::retouch::Regions::shared(), edit)
+}
+
+/// [`slow_regions`] of the regions kept in `regions`.
+fn slow_regions_of(regions: &greycard_edit::retouch::Regions, edit: &Edit) -> Vec<(String, f64)> {
+    regions
+        .take_slow(&edit.retouch)
+        .into_iter()
+        .filter_map(|(id, s)| {
+            let patch = edit.retouch.patches.iter().find(|p| p.id == id)?;
+            Some((patch.name(), s))
+        })
+        .collect()
 }
 
 /// Each fill the model failed, warned: the line counts none of them.
@@ -1111,6 +1210,48 @@ fn developed_line(log: &DevelopLog<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A region slow to work out is named in the develop's line with its
+    /// seconds, by its patch's name in the edit (issue 310), worked out
+    /// on another thread too, and once; a quick one is not.
+    #[test]
+    fn a_slow_region_is_named_in_the_develop_s_line() {
+        use greycard_edit::retouch::{Method, Patch, Regions};
+        let mut edit = Edit::default();
+        let patch = |id, u: f32| Patch {
+            id,
+            method: Method::Fill,
+            points: vec![[u, 0.5], [u + 0.05, 0.52]],
+            radius: 0.02,
+            ..Default::default()
+        };
+        edit.retouch.patches.extend([patch(4, 0.2), patch(5, 0.6)]);
+        // Caches of the test's own, which no other test's open clears:
+        // one that says every region slow, worked out on another
+        // thread, and one that says none, whatever the machine's speed.
+        let every = Regions::with_slow(-1.0);
+        let none = Regions::with_slow(f64::INFINITY);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for p in &edit.retouch.patches {
+                    every.region(p, 600, 400);
+                    none.region(p, 600, 400);
+                }
+            });
+        });
+        let said = slow_regions_of(&every, &edit);
+        assert_eq!(
+            said.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+            ["Fill 4", "Fill 5"]
+        );
+        assert!(slow_regions_of(&every, &edit).is_empty(), "said once");
+        assert!(slow_regions_of(&none, &edit).is_empty());
+        let fills = FillReport {
+            regions: vec![("Fill 4".into(), 0.42)],
+            ..FillReport::default()
+        };
+        assert_eq!(fill_parts(&fills), ["region of Fill 4 0.42 s"]);
+    }
 
     /// The card the learned denoiser lost is said as no denoise, in the
     /// window and an export, never as a failure the engine's denoise

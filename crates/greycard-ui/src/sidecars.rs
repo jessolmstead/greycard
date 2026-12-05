@@ -167,6 +167,13 @@ fn save_file_checked(st: &mut State, file: usize) -> Option<Checked> {
 /// panel and the history, at the next turn of the event loop so that
 /// whatever saved is done with the panel first.
 pub(crate) fn taken_from_disk(st: &mut State, file: usize) {
+    // A line the file brought with no state (a version another writer
+    // made from the Original) carries the frame's lift, as one read does.
+    if st.sidecars.get(file).is_some() {
+        let mut taken = st.sidecars[file].clone();
+        crate::rows::held_start(st, file, &mut taken);
+        st.sidecars[file] = taken;
+    }
     let Some(app) = st.window.app.upgrade() else {
         return;
     };
@@ -783,7 +790,9 @@ pub(crate) mod tests {
         let path = st.files[0].clone();
         let mut edit = Edit::default();
         edit.light.exposure = 1.25;
-        st.work.merge_edits.insert(path.clone(), edit.clone());
+        st.work
+            .merge_edits
+            .insert(path.clone(), edit.clone().into());
         crate::panel::merge::held(&mut st);
         assert_eq!(app.get_sync_note(), "1 edit not saved");
         std::fs::create_dir_all(&missing).expect("the folder");

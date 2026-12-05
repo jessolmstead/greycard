@@ -375,7 +375,7 @@ fn the_menu_and_the_sidebar_make_fill_and_open_a_collection() {
     assert_eq!(names(&state.borrow()), ["selects/x.tif", "shoot/z.tif"]);
     app.invoke_select(1);
     app.invoke_frame_menu_asked(1);
-    app.invoke_collection_menu_remove();
+    app.invoke_collection_menu_remove(id.as_str().into());
     land_sent(state, app, worker);
     assert_eq!(names(&state.borrow()), ["selects/x.tif"]);
     assert_eq!(hints(&s, &id), ["selects/x.tif"]);
@@ -1144,7 +1144,7 @@ fn a_version_in_a_collection_is_its_own_tile_and_mark() {
     // kept.
     app.invoke_select(1);
     app.invoke_frame_menu_asked(1);
-    app.invoke_collection_menu_remove();
+    app.invoke_collection_menu_remove(id.as_str().into());
     land_sent(state, app, worker);
     assert_eq!(frames(&state.borrow()), [("shoot/x.tif".to_string(), None)]);
     let refs = state
@@ -1939,7 +1939,12 @@ fn the_frame_menus_lists_fit_the_window() {
     // binary under 400 names.
     let exe = std::env::current_exe().unwrap();
     state.borrow_mut().work.edit_in.apps = (0..400)
-        .map(|i| (exe.clone(), format!("App {i:03}")))
+        .map(|i| crate::panel::edit_in::Listed {
+            path: exe.clone(),
+            name: format!("App {i:03}"),
+            takes: crate::edit_in::Takes::Tiff,
+            ..Default::default()
+        })
         .collect();
     let title = |msgid: &str| crate::i18n::text(msgid);
     for height in [950.0, 420.0] {
@@ -2033,7 +2038,12 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         shoots(state, app, n);
         let exe = std::env::current_exe().unwrap();
         state.borrow_mut().work.edit_in.apps = (0..n)
-            .map(|i| (exe.clone(), format!("App {i:04}")))
+            .map(|i| crate::panel::edit_in::Listed {
+                path: exe.clone(),
+                name: format!("App {i:04}"),
+                takes: crate::edit_in::Takes::Tiff,
+                ..Default::default()
+            })
             .collect();
         app.invoke_select(0);
         app.set_busy(false);
@@ -2102,4 +2112,103 @@ fn no_list_fed_menu_passes_the_texture_limit() {
         press(app, Key::Escape);
         teardown(s);
     }
+}
+
+/// The frame menu's Remove from names every collection the frame is
+/// in, in any view, the one open first; each takes the frame out of
+/// its own collection alone, and a frame in none is offered none.
+#[test]
+fn the_frame_menu_removes_from_each_collection_the_frame_is_in() {
+    use crate::testing::{menu_entries, press, settle};
+    use slint::platform::Key;
+    let s = setup("held");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    // Made in the store, as the sheet makes them: a sheet closed by a
+    // call leaves the keys where no menu takes them from.
+    let made = |name: &str, cells: Vec<usize>| -> String {
+        let mut st = state.borrow_mut();
+        let frames = frames_of(&st, &cells);
+        let mut c = Collection::new(name);
+        c.add(&frames);
+        let id = c.id.clone();
+        st.views.collections.list.push(c);
+        st.views.collections.sort();
+        st.views.collections.save(&id);
+        show(&st, app);
+        id
+    };
+    let x = row_of(&state.borrow(), &s.files[0]);
+    app.invoke_select(x);
+    // The grid laid out under the selection before a menu is opened
+    // over it.
+    settle(app);
+    // x and z in Cover; x alone in Prints.
+    let cover = made("Cover", vec![1, 3]);
+    let prints = made("Prints", vec![1]);
+    // The menu's entries that name a collection, top first: no other
+    // entry ends with one's name.
+    let removes = |row: i32| -> Vec<String> {
+        app.set_menu_at(row);
+        settle(app);
+        assert!(
+            crate::panel::side_buttons::popups(app) > 0,
+            "the menu is up"
+        );
+        menu_entries(app)
+            .iter()
+            .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+            .filter(|l| l.ends_with("Cover") || l.ends_with("Prints"))
+            .collect()
+    };
+    let close = || {
+        press(app, Key::Escape);
+        settle(app);
+        assert_eq!(crate::panel::side_buttons::popups(app), 0);
+        app.set_menu_at(-1);
+        settle(app);
+    };
+    let from = |name: &str| crate::i18n::text("Remove from {}").replace("{}", name);
+
+    // Every root open, no collection: both, in the sidebar's order.
+    state.borrow_mut().views.picked = Vec::new();
+    assert_eq!(removes(x), [from("Cover"), from("Prints")]);
+    close();
+    // x, y and z chosen: each says how many of them it holds.
+    state.borrow_mut().views.picked = vec![1, 2, 3];
+    let of = |n: usize, name: &str| {
+        crate::tr!(
+            "Remove {n} frame from {}" | "Remove {n} frames from {}" % n,
+            name
+        )
+    };
+    assert_eq!(removes(x), [of(2, "Cover"), of(1, "Prints")]);
+    close();
+    state.borrow_mut().views.picked = Vec::new();
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    assert!(removes(y).is_empty(), "y is in none");
+    close();
+
+    // Prints open: Prints first, then Cover, which x is in too.
+    app.invoke_collection_picked(prints.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(names(&state.borrow()), ["shoot/x.tif"]);
+    app.invoke_select(0);
+    assert_eq!(removes(0), [from("Prints"), from("Cover")]);
+    // Cover's, by the keys: down past every entry above it.
+    let downs = menu_entries(app)
+        .iter()
+        .position(|e| e.accessible_label().as_deref() == Some(from("Cover").as_str()))
+        .unwrap()
+        + 1;
+    for _ in 0..downs {
+        press(app, Key::DownArrow);
+    }
+    press(app, Key::Return);
+    settle(app);
+    land_sent(state, app, worker);
+    assert_eq!(hints(&s, &cover), ["shoot/z.tif"], "x out of Cover");
+    assert_eq!(hints(&s, &prints), ["shoot/x.tif"], "and still in Prints");
+    assert_eq!(names(&state.borrow()), ["shoot/x.tif"], "Prints still open");
+    teardown(s);
 }

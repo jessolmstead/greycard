@@ -271,6 +271,9 @@ pub(crate) struct Develop {
     /// handle, and where it was on the view.
     pub(crate) retouching: Option<RetouchMethod>,
     pub(crate) patch_stroke: Option<usize>,
+    /// The repair tool's strokes since it was taken, for Shift's
+    /// straight stroke on from the last one's end.
+    pub(crate) straight: Option<crate::panel::straight::Session>,
     /// The strokes painted with the Fill in hand and not yet made.
     pub(crate) painted: crate::panel::painted::Painted,
     /// A chosen Fill resized by a slider still held: made again when
@@ -280,6 +283,12 @@ pub(crate) struct Develop {
     /// patch id, as the last develop to apply them said: a patch the
     /// generative remove made has "Another" on its row.
     pub(crate) fill_engines: HashMap<u64, crate::ai::Engine>,
+    /// The Fill patches of the open frame's edit that did not run as it
+    /// asks, by patch id, and why, as its last develop said: each row
+    /// has a sign while it is so. Every develop says it again, a kept
+    /// one included, and another frame shows none of them, its panel
+    /// up before its develop lands.
+    pub(crate) fills_missed: crate::panel::retouch::FillsMissed,
     pub(crate) patch_drag: Option<(Patch, usize, (f32, f32))>,
     /// The patch handles' positions on the view, one model for the
     /// life of the window, as the masks' are.
@@ -317,6 +326,14 @@ pub(crate) struct Develop {
     /// The learned masks' rasters as the worker made them, with the
     /// shape each was made for.
     pub(crate) learned: HashMap<Key, (Shape, Arc<Raster>)>,
+    /// The copy open's depth map as the worker last made it for what
+    /// the copy wants (`panel::mask::depth_held`), which every Depth
+    /// shape on it reads; let go with `learned`.
+    pub(crate) depth: Option<Arc<greycard_edit::brush::Raster16>>,
+    /// Whether the depth model was in the store when it was last looked
+    /// for: one there since lets the failed Depth shapes be asked again
+    /// (`panel::mask::depth_offered_now`).
+    pub(crate) depth_in_store: bool,
     /// The shapes asked of the worker and not yet answered.
     pub(crate) asked: HashMap<Key, Shape>,
     /// The shapes the worker answered by failing (no runtime here, a
@@ -346,6 +363,14 @@ pub(crate) struct Develop {
     /// Those of `reasks` asked for: their answers do not turn the
     /// overlay on.
     pub(crate) quiet: std::collections::HashSet<Key>,
+    /// The learned shapes of the edit the open frame was last sent to
+    /// the worker with (`panel::mask::opened_with`): a mask made of one
+    /// of these was made as the frame opened, unasked by the user, and
+    /// is said in the log, not on the status line.
+    pub(crate) opened_shapes: HashMap<Key, Shape>,
+    /// The masks asked for again from their rows in this open: said on
+    /// the status line once made, as a shape just added is.
+    pub(crate) sought: std::collections::HashSet<Key>,
     /// The model store, to know what is there.
     pub(crate) store: Option<greycard_ai::Store>,
     /// What the lens database made of the open file.
@@ -359,6 +384,10 @@ pub(crate) struct Develop {
     /// The frame the LENS filter and Maker row were last set for: a
     /// filter typed is kept while it stays open.
     pub(crate) lens_frame: Option<crate::versions::Key>,
+    /// While Find a lens has words, the maker the Maker row showed when
+    /// they began (none for All): the row goes back to it when they are
+    /// cleared on a maker chosen meanwhile with no lens for the body.
+    pub(crate) lens_search_maker: Option<Option<String>>,
     /// The camera profiles the profile directory holds, and the open
     /// file's camera, for the panel's list and its warning.
     /// Replaced through `panel::assets::set_profiles`, which lets go
@@ -408,6 +437,8 @@ pub(crate) struct Develop {
     /// the window: replaced, the handle under the pointer would be
     /// made anew mid-drag and lose the press.
     pub(crate) mask_handles: Rc<VecModel<Pt>>,
+    /// A linear's lines on the view, one a handle, degrees.
+    pub(crate) mask_line_angles: Rc<VecModel<f32>>,
     /// An object's boxes and picks on the view.
     pub(crate) mask_boxes: Rc<VecModel<MaskBox>>,
     pub(crate) mask_picks: Rc<VecModel<MaskPick>>,
@@ -419,7 +450,7 @@ pub(crate) struct Develop {
     /// What the display table on the renderer was built for: the
     /// output space, the proof if one is on, and the monitor.
     pub(crate) lut_for: Option<(
-        export::Space,
+        export::Output,
         Option<display::Proof>,
         display::MonitorProfile,
     )>,
@@ -455,6 +486,10 @@ pub(crate) struct Develop {
     /// the new file's develop lands, rather than the new look over the
     /// old picture.
     pub(crate) held: Option<Edit>,
+    /// The masks `held` is drawn with: its frame's learned rasters and
+    /// depth map as they were when it was held, kept while it is and
+    /// let go with it (`panel::mask::held_let_go`).
+    pub(crate) held_masks: panel::mask::HeldMasks,
     pub(crate) status_kept: Option<slint::SharedString>,
     /// The view (the frame's size, the center, and the frame laid out)
     /// before a peek, put back after it: a hover over a row is not to

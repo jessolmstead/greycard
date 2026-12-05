@@ -874,6 +874,14 @@ fn the_lines_print_reads_the_lines_alone() {
     assert!(line.record_export(&theirs, exported("c.jpg", 3)));
     assert_ne!(export.to_json(), s.to_json());
     assert_eq!(print(&export), base, "export records");
+    // And hand-overs of the raw.
+    let mut handed = s.clone();
+    assert!(handed.record_handed(&shown, handed_to("a", 1)));
+    assert!(handed.record_handed(&first, handed_to("b", 2)));
+    let mut line = handed.line_mut(Some(&v)).unwrap();
+    assert!(line.record_handed(&theirs, handed_to("c", 3)));
+    assert_eq!(handed.to_json().matches("\"handed_over\"").count(), 3);
+    assert_eq!(print(&handed), base, "hand-overs");
     let mut label = s.clone();
     label.record_as(
         exposed(0.5),
@@ -1222,6 +1230,7 @@ fn mark() -> xmp::Adopted {
         file: "IMG_0001.xmp".into(),
         len: 10,
         hash: "abc".into(),
+        place: true,
     }
 }
 
@@ -1295,10 +1304,18 @@ fn exported(file: &str, at: u64) -> crate::Exported {
     }
 }
 
+/// A hand-over of the raw, by its app.
+fn handed_to(app: &str, at: u64) -> crate::HandedOver {
+    crate::HandedOver {
+        app: app.into(),
+        at,
+    }
+}
+
 /// The export records on the original's states, oldest first.
 fn records(s: &Sidecar) -> Vec<Vec<String>> {
-    sync::exports_of(&s.line)
-        .map(|r| r.iter().map(|e| e.file.clone()).collect())
+    sync::records_of(&s.line)
+        .map(|r| r.exports.iter().map(|e| e.file.clone()).collect())
         .collect()
 }
 
@@ -1357,6 +1374,40 @@ fn an_export_record_joins_rather_than_keeps() {
             assert_eq!(s.current.grain.amount, 0.4, "the preset taken");
         }
         assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty(), "{case}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// A hand-over noted by another writer while a slider moved here, and
+/// the reverse: it joins as an export does, and nothing is kept aside.
+#[test]
+fn a_hand_over_joins_rather_than_keeps() {
+    for there in [true, false] {
+        let (dir, raw, mut s) = saved(&format!("checked-handed-{there}"));
+        let shown = s.current().clone();
+        if there {
+            other_saves(&raw, Placement::Beside, 150, |o| {
+                assert!(o.record_handed(&shown, handed_to("PureRAW", 150)));
+            });
+            s.record(exposed(0.5));
+        } else {
+            assert!(s.record_handed(&shown, handed_to("PureRAW", 140)));
+            other_saves(&raw, Placement::Beside, 150, preset);
+        }
+        let checked = s.save_checked(&raw, Placement::Beside, &later());
+        assert_eq!(checked.unwrap(), Checked::Joined);
+        let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        for sc in [&s, &file] {
+            let on: Vec<&Edit> = sc
+                .history
+                .iter()
+                .filter(|h| !h.handed.is_empty())
+                .map(|h| &h.edit)
+                .chain((!sc.current_handed.is_empty()).then_some(&sc.current))
+                .collect();
+            assert_eq!(on, [&shown]);
+        }
+        assert!(kept_beside(&Sidecar::path_for(&raw)).is_empty());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }
@@ -1429,4 +1480,109 @@ fn not_lines_names_what_the_join_carries() {
     carried.retain(|k| k != "floors" && k != "history");
     carried.extend(["shape".to_string(), "set_aside".to_string()]);
     assert_eq!(carried, not_lines);
+}
+
+/// a frame with no `.gcd` whose load laid the camera's 3, as
+/// read; `ours` given here, then a save that finds another writer's
+/// first `.gcd`, which also laid the 3 and then gave `theirs`.
+fn laid_then_other(
+    name: &str,
+    ours: Option<crate::meta::Change>,
+    theirs: Option<crate::meta::Change>,
+) -> (Sidecar, Sidecar, usize) {
+    let dir = scratch(name);
+    let raw = dir.join("IMG_0001.CR3");
+    let laid = |c: Option<crate::meta::Change>| {
+        let mut s = Sidecar::default();
+        s.remember_fresh();
+        s.rating_as_read(3);
+        let mut all = [s];
+        if let Some(c) = c {
+            crate::meta_into(&mut all, &[0], c);
+        }
+        let [s] = all;
+        s
+    };
+    let mut other = laid(theirs);
+    other
+        .save_checked(&raw, Placement::Beside, &stamp(150))
+        .unwrap();
+    let mut s = laid(ours);
+    s.save_checked(&raw, Placement::Beside, &stamp(200))
+        .unwrap();
+    let disk = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    let kept = kept_beside(&Sidecar::path_for(&raw)).len();
+    greycard_core::testing::remove_dir_retry(&dir);
+    (s, disk, kept)
+}
+
+/// Another writer's explicit 0 or 2 over the camera's 3, saved before
+/// our first save of a label: theirs stands, ours the label, nothing
+/// kept aside.
+#[test]
+fn another_writer_s_rating_beats_laid_stars() {
+    use crate::meta::{Change, Label};
+    for want in [0u8, 2] {
+        let (held, disk, kept) = laid_then_other(
+            &format!("laid-beats-{want}"),
+            Some(Change::Label(Label::Green)),
+            Some(Change::Rating(want)),
+        );
+        assert_eq!(
+            (disk.meta.rating, disk.meta.label, kept),
+            (want, Label::Green, 0),
+            "{want}"
+        );
+        assert_eq!(held.meta.rating, want, "{want}");
+    }
+}
+
+/// Another writer's label only (its 3 laid, unstamped, as ours): the 3
+/// stays, nobody stamped as having given it.
+#[test]
+fn two_laid_threes_stay_unstamped() {
+    use crate::meta::{Change, Label};
+    let (_, disk, kept) = laid_then_other(
+        "laid-both-laid",
+        Some(Change::Label(Label::Green)),
+        Some(Change::Label(Label::Red)),
+    );
+    assert_eq!((disk.meta.rating, kept), (3, 0));
+    assert!(
+        disk.meta_at.rating.rev.is_empty(),
+        "{:?}",
+        disk.meta_at.rating
+    );
+}
+
+/// Two machines' first `.gcd`s of the same frame, each over the laid 3:
+/// one rated 5, the other cleared to 0 later; and one only labeled,
+/// the other cleared. A join gives the user's actions, either way round,
+/// and never the 3 over a stamped 0.
+#[test]
+fn a_join_never_brings_back_the_laid_stars() {
+    use crate::meta::{Change, Label};
+    let first = |c: Change, at: u64| {
+        let mut s = Sidecar::default();
+        s.rating_as_read(3);
+        let mut all = [s];
+        crate::meta_into(&mut all, &[0], c);
+        let [mut s] = all;
+        s.advance(&stamp(at));
+        Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap()
+    };
+    let five = first(Change::Rating(5), 100);
+    let zero = first(Change::Rating(0), 200);
+    let label = first(Change::Label(Label::Green), 300);
+    for (i, (a, b, want)) in [
+        (&five, &zero, 0u8),
+        (&zero, &five, 0),
+        (&label, &zero, 0),
+        (&zero, &label, 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(sync::join(a, b).meta.rating, want, "{i}");
+    }
 }

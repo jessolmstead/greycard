@@ -2,7 +2,7 @@
 // light, noise, detail, sharpening, the output sharpen, the vignette,
 // grain, the demosaic.
 
-import { Theme } from "../theme.slint";
+import { Theme, LabelColumn } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 
 export component LightSection inherits Section {
@@ -109,6 +109,7 @@ export component LightSection inherits Section {
     if root.show-highlight-fill: highlight-fill-switch := Toggle {
         // Light: the learned fill of clipped highlights
         label: @tr("Highlight fill");
+        column: LabelColumn.width;
         enabled: root.highlight-fill-takes;
         checked <=> root.highlight-fill;
         toggled => { root.develop-changed(); }
@@ -198,6 +199,9 @@ export component NoiseSection inherits Section {
     // Why the learned tiers rest (an X-Trans raw), or "" when they do
     // not; the profiled denoise is unaffected.
     in property <string> learned-unavailable;
+    // Why the tier the edit asks for did not run in the last develop,
+    // the engine's own denoise in its place, or "".
+    in property <string> learned-missed;
     // The learned tiers rest because the card was lost under one: Try
     // again, beside the hint, takes the card's record off and develops
     // again.
@@ -219,7 +223,9 @@ export component NoiseSection inherits Section {
 
     title: @tr("NOISE");
     icon: @image-url("../icons/sparkles.svg");
-    hint: root.unavailable != "" ? root.unavailable : root.learned-unavailable;
+    hint: root.unavailable != "" ? root.unavailable
+        : root.learned-unavailable != "" ? root.learned-unavailable
+        : root.denoise-learned != "off" ? root.learned-missed : "";
     collapsed <=> root.collapsed-noise;
     switchable: true;
     on <=> root.noise-enabled;
@@ -300,8 +306,9 @@ export component NoiseSection inherits Section {
             clicked => { root.merge-again(); }
         }
     }
-    Toggle {
+    denoise-toggle := Toggle {
         label: @tr("Denoise");
+        column: LabelColumn.width;
         enabled: root.unavailable == "" && root.denoise-learned == "off";
         checked <=> root.denoise;
         toggled => { root.develop-changed(); }
@@ -525,8 +532,9 @@ export component SharpenSection inherits Section {
     switchable: true;
     on <=> root.sharpen;
     switched => { root.develop-changed(); }
-    Toggle {
+    auto-radius-toggle := Toggle {
         label: @tr("Auto radius");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.sharpen-auto-radius;
         toggled => { root.develop-changed(); }
@@ -551,15 +559,16 @@ export component SharpenSection inherits Section {
         enabled: root.sharpen;
         minimum: 5;
         maximum: 50;
-        default: 20;
+        default: 10;
         step: 1;
         steps: Steps.whole;
         value <=> root.sharpen-iterations;
         text: round(root.sharpen-iterations);
         changed(v) => { root.develop-changed(); }
     }
-    Toggle {
+    auto-threshold-toggle := Toggle {
         label: @tr("Auto threshold");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.sharpen-auto-threshold;
         toggled => { root.develop-changed(); }
@@ -579,9 +588,10 @@ export component SharpenSection inherits Section {
             : round(root.sharpen-threshold * 100) + "%";
         changed(v) => { root.develop-changed(); }
     }
-    Toggle {
+    show-mask-toggle := Toggle {
         // Sharpen: show where the sharpen lands
         label: @tr("Show mask");
+        column: LabelColumn.width;
         enabled: root.sharpen;
         checked <=> root.show-sharpen-mask;
         toggled => { root.view-changed(); }
@@ -741,6 +751,7 @@ export component GrainSection inherits Section {
     in-out property <bool> collapsed-grain;
     in-out property <float> grain-amount;
     in-out property <float> grain-size;
+    in-out property <float> grain-roughness;
     in-out property <string> grain-kind;
     // A mask's own Grain names the mask it is under, as the other
     // sections of its look do; empty for the picture's. A mask's is an
@@ -775,7 +786,7 @@ export component GrainSection inherits Section {
         label: @tr("Amount");
         enabled: root.grain-enabled;
         minimum: 0;
-        maximum: 1;
+        maximum: 2;
         default: 0;
         step: 0.01;
         steps: Steps.percent;
@@ -794,6 +805,20 @@ export component GrainSection inherits Section {
         steps: Steps.hundredths;
         value <=> root.grain-size;
         text: round(root.grain-size * 100) / 100 + "\u{2030}";
+        changed(v) => { root.view-changed(); }
+    }
+    // 0 to 100, its default (50) the grain as it was before it had one.
+    if !root.local: roughness-slider := EditSlider {
+        label: @tr("Roughness");
+        enabled: root.grain-enabled;
+        minimum: 0;
+        maximum: 1;
+        default: 0.5;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.grain-roughness;
+        scale: 100;
+        text: round(root.grain-roughness * 100) + "";
         changed(v) => { root.view-changed(); }
     }
     if !root.local: Rectangle { height: Theme.space-1; }

@@ -153,6 +153,9 @@ pub(crate) struct Views {
     /// its panel read-only, and opened when the read lands if it is
     /// still the pick. Nothing of the panel's is saved for it.
     pub(crate) pick_pending: Option<PathBuf>,
+    /// The frame the frame menu's Go to folder asked for, chosen when
+    /// the list it opened lands (`panel::go_to_folder`).
+    pub(crate) go_to: Option<panel::go_to_folder::Asked>,
     /// The "reading ..." line a pick or a read of mosaics put on the
     /// status, as shown: the pick's end clears the status only while it
     /// still says this, whatever the language.
@@ -179,6 +182,20 @@ pub(crate) struct Views {
     /// Files no picture could be made of: their cells are marked, and
     /// a snapshot of the grid counts them as filled.
     pub(crate) thumb_failed: Vec<bool>,
+    /// What each frame's picture is of, as the pool said with it
+    /// (`Outcome::Thumbnail::picture`), for the frames whose picture is
+    /// not simply the camera's: by frame, so a list renumbered keeps it.
+    pub(crate) pictures: HashMap<versions::Key, crate::edited_pictures::Picture>,
+    /// The frames whose edit was saved, pasted onto, or changed on disk
+    /// since their picture last came: behind their edit until the next
+    /// one does. The tile's marks (`browser::picture_marks`).
+    pub(crate) saved_since: std::collections::HashSet<versions::Key>,
+    /// The frames asked for their picture again while they may show one
+    /// (`rows::ask_shown`), and when, until a picture the worker began
+    /// after that comes: by frame, so a list renumbered meanwhile, which
+    /// drops what the pool has queued or in hand, asks for them again
+    /// with the cells that hold none (`roots::owed_thumbnails`).
+    pub(crate) asked_again: HashMap<versions::Key, std::time::Instant>,
     pub(crate) thumb_asked: Vec<u32>,
     pub(crate) thumb_want: u32,
     /// Files whose camera's frame a row told since their pictures were

@@ -38,6 +38,7 @@ use greycard_edit::mask::Shape;
 use greycard_edit::retouch::{Patch, Retouch};
 
 mod card;
+mod depth;
 mod fill;
 mod fill_disk;
 mod mattes;
@@ -49,6 +50,7 @@ mod rasters;
 mod test_support;
 
 pub use card::*;
+pub use depth::*;
 pub use fill::*;
 pub use fill_disk::*;
 pub use mattes::*;
@@ -121,12 +123,13 @@ pub struct Ai {
     /// ([`Ai::set_shown`]).
     shown: Option<crate::shown::Shown>,
     /// Each fill refused for the card's memory, by patch id, with the
-    /// patch, its window, the card's free memory then, and why: neither
+    /// patch, its window, the card's free memory then, the need, why,
+    /// and whether the rest was greycard's own ([`Holder::Editor`]): neither
     /// counted ahead nor asked of the card again by a develop
     /// ([`Ai::still_refused`]) until something changes, so a fill the
     /// card stays short of does not bring a fill round, and a
     /// give-back, on every develop.
-    refused: HashMap<u64, (Patch, Window, u64, u64, String)>,
+    refused: HashMap<u64, (Patch, Window, u64, u64, String, bool)>,
     /// Removals of a window run at 1024 refused at 1024, by patch id,
     /// with the patch and its window, before the card was given back
     /// across the worker's models ([`Ai::card_given_back`]).
@@ -141,6 +144,10 @@ pub struct Ai {
     fill_fallback: bool,
     /// The preview of base develop `stamp`, and its luma.
     preview: Option<(u64, Rgb8, Vec<f32>)>,
+    /// The open frame's own render's curve (`walk::Meta::own_curve`),
+    /// which the preview is finished under where the edit asks for the
+    /// file's own render, as the window finishes it ([`Ai::frame_curve`]).
+    own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     embedding: Option<(u64, Embedding)>,
     /// The People model and its phrase table, loaded on the first part.
     sam3: Option<Sam3>,
@@ -186,6 +193,35 @@ pub struct Ai {
     /// The print a raster is being made again under: hashed into its
     /// disk slot, so it is kept apart from the base's.
     salt: Option<u64>,
+    /// The last depth map made or read, by its key ([`Ai::depth_map`]):
+    /// one for every Depth shape on the frame.
+    depth: Option<depth::KeptDepth>,
+    /// The depth model's session, held for an export set alone
+    /// ([`Ai::set_patience`]); the window's runs let it go.
+    depth_session: Option<greycard_ai::Depth>,
+    /// The lens database the depth picture is corrected with, loaded
+    /// at its first use.
+    depth_lenses: Option<(Option<String>, Option<Arc<greycard_lens::Database>>)>,
+    /// The depth model's session held while the thumbnails' masks are
+    /// made frame after frame ([`Ai::keep_depth`]).
+    depth_kept: bool,
+    /// The key and fills of the map last given to the window
+    /// ([`Ai::gave_depth`]): what a develop's map is stale against.
+    depth_given: Option<(Print, Option<u64>)>,
+    /// The test's stand-in counts as loaded until it would be let go.
+    #[cfg(any(test, feature = "testing"))]
+    depth_test_loaded: bool,
+    /// How many times the depth model was loaded: for a test.
+    #[cfg(any(test, feature = "testing"))]
+    depth_loads: usize,
+    /// A depth map made with no model, from the model's picture, at
+    /// the model's own scale, near 0 and far 1: for a test of when the
+    /// map is made and what reads it.
+    #[cfg(any(test, feature = "testing"))]
+    pub depth_by_test: Option<fn(&Rgb8) -> greycard_ai::Mask>,
+    /// How many times the depth model, or the test's stand-in, ran.
+    #[cfg(any(test, feature = "testing"))]
+    depth_runs: usize,
     /// The retouched picture's kept work while the base's is in the
     /// fields, and the other way round while a shape is made again.
     other_side: Side,
@@ -238,6 +274,16 @@ pub struct Ai {
     /// The most of [`Ai::offer_by_test`] read so far, 0 for none.
     #[cfg(any(test, feature = "testing"))]
     offer_read_by_test: std::sync::atomic::AtomicU64,
+    /// The budget the backend offers this process now, beside a test's
+    /// free figure ([`Ai::card_budget`]): its own, apart from the most
+    /// offered ([`Ai::offer_by_test`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub budget_by_test: Option<u64>,
+    /// Bytes of the card a test has held by something outside the
+    /// models (a picture delivered and not yet let go), taken off its
+    /// free figure at every read.
+    #[cfg(any(test, feature = "testing"))]
+    pub held_by_test: Option<Arc<std::sync::atomic::AtomicU64>>,
     /// Each fill begun, by name, and the side it ran at
     /// ([`Ai::room_for_remove`]), a test's fill being made with no model.
     #[cfg(any(test, feature = "testing"))]
@@ -255,6 +301,17 @@ pub struct Ai {
     /// for the card's memory, taken with the refusal: what the window
     /// says of it ([`Ai::take_short_figures`]).
     short_figures: Option<(u64, u64)>,
+    /// The last short `room` met was greycard's own memory
+    /// ([`Holder::Editor`]): the window says so rather than blame
+    /// another program. Taken with the figures.
+    short_ours: bool,
+    /// The window's side of the card, lent for a removal still short
+    /// once the engine has let go of what it can
+    /// ([`Ai::set_window_card`]).
+    window_card: Option<Arc<dyn WindowCard>>,
+    /// What the window lent for the open frame's removals, held across
+    /// them until the worker ends it ([`Ai::end_window_loan`]).
+    window_loan: Option<WindowLoan>,
     /// A fill's model ran since the card was last given back
     /// ([`give_back_card`]).
     fills_ran: bool,
@@ -363,6 +420,7 @@ impl Ai {
             due_at_512: HashMap::new(),
             fill_fallback: false,
             preview: None,
+            own_curve: None,
             embedding: None,
             sam3: None,
             presets: None,
@@ -379,6 +437,19 @@ impl Ai {
             given: HashMap::new(),
             fell_back: std::collections::HashSet::new(),
             salt: None,
+            depth: None,
+            depth_session: None,
+            depth_lenses: None,
+            depth_kept: false,
+            depth_given: None,
+            #[cfg(any(test, feature = "testing"))]
+            depth_test_loaded: false,
+            #[cfg(any(test, feature = "testing"))]
+            depth_loads: 0,
+            #[cfg(any(test, feature = "testing"))]
+            depth_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            depth_runs: 0,
             other_side: Side::default(),
             awaiting_fp16: None,
             disk: true,
@@ -404,6 +475,10 @@ impl Ai {
             #[cfg(any(test, feature = "testing"))]
             offer_read_by_test: std::sync::atomic::AtomicU64::new(0),
             #[cfg(any(test, feature = "testing"))]
+            budget_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
+            held_by_test: None,
+            #[cfg(any(test, feature = "testing"))]
             ran_at_by_test: Vec::new(),
             #[cfg(any(test, feature = "testing"))]
             unet_by_test: None,
@@ -420,6 +495,9 @@ impl Ai {
             hit_short: false,
             short_failed: false,
             short_figures: None,
+            short_ours: false,
+            window_card: None,
+            window_loan: None,
             denoiser_tiling: None,
         }
     }
@@ -449,6 +527,26 @@ impl Ai {
         crate::mask_base::print(self.file.as_deref(), edit, turn, size)
     }
 
+    /// The open frame's own render's curve, from the develop the masks
+    /// are made on (`walk::Meta::own_curve`): the models' preview is
+    /// finished under it where the edit asks for the file's own render,
+    /// so the models see the picture the window shows. A new curve makes
+    /// the preview again, and what was made on the one before goes.
+    pub fn frame_curve(&mut self, curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>) {
+        if self.own_curve != curve {
+            self.own_curve = curve;
+            self.preview = None;
+            self.embedding = None;
+            self.encodings.clear();
+            self.people = None;
+        }
+    }
+
+    /// The open file, which the frame's depth picture is read from.
+    pub fn open_file(&self) -> Option<&Path> {
+        self.file.as_deref()
+    }
+
     /// Another file: nothing made so far applies.
     pub fn forget(&mut self, file: Option<PathBuf>) {
         self.file = file;
@@ -456,6 +554,8 @@ impl Ai {
         self.retouched.clear();
         self.given.clear();
         self.fell_back.clear();
+        self.depth = None;
+        self.depth_given = None;
         self.other_side = Side::default();
         self.fills.clear();
         self.failed.clear();
@@ -465,6 +565,7 @@ impl Ai {
         self.short_at_1024.clear();
         self.due_at_512.clear();
         self.preview = None;
+        self.own_curve = None;
         self.embedding = None;
         self.scene = None;
         self.sky_cut = None;

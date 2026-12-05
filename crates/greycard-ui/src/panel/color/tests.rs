@@ -698,32 +698,23 @@ fn the_guide_is_the_held_hues_line_or_the_held_amounts_circle() {
         crate::WheelGuide::default()
     );
 
-    // Shift: center to rim along 90 degrees, up the picture, broken
-    // at the marker by its rim.
+    // Shift: unbroken ray from center to rim along 90 degrees, up the
+    // picture (`WheelMarker` sits above the guide).
     let g = wheel_guide(Hold::Hue, (90.0, 0.5), n);
-    let m = marker(90.0, 0.5);
     assert_eq!(g.kind, 1);
     assert_eq!((g.x0, g.y0), (0.5, 0.5));
-    assert!(near((g.x3, g.y3), (0.5, 0.5 - rim)) < 1e-5);
-    for p in [(g.x1, g.y1), (g.x2, g.y2)] {
-        assert!((p.0 - 0.5).abs() < 1e-5, "on the ray: {g:?}");
-        assert!((near(p, m) - MARKER_RIM).abs() < 1e-5, "{g:?}");
-    }
-    assert!(g.y1 > m.1 && m.1 > g.y2, "the marker between: {g:?}");
-    // At nothing the marker covers the center: no inner stroke.
+    assert!(near((g.x1, g.y1), (0.5, 0.5 - rim)) < 1e-5, "{g:?}");
+    // At nothing the ray still runs from center to rim along the hue.
     let g = wheel_guide(Hold::Hue, (0.0, 0.0), n);
-    assert_eq!((g.x0, g.y0), (g.x1, g.y1));
+    assert_eq!((g.x0, g.y0), (0.5, 0.5));
+    assert!(near((g.x1, g.y1), (0.5 + rim, 0.5)) < 1e-5, "{g:?}");
 
-    // Ctrl: the circle through the marker, its gap the marker's.
+    // Ctrl: full circle through the marker.
     let g = wheel_guide(Hold::Amount, (210.0, 0.6), n);
     let m = marker(210.0, 0.6);
     assert_eq!(g.kind, 2);
     assert!((g.r - near(m, (0.5, 0.5))).abs() < 1e-5, "{g:?}");
-    for p in [(g.x0, g.y0), (g.x1, g.y1)] {
-        assert!((near(p, (0.5, 0.5)) - g.r).abs() < 1e-5, "{g:?}");
-        assert!((near(p, m) - MARKER_RIM).abs() < 1e-5, "{g:?}");
-    }
-    // At nothing the marker covers the whole circle: none drawn.
+    // At nothing no circle is drawn.
     assert_eq!(wheel_guide(Hold::Amount, (210.0, 0.0), n).r, 0.0);
 }
 
@@ -1988,4 +1979,191 @@ fn capture_the_wheel_guides() {
             }
         }
     }
+}
+
+#[test]
+fn the_vector_marker_matches_the_former_raster_dot_position_at_every_size() {
+    // The former rasterizer drew the dot centered on pixel index
+    // `(cx, cy)` where pixel `i` has center `(i + 0.5) / n`. Verify
+    // `wheel_marker` lands on the exact same pixel coordinates across
+    // 1x and 2x wheel widths.
+    for n in [86usize, 96, 172, 176, 256, 352, 512] {
+        let radius = n as f32 / 2.0 - 1.0;
+        let center = (n as f32 - 1.0) / 2.0;
+        for (hue, strength) in [(0.0, 0.0), (0.0, 1.0), (90.0, 0.5), (215.0, 0.75)] {
+            let (mx, my) = wheel::place(hue, strength);
+            let old_cx = center + (2.0 * mx - 1.0) * radius;
+            let old_cy = center - (2.0 * my - 1.0) * radius;
+            let m = wheel_marker(hue, strength, n);
+            // Normalized coordinate `m.x` maps to pixel center `m.x * n - 0.5`.
+            let new_cx = m.x * n as f32 - 0.5;
+            let new_cy = m.y * n as f32 - 0.5;
+            assert!(
+                (new_cx - old_cx).abs() < 1e-4 && (new_cy - old_cy).abs() < 1e-4,
+                "n={n} ({hue}, {strength}): old=({old_cx}, {old_cy}) new=({new_cx}, {new_cy})"
+            );
+        }
+        let img = hue_circle_backdrop(n, &[]);
+        assert_eq!(img.size().width, n as u32);
+        assert_eq!(img.size().height, n as u32);
+    }
+}
+
+/// The sizes the backdrop cache holds, in order.
+fn cached_backdrops() -> Vec<usize> {
+    let mut sizes: Vec<usize> = BACKDROPS.with_borrow(|map| map.keys().copied().collect());
+    sizes.sort();
+    sizes
+}
+
+/// The panel at a frame, on the Develop tab, its sections opened.
+fn develop_panel(app: &App) -> (Rc<Shared>, Rc<Worker>) {
+    let st = crate::testing::state_for(app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    st
+}
+
+/// The cache keeps the backdrops of the sizes the panel lays out now,
+/// the row's, the enlarged wheel's, and the ring's, and drops those of
+/// sizes it has left, however many it has passed through.
+#[test]
+fn the_backdrop_cache_holds_only_the_sizes_in_use() {
+    let app = crate::testing::window(1);
+    let _st = develop_panel(&app);
+    app.set_grade_big_px(300.0);
+    app.set_tint_ring_px(180.0);
+    show_tint(&app);
+    for px in 90..130 {
+        app.set_grade_small_px(px as f32);
+        draw_wheels(&app);
+    }
+    assert_eq!(cached_backdrops(), [129, 180]);
+    // An enlarged wheel's size goes as the row's did.
+    app.set_grade_big(1);
+    for px in 300..320 {
+        app.set_grade_big_px(px as f32);
+        draw_wheels(&app);
+    }
+    app.set_tint_ring_px(190.0);
+    show_tint(&app);
+    assert_eq!(cached_backdrops(), [129, 190, 319]);
+}
+
+/// A drag of the panel's edge changes the wheels' widths a pixel at a
+/// time: the backdrops shown stay as they were, none drawn, until the
+/// width has stood still, and then are drawn once at the width it
+/// stopped at.
+#[test]
+fn a_resize_in_progress_draws_no_backdrop_until_it_stands_still() {
+    let app = crate::testing::window(1);
+    let _st = develop_panel(&app);
+    let shown = |app: &App| {
+        (
+            app.get_grade_images().row_data(0).unwrap().size().width,
+            app.get_tint_image().size().width,
+        )
+    };
+    let before = shown(&app);
+    let cached = cached_backdrops();
+    for px in 100..140 {
+        app.set_grade_small_px(px as f32);
+        app.set_tint_ring_px(px as f32 + 100.0);
+        app.invoke_wheel_resized();
+        i_slint_backend_testing::mock_elapsed_time(RESIZE_SETTLE / 3);
+        assert_eq!(shown(&app), before, "redrawn mid-drag at {px}");
+        assert_eq!(cached_backdrops(), cached, "drawn mid-drag at {px}");
+    }
+    i_slint_backend_testing::mock_elapsed_time(RESIZE_SETTLE);
+    assert_eq!(shown(&app), (139, 239));
+    assert_eq!(cached_backdrops(), [139, 239]);
+}
+
+/// The marker's dark rim in the row's first wheel, drawn at a scale of
+/// one in Charcoal with the grading on or off: its dark pixels, and
+/// those of the bitmap dot drawn before the marker was a vector (a
+/// white disc a thirty-second of 96 pixels in radius, its rim half
+/// that again), scaled to the wheel as it is shown.
+fn marker_rim_at_1x(enabled: bool) -> (usize, f32) {
+    use crate::testing;
+    testing::drawing_backend();
+    let app = testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1200.0, 3000.0));
+    app.global::<crate::Theme>().set_name("Charcoal".into());
+    let _st = develop_panel(&app);
+    let (hue, strength) = (200.0, 0.5);
+    app.set_grade_hues(grade_model(&[hue, 0.0, 0.0]));
+    app.set_grade_saturations(grade_model(&[strength, 0.0, 0.0]));
+    app.set_grading_enabled(enabled);
+    draw_wheels(&app);
+    let _ = wheel(&app, 0);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_secs(1));
+    let (at, size) = testing::by_key(&app, GRADE_WHEEL, 0);
+    // The picture lies 4 px inside the wheel's box.
+    let ew = size.width - 8.0;
+    let m = app.get_grade_markers().row_data(0).unwrap();
+    let (cx, cy) = (at.x + 4.0 + m.x * ew, at.y + 4.0 + m.y * ew);
+    let shot = app.window().take_snapshot().expect("a drawing backend");
+    let (w, px) = (shot.width() as usize, shot.as_bytes());
+    let lum = |x: usize, y: usize| {
+        let p = &px[(y * w + x) * 4..][..3];
+        p.iter().map(|&v| v as u32).sum::<u32>() / 3
+    };
+    let (x0, x1, y0, y1) = (
+        (cx - 8.0) as usize,
+        (cx + 8.0) as usize,
+        (cy - 8.0) as usize,
+        (cy + 8.0) as usize,
+    );
+    // Dark: the rim's own ink and not its blend with the wheel, below
+    // the wheel round the marker by a margin.
+    let wheel = (lum(x0, y0) + lum(x1, y0) + lum(x0, y1) + lum(x1, y1)) / 4;
+    let dark = (y0..y1)
+        .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+        .filter(|&(x, y)| lum(x, y) + 10 <= wheel.min(60))
+        .count();
+    let n = 96usize;
+    let (radius, center, dot) = (
+        n as f32 / 2.0 - 1.0,
+        (n as f32 - 1.0) / 2.0,
+        n as f32 / 32.0,
+    );
+    let (mx, my) = wheel::place(hue, strength);
+    let (ox, oy) = (
+        center + (2.0 * mx - 1.0) * radius,
+        center - (2.0 * my - 1.0) * radius,
+    );
+    let mut old = 0;
+    for y in 0..n {
+        for x in 0..n {
+            let d = (x as f32 - ox).hypot(y as f32 - oy);
+            if d >= dot && d < 1.5 * dot {
+                old += 1;
+            }
+        }
+    }
+    (dark, old as f32 * (ew / n as f32).powi(2))
+}
+
+/// At a scale of one the rim weighs what the bitmap dot's did.
+#[test]
+fn the_markers_rim_at_1x_weighs_the_bitmap_dots() {
+    let (dark, old) = marker_rim_at_1x(true);
+    assert!(
+        dark as f32 >= 0.8 * old && dark as f32 <= 1.5 * old,
+        "{dark} dark pixels against the bitmap's {old}"
+    );
+}
+
+/// Switched off, the marker keeps its dark rim, as the dimmed bitmap
+/// dot did, rather than fading to a light spot.
+#[test]
+fn a_switched_off_marker_keeps_its_rim() {
+    let (dark, old) = marker_rim_at_1x(false);
+    assert!(
+        dark as f32 >= 0.8 * old,
+        "{dark} dark pixels against the bitmap's {old}"
+    );
 }

@@ -115,6 +115,13 @@ struct Params {
     // tint, norm.
     grain0: vec4<f32>,
     grain1: vec4<f32>,
+    // The Roughness (`Grain::rough`, `Rough::shader`): how far the
+    // crystals are drawn alike, pulled to their places, and the factor
+    // on the fading candidates' weight, and the scale on the field;
+    // how far they gather into clusters, and the clusters' pitch. At
+    // the default 0, 0, 1, 1; 0, 1.
+    grain2: vec4<f32>,
+    grain3: vec4<f32>,
     // The canvas outside the frame: a UI color (`Theme`'s, the
     // panel's choice), already encoded, so it skips the display
     // table below rather than going through it.
@@ -203,7 +210,7 @@ struct Params {
     minify: vec4<f32>,
     // In x the midtones, stops of shift by the guide plane's
     // luminance as the highlights and shadows are; `finish.rs` says
-    // where it acts. In y the picture's acting grain Amount, 0 to 1,
+    // where it acts. In y the picture's acting grain Amount, 0 to 2,
     // which the masks' Amounts add to (`Grain::drawn`, `grain_share`).
     tone: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
@@ -266,6 +273,9 @@ struct Params {
     g_cube0: vec4<f32>,
     g_cube1: vec4<f32>,
     g_cube2: vec4<f32>,
+    // The texels `wide_mean` is read at, lowest (xy) and highest (zw):
+    // none while it does not hold this draw's (`wide_held`).
+    wide_box: vec4<f32>,
 };
 
 // A local adjustment: its look's parameters as the global ones are
@@ -325,7 +335,10 @@ struct Local {
 // window (a: hue in degrees, half its width, the hue's feather, the
 // chroma floor; b.x the floor's feather); kind 6 a brush that paints
 // on the mask and has cut, read as kind 2 is, its paint in its layer
-// and its cut in the next, joined in `mask_at`. The low two bits of the
+// and its cut in the next, joined in `mask_at`; kind 7 a depth window
+// (a: near, far, and their feathers; b as kind 2's) over the frame's
+// depth map, its high bytes in its layer and its low ones in the next.
+// The low two bits of the
 // flags are the mode (0 adds, 1 subtracts, 2 intersects); bit 2
 // inverts.
 struct Shape {
@@ -441,6 +454,10 @@ const LUMA: vec3<f32> = vec3<f32>(0.2627, 0.6780, 0.0593);
 // The camera profile's tone curve, as `ToneCurve::table`: 4096 steps
 // over 0..1, a sample at each end.
 @group(0) @binding(17) var<storage, read> profile_curve: array<f32>;
+// The black and white's wide mean at the source's size and the
+// preview's white, Oklab L, a, and b (`fs_wide`), read where
+// `p.wide_box` says; a texel of nothing while it holds no mean.
+@group(0) @binding(18) var wide_mean: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -588,6 +605,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var sample = vec3<f32>(0.0);
     var mean = vec2<f32>(0.0);
     var have_mean = false;
+    // #if MASKS
     if (p.range.x > 0.5) {
         let own = p.range_sample.x > 0.5 && all(textureDimensions(range_src) == textureDimensions(src));
         var ts = t;
@@ -615,6 +633,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             sample = vec3<f32>(lab0.x, m * exp2(p.range.z / 3.0));
         }
     }
+    // #endif
     // The white balance here, rows: the preview's (the develop's own
     // white until a new one lands), and each local's own blended in
     // over it by its weight, as `white_at` in `finish.rs` blends them
@@ -637,6 +656,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The masks' grain Amounts here, summed by their weights, as
     // `finish::grain_share` sums them.
     var grain_k = 0.0;
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let l = locals[k];
         let m = mask_at(l, uv, sample);
@@ -686,6 +706,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         look.tint = look.tint + w * l.tint.xy;
         if (l.shaded > 0.5) { look.shaded = true; }
     }
+    // #endif
     // The summed contrast held at `MIN_CONTRAST`, as `finish_pixel_with`
     // holds it: two stacked flattenings cannot flatten past it, and
     // `pow` of zero to a power of zero or under is undefined here.
@@ -706,6 +727,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     var td = t;
     // The sharpen's delta first, the develop's last op undone or done
     // again, as `detail::apply` puts it on.
+    // #if MASKS
     if (p.detail_clip.w < 0.0) {
         detail_s = max(detail_s, 0.0);
     }
@@ -734,27 +756,54 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         }
         td = detail_at(td, bands, detail_k);
     }
+    // #endif
     var c = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td)) * exp2(look.exposure);
     // The pass only where it would change something, as
     // `oklab_pass_acts` in `finish.rs`: not for the switches alone.
+    // #if OKLAB
     var mixer_acts = false;
+    var lum_acts = false;
+    var shifts = false;
     for (var b = 0u; b < 8u; b = b + 1u) {
-        if (look.hue[b] != 0.0 || look.sat[b] != 0.0 || look.lum[b] != 0.0) {
-            mixer_acts = true;
+        if (look.hue[b] != 0.0 || look.sat[b] != 0.0) {
+            shifts = true;
+        }
+        if (look.lum[b] != 0.0) {
+            lum_acts = true;
         }
     }
-    mixer_acts = mixer_acts && look.mixer;
+    mixer_acts = (shifts || lum_acts) && look.mixer;
+    lum_acts = lum_acts && look.mixer;
     let color_acts = look.color && (look.saturation != 0.0 || look.vibrance != 0.0);
     if (mixer_acts || color_acts || look.bw || length(look.tint) > 0.0) {
         // The mixer and the black and white read their hue from the
         // source's mean a and b about this pixel, brought to this
         // exposure: Oklab's a and b scale with the cube root of a gain.
         var ab = vec2<f32>(0.0);
+        var wide = vec3<f32>(0.0);
         let by_mean = look.mixer || look.bw;
+        let by_wide = by_mean && look.bw;
+        // The bands read at the local mean's hue: a hue, saturation, or
+        // luminance slider's. With none read the mean is not worked
+        // out, nor their shares, which are nothing (`mix_color`).
+        let bands = shifts || lum_acts;
         if (by_mean) {
-            if (!have_mean) {
+            // The black and white's wider mean, about the same pixel, as
+            // `wide_lab_at` in `finish.rs`: drawn once for the source
+            // where it holds (`wide_held`), else worked out here from
+            // the local mean.
+            let held = by_wide && wide_held(tex_at);
+            if (!have_mean && (bands || (by_wide && !held))) {
                 mean = local_ab(tex_at);
             }
+            var wd = vec3<f32>(0.0, mean);
+            // #if BW
+            if (held) {
+                wd = textureLoad(wide_mean, vec2<i32>(floor(tex_at)), 0).xyz;
+            } else if (by_wide) {
+                wd = wide_lab(tex_at, mean);
+            }
+            // #endif
             // Under a local white the mean is taken with the pixel,
             // as `rebalanced` in `finish.rs`: rebuilt at the pixel's
             // own lightness, through the same matrix, and read again.
@@ -765,17 +814,22 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             // `wm · W⁻¹`: the preview's is not applied twice while a
             // global slider moves. With no preview the two are one.
             var m = mean;
+            // #if MASKS
             if (whited) {
                 let w = transpose(mat3x3<f32>(p.w0.xyz, p.w1.xyz, p.w2.xyz));
                 let shown = w * td;
-                let lin = from_oklab(vec3<f32>(to_oklab(shown).x, mean));
+                let l = to_oklab(shown).x;
                 let rel = transpose(mat3x3<f32>(wm0, wm1, wm2)) * inverse3(w);
-                m = to_oklab(rel * lin).yz;
+                m = to_oklab(rel * from_oklab(vec3<f32>(l, mean))).yz;
+                wd = to_oklab(rel * from_oklab(wd));
             }
+            // #endif
             ab = m * exp2(look.exposure / 3.0);
+            wide = wd * exp2(look.exposure / 3.0);
         }
-        c = mix_color(c, look, ab, by_mean);
+        c = mix_color(c, look, ab, wide, by_mean, bands);
     }
+    // #endif
     // The guide is the scene's, before any exposure, as `local_ab`
     // is: the exposure here is a shift of it in stops and the contrast
     // a scale. Nothing to read means the pixel's own luminance, as
@@ -794,20 +848,28 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // shape and a clip at white, not a second curve.
     // 2: AgX.
     // 3: the camera profile's own curve.
+    // #if PROFILE
     if (p.curve > 2.5) {
         c = tone_profile(shaped);
-    } else if (p.curve > 1.5) {
+    } else
+    // #endif
+    // #if AGX
+    if (p.curve > 1.5) {
         c = tone_agx(shaped);
-    } else if (p.curve > 0.5) {
+    } else
+    // #endif
+    if (p.curve > 0.5) {
         c = clamp(shaped, vec3<f32>(0.0), vec3<f32>(1.0));
     } else {
         c = tone(gamut_floor(shaped, p.white.x));
     }
     // A profile's curve can leave the working cube under zero; its lower
     // faces take the clamp's place there.
+    // #if PROFILE
     if (p.curve > 2.5) {
         c = gamut_into_working(c);
     }
+    // #endif
     // The point curves, on the encoded working-space value, before the
     // matrix, as `finish.rs` does; then the color curves.
     let curves_in = encode(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
@@ -826,19 +888,29 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(curved, scope_weight(count, weights));
     }
     c = decode(curved);
+    // #if SHADE
     if (look.shaded) {
         c = shade(c, count, weights);
     }
+    // #endif
     // The look table, last before the output transform, as
     // `finish_pixel_with` has it: read at its cube for the gamut op,
     // clipped at its entry under AgX's rail (`Baked::agx_railed`).
+    // #if LOOK
     if (p.look.x > 0.0) {
+        // #if AGX
         if (p.curve > 1.5 && p.curve < 2.5) {
             c = look_at(c);
         } else {
+        // #endif
+        // #if GAMUT
             c = look_kept(c);
+        // #endif
+        // #if AGX
         }
+        // #endif
     }
+    // #endif
     // The vignette on the picture as shown, as `finish_pixel_display`
     // puts it on: after the look table, before the output sharpen.
     if (p.vignette_place.x > 0.5 && vignette_stops != 0.0) {
@@ -847,6 +919,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // The output sharpen, here between the look table and the output
     // transform, as `finish_reaching` puts it: the first pass leaves
     // the luminance it reads, the last its blur down that.
+    // #if OSHARP
     if (p.osharp.w > 0.5) {
         let l = osharp_luminance(c);
         if (p.osharp.w < 1.5) {
@@ -899,6 +972,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             }
         }
     }
+    // #endif
     // The proof's gamut mark is looked up at the working-space color,
     // before the gamut op brings it into the output: the mark is where
     // the proof's profile cannot hold the color the edit made, which is
@@ -911,12 +985,19 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // `finish_pixel_with` has it.
     // AgX keeps its own; every other curve's output goes through the
     // gamut op.
+    // #if AGX
     if (p.curve > 1.5 && p.curve < 2.5) {
         s = agx_output_rail(s, vec3<f32>(p.m0.w, p.m1.w, p.m2.w));
     } else {
+    // #endif
+    // #if GAMUT
         s = gamut_unclamped(gamut_output(), c);
+    // #endif
+    // #if AGX
     }
+    // #endif
     var e = encode(clamp(s, vec3<f32>(0.0), vec3<f32>(1.0)));
+    // #if GRAIN
     if (p.grain0.x > 0.0) {
         // Its strength here, the picture's Amount and the masks' added:
         // one field, scaled, and as it was to the bit at a factor of one.
@@ -929,6 +1010,7 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             e = grain_apply(noise, e);
         }
     }
+    // #endif
     // The scopes' analysis draw stops here, at the export space's
     // encoded values: what the file will hold, whatever the monitor.
     var d = e;
@@ -1051,16 +1133,50 @@ fn grain_pick(level: u32, cell: vec2<u32>) -> u32 {
     return grain_hash(cell.x, cell.y, 0x100u + level) & 3u;
 }
 
+// The clumps' slow value noise, -1 to 1, at a place in cells of its
+// lattice, as `clump` in `grain.rs` has it.
+fn grain_clump(at: vec2<f32>) -> f32 {
+    let c = floor(at);
+    let i = u32(c.x);
+    let j = u32(c.y);
+    let t = at - c;
+    let s = t * t * (3.0 - 2.0 * t);
+    let h00 = f32(grain_hash(i, j, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h10 = f32(grain_hash(i + 1u, j, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h01 = f32(grain_hash(i, j + 1u, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let h11 = f32(grain_hash(i + 1u, j + 1u, 0x200u) >> 8u) / 16777215.0 * 2.0 - 1.0;
+    let top = h00 + (h10 - h00) * s.x;
+    let bottom = h01 + (h11 - h01) * s.x;
+    return top + (bottom - top) * s.y;
+}
+
+// The grain at a place in the frame, as `Grain::at` has it: the field
+// at the size, and away from the default Roughness drawn more alike, or
+// gathered into clumps with a coarser field mixed in.
 fn grain_at(uv: vec2<f32>, aspect: f32) -> vec3<f32> {
-    let level = u32(p.grain0.y);
-    let f = p.grain0.z;
-    let pitch = f32(1u << level);
     let base_cell = 0.1 / 1000.0;
     let x = uv.x / base_cell + 64.0;
     let y = uv.y / aspect / base_cell + 64.0;
+    var sum = grain_field(u32(p.grain0.y), p.grain0.z, x, y);
+    if (p.grain2.w != 1.0) {
+        sum = sum * p.grain2.w;
+    }
+    return clamp(p.grain0.x, 0.0, 2.0) * p.grain1.w * sum;
+}
+
+// The crystals of the cell holding (x, y), in base cells, and its eight
+// neighbors at `level`, `f` of the way through its octave, as the
+// Roughness asks (`grain2`, `grain3`): `field` in `grain.rs`.
+fn grain_field(level: u32, f: f32, x: f32, y: f32) -> vec3<f32> {
+    let even = p.grain2.x;
+    let clumped = p.grain3.x;
+    let pitch = f32(1u << level);
     let ix = u32(max(floor(x / pitch), 1.0));
     let iy = u32(max(floor(y / pitch), 1.0));
-    let fade = (4.0 / (f * f) - 1.0) / 3.0;
+    var fade = (4.0 / (f * f) - 1.0) / 3.0;
+    if (even > 0.0) {
+        fade = fade * p.grain2.z;
+    }
     var sum = vec3<f32>(0.0);
     for (var j = 0u; j < 3u; j = j + 1u) {
         for (var i = 0u; i < 3u; i = i + 1u) {
@@ -1080,26 +1196,47 @@ fn grain_at(uv: vec2<f32>, aspect: f32) -> vec3<f32> {
                     slot = grain_pick(0u, home);
                 }
                 let h = grain_hash(home.x, home.y, slot + 1u);
-                let ox = f32(h & 0x3fu) / 63.0;
-                let oy = f32((h >> 6u) & 0x3fu) / 63.0;
-                let r = f32((h >> 12u) & 0x1fu) / 31.0;
+                var ox = f32(h & 0x3fu) / 63.0;
+                var oy = f32((h >> 6u) & 0x3fu) / 63.0;
+                var r = f32((h >> 12u) & 0x1fu) / 31.0;
                 let amp = f32((h >> 17u) & 0x7fu) / 127.0 * 2.0 - 1.0;
                 let t1 = f32((h >> 24u) & 0xfu) / 15.0 * 2.0 - 1.0;
                 let t2 = f32((h >> 28u) & 0xfu) / 15.0 * 2.0 - 1.0;
+                var strength = p.grain1.y + (1.0 - p.grain1.y) * abs(amp);
+                if (even > 0.0) {
+                    r = r + even * (0.5 - r);
+                    strength = strength + even * (1.0 - strength);
+                    // Towards the middle of the quarter of the cell it
+                    // stands for, in its home cell's own terms.
+                    let half = 0.5 * pitch;
+                    let mx = f32(2u * cell.x + (d & 1u)) * half + 0.5 * half - f32(home.x);
+                    let my = f32(2u * cell.y + (d >> 1u)) * half + 0.5 * half - f32(home.y);
+                    ox = ox + p.grain2.y * (mx - ox);
+                    oy = oy + p.grain2.y * (my - oy);
+                }
                 let radius = (p.grain0.w + p.grain1.x * r) * f * pitch;
                 let dx = f32(home.x) + ox - x;
                 let dy = f32(home.y) + oy - y;
                 let q = (dx * dx + dy * dy) / (radius * radius);
                 if (q >= 1.0) { continue; }
+                if (clumped > 0.0) {
+                    // Where it stands in the clusters: kept by chance,
+                    // and stronger in the thick of one.
+                    let at = vec2<f32>(f32(home.x) + ox, f32(home.y) + oy) / p.grain3.y;
+                    let g = grain_clump(at);
+                    let chance = 1.0 - 0.5 * clumped * (1.0 - g) * 0.5;
+                    let v = f32(grain_hash(home.x, home.y, 0x300u + slot) >> 8u) / 16777216.0;
+                    if (v >= chance) { continue; }
+                    strength = strength * (1.0 + 0.4 * clumped * g);
+                }
                 let bump = (1.0 - q) * (1.0 - q);
-                let strength = sign(amp) * (p.grain1.y + (1.0 - p.grain1.y) * abs(amp));
                 let weight = select(fade, 1.0, d == kept);
-                let g = bump * strength * weight;
+                let g = bump * (sign(amp) * strength) * weight;
                 sum = sum + g * vec3<f32>(1.0 + p.grain1.z * t1, 1.0 + p.grain1.z * t2, 1.0 - p.grain1.z * t1);
             }
         }
     }
-    return clamp(p.grain0.x, 0.0, 1.0) * p.grain1.w * sum;
+    return sum;
 }
 
 // The tonal weighting: peaks at 0.6, in the midtones and upper
@@ -1244,22 +1381,21 @@ fn shape_at(sh: Shape, uv: vec2<f32>, sample: vec3<f32>) -> f32 {
         s = 0.0;
     } else if (sh.kind == 4u) {
         // High never under low; an edge at an end of the scale open.
-        let low = sh.a.x;
-        let high = max(sh.a.y, low);
-        var rise = 1.0;
-        if (low > 0.0) {
-            rise = step_up(low - sh.a.z, low, sample.x);
-        }
-        var fall = 1.0;
-        if (high < 1.0) {
-            fall = step_up(-high - sh.a.w, -high, -sample.x);
-        }
-        s = rise * fall;
+        s = open_window(sample.x, sh.a.x, max(sh.a.y, sh.a.x), sh.a.z, sh.a.w);
+    } else if (sh.kind == 7u) {
+        // The map's two bytes read as any raster is, by texel and in
+        // f32, then put together again: `Raster16::at` to f32's
+        // rounding, as each half's bilinear adds up to the whole's.
+        let v = uv.y / sh.b.x;
+        let high = raster_at(sh.wide, sh.layer, sh.b.yz, uv.x, v);
+        let low = raster_at(sh.wide, sh.layer + 1u, sh.b.yz, uv.x, v);
+        let depth = (high * 65280.0 + low * 255.0) / 65535.0;
+        s = open_window(depth, sh.a.x, sh.a.y, sh.a.z, sh.a.w);
     } else if (sh.kind == 5u) {
         // No chroma, no hue: a true grey is in no window.
         let chroma = length(sample.yz);
         if (chroma > 0.0) {
-            let hue = wrap360(degrees(atan2(sample.z, sample.y)));
+            let hue = hue_of(sample.yz);
             let d = abs(wrap360(hue - sh.a.x + 180.0) - 180.0);
             let floor_c = max(sh.a.w, 0.0);
             let fade = clamp(sh.b.x, 0.0, floor_c);
@@ -1290,6 +1426,22 @@ fn step_up(e0: f32, e1: f32, x: f32) -> f32 {
     }
     let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+// `range_window` on a scale from 0 to 1 whose ends are open: a `low`
+// at 0 or under takes everything below, a `high` at 1 or over
+// everything above, whatever the feathers, as `open_window` in
+// `mask.rs`. A luminance window's and a depth window's.
+fn open_window(x: f32, low: f32, high: f32, low_f: f32, high_f: f32) -> f32 {
+    var rise = 1.0;
+    if (low > 0.0) {
+        rise = step_up(low - max(low_f, 0.0), low, x);
+    }
+    var fall = 1.0;
+    if (high < 1.0) {
+        fall = step_up(-high - max(high_f, 0.0), -high, -x);
+    }
+    return rise * fall;
 }
 
 // One from `low` to `high`, rising from nothing `low_f` below and
@@ -1578,12 +1730,83 @@ fn wrap360(v: f32) -> f32 {
     return v - 360.0 * floor(v / 360.0);
 }
 
+// The hue of Oklab's a and b in degrees, 0 to 360; 0 where both are
+// zero, as Rust's `atan2` has it there, which WGSL leaves to the
+// driver. Wherever a hue is read its weight goes with the chroma, so
+// the value matters only in being a number.
+fn hue_of(ab: vec2<f32>) -> f32 {
+    if (all(ab == vec2<f32>(0.0))) {
+        return 0.0;
+    }
+    return wrap360(degrees(atan2(ab.y, ab.x)));
+}
+
 // The Oklab chroma the mixer trusts a hue fully at, and the mean's
 // radius, as `mixer.rs` has them.
 const CHROMA_FULL: f32 = 0.03;
 const MEAN_RADIUS: i32 = 2;
-// Stops of light at a black and white weight of one, as `bw.rs` has it.
+// Stops of light at a black and white weight of one, the degrees of
+// hue a color reads the weights over at a saturation of one and the
+// least, and the wide mean's step, taps a side, distance, and the
+// least lightness that distance is over, as `bw.rs` and `finish.rs`
+// have them.
 const BW_RANGE: f32 = 1.0;
+const BW_BREADTH: f32 = 1.6;
+const BW_STRETCH_MIN: f32 = 1.0;
+const BW_WIDE_STEP: f32 = 4.0;
+const BW_WIDE_TAPS: i32 = 2;
+const BW_WIDE_SIGMA: f32 = 0.04;
+const BW_LIGHT_FLOOR: f32 = 1e-4;
+
+// Degrees either side of its hue a color of this Oklab chroma and
+// lightness reads the black and white's weights over, as `stretch` in
+// `bw.rs`. Its inputs are held to where the quotient is a number or
+// infinite: no chroma, or a chroma that is no number, reads the widest
+// stretch, and a lightness under black, or none, the narrowest, as
+// there.
+fn bw_stretch(chroma: f32, lightness: f32) -> f32 {
+    if (!(chroma > 0.0)) {
+        return 180.0;
+    }
+    let light = select(0.0, lightness, lightness > 0.0);
+    return clamp(BW_BREADTH * light / chroma, BW_STRETCH_MIN, 180.0);
+}
+
+// The integral of the broken line through the black and white's
+// weights from the red band's center to `hue`, round the circle as
+// many times as it goes, as `integral` in `bw.rs`.
+fn bw_integral(look: Look, hue: f32) -> f32 {
+    let x = hue - BAND_CENTERS[0];
+    let turns = floor(x / 360.0);
+    var rest = x - 360.0 * turns;
+    var total = 0.0;
+    var part = 0.0;
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        var next = BAND_CENTERS[0] + 360.0;
+        if (k + 1u < 8u) {
+            next = BAND_CENTERS[k + 1u];
+        }
+        let span = next - BAND_CENTERS[k];
+        let a = look.bw_w[k];
+        let b = look.bw_w[(k + 1u) % 8u];
+        let area = 0.5 * span * (a + b);
+        total = total + area;
+        if (rest >= span) {
+            part = part + area;
+            rest = rest - span;
+        } else if (rest >= 0.0) {
+            part = part + rest * a + 0.5 * rest * rest * (b - a) / span;
+            rest = -1.0;
+        }
+    }
+    return turns * total + part;
+}
+
+// The black and white's weights' mean over `reach` degrees either side
+// of `hue`, as `mean_weight` in `bw.rs`.
+fn bw_weight(look: Look, hue: f32, stretch: f32) -> f32 {
+    return (bw_integral(look, hue + stretch) - bw_integral(look, hue - stretch)) / (2.0 * stretch);
+}
 
 // The texture position holding a position of the source the view is
 // in, which is the texture turned `source_turn` quarters clockwise:
@@ -1658,20 +1881,27 @@ fn footprint_mean(tex: texture_2d<f32>, pt: vec2<f32>, n: u32) -> vec4<f32> {
 
 // The mean Oklab a and b of the texture about a position, a 5x5 box
 // with the edges clamped, as `local_ab` in `finish.rs`: each tap
-// through the white balance and to Oklab, then the mean.
+// through the white balance and to Oklab, then the mean. The edges are
+// the frame's (`frame_texels`), as the export, which has the frame
+// alone, has them.
 fn local_ab(s: vec2<f32>) -> vec2<f32> {
     return local_ab_of(src, s);
 }
 
 // `local_ab` of another texture of the source's size.
 fn local_ab_of(tex: texture_2d<f32>, s: vec2<f32>) -> vec2<f32> {
-    let limit = vec2<i32>(textureDimensions(tex)) - vec2<i32>(1, 1);
-    let center = vec2<i32>(floor(s));
+    let edges = frame_texels(vec2<i32>(textureDimensions(tex)) - vec2<i32>(1, 1));
+    return local_ab_in(tex, clamp(vec2<i32>(floor(s)), edges.xy, edges.zw), edges.xy, edges.zw);
+}
+
+// `local_ab_of` about the texel `center`, its taps held to `lo` and
+// `hi`.
+fn local_ab_in(tex: texture_2d<f32>, center: vec2<i32>, lo: vec2<i32>, hi: vec2<i32>) -> vec2<f32> {
     var acc = vec2<f32>(0.0);
     for (var j = -MEAN_RADIUS; j <= MEAN_RADIUS; j = j + 1) {
-        let sy = clamp(center.y + j, 0, limit.y);
+        let sy = clamp(center.y + j, lo.y, hi.y);
         for (var i = -MEAN_RADIUS; i <= MEAN_RADIUS; i = i + 1) {
-            let sx = clamp(center.x + i, 0, limit.x);
+            let sx = clamp(center.x + i, lo.x, hi.x);
             let t = textureLoad(tex, vec2<i32>(sx, sy), 0).rgb;
             let c = vec3<f32>(dot(p.w0.xyz, t), dot(p.w1.xyz, t), dot(p.w2.xyz, t));
             let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
@@ -1680,6 +1910,128 @@ fn local_ab_of(tex: texture_2d<f32>, s: vec2<f32>) -> vec2<f32> {
     }
     let n = f32(2 * MEAN_RADIUS + 1);
     return acc / (n * n);
+}
+
+// The black and white's mean of Oklab L, a, and b about a texture
+// position, as `wide_lab_at` in `finish.rs`: taps `bw_wide_step`
+// texels apart, each a texel's own L, a, and b through the white
+// balance, weighed by the distance of its a and b from `local`, the
+// 5x5 mean there, over the texel's own lightness; that lightness and
+// that mean count as one tap more. The taps are held to the frame's
+// texels (`frame_texels`), as the export, which has the frame alone,
+// holds them to its edges.
+fn wide_lab(s: vec2<f32>, local: vec2<f32>) -> vec3<f32> {
+    let edges = frame_texels(vec2<i32>(textureDimensions(src)) - vec2<i32>(1, 1));
+    return wide_lab_in(clamp(vec2<i32>(floor(s)), edges.xy, edges.zw), local, edges.xy, edges.zw);
+}
+
+// The wide mean's taps' spacing in the texels of the source as it went
+// up, reduced (`p.minify.y`) or not.
+fn wide_step() -> i32 {
+    let k = p.minify.y;
+    return bw_wide_step(select(1.0, 1.0 / k, k > 1.5));
+}
+
+// `wide_lab` about the texel `center`, its taps held to `lo` and `hi`.
+fn wide_lab_in(center: vec2<i32>, local: vec2<f32>, lo: vec2<i32>, hi: vec2<i32>) -> vec3<f32> {
+    let step = wide_step();
+    let own = wide_tap(center);
+    let sigma = BW_WIDE_SIGMA * max(own.x, BW_LIGHT_FLOOR);
+    let falloff = -0.5 / (sigma * sigma);
+    var acc = vec3<f32>(own.x, local);
+    var total = 1.0;
+    for (var j = -BW_WIDE_TAPS; j <= BW_WIDE_TAPS; j = j + 1) {
+        let sy = clamp(center.y + j * step, lo.y, hi.y);
+        for (var i = -BW_WIDE_TAPS; i <= BW_WIDE_TAPS; i = i + 1) {
+            let sx = clamp(center.x + i * step, lo.x, hi.x);
+            let t = wide_tap(vec2<i32>(sx, sy));
+            let d = t.yz - local;
+            let wt = exp(falloff * dot(d, d));
+            acc = acc + wt * t;
+            total = total + wt;
+        }
+    }
+    return half_of(acc / total);
+}
+
+// `v` to the nearest half float, and to zero under the least normal
+// one, as `wide_lab` in `finish.rs` rounds it: what `wide_mean` holds,
+// so the mean read from it and the mean worked out where it is drawn
+// are one number. A half float that is normal is stored as it is
+// whatever a driver does with the rest.
+fn half_of(v: vec3<f32>) -> vec3<f32> {
+    let q = quantizeToF16(v);
+    return select(q, vec3<f32>(0.0), abs(q) < vec3<f32>(HALF_MIN));
+}
+
+// The least normal half float.
+const HALF_MIN: f32 = 6.1035156e-5;
+
+// The wide mean drawn once into `wide_mean`, a texel of it a texel of
+// the source, at the preview's white: `wide_lab_in` about each, its
+// taps held to the texture's edges alone, so it holds for any frame.
+@fragment
+fn fs_wide(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let hi = vec2<i32>(textureDimensions(src)) - vec2<i32>(1, 1);
+    let at = vec2<i32>(floor(pos.xy));
+    let local = local_ab_in(src, at, vec2<i32>(0), hi);
+    return vec4<f32>(wide_lab_in(at, local, vec2<i32>(0), hi), 1.0);
+}
+
+// Whether `wide_mean` holds `wide_lab`'s answer at `s`: the source's
+// mean at this white, read at a texel inside `p.wide_box`, whose taps,
+// and its local mean's, all fall inside the frame's texels, where
+// holding them to the frame changes nothing (`wide_mean::held_box`).
+// A texel nearer the frame's edge than the taps reach is worked out
+// where it is drawn, so a crop moved needs no new mean.
+fn wide_held(s: vec2<f32>) -> bool {
+    let at = vec2<f32>(floor(s));
+    return all(at >= p.wide_box.xy) && all(at <= p.wide_box.zw);
+}
+
+// The lowest texel each way (xy) and the highest (zw) the frame's
+// pixels fall in, within `limit`: the box of its four corner pixels'
+// centers in the texture. A crop, a quarter turn, and a reduced
+// texture are exact, so the means read what the export reads at the
+// frame's edges; under a straighten or a perspective the export's
+// frame is resampled and the box is the nearest the texture holds.
+// Worked out once a pixel, however many means read it.
+var<private> frame_edges: vec4<i32>;
+var<private> have_frame_edges: bool = false;
+
+fn frame_texels(limit: vec2<i32>) -> vec4<i32> {
+    if (!have_frame_edges) {
+        frame_edges = frame_box();
+        have_frame_edges = true;
+    }
+    let lo = clamp(frame_edges.xy, vec2<i32>(0), limit);
+    return vec4<i32>(lo, clamp(frame_edges.zw, lo, limit));
+}
+
+// `frame_texels` before the limit.
+fn frame_box() -> vec4<i32> {
+    let f = p.frame_size - vec2<f32>(0.5);
+    let c0 = to_texture(texel_at(source_of(vec2<f32>(0.5, 0.5))));
+    let c1 = to_texture(texel_at(source_of(vec2<f32>(f.x, 0.5))));
+    let c2 = to_texture(texel_at(source_of(vec2<f32>(0.5, f.y))));
+    let c3 = to_texture(texel_at(source_of(f)));
+    let lo = vec2<i32>(floor(min(min(c0, c1), min(c2, c3))));
+    let hi = vec2<i32>(floor(max(max(c0, c1), max(c2, c3))));
+    return vec4<i32>(lo, hi);
+}
+
+// A texel's Oklab L, a, and b through the white balance.
+fn wide_tap(at: vec2<i32>) -> vec3<f32> {
+    let t = textureLoad(src, at, 0).rgb;
+    let c = vec3<f32>(dot(p.w0.xyz, t), dot(p.w1.xyz, t), dot(p.w2.xyz, t));
+    let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
+    return LMS_TO_LAB * lms;
+}
+
+// The texels apart the wide mean's taps are at a scale of the
+// full-size develop, as `wide_step` in `bw.rs`.
+fn bw_wide_step(scale: f32) -> i32 {
+    return max(i32(floor(BW_WIDE_STEP * scale + 0.25)), 1);
 }
 
 // The Oklab chroma a mid grey takes at a full tint, and the
@@ -1709,50 +2061,73 @@ fn tint_ab(tint: vec2<f32>, lightness: f32, ab: vec2<f32>) -> vec2<f32> {
 // shift of hue and the scales of chroma and lightness, faded by the
 // confidence toward grey; applied to the pixel's own a and b; the
 // black and white's conversion to a neutral last; back.
-fn mix_color(c: vec3<f32>, look: Look, ab: vec2<f32>, by_mean: bool) -> vec3<f32> {
+fn mix_color(c: vec3<f32>, look: Look, ab: vec2<f32>, wide: vec3<f32>, by_mean: bool, bands: bool) -> vec3<f32> {
     let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
     let lab = LMS_TO_LAB * lms;
     let chroma = length(lab.yz);
-    let hue = wrap360(degrees(atan2(lab.z, lab.y)));
-    let seen_ab = select(lab.yz, ab, by_mean);
-    let seen = wrap360(degrees(atan2(seen_ab.y, seen_ab.x)));
-    let trust = smoothstep(0.0, CHROMA_FULL, length(seen_ab));
-    var above = 0u;
-    for (var k = 0u; k < 8u; k = k + 1u) {
-        if (BAND_CENTERS[k] > seen) { above = k; break; }
+    // The bands at `ab`'s hue where a slider reads them there (`bands`);
+    // elsewhere their shares are nothing, read or not.
+    var shift = 0.0;
+    var sat = 0.0;
+    var lum = 0.0;
+    if (bands) {
+        let seen_ab = select(lab.yz, ab, by_mean);
+        let seen = hue_of(seen_ab);
+        let trust = smoothstep(0.0, CHROMA_FULL, length(seen_ab));
+        var above = 0u;
+        for (var k = 0u; k < 8u; k = k + 1u) {
+            if (BAND_CENTERS[k] > seen) { above = k; break; }
+        }
+        let below = (above + 7u) % 8u;
+        let span = wrap360(BAND_CENTERS[above] - BAND_CENTERS[below]);
+        let t = clamp(wrap360(seen - BAND_CENTERS[below]) / max(span, 1e-3), 0.0, 1.0);
+        shift = trust * mix(look.hue[below], look.hue[above], t);
+        sat = trust * mix(look.sat[below], look.sat[above], t);
+        lum = trust * mix(look.lum[below], look.lum[above], t);
     }
-    let below = (above + 7u) % 8u;
-    let span = wrap360(BAND_CENTERS[above] - BAND_CENTERS[below]);
-    let t = clamp(wrap360(seen - BAND_CENTERS[below]) / max(span, 1e-3), 0.0, 1.0);
-    let shift = trust * mix(look.hue[below], look.hue[above], t);
-    let sat = trust * mix(look.sat[below], look.sat[above], t);
-    let lum = trust * mix(look.lum[below], look.lum[above], t);
     let light = exp2(lum / 3.0);
-    let chroma2 = chroma * max(1.0 + sat, 0.0) * light;
-    let chroma3 = select(chroma2, chroma2 * color_scale(chroma2, hue + shift, look), look.color);
-    // The black and white has the last word here, as `mix_with` in
-    // `finish.rs` gives it: the chroma goes, and the band's weight,
-    // shared and faded exactly as a mixer slider is, is one more gain
-    // on the lightness (`BlackWhite::light` in `bw.rs`).
-    // The pixel's own a and b scaled by the chroma's change and turned
-    // by the shift alone, as `mix_with` in `finish.rs`, rather than
-    // rebuilt from the hue through `cos` and `sin`: those Vulkan holds
-    // only to an absolute 2^-11, and a saturated primary's near-zero
-    // channel, which the round trip lands either side of zero, took
-    // that as its sign (100 levels on Mesa, past a steep point curve).
-    let k = select(chroma3 / chroma, 0.0, chroma <= 0.0);
-    var ab2 = lab.yz * k;
-    if (shift != 0.0) {
-        let r = radians(shift);
-        let cs = cos(r);
-        let sn = sin(r);
-        ab2 = vec2<f32>(ab2.x * cs - ab2.y * sn, ab2.x * sn + ab2.y * cs);
-    }
-    var lab2 = vec3<f32>(lab.x * light, ab2);
+    var lab2: vec3<f32>;
+    // #if BW
     if (look.bw) {
-        let bw = trust * mix(look.bw_w[below], look.bw_w[above], t) * BW_RANGE;
+        // The black and white has the last word here, as `mix_with` in
+        // `finish.rs` gives it: the chroma goes, and the band's weight,
+        // shared and faded exactly as a mixer slider is, is one more
+        // gain on the lightness (`BlackWhite::light` in `bw.rs`). Its
+        // hue, chroma, and lightness from the wide mean, as `mix_with`
+        // reads them, and the weights' mean over the stretch of hue its
+        // saturation reads (`BlackWhite::stops` in `bw.rs`).
+        let bw_lab = select(vec3<f32>(lab.x, lab.yz), wide, by_mean);
+        let bw_chroma = length(bw_lab.yz);
+        let bw_hue = hue_of(bw_lab.yz);
+        let bw_reads = bw_weight(look, bw_hue, bw_stretch(bw_chroma, bw_lab.x));
+        let bw = smoothstep(0.0, CHROMA_FULL, bw_chroma) * bw_reads * BW_RANGE;
         lab2 = vec3<f32>(lab.x * light * exp2(bw / 3.0), 0.0, 0.0);
+    } else {
+    // #endif
+        let chroma2 = chroma * max(1.0 + sat, 0.0) * light;
+        var chroma3 = chroma2;
+        if (look.color) {
+            chroma3 = chroma2 * color_scale(chroma2, hue_of(lab.yz) + shift, look);
+        }
+        // The pixel's own a and b scaled by the chroma's change and
+        // turned by the shift alone, as `mix_with` in `finish.rs`,
+        // rather than rebuilt from the hue through `cos` and `sin`:
+        // those Vulkan holds only to an absolute 2^-11, and a saturated
+        // primary's near-zero channel, which the round trip lands
+        // either side of zero, took that as its sign (100 levels on
+        // Mesa, past a steep point curve).
+        let k = select(chroma3 / chroma, 0.0, chroma <= 0.0);
+        var ab2 = lab.yz * k;
+        if (shift != 0.0) {
+            let r = radians(shift);
+            let cs = cos(r);
+            let sn = sin(r);
+            ab2 = vec2<f32>(ab2.x * cs - ab2.y * sn, ab2.x * sn + ab2.y * cs);
+        }
+        lab2 = vec3<f32>(lab.x * light, ab2);
+    // #if BW
     }
+    // #endif
     // The tint last, after the conversion and by addition, as
     // `Tint::applied` in `tint.rs` does it: a mono picture takes a
     // local tint, which is what hand-coloring is.
@@ -1809,12 +2184,14 @@ fn shade_full(c: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32> {
     let i = min(u32(v), 254u);
     let f = v - f32(i);
     var shift = mix(curves[256u + i].xy, curves[257u + i].xy, f);
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let w = weights[k] * f32(locals[k].enabled) * locals[k].tone.y;
         if (w <= 0.0 || locals[k].shaded < 0.5) { continue; }
         let base = k * 512u + 256u + i;
         shift = shift + w * mix(local_tables[base].xy, local_tables[base + 1u].xy, f);
     }
+    // #endif
     let lab2 = vec3<f32>(lab.x, lab.yz + shift);
     let lms2 = LAB_TO_LMS * lab2;
     let lin = lms2 * lms2 * lms2;
@@ -2052,6 +2429,7 @@ fn decode(v: vec3<f32>) -> vec3<f32> {
 // takes in.
 fn locals_curved(e: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32> {
     var x = e;
+    // #if MASKS
     for (var k = 0u; k < count; k = k + 1u) {
         let w = weights[k] * f32(locals[k].enabled) * locals[k].tone.y;
         if (w <= 0.0) { continue; }
@@ -2063,6 +2441,7 @@ fn locals_curved(e: vec3<f32>, count: u32, weights: array<f32, 16>) -> vec3<f32>
         let b = vec3<f32>(local_tables[base + i.x + 1u].x, local_tables[base + i.y + 1u].y, local_tables[base + i.z + 1u].z);
         x = x + w * (a + f * (b - a) - e);
     }
+    // #endif
     return clamp(x, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 

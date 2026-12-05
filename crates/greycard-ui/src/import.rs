@@ -1673,23 +1673,21 @@ pub fn run(
 
 fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -> Result<()> {
     let opts = run.opts;
-    let (mut fields, body) = probe_file(&item.file, seq);
-    fields.folder = folder_under(&opts.source, &item.file);
     let reserve = companion_reserve(item);
-    let rel = relative_within(opts, &item.file, &fields, reserve)?;
-    let planned = opts.destination.join(&rel);
     let size = std::fs::metadata(&item.file)
         .context(tr!("reading it"))?
         .len();
     let mut card = CardFile::new(&item.file, size);
 
     // Imported before: the same bytes under the destination, under any
-    // name, or a copy the library knows of elsewhere.
+    // name, or a copy the library knows of elsewhere. Asked before the
+    // probe, which for most raws reads the whole file: a frame already
+    // there costs its head and tail off the card, not every byte.
     let there = match run.existing.holds(&mut card)? {
         Some(p) => Some(p),
         None => run.in_library(&mut card)?,
     };
-    let (frame, hash, new) = match there {
+    let (frame, hash, body) = match there {
         Some(there) => {
             tracing::info!(
                 "import: {} is there already as {}",
@@ -1706,9 +1704,13 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
             // A backup made from it is checked against the card's hash
             // when Verify read the card whole, else against its own
             // bytes as they are read; nothing is read here for it.
-            (there, card.whole.clone(), false)
+            (there, card.whole.clone(), None)
         }
         None => {
+            let (mut fields, body) = probe_file(&item.file, seq);
+            fields.folder = folder_under(&opts.source, &item.file);
+            let rel = relative_within(opts, &item.file, &fields, reserve)?;
+            let planned = opts.destination.join(&rel);
             let (to, moved) = run.free_name(&planned, reserve);
             if moved {
                 tracing::warn!(
@@ -1731,7 +1733,7 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
             run.existing.add(to.clone(), bytes, hash.clone());
             report.files += 1;
             report.bytes += bytes;
-            (to, Some(hash), true)
+            (to, Some(hash), Some(body))
         }
     };
     // What the backup takes: the frame, and each companion that is
@@ -1770,9 +1772,10 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
         back_up(run, backup, &copies, reserve, report)?;
     }
 
-    if !new {
+    // A frame new to the destination, and its probe.
+    let Some(body) = body else {
         return Ok(());
-    }
+    };
     // A Lightroom develop in the XMP that came with it, taken before the
     // preset, which goes over it.
     if let Some(placement) = opts.placement {
@@ -1780,6 +1783,8 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
             .ok()
             .flatten()
             .unwrap_or_default();
+        // A first `.gcd` keeps the camera's stars, laid here as read.
+        greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
         if greycard_edit_io::lightroom::beside::take_and_save(&frame, &mut sidecar, placement)
             .is_some_and(|t| t.saved)
         {
@@ -1801,6 +1806,7 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
         match greycard_edit::Sidecar::load_as_file(&frame) {
             Ok(sidecar) => {
                 let mut sidecar = sidecar.unwrap_or_default();
+                greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
                 crate::preset_fit::preset_at_start(
                     &mut sidecar,
                     None,

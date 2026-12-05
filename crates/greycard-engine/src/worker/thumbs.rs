@@ -283,9 +283,9 @@ pub fn thumbnail(path: &std::path::Path, size: u32) -> anyhow::Result<(u32, u32,
             return Ok(picture_thumbnail(&decoded, &to_srgb, orientation, size));
         }
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
+        let mut decoder = greycard_core::picture::picture_decoder(
+            image::ImageReader::open(path)?.with_guessed_format()?,
+        )?;
         let icc = image::ImageDecoder::icc_profile(&mut decoder)
             .ok()
             .flatten();
@@ -712,11 +712,11 @@ mod tests {
         }
     }
 
-    /// A picture exported in Rec.2020, Adobe RGB, or Display P3 has a
-    /// thumbnail of the colors it holds: those of the same colors
-    /// exported in sRGB, and those the develop reads from it, not its
-    /// samples shown as if they were sRGB's (issue 209). A PNG and a
-    /// JPEG of 8 bits, and a TIFF of 16.
+    /// A picture exported in Rec.2020, Adobe RGB, ProPhoto RGB, or
+    /// Display P3 has a thumbnail of the colors it holds: those of the
+    /// same colors exported in sRGB, and those the develop reads from
+    /// it, not its samples shown as if they were sRGB's (issue 209). A
+    /// PNG and a JPEG of 8 bits, and a TIFF of 16.
     #[test]
     fn a_pictures_thumbnail_is_taken_through_its_profile() {
         let dir = crate::testing::scratch_dir("thumb-profile");
@@ -735,6 +735,9 @@ mod tests {
             ("p3.png", Space::DisplayP3, 1),
             ("rec2020.tif", Space::Rec2020, 1),
             ("adobe.tif", Space::AdobeRgb, 1),
+            // ProPhoto's D50 white, adapted to and back.
+            ("prophoto.png", Space::ProPhotoRgb, 3),
+            ("prophoto.tif", Space::ProPhotoRgb, 1),
             // Rec.2020's matrix to sRGB magnifies the JPEG's chroma loss
             // in the green's red; the profile unread, it is 79 out.
             ("rec2020.jpg", Space::Rec2020, 8),
@@ -880,6 +883,7 @@ mod tests {
             ("rec2020.png", Space::Rec2020),
             ("p3.jpg", Space::DisplayP3),
             ("adobe.tif", Space::AdobeRgb),
+            ("prophoto.tif", Space::ProPhotoRgb),
         ] {
             let path = dir.join(name);
             write_patches(&path, space, Some(space.icc().unwrap()));

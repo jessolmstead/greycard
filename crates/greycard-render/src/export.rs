@@ -13,7 +13,6 @@ use greycard_core::develop::sharpen;
 pub use greycard_core::exif::Rights;
 use greycard_core::exif::{self, Provenance, Tags};
 use greycard_core::image::WorkingImage;
-use greycard_edit::brush::Raster;
 use std::path::Path;
 
 /// What an export does when a file of that name is already there,
@@ -30,13 +29,22 @@ pub enum Format {
     Png,
     /// 16-bit, lossless.
     Tiff,
+    /// 8-bit, lossless: the 16-bit TIFF's file but for the samples'
+    /// size, dithered as a PNG is.
+    Tiff8,
     /// 8-bit, lossless; WebP's lossy mode is libwebp's, a C library,
     /// and not here.
     WebP,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::Jpeg, Format::Png, Format::Tiff, Format::WebP];
+    pub const ALL: [Format; 5] = [
+        Format::Jpeg,
+        Format::Png,
+        Format::Tiff8,
+        Format::Tiff,
+        Format::WebP,
+    ];
 
     /// The name the panel shows.
     pub fn name(self) -> &'static str {
@@ -44,6 +52,7 @@ impl Format {
             Format::Jpeg => "JPEG",
             Format::Png => "PNG",
             Format::Tiff => "TIFF 16-bit",
+            Format::Tiff8 => "TIFF 8-bit",
             Format::WebP => "WebP",
         }
     }
@@ -56,12 +65,13 @@ impl Format {
         match self {
             Format::Jpeg => "jpg",
             Format::Png => "png",
-            Format::Tiff => "tif",
+            Format::Tiff | Format::Tiff8 => "tif",
             Format::WebP => "webp",
         }
     }
 
-    /// The format a path's extension asks for.
+    /// The format a path's extension asks for: a `.tif` is the 16-bit
+    /// TIFF ([`Format::over_path`] keeps an 8-bit one asked for).
     pub fn from_path(path: &Path) -> Option<Self> {
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
         match ext.as_str() {
@@ -73,13 +83,24 @@ impl Format {
         }
     }
 
+    /// The format to write `path` in when `self` was asked for: the one
+    /// its extension names, but `self` where the two share an
+    /// extension (an 8-bit TIFF to a `.tif`); `self` when it names none.
+    pub fn over_path(self, path: &Path) -> Self {
+        match Self::from_path(path) {
+            Some(f) if f.extension() == self.extension() => self,
+            Some(f) => f,
+            None => self,
+        }
+    }
+
     /// The file chooser's filter for the format.
     #[cfg(any(test, feature = "testing"))]
     pub fn globs(self) -> &'static [&'static str] {
         match self {
             Format::Jpeg => &["*.jpg", "*.jpeg"],
             Format::Png => &["*.png"],
-            Format::Tiff => &["*.tif", "*.tiff"],
+            Format::Tiff | Format::Tiff8 => &["*.tif", "*.tiff"],
             Format::WebP => &["*.webp"],
         }
     }
@@ -89,9 +110,23 @@ impl Format {
 /// monitor profile of the same name reads this too.
 pub const ADOBE_RGB_GAMMA: f64 = 563.0 / 256.0;
 
+/// ProPhoto RGB's transfer function as its common profile (the one
+/// Photoshop and Lightroom embed) has it: a pure power, 1.8 as a
+/// profile's single gamma entry holds it, 461/256. ROMM RGB's own
+/// encoding (ISO 22028-2) is linear, by 16, under 1/512 and the same
+/// power over it; the two meet at 1/512 and part only in the deepest
+/// shadow, under an encoded 1/32. A file is read through its profile,
+/// so we encode the curve the profile everyone embeds says.
+pub const PROPHOTO_GAMMA: f64 = 461.0 / 256.0;
+
 /// The output's primaries and transfer function. sRGB, Display P3 and
-/// Rec.2020 take the sRGB curve; Adobe RGB takes its own gamma. The
-/// embedded profile says which.
+/// Rec.2020 take the sRGB curve; Adobe RGB and ProPhoto RGB take their
+/// own gammas. The embedded profile says which.
+///
+/// ProPhoto's white is D50 and the working space's D65: its matrix
+/// adapts by Bradford ([`CAT`]), as every profile's colorants do on
+/// their way to the connection space, so a color is the same light
+/// in each.
 ///
 /// A grey space ([`Space::GREY`]) is one channel under a curve of its
 /// own: the picture is finished as for sRGB and taken to its [`luma`]
@@ -103,16 +138,18 @@ pub enum Space {
     DisplayP3,
     Rec2020,
     AdobeRgb,
+    ProPhotoRgb,
     GreyGamma22,
 }
 
 impl Space {
     /// The color spaces.
-    pub const ALL: [Space; 4] = [
+    pub const ALL: [Space; 5] = [
         Space::Srgb,
         Space::DisplayP3,
         Space::Rec2020,
         Space::AdobeRgb,
+        Space::ProPhotoRgb,
     ];
 
     pub fn name(self) -> &'static str {
@@ -121,16 +158,18 @@ impl Space {
             Space::DisplayP3 => "Display P3",
             Space::Rec2020 => "Rec.2020",
             Space::AdobeRgb => "Adobe RGB",
+            Space::ProPhotoRgb => "ProPhoto RGB",
             Space::GreyGamma22 => "Gray Gamma 2.2",
         }
     }
 
-    /// The name its profile gives itself. Adobe's names are its marks:
-    /// the profile says "compatible", as darktable's and RawTherapee's
-    /// do.
+    /// The name its profile gives itself. Adobe's names are its marks,
+    /// and ProPhoto is Kodak's: the profile says "compatible", as
+    /// darktable's and RawTherapee's do.
     fn description(self) -> &'static str {
         match self {
             Space::AdobeRgb => "Adobe RGB (compatible)",
+            Space::ProPhotoRgb => "ProPhoto RGB (compatible)",
             Space::GreyGamma22 => "Gray Gamma 2.2 (compatible)",
             _ => self.name(),
         }
@@ -165,6 +204,7 @@ impl Space {
             Space::DisplayP3 => RgbSpace::DISPLAY_P3,
             Space::Rec2020 => RgbSpace::REC2020,
             Space::AdobeRgb => RgbSpace::ADOBE_RGB,
+            Space::ProPhotoRgb => RgbSpace::PROPHOTO,
             Space::GreyGamma22 => RgbSpace::SRGB,
         }
     }
@@ -175,7 +215,8 @@ impl Space {
         match self {
             // 2.2 as a profile's single gamma entry holds it, in 256ths.
             Space::AdobeRgb | Space::GreyGamma22 => Some(ADOBE_RGB_GAMMA),
-            _ => None,
+            Space::ProPhotoRgb => Some(PROPHOTO_GAMMA),
+            Space::Srgb | Space::DisplayP3 | Space::Rec2020 => None,
         }
     }
 
@@ -216,16 +257,17 @@ impl Space {
     /// The profile of the encoding the finish hands the display table:
     /// the space's primaries under the sRGB curve, the same colors as
     /// `icc()` for the spaces that take it, in lcms's own version 4
-    /// bytes since only lcms reads it. For Adobe RGB it differs in the
-    /// curve too, and the table reading the finish's values through it
-    /// shows the colors the file's own values (`recode`) hold.
+    /// bytes since only lcms reads it. For Adobe RGB and ProPhoto RGB
+    /// it differs in the curve too, and the table reading the finish's
+    /// values through it shows the colors the file's own values
+    /// (`recode`) hold.
     pub fn finish_icc(self) -> Result<Vec<u8>> {
         self.in_color().cached_icc(true)
     }
 
     fn cached_icc(self, finish: bool) -> Result<Vec<u8>> {
-        static BUILT: [std::sync::OnceLock<Vec<u8>>; 10] =
-            [const { std::sync::OnceLock::new() }; 10];
+        static BUILT: [std::sync::OnceLock<Vec<u8>>; 12] =
+            [const { std::sync::OnceLock::new() }; 12];
         let slot = &BUILT[self as usize * 2 + usize::from(finish)];
         if let Some(bytes) = slot.get() {
             return Ok(bytes.clone());
@@ -296,11 +338,18 @@ impl Space {
         let s = self.rgb();
         // Version 2's white point is the space's own white, the
         // colorants staying D50 adapted; lcms reads a version 2
-        // display profile's white as D50 whatever it says.
-        let white = CIEXYZ {
-            X: s.white.x / s.white.y,
-            Y: 1.0,
-            Z: (1.0 - s.white.x - s.white.y) / s.white.y,
+        // display profile's white as D50 whatever it says. A D50
+        // space's is the connection space's to the digit, which the
+        // colorants lcms adapted to it sum to.
+        let d50 = greycard_core::illuminant::D50;
+        let white = if (s.white.x - d50.x).abs() < 1e-4 && (s.white.y - d50.y).abs() < 1e-4 {
+            PCS_D50
+        } else {
+            CIEXYZ {
+                X: s.white.x / s.white.y,
+                Y: 1.0,
+                Z: (1.0 - s.white.x - s.white.y) / s.white.y,
+            }
         };
         // Version 2 has no parametric curves: a single gamma entry is
         // its pure power, and the sRGB curve a table.
@@ -368,8 +417,8 @@ impl Space {
     /// one curve, its gamma, and no colorants.
     fn build_grey_icc(self) -> Result<Vec<u8>> {
         use lcms2::{
-            CIEXYZ, ColorSpaceSignature, Locale, MLU, Profile, ProfileClassSignature, Tag,
-            TagSignature, ToneCurve,
+            ColorSpaceSignature, Locale, MLU, Profile, ProfileClassSignature, Tag, TagSignature,
+            ToneCurve,
         };
         let gamma = self
             .gamma()
@@ -386,15 +435,10 @@ impl Space {
         let mut copyright = MLU::new(1);
         copyright.set_text_ascii("No copyright, use freely", Locale::none());
         // No primaries to have a white: the connection space's.
-        let d50 = CIEXYZ {
-            X: 0.9642,
-            Y: 1.0,
-            Z: 0.8249,
-        };
         let written = [
             profile.write_tag(TagSignature::ProfileDescriptionTag, Tag::MLU(&description)),
             profile.write_tag(TagSignature::CopyrightTag, Tag::MLU(&copyright)),
-            profile.write_tag(TagSignature::MediaWhitePointTag, Tag::CIEXYZ(&d50)),
+            profile.write_tag(TagSignature::MediaWhitePointTag, Tag::CIEXYZ(&PCS_D50)),
             profile.write_tag(TagSignature::GrayTRCTag, Tag::ToneCurve(&curve)),
         ];
         anyhow::ensure!(
@@ -408,6 +452,205 @@ impl Space {
     }
 }
 
+pub mod file_profile;
+pub use file_profile::{FileProfile, Refused};
+
+/// What an export's values are in: one of our spaces, or an RGB matrix
+/// profile loaded from a file ([`FileProfile`]), whose own bytes the
+/// file embeds. The finish takes either to its linear RGB by a matrix
+/// from the working space and brings it into that cube by the gamut
+/// op, as for any space; only the curve after it and the profile
+/// differ.
+///
+/// A sheet naming a file that does not serve (gone, changed into one
+/// we refuse) is [`Output::Unusable`]: kept with its reason so the
+/// export refuses it ([`Output::check`]) rather than write the picture
+/// in another space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Output {
+    Space(Space),
+    File(std::sync::Arc<FileProfile>),
+    Unusable {
+        path: std::path::PathBuf,
+        why: Refused,
+    },
+}
+
+impl From<Space> for Output {
+    fn from(space: Space) -> Self {
+        Output::Space(space)
+    }
+}
+
+impl PartialEq<Space> for Output {
+    fn eq(&self, other: &Space) -> bool {
+        matches!(self, Output::Space(s) if s == other)
+    }
+}
+
+impl Output {
+    /// The output a sheet names by `key`: a space's name, else a
+    /// profile file by its whole path ([`file_key`]), loaded, whatever
+    /// its name ends in; none for any other name, as a space from
+    /// another version is.
+    pub fn from_key(key: &str) -> Option<Output> {
+        if let Some(space) = Space::from_name(key) {
+            return Some(Output::Space(space));
+        }
+        let path = file_key(key)?;
+        Some(match FileProfile::load(path) {
+            Ok(p) => Output::File(p),
+            Err(why) => {
+                tracing::debug!("the export profile {}: {why}", path.display());
+                Output::Unusable {
+                    path: path.to_path_buf(),
+                    why,
+                }
+            }
+        })
+    }
+
+    /// As a sheet keeps it: the space's name, or the file's path.
+    pub fn key(&self) -> String {
+        match self {
+            Output::Space(s) => s.name().to_string(),
+            Output::File(p) => p.path().to_string_lossy().into_owned(),
+            Output::Unusable { path, .. } => path.to_string_lossy().into_owned(),
+        }
+    }
+
+    /// The name it goes by: a space's, or a profile's description.
+    pub fn name(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Output::Space(s) => s.name().into(),
+            Output::File(p) => p.description().into(),
+            Output::Unusable { path, .. } => path.to_string_lossy(),
+        }
+    }
+
+    /// The space, when it is one of ours.
+    pub fn space(&self) -> Option<Space> {
+        match self {
+            Output::Space(s) => Some(*s),
+            _ => None,
+        }
+    }
+
+    /// Whether the export may be written in it, and why not.
+    pub fn check(&self) -> Result<()> {
+        match self {
+            Output::Unusable { path, why } => {
+                bail!(
+                    "the profile {} cannot be exported to: {why}",
+                    path.display()
+                )
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn is_grey(&self) -> bool {
+        self.space().is_some_and(Space::is_grey)
+    }
+
+    /// As [`Space::in_color`]: a profile's own.
+    pub fn in_color(&self) -> Output {
+        match self {
+            Output::Space(s) => Output::Space(s.in_color()),
+            other => other.clone(),
+        }
+    }
+
+    /// The working space to this one, linear, rows. An unusable file's
+    /// is sRGB's, never written ([`Output::check`]).
+    pub fn matrix(&self) -> [[f32; 3]; 3] {
+        match self {
+            Output::Space(s) => s.matrix(),
+            Output::File(p) => p.matrix(),
+            Output::Unusable { .. } => Space::Srgb.matrix(),
+        }
+    }
+
+    /// Channel `channel`'s value the finish encoded with the sRGB
+    /// curve, recoded with this output's curve for it
+    /// ([`Space::recode`], [`FileProfile::recode`]).
+    pub fn recode(&self, channel: usize, v: f32) -> f32 {
+        match self {
+            Output::Space(s) => s.recode(v),
+            Output::File(p) => p.recode(channel, v),
+            Output::Unusable { .. } => v,
+        }
+    }
+
+    /// The profile a file in it embeds: a space's, built, or the
+    /// loaded file's bytes as they are.
+    pub fn icc(&self) -> Result<Vec<u8>> {
+        self.check()?;
+        match self {
+            Output::Space(s) => s.icc(),
+            Output::File(p) => Ok(p.bytes().to_vec()),
+            Output::Unusable { .. } => unreachable!("checked"),
+        }
+    }
+
+    /// The profile of the encoding the finish hands the viewport's
+    /// display table ([`Space::finish_icc`]); an unusable file's is
+    /// sRGB's, as its matrix is.
+    pub fn finish_icc(&self) -> Result<Vec<u8>> {
+        match self {
+            Output::Space(s) => s.finish_icc(),
+            Output::File(p) => p.finish_icc(),
+            Output::Unusable { .. } => Space::Srgb.finish_icc(),
+        }
+    }
+
+    /// Linear sRGB to this output's linear RGB, rows; none for sRGB.
+    pub(crate) fn srgb_to_this(&self) -> Option<[[f32; 3]; 3]> {
+        if *self == Space::Srgb {
+            return None;
+        }
+        if let Output::Space(s) = self {
+            return Some(
+                RgbSpace::SRGB
+                    .to_space_matrix(&s.rgb(), CAT)
+                    .expect("sRGB reaches every output space")
+                    .rows
+                    .map(|row| row.map(|v| v as f32)),
+            );
+        }
+        let to_working = RgbSpace::SRGB
+            .to_space_matrix(&WORKING_SPACE, CAT)
+            .expect("sRGB reaches the working space")
+            .rows
+            .map(|row| row.map(|v| v as f32));
+        Some(greycard_core::color::mul3(self.matrix(), to_working))
+    }
+}
+
+/// The profile file a sheet's color space names, when it names one:
+/// a whole path that is no space's name. A relative one names none,
+/// as it would be read against wherever the program was started.
+pub fn file_key(key: &str) -> Option<&Path> {
+    let path = Path::new(key);
+    (Space::from_name(key).is_none() && path.is_absolute()).then_some(path)
+}
+
+/// The key a sheet keeps a profile file under: its path, when the path
+/// is whole and its text reads back as the same path ([`file_key`]);
+/// none for one that would not, which a chooser can answer with (a
+/// name that is not UTF-8, a relative path).
+pub fn key_of_file(path: &Path) -> Option<String> {
+    let key = path.to_str()?;
+    (file_key(key) == Some(path)).then(|| key.to_string())
+}
+
+/// The profile connection space's white, D50, as ICC gives it.
+const PCS_D50: lcms2::CIEXYZ = lcms2::CIEXYZ {
+    X: 0.9642,
+    Y: 1.0,
+    Z: 0.8249,
+};
+
 /// The grey of a pixel under the sRGB curve: its luma, Y′, Rec. 709's
 /// weights (sRGB's luminance weights) on the encoded channels rather
 /// than on the linear light. On a neutral pixel the two are the one
@@ -420,8 +663,71 @@ pub(crate) fn luma([r, g, b]: [f32; 3]) -> f32 {
 
 /// A grey space's sample of a pixel the finish encoded under the sRGB
 /// curve: its [`luma`] on `space`'s curve, rounded once.
-fn grey_sample<T: Channel>(px: [f32; 3], space: Space) -> T {
-    T::from_f32(space.recode(luma(px)) * T::MAX)
+fn grey_sample<T: Channel>(px: [f32; 3], space: &Output) -> T {
+    T::from_f32(space.recode(0, luma(px)) * T::MAX)
+}
+
+/// An 8-bit sample of `v`, a value 0 to 1 already on the file's curve,
+/// at column `x` and row `y` of the output and in `channel`: rounded
+/// after a dither of triangular density one level either side, so a
+/// slow ramp comes out as a fine grain between two levels rather than
+/// as bands a level apart, its mean the ramp's own.
+///
+/// Triangular rather than rectangular: its noise is the same at every
+/// value, where a rectangular one's vanishes at the levels and so
+/// leaves a stripe of clean pixels at each, a band of its own; and
+/// white rather than blue, since a JPEG keeps a blue noise's high
+/// frequencies least and gave the bands back where white noise kept
+/// fewer of them. The price is that a value exactly on a level is
+/// dithered too, a level off in a quarter of its pixels.
+///
+/// Within a level of black or white the dither narrows, to nothing
+/// within half a level: a blown sky the rail holds a hair under white
+/// (§735) stays solid 255, and a shadow a hair over black solid 0,
+/// where a full dither clamped at the end would speckle them and pull
+/// their mean in. The width `2d - 1` of the distance `d` to the end
+/// is continuous and never reaches past the end, so nothing is
+/// clamped; that last level is rounded more than dithered.
+///
+/// Drawn from the pixel's place alone, so an export made twice is the
+/// same bytes; never more than a level from the rounded value.
+pub fn dithered(v: f32, x: usize, y: usize, channel: usize) -> u8 {
+    let level = (v * 255.0).clamp(0.0, 255.0);
+    let width = (2.0 * level.min(255.0 - level) - 1.0).clamp(0.0, 1.0);
+    if width == 0.0 {
+        return level.round() as u8;
+    }
+    let h = mix(mix(x as u32 ^ mix(y as u32)) ^ (channel as u32 + 1).wrapping_mul(0x9e37_79b9));
+    // Two uniforms on (0, 1), sixteen bits each: their difference is
+    // the triangle on (-1, 1).
+    let a = ((h & 0xffff) as f32 + 0.5) / 65536.0;
+    let b = ((h >> 16) as f32 + 0.5) / 65536.0;
+    (level + width * (a - b)).round() as u8
+}
+
+/// The lowest JPEG quality an export is dithered at. Below it the
+/// encoder's quantization strips the dither's grain from smooth areas
+/// and leaves its remnant as 8x8 block staircases at the band edges,
+/// worse than the plain bands; at and above it enough of the grain
+/// survives to smooth them. Measured on slow clean ramps through the
+/// export's JPEG encoder, the band left after a 32-pixel blur in
+/// levels, rounded against dithered: grey 0.26 against 0.32 at 80,
+/// 0.22 at 90, 0.13 at 95, 0.10 at 100; a dark sRGB blue 0.67 against
+/// 0.76 at 90 and 0.74 at 92, 0.59 at 95, 0.48 at 100; a red 0.60
+/// against 0.65 at 80, 0.47 at 95. Every case measured is better at 95
+/// and above, and some are worse at 92 and under. PNG and WebP,
+/// lossless, are always dithered (0.26 against 0.01).
+pub const DITHER_JPEG_QUALITY: u8 = 95;
+
+/// A 32-bit integer hash (Wellons's `lowbias32`): every bit of the
+/// input reaches every bit of the output.
+fn mix(mut h: u32) -> u32 {
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    h
 }
 
 /// Output sharpening: how much a downsized export is sharpened after
@@ -474,6 +780,7 @@ impl Sharpen {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         })
     }
 }
@@ -519,7 +826,7 @@ pub struct Settings {
     /// The long side in pixels; none is the picture's own size. Never
     /// enlarges.
     pub long_edge: Option<u32>,
-    pub space: Space,
+    pub space: Output,
     /// Write the space's ICC profile into the file.
     pub embed_profile: bool,
     /// Sharpening after the resize; nothing without one.
@@ -537,6 +844,15 @@ pub struct Settings {
     /// nothing. Not the sheet's: the settings' or the command line's,
     /// laid on by the caller.
     pub rights: Rights,
+    /// Whether eight bits may be dithered ([`dithered`]) rather than
+    /// rounded; a JPEG is only at [`DITHER_JPEG_QUALITY`] and above.
+    /// On for a picture to look at. Off for one a model reads, where a
+    /// region rendered alone must be the whole picture's pixels to the
+    /// byte; for a picture whose file had 8 bits, whose values are on
+    /// the grid already and never were smooth (§50: untouched, it
+    /// comes out as it went in); and for a picture kept as a JPEG
+    /// thumbnail under the threshold. Not the sheet's.
+    pub dither: bool,
 }
 
 impl Default for Settings {
@@ -545,13 +861,14 @@ impl Default for Settings {
             format: Format::Jpeg,
             quality: 92,
             long_edge: None,
-            space: Space::Srgb,
+            space: Space::Srgb.into(),
             embed_profile: true,
             sharpen: Sharpen::Standard,
             metadata: Metadata::All,
             border: None,
             watermark: None,
             rights: Rights::default(),
+            dither: true,
         }
     }
 }
@@ -619,7 +936,7 @@ impl Rendered {
 /// after it, then the viewport's transform into the output space,
 /// the local adjustments placed by the developed picture's size
 /// `source`, their learned masks from `learned` by adjustment id and
-/// component. `clip_level` is the develop's: the value a channel is
+/// component and their Depth shapes from its depth map. `clip_level` is the develop's: the value a channel is
 /// clipped at or above, which the sharpen leaves alone.
 ///
 /// `kind` says whether the image is a raw's scene or a picture
@@ -644,7 +961,7 @@ pub fn render(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
@@ -691,7 +1008,7 @@ pub fn render_framed(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
@@ -700,9 +1017,20 @@ pub fn render_framed(
 ) -> Rendered {
     // The file's own curve, each pixel encoded for it as the finish
     // hands it over: a grey space's taken to one channel there, so
-    // nothing more of the frame is held than its samples.
+    // nothing more of the frame is held than its samples. Eight bits
+    // are dithered on that curve where the settings ask, sixteen only
+    // rounded.
     let space = settings.file_space();
     let grey = settings.space.is_grey();
+    let dither = settings.dither
+        && (settings.format != Format::Jpeg || settings.quality >= DITHER_JPEG_QUALITY);
+    let eight = |v: f32, x: usize, y: usize, c: usize| {
+        if dither {
+            dithered(v, x, y, c)
+        } else {
+            u8::from_f32(v * 255.0)
+        }
+    };
     macro_rules! finished {
         ($encode:expr) => {
             finish_framed(
@@ -725,21 +1053,26 @@ pub fn render_framed(
     }
     let (pixels, (width, height)) = match settings.format {
         Format::Tiff if grey => {
-            let (p, size) = finished!(|px| [grey_sample::<u16>(px, space)]);
+            let (p, size) = finished!(|px, _, _| [grey_sample::<u16>(px, &space)]);
             (Pixels::Sixteen(p), size)
         }
         _ if grey => {
-            let (p, size) = finished!(|px| [grey_sample::<u8>(px, space)]);
+            let (p, size) = finished!(|px, x, y| [eight(space.recode(0, luma(px)), x, y, 0)]);
             (Pixels::Eight(p), size)
         }
         Format::Tiff => {
             let (p, size) =
-                finished!(|px: [f32; 3]| px.map(|v| (space.recode(v) * 65535.0).round() as u16));
+                finished!(|px: [f32; 3], _, _| [0, 1, 2]
+                    .map(|k| (space.recode(k, px[k]) * 65535.0).round() as u16));
             (Pixels::Sixteen(p), size)
         }
-        Format::Jpeg | Format::Png | Format::WebP => {
-            let (p, size) =
-                finished!(|px: [f32; 3]| px.map(|v| (space.recode(v) * 255.0).round() as u8));
+        Format::Jpeg | Format::Png | Format::Tiff8 | Format::WebP => {
+            let (p, size) = finished!(|px: [f32; 3], x, y| [0, 1, 2].map(|k| eight(
+                space.recode(k, px[k]),
+                x,
+                y,
+                k
+            )));
             (Pixels::Eight(p), size)
         }
     };
@@ -762,13 +1095,13 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     loader: &dyn greycard_edit::Loader,
     source: (u32, u32),
     settings: &Settings,
-    learned: &std::collections::HashMap<(u64, usize), std::sync::Arc<Raster>>,
+    learned: &finish::Learned,
     clip_level: f32,
     guide: Option<&finish::Guide>,
     kind: finish::Source,
     white: Option<&greycard_edit::WhiteShift>,
     detail: Option<(&crate::detail::BandImages, &crate::detail::DetailMeta)>,
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> (Vec<T>, (u32, u32)) {
     let settings = settings.for_edit(edit);
     let settings = &*settings;
@@ -859,7 +1192,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     };
     let global = finish::Baked::global(edit, kind)
         .with_profile_tone(crate::profile_tone::ProfileTone::of(edit, loader));
-    let stops = kind.baseline(&edit.light) + edit.light.exposure;
+    let stops = kind.lifted(edit).baseline(&edit.light) + edit.light.exposure;
     let (sw, sh) = (source.0 as f32, source.1 as f32);
     let locals: Vec<finish::Local> = edit
         .adjustments
@@ -867,7 +1200,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white);
+            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -1042,12 +1375,12 @@ pub fn border(rendered: &mut Rendered, settings: &Settings) {
     let space = settings.file_space();
     let (width, height) = match &mut rendered.pixels {
         Pixels::Eight(p) => {
-            let (out, ow, oh) = border.apply_in(p, w, h, |l| space.recode(l));
+            let (out, ow, oh) = border.apply_in(p, w, h, |k, l| space.recode(k, l));
             *p = out;
             (ow, oh)
         }
         Pixels::Sixteen(p) => {
-            let (out, ow, oh) = border.apply_in(p, w, h, |l| space.recode(l));
+            let (out, ow, oh) = border.apply_in(p, w, h, |k, l| space.recode(k, l));
             *p = out;
             (ow, oh)
         }
@@ -1067,8 +1400,8 @@ pub fn mark(rendered: &mut Rendered, settings: &Settings) -> Result<()> {
     let space = settings.file_space();
     let start = std::time::Instant::now();
     match &mut rendered.pixels {
-        Pixels::Eight(p) => mark.apply(p, w, h, space)?,
-        Pixels::Sixteen(p) => mark.apply(p, w, h, space)?,
+        Pixels::Eight(p) => mark.apply(p, w, h, &space)?,
+        Pixels::Sixteen(p) => mark.apply(p, w, h, &space)?,
     }
     tracing::debug!(
         "watermark on {w}x{h} in {:.3} s",
@@ -1204,13 +1537,38 @@ pub fn fit_exact_plane(
 }
 
 /// What an export says about itself beyond the source's tags: where
-/// it came from and the edit that made it, both into the XMP.
+/// it came from and the edit that made it, both into the XMP; and the
+/// frame's own words, over the settings' rights.
 #[derive(Debug, Clone, Default)]
 pub struct Origin {
     /// The source file's name.
     pub source_name: Option<String>,
     /// The edit, as the sidecar writes it.
     pub edit: Option<String>,
+    /// The frame's title, caption, location, stars, and label
+    /// ([`said_of`]), each over the settings' [`Settings::rights`]
+    /// where it is said.
+    pub said: Rights,
+}
+
+/// What a frame's meta says for its exports: its title, its caption,
+/// and its location, as [`Rights::with_frame`] reads them, and its
+/// stars and its label's name as the sidecar's XMP writes them
+/// ([`Rights::with_marks`]). A reject is not said, nor written as the
+/// sidecar's `-1`: as with Lightroom, a flag stays with the catalog.
+/// The author and the copyright are the settings'.
+pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
+    let label = match meta.label {
+        greycard_edit::meta::Label::None => "",
+        l => l.name(),
+    };
+    Rights::default()
+        .with_frame(
+            &meta.title,
+            &meta.caption,
+            [&meta.sublocation, &meta.city, &meta.state, &meta.country],
+        )
+        .with_marks(meta.rating, label)
 }
 
 impl Settings {
@@ -1237,11 +1595,11 @@ impl Settings {
     /// profile means nothing), so the grey picture goes in as three
     /// equal channels under sRGB's profile: the same light as the grey
     /// file's, and no color.
-    pub fn file_space(&self) -> Space {
+    pub fn file_space(&self) -> Output {
         if self.space.is_grey() && self.format == Format::WebP {
-            Space::Srgb
+            Space::Srgb.into()
         } else {
-            self.space
+            self.space.clone()
         }
     }
 
@@ -1282,9 +1640,9 @@ impl Settings {
 
 /// Write a rendered picture to `path` in the settings' format, with
 /// the source's EXIF carried over when `source` gives it, and the
-/// export's own account of itself in the XMP; the settings' rights
-/// over the source's, or alone when there is nothing else to carry.
-/// Under [`Metadata::None`], neither.
+/// export's own account of itself in the XMP; the frame's words and the
+/// settings' rights over the source's, or alone when there is nothing
+/// else to carry. Under [`Metadata::None`], none of them.
 pub fn write(
     rendered: &Rendered,
     settings: &Settings,
@@ -1297,6 +1655,9 @@ pub fn write(
     // A grey space's picture is one channel and a color space's three;
     // anything else was not rendered for these settings.
     let grey = rendered.is_grey();
+    // A sheet's profile file that does not serve is refused here as
+    // well as before the render, so nothing is written in its place.
+    settings.space.check()?;
     if grey != settings.space.is_grey() {
         bail!(
             "a picture of {} channels for {}",
@@ -1323,6 +1684,7 @@ pub fn write(
         None
     };
     let (w, h) = (rendered.width, rendered.height);
+    let rights = origin.said.clone().over(&settings.rights);
     let source = source.filter(|_| settings.metadata != Metadata::None);
     let edit = origin
         .edit
@@ -1338,15 +1700,13 @@ pub fn write(
         source_name: origin.source_name.as_deref(),
         output: Some(&output),
         edit,
-        rights: &settings.rights,
+        rights: &rights,
     });
-    // With no source's tags to carry, the user's rights alone, when
-    // said; under Metadata None nothing, theirs included.
+    // With no source's tags to carry, the user's rights and words alone,
+    // when said; under Metadata None nothing, theirs included.
     let tags = match &provenance {
         Some(p) => Tags::Provenance(p),
-        None if settings.metadata != Metadata::None && !settings.rights.is_empty() => {
-            Tags::Rights(&settings.rights)
-        }
+        None if settings.metadata != Metadata::None && !rights.is_empty() => Tags::Rights(&rights),
         None => Tags::Nothing,
     };
     let payload = match tags {
@@ -1389,6 +1749,15 @@ pub fn write(
                 exif::write_grey16_tiff_tagged
             } else {
                 exif::write_rgb16_tiff_tagged
+            };
+            write(&mut cursor, w, h, p, icc.as_deref(), tags).context("writing the TIFF")?;
+        }
+        (Pixels::Eight(p), Format::Tiff8) => {
+            let mut cursor = std::io::Cursor::new(&mut bytes);
+            let write = if grey {
+                exif::write_grey8_tiff_tagged
+            } else {
+                exif::write_rgb8_tiff_tagged
             };
             write(&mut cursor, w, h, p, icc.as_deref(), tags).context("writing the TIFF")?;
         }
@@ -1609,10 +1978,12 @@ mod tests {
     fn names_and_extensions_round_trip() {
         for f in Format::ALL {
             assert_eq!(Format::from_name(f.name()), Some(f));
+            // A `.tif` is the 16-bit TIFF unless the 8-bit one is asked for.
             assert_eq!(
                 Format::from_path(Path::new(&format!("a.{}", f.extension()))),
-                Some(f)
+                Some(if f == Format::Tiff8 { Format::Tiff } else { f })
             );
+            assert_eq!(f.over_path(Path::new(&format!("a.{}", f.extension()))), f);
         }
         assert_eq!(Format::from_path(Path::new("a.JPEG")), Some(Format::Jpeg));
         assert_eq!(Format::from_path(Path::new("a.cr3")), None);
@@ -1652,7 +2023,12 @@ mod tests {
         // A color inside all three gamuts.
         let color = [0.4, 0.3, 0.2];
         let reference = to_xyz(Space::Srgb, color);
-        for space in [Space::DisplayP3, Space::Rec2020, Space::AdobeRgb] {
+        for space in [
+            Space::DisplayP3,
+            Space::Rec2020,
+            Space::AdobeRgb,
+            Space::ProPhotoRgb,
+        ] {
             let xyz = to_xyz(space, color);
             for k in 0..3 {
                 assert!(
@@ -1673,13 +2049,20 @@ mod tests {
     }
 
     #[test]
-    fn the_four_names_round_trip() {
-        let names = ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"];
+    fn the_five_names_round_trip() {
+        let names = [
+            "sRGB",
+            "Display P3",
+            "Rec.2020",
+            "Adobe RGB",
+            "ProPhoto RGB",
+        ];
         assert_eq!(Space::ALL.map(Space::name), names);
         for name in names {
             assert_eq!(Space::from_name(name).map(Space::name), Some(name));
         }
         assert_eq!(Space::from_name("Adobe"), None);
+        assert_eq!(Space::from_name("ProPhoto"), None);
     }
 
     #[test]
@@ -1708,7 +2091,7 @@ mod tests {
             for format in [Format::Jpeg, Format::Tiff] {
                 let settings = Settings {
                     format,
-                    space,
+                    space: space.into(),
                     ..Settings::default()
                 };
                 let rendered = render(
@@ -1742,6 +2125,7 @@ mod tests {
                     )
                 };
                 match &rendered.pixels {
+                    // A JPEG at the default quality, under the dither's.
                     Pixels::Eight(p) => {
                         let want = plain(&|v| (v * 255.0).round() as u32);
                         assert!(p.iter().zip(&want).all(|(a, b)| *a as u32 == *b));
@@ -1768,7 +2152,7 @@ mod tests {
         let render_with = |space: Space, color: Color| {
             let settings = Settings {
                 format: Format::Tiff,
-                space,
+                space: space.into(),
                 border: Some(Border { width: 0.25, color }),
                 ..Settings::default()
             };
@@ -1804,61 +2188,79 @@ mod tests {
                 assert_eq!(p, &want.0, "{} {}", space.name(), color.name());
             }
         }
-        // Adobe RGB: the grey is the same light, so the same L*.
-        for (color, level) in [(Color::LightGrey, 0.8f32), (Color::DarkGrey, 0.2)] {
-            let (rendered, _, _) = render_with(Space::AdobeRgb, color);
-            let Pixels::Sixteen(p) = &rendered.pixels else {
-                unreachable!()
-            };
-            let v = p[0] as f64 / 65535.0;
-            let light = v.powf(ADOBE_RGB_GAMMA);
-            let want = finish::decode(level) as f64;
-            assert!((light - want).abs() < 1e-3, "{level}: {light} vs {want}");
+        // Adobe RGB and ProPhoto RGB: the grey is the same light, so
+        // the same L*.
+        for (space, gamma) in [
+            (Space::AdobeRgb, ADOBE_RGB_GAMMA),
+            (Space::ProPhotoRgb, PROPHOTO_GAMMA),
+        ] {
+            for (color, level) in [(Color::LightGrey, 0.8f32), (Color::DarkGrey, 0.2)] {
+                let (rendered, _, _) = render_with(space, color);
+                let Pixels::Sixteen(p) = &rendered.pixels else {
+                    unreachable!()
+                };
+                let v = p[0] as f64 / 65535.0;
+                let light = v.powf(gamma);
+                let want = finish::decode(level) as f64;
+                assert!(
+                    (light - want).abs() < 1e-3,
+                    "{space:?} {level}: {light} vs {want}"
+                );
+            }
         }
     }
 
     #[test]
-    fn adobe_rgb_encodes_with_its_gamma_and_its_profile_says_so() {
+    fn the_gamma_spaces_encode_with_their_gamma_and_their_profiles_say_so() {
         // The profile read back by lcms: a grey's luminance is the
-        // value to the 563/256, and that is what a linear light
-        // recodes to, to within 1/4096.
+        // value to the 563/256 (Adobe RGB) or the 461/256 (ProPhoto
+        // RGB), and that is what a linear light recodes to, to within
+        // 1/4096.
         use lcms2::{Intent, PixelFormat, Profile, Transform};
-        let profile = Profile::new_icc(&Space::AdobeRgb.icc().unwrap()).unwrap();
-        let xyz = Profile::new_xyz();
-        let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
-            &profile,
-            PixelFormat::RGB_FLT,
-            &xyz,
-            PixelFormat::XYZ_DBL,
-            Intent::RelativeColorimetric,
-        )
-        .unwrap();
-        let mut worst = 0f64;
-        for lin in [0.0f32, 0.001, 0.01, 0.05, 0.18, 0.35, 0.6, 0.9, 1.0] {
-            let e = Space::AdobeRgb.recode(finish::encode(lin));
+        for (space, gamma) in [
+            (Space::AdobeRgb, ADOBE_RGB_GAMMA),
+            (Space::ProPhotoRgb, PROPHOTO_GAMMA),
+        ] {
+            let profile = Profile::new_icc(&space.icc().unwrap()).unwrap();
+            let xyz = Profile::new_xyz();
+            let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
+                &profile,
+                PixelFormat::RGB_FLT,
+                &xyz,
+                PixelFormat::XYZ_DBL,
+                Intent::RelativeColorimetric,
+            )
+            .unwrap();
+            let mut worst = 0f64;
+            for lin in [0.0f32, 0.001, 0.01, 0.05, 0.18, 0.35, 0.6, 0.9, 1.0] {
+                let e = space.recode(finish::encode(lin));
+                let mut out = [[0f64; 3]];
+                t.transform_pixels(&[[e; 3]], &mut out);
+                let off = (out[0][1] - lin as f64).abs();
+                worst = worst.max(off);
+                assert!(off < 1.0 / 4096.0, "{space:?} {lin}: {out:?}");
+                // And the curve itself.
+                let want = (lin as f64).powf(1.0 / gamma);
+                assert!(
+                    (e as f64 - want).abs() < 1e-6,
+                    "{space:?} {lin}: {e} vs {want}"
+                );
+            }
+            eprintln!("{space:?} profile round trip, worst luminance error {worst:e}");
+            // The finish's own view of the space is the sRGB curve.
+            let view = Profile::new_icc(&space.finish_icc().unwrap()).unwrap();
+            let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
+                &view,
+                PixelFormat::RGB_FLT,
+                &xyz,
+                PixelFormat::XYZ_DBL,
+                Intent::RelativeColorimetric,
+            )
+            .unwrap();
             let mut out = [[0f64; 3]];
-            t.transform_pixels(&[[e; 3]], &mut out);
-            let off = (out[0][1] - lin as f64).abs();
-            worst = worst.max(off);
-            assert!(off < 1.0 / 4096.0, "{lin}: {out:?}");
-            // And the curve itself.
-            let want = (lin as f64).powf(1.0 / ADOBE_RGB_GAMMA);
-            assert!((e as f64 - want).abs() < 1e-6, "{lin}: {e} vs {want}");
+            t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
+            assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{space:?} {out:?}");
         }
-        eprintln!("adobe profile round trip, worst luminance error {worst:e}");
-        // The finish's own view of the space is the sRGB curve.
-        let view = Profile::new_icc(&Space::AdobeRgb.finish_icc().unwrap()).unwrap();
-        let t: Transform<[f32; 3], [f64; 3]> = Transform::new(
-            &view,
-            PixelFormat::RGB_FLT,
-            &xyz,
-            PixelFormat::XYZ_DBL,
-            Intent::RelativeColorimetric,
-        )
-        .unwrap();
-        let mut out = [[0f64; 3]];
-        t.transform_pixels(&[[finish::encode(0.18); 3]], &mut out);
-        assert!((out[0][1] - 0.18).abs() < 1.0 / 4096.0, "{out:?}");
     }
 
     #[test]
@@ -1872,7 +2274,7 @@ mod tests {
         };
         let settings = Settings {
             format: Format::Jpeg,
-            space: Space::AdobeRgb,
+            space: Space::AdobeRgb.into(),
             ..Settings::default()
         };
         let rendered = render(
@@ -2047,7 +2449,7 @@ mod tests {
         let settings = Settings {
             format: Format::Tiff,
             long_edge: Some(32),
-            space: Space::DisplayP3,
+            space: Space::DisplayP3.into(),
             ..Settings::default()
         };
         let rendered = render(
@@ -2713,6 +3115,7 @@ mod tests {
             let origin = Origin {
                 source_name: Some("IMG_0001.CR3".into()),
                 edit: Some(edit.to_json()),
+                ..Default::default()
             };
             write(&rendered, &settings, &path, Some(&metadata), &origin).unwrap();
             let bytes = std::fs::read(&path).unwrap();
@@ -2721,7 +3124,7 @@ mod tests {
             // sizes the tiff crate's buffers by the picture, and refuses a
             // packet longer than this small one's pixels; exiv2 reads it).
             let xmp = match format {
-                Format::Tiff => bytes.clone(),
+                Format::Tiff | Format::Tiff8 => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -2744,7 +3147,7 @@ mod tests {
             );
             // The camera and the software, wherever the container keeps them.
             let exif = match format {
-                Format::Tiff => bytes,
+                Format::Tiff | Format::Tiff8 => bytes,
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -2841,19 +3244,26 @@ mod tests {
             assert_eq!(tag(b"bTRC"), trc);
             let entries = u32::from_be_bytes(trc[8..12].try_into().unwrap());
             match space.gamma() {
-                Some(_) => {
+                Some(g) => {
                     assert_eq!(entries, 1, "{name}");
-                    assert_eq!(u16::from_be_bytes([trc[12], trc[13]]), 563, "{name}");
+                    let held = u16::from_be_bytes([trc[12], trc[13]]);
+                    assert_eq!(f64::from(held), g * 256.0, "{name}");
                 }
                 None => assert_eq!(entries, 1024, "{name}"),
             }
-            // The media white is the space's own, D65 for all four.
+            // The media white is the space's own: D65 but for
+            // ProPhoto's D50, the connection space's.
+            let white = if space == Space::ProPhotoRgb {
+                [0.9642, 1.0, 0.8249]
+            } else {
+                [0.9505, 1.0, 1.089]
+            };
             let wtpt = tag(b"wtpt");
             assert_eq!(&wtpt[0..4], b"XYZ ", "{name}");
             let xyz = [8, 12, 16].map(|at| {
                 i32::from_be_bytes(wtpt[at..at + 4].try_into().unwrap()) as f64 / 65536.0
             });
-            for (got, want) in xyz.iter().zip([0.9505, 1.0, 1.089]) {
+            for (got, want) in xyz.iter().zip(white) {
                 assert!((got - want).abs() < 1e-3, "{name}: {xyz:?}");
             }
             for v4 in [b"mluc", b"para", b"chad", b"chrm"] {
@@ -2934,6 +3344,7 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: Some(edit.to_json()),
+            ..Default::default()
         };
         for (policy, format) in Metadata::ALL
             .into_iter()
@@ -2976,7 +3387,7 @@ mod tests {
             // crate reads none out of a TIFF, whose bytes hold it whole.
             let icc = settings.space.icc().unwrap();
             let profile = match format {
-                Format::Tiff => carries(&bytes, &icc),
+                Format::Tiff | Format::Tiff8 => carries(&bytes, &icc),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3020,6 +3431,7 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: Some(edit.to_json()),
+            ..Default::default()
         };
         let mine = Rights::new("Zoë Ångström", "© 2026 Zoë Ångström");
         for (said, policy, format) in [false, true].into_iter().flat_map(|said| {
@@ -3062,7 +3474,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             let xmp = match format {
                 // The TIFF's packet lies in the file as it is.
-                Format::Tiff => bytes.clone(),
+                Format::Tiff | Format::Tiff8 => bytes.clone(),
                 _ => {
                     let mut decoder = image::ImageReader::open(&path)
                         .unwrap()
@@ -3181,9 +3593,13 @@ mod tests {
         );
         let carries =
             |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        let origin = Origin {
+            said: framed(),
+            ..Origin::default()
+        };
         for (i, source) in [Some(&metadata), None].into_iter().enumerate() {
             let path = dir.join(format!("none-{i}.{}", format.extension()));
-            write(&rendered, &settings, &path, source, &Origin::default()).unwrap();
+            write(&rendered, &settings, &path, source, &origin).unwrap();
             let what = format!("{} from source {}", format.name(), source.is_some());
             let bytes = std::fs::read(&path).unwrap();
             for word in [
@@ -3193,6 +3609,14 @@ mod tests {
                 "dc:creator",
                 "dc:rights",
                 "x:xmpmeta",
+                "Fish",
+                "Boats",
+                "Bergen",
+                "Bryggen",
+                "Vestland",
+                "Norge",
+                "Rating",
+                "Purple",
             ] {
                 assert!(!carries(&bytes, word), "{what}: {word}");
             }
@@ -3200,7 +3624,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(back.metadata.exif.artist, None, "{what}");
             assert_eq!(back.metadata.exif.copyright, None, "{what}");
-            if format != Format::Tiff {
+            if !matches!(format, Format::Tiff | Format::Tiff8) {
                 let mut decoder = image::ImageReader::open(&path)
                     .unwrap()
                     .into_decoder()
@@ -3216,6 +3640,148 @@ mod tests {
                     "{what}"
                 );
             }
+        }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame's words as hard as they come: XML's specials, quotes,
+    /// non-Latin text, and a long caption of several lines.
+    fn framed() -> Rights {
+        Rights::default()
+            .with_frame(
+                "Fish & <chips> \"to go\"",
+                &format!(
+                    "Boats & nets at <dusk>;\nline two: 港の夕暮れ, Ελλάδα\n{}",
+                    "and the long tail of it. ".repeat(30)
+                ),
+                ["Bryggen & quay", "Bergen", "Vestland", "Norge \"NO\""],
+            )
+            .with_marks(4, "Purple")
+    }
+
+    /// A frame's stars and label as its meta holds them: the stars 1 to
+    /// 5 and the label by the sidecar's own name; none for an unrated or
+    /// unlabeled frame, and a reject not at all.
+    #[test]
+    fn a_frames_stars_and_label_are_said_as_the_sidecar_names_them() {
+        use greycard_edit::meta::{Flag, Label};
+        let of = |rating: u8, flag: Flag, label: Label| {
+            let said = said_of(&greycard_edit::Meta {
+                rating,
+                flag,
+                label,
+                ..Default::default()
+            });
+            (said.rating, said.label)
+        };
+        assert_eq!(of(4, Flag::None, Label::None), (Some(4), None));
+        assert_eq!(of(0, Flag::Pick, Label::None), (None, None));
+        assert_eq!(of(0, Flag::Reject, Label::None), (None, None));
+        assert_eq!(of(2, Flag::Reject, Label::None), (Some(2), None));
+        assert_eq!(of(0, Flag::None, Label::Blue), (None, Some("Blue".into())));
+        assert_eq!(
+            of(5, Flag::None, Label::Yellow),
+            (Some(5), Some("Yellow".into()))
+        );
+        for label in greycard_edit::meta::Label::ALL {
+            let said = of(0, Flag::None, label).1;
+            assert_eq!(said.is_none(), label == Label::None);
+            if let Some(name) = said {
+                assert_eq!(name, label.name());
+            }
+        }
+    }
+
+    /// A frame's title, caption, and location in every format, under
+    /// All and No edit, from a source and from none: in the XMP, escaped
+    /// and in the standard places, and the caption in the EXIF too; the
+    /// settings' author beside them.
+    #[test]
+    fn a_frames_words_are_in_every_format() {
+        let (w, h) = (24usize, 16usize);
+        let image = WorkingImage {
+            width: w,
+            height: h,
+            data: vec![0.2; w * h * 3],
+        };
+        let metadata = RawMetadata {
+            exif: Default::default(),
+            model: "EOS R6m2".into(),
+            make: "Canon".into(),
+            lens: None,
+            unique_image_id: None,
+            rating: None,
+        };
+        let edit = greycard_edit::Edit::default();
+        let dir = scratch("frame-words");
+        let carries =
+            |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+        let said = framed();
+        let caption = said.caption.clone().unwrap();
+        let origin = Origin {
+            source_name: Some("IMG_0001.CR3".into()),
+            edit: Some(edit.to_json()),
+            said: said.clone(),
+        };
+        let escaped = caption
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;");
+        for (policy, format, from) in [Metadata::All, Metadata::NoEdit]
+            .into_iter()
+            .flat_map(|p| Format::ALL.map(|f| (p, f)))
+            .flat_map(|(p, f)| [(p, f, true), (p, f, false)])
+        {
+            let settings = Settings {
+                metadata: policy,
+                format,
+                rights: Rights::new("Jo Doe", ""),
+                ..Settings::default()
+            };
+            let rendered = render(
+                &image,
+                &edit,
+                &greycard_edit::NoStores,
+                (w as u32, h as u32),
+                &settings,
+                &Default::default(),
+                1.0,
+                None,
+                finish::Source::SCENE,
+                None,
+                None,
+            );
+            let what = format!("{} {} from source {from}", policy.name(), format.name());
+            let path = dir.join(format!("w-{}-{from}.{}", policy.name(), format.extension()));
+            let source = from.then_some(&metadata);
+            write(&rendered, &settings, &path, source, &origin).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            for word in [
+                "<dc:title>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">Fish &amp; &lt;chips&gt; \"to go\"</rdf:li>",
+                &format!(
+                    "<dc:description>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">{escaped}</rdf:li>"
+                ),
+                "<photoshop:City>Bergen</photoshop:City>",
+                "<photoshop:State>Vestland</photoshop:State>",
+                "<photoshop:Country>Norge \"NO\"</photoshop:Country>",
+                "<Iptc4xmpCore:Location>Bryggen &amp; quay</Iptc4xmpCore:Location>",
+                "xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"",
+                "xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"",
+                "<rdf:li>Jo Doe</rdf:li>",
+                "<xmp:Rating>4</xmp:Rating>",
+                "<xmp:Label>Purple</xmp:Label>",
+                // The EXIF's `ImageDescription`, as written.
+                &caption,
+            ] {
+                assert!(carries(&bytes, word), "{what}: {word}");
+            }
+            let back = greycard_core::picture::decode_picture_path(&path)
+                .unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert_eq!(
+                back.metadata.exif.artist.as_deref(),
+                Some("Jo Doe"),
+                "{what}"
+            );
         }
         crate::testing::remove_dir_retry(&dir);
     }
@@ -3265,13 +3831,14 @@ mod tests {
         let origin = Origin {
             source_name: Some("IMG_0001.CR3".into()),
             edit: None,
+            ..Default::default()
         };
         let dir = scratch("webp");
         let carries = |bytes: &[u8], what: &[u8]| bytes.windows(what.len()).any(|w| w == what);
         for space in Space::ALL {
             let settings = Settings {
                 format: Format::WebP,
-                space,
+                space: space.into(),
                 ..Settings::default()
             };
             let path = dir.join(format!("{}.webp", space.name()));
@@ -3708,10 +4275,18 @@ mod tests {
 }
 
 #[cfg(test)]
+mod dither_tests;
+#[cfg(test)]
+mod file_profile_tests;
+#[cfg(test)]
 mod grain_tests;
 #[cfg(test)]
 mod grey_tests;
 #[cfg(test)]
 mod output_sharpen_tests;
+#[cfg(test)]
+mod prophoto_tests;
+#[cfg(test)]
+mod tiff8_tests;
 #[cfg(test)]
 mod vignette_tests;

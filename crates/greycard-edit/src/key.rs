@@ -54,7 +54,13 @@ use crate::mask::{LandscapeGroup, Shape};
 /// 6: the mosaic's noise line drawn past its bins of texture, which
 /// the automatic dual demosaic threshold and the hot-pixel repair
 /// read by default, 2026-11-15.
-pub const DEVELOP_RECIPE: u32 = 6;
+/// 7: a channel whose noise line shows no slope, or under half the
+/// others', is raised to half the sensor's, which the hot-pixel
+/// repair, the dual threshold, and both denoisers read, 2026-11-30.
+/// 8: a Panasonic's or an Olympus's lens read from its maker note,
+/// which a Lens section at its default ("From the file") now matches
+/// and corrects, 2026-12-03.
+pub const DEVELOP_RECIPE: u32 = 8;
 
 /// The [`crate::PROCESS`] the key was last raised for. A state's
 /// process is not in the key while one exists; a new one renders
@@ -70,8 +76,11 @@ pub const DEVELOP_RECIPE: u32 = 6;
 /// 3: the capture sharpen at a merge's exposed scale, by the engine's
 /// recipes (0x8007 and 0x8008): the sharpen is past the masks' tap, so
 /// no raster moves. 4: a monochrome DNG's bad-pixel lists, by
-/// `dng-decode-2`.
-pub const PROCESS_KEYED: u32 = 4;
+/// `dng-decode-2`. 5: the capture sharpen's radius on an X-Trans
+/// mosaic, by the engine's recipes (0x8009 and 0x800a), as at 3. 6: the
+/// black and white's weights read over a stretch of hue from a wide
+/// mean, by the engine's recipes (0x800b and 0x800c): the finish alone.
+pub const PROCESS_KEYED: u32 = 6;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
@@ -187,6 +196,11 @@ pub const LANDSCAPE_PIPELINE: &str = "landscape-2";
 pub const PART_PIPELINE: &str = "part-2";
 /// A whole person's edge, Subject's once a Subject model is in.
 pub const PERSON_EDGE: &str = "person-edge-1";
+/// The frame's depth map: greycard-ai's depth wrapper, its
+/// normalization, its edge, and the neutral picture it is made on.
+/// Raised for any change to those, so every map and every picture
+/// drawn from one is made again.
+pub const DEPTH_VERSION: &str = "depth-2";
 
 /// The learned stages `shape`'s raster is made by: Foliage is cut by
 /// the found sky, so takes the sky's too; every People mask takes the
@@ -200,6 +214,7 @@ pub fn mask_pipelines(shape: &Shape) -> &'static [&'static str] {
         } => &[LANDSCAPE_PIPELINE, SKY_PIPELINE],
         Shape::Landscape { .. } => &[LANDSCAPE_PIPELINE],
         Shape::Part { .. } => &[PART_PIPELINE, PERSON_EDGE],
+        Shape::Depth { .. } => &[DEPTH_VERSION],
         _ => &[],
     }
 }

@@ -146,6 +146,13 @@ export component ExportSheet inherits Rectangle {
         return root.export-resizes() ? round(root.frame-height * root.export-edge() / max(root.frame-width, root.frame-height)) : root.frame-height;
     }
     in-out property <string> export-space;
+    /// The ICC profiles loaded from files, the last few: each one's
+    /// path, the space's key when it is chosen, and its description,
+    /// which is data and not in any catalog.
+    in property <[string]> export-profile-keys;
+    in property <[string]> export-profile-labels;
+    /// Load another profile, from the desktop's chooser.
+    callback export-profile-choose();
     in-out property <bool> export-embed;
     in-out property <string> export-sharpen;
     in-out property <string> export-on-exists;
@@ -358,7 +365,7 @@ export component ExportSheet inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                            format-row := Segmented { name: format-words.text; options: ["JPEG", "PNG", "TIFF 16-bit", "WebP"]; labels: ["JPEG", "PNG", @tr("TIFF 16-bit"), "WebP"]; current <=> root.export-format; }
+                            format-row := Segmented { name: format-words.text; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"]; current <=> root.export-format; }
                         }
                         quality-slider := EditSlider {
                             label: @tr("Quality");
@@ -429,12 +436,39 @@ export component ExportSheet inherits Rectangle {
                             color-words := Text { accessible-role: none; text: @tr("Color"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
                             space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB"]; enters: true; current <=> root.export-space; }
                         }
-                        // The same choice's grey spaces, which the row above
-                        // has no room for.
+                        // The same choice's spaces the row above has no
+                        // room for: ProPhoto, and the grey ones.
                         HorizontalLayout {
                             spacing: Theme.space-2;
                             Rectangle { width: root.label-column; }
-                            grey-row := Segmented { name: color-words.text; options: ["Gray Gamma 2.2"]; enters: true; current <=> root.export-space; }
+                            more-space-row := Segmented { name: color-words.text; options: ["ProPhoto RGB", "Gray Gamma 2.2"]; enters: true; current <=> root.export-space; }
+                        }
+                        // The profiles loaded from files, a row each, by
+                        // their descriptions; then the button that loads
+                        // another, the list's last entry.
+                        for key[i] in root.export-profile-keys: HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Rectangle { width: root.label-column; }
+                            profile-row := Segmented {
+                                name: color-words.text;
+                                options: [key];
+                                labels: [root.export-profile-labels[i]];
+                                // The file, for a description cut short.
+                                tips: [key];
+                                equal-width: true;
+                                enters: true;
+                                current <=> root.export-space;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.space-2;
+                            Rectangle { width: root.label-column; }
+                            // Export sheet: load a color profile from an ICC file
+                            profile-choose-button := PanelButton {
+                                text: @tr("From a file...");
+                                clicked => { root.export-profile-choose(); keys.focus(); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
                         }
                         Toggle {
                             label: @tr("Embed profile");

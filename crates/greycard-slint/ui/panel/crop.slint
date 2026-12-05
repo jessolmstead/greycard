@@ -12,6 +12,17 @@ export component CropSection inherits Section {
     in-out property <bool> collapsed-crop;
     in-out property <string> aspect-name;
     in-out property <string> aspect-custom;
+    // The aspect list: what each entry says and the name the edit and
+    // the Rust side know it by. The panel fills both at launch and
+    // when a typed ratio joins the list (`panel::crop::show_aspects`);
+    // these are empty until then.
+    in-out property <[string]> aspect-labels;
+    in-out property <[string]> aspect-keys;
+    // A name's place in the list, which the Rust side finds.
+    pure callback aspect-index-of(string) -> int;
+    // A custom ratio typed and accepted or left: the Rust side keeps
+    // it in the list.
+    callback custom-accepted();
     in-out property <bool> portrait;
     in property <bool> portrait-shown;
     in property <bool> portrait-live: true;
@@ -52,8 +63,9 @@ export component CropSection inherits Section {
             root.aspect-typing = false;
             root.geometry-settled();
         }
-        aspect-box.current-index = root.aspect-index(root.aspect-name);
+        aspect-box.current-index = root.aspect-index-of(root.aspect-name);
     }
+    changed aspect-keys => { aspect-box.current-index = root.aspect-index-of(root.aspect-name); }
     // The guides by their names, which the settings file keeps, in
     // the order O steps through them (`panel::crop::overlay`).
     property <[string]> overlays: ["Thirds", "Golden ratio", "Golden spiral", "Diagonals", "Triangles", "None"];
@@ -62,14 +74,23 @@ export component CropSection inherits Section {
             : name == "Diagonals" ? 3 : name == "Triangles" ? 4 : name == "None" ? 5 : -1;
     }
     changed crop-overlay => { overlay-box.current-index = root.overlay-index(root.crop-overlay); }
-    // The aspects by their names, which the edit keeps and the Rust
-    // side compares; the box shows each in words, at the same index.
-    property <[string]> aspects: ["Free", "Original", "1:1", "3:2", "4:3", "5:4", "16:9", "65:24", "Custom"];
-    pure function aspect-index(name: string) -> int {
-        return name == "Free" ? 0 : name == "Original" ? 1 : name == "1:1" ? 2 : name == "3:2" ? 3
-            : name == "4:3" ? 4 : name == "5:4" ? 5 : name == "16:9" ? 6 : name == "65:24" ? 7
-            : name == "Custom" ? 8 : -1;
+    // A named ratio as it reads wide, and as it reads tall: the long
+    // side first, then the short. Original, Custom, and the square have
+    // no pair here, so they have no words in the tip.
+    pure function wide-text(name: string) -> string {
+        return name == "3:2" ? "3:2" : name == "4:3" ? "4:3" : name == "5:4" ? "5:4"
+            : name == "7:5" ? "7:5" : name == "16:9" ? "16:9" : name == "16:10" ? "16:10"
+            : name == "65:24" ? "65:24" : "";
     }
+    pure function tall-text(name: string) -> string {
+        return name == "3:2" ? "2:3" : name == "4:3" ? "3:4" : name == "5:4" ? "4:5"
+            : name == "7:5" ? "5:7" : name == "16:9" ? "9:16" : name == "16:10" ? "10:16"
+            : name == "65:24" ? "24:65" : "";
+    }
+    // The ratio the crop holds now, and the one the switch turns it
+    // into, as the Portrait row writes them.
+    property <string> shown-text: root.portrait-shown ? root.tall-text(root.aspect-name) : root.wide-text(root.aspect-name);
+    property <string> flipped-text: root.portrait-shown ? root.wide-text(root.aspect-name) : root.tall-text(root.aspect-name);
 
     title: @tr("CROP");
     icon: @image-url("../icons/crop.svg");
@@ -110,10 +131,10 @@ export component CropSection inherits Section {
             aspect-box := ComboBox {
                 accessible-label: aspect-words.text;
                 // Crop aspect choices
-                model: [@tr("Free"), @tr("aspect" => "Original"), "1:1", "3:2", "4:3", "5:4", "16:9", "65:24", @tr("Custom")];
-                current-index: root.aspect-index(root.aspect-name);
+                model: root.aspect-labels;
+                current-index: root.aspect-index-of(root.aspect-name);
                 selected(v) => {
-                    root.aspect-name = root.aspects[self.current-index];
+                    root.aspect-name = root.aspect-keys[self.current-index];
                     root.geometry-changed();
                 }
             }
@@ -127,6 +148,7 @@ export component CropSection inherits Section {
                 accessible-label: @tr("Custom aspect");
                 // Enter or Escape gives the keys back to the window.
                 accepted(t) => {
+                    root.custom-accepted();
                     root.aspect-typing = false;
                     root.geometry-changed();
                     Typing.done += 1;
@@ -143,6 +165,7 @@ export component CropSection inherits Section {
                     root.custom-focused = self.has-focus;
                     Typing.box-focus(self.has-focus);
                     if (!self.has-focus && root.aspect-typing) {
+                        root.custom-accepted();
                         root.aspect-typing = false;
                         root.geometry-settled();
                     }
@@ -153,18 +176,46 @@ export component CropSection inherits Section {
         // under "Original" on a tall plane (see `portrait-shown`). A
         // click flips the flag, and so what is shown, either way. Under
         // Free nothing reads the flag, so the switch is greyed and a
-        // click is nothing.
-        portrait-toggle := Toggle {
-            // Crop section: the toggle that stands the aspect upright
-            label: @tr("Portrait");
-            checked: root.portrait-shown;
-            enabled: root.portrait-live;
-            follows: true;
-            toggled => {
-                if (root.portrait-live) {
-                    root.portrait = !root.portrait;
-                    root.geometry-changed();
+        // click is nothing. The ratio it gives now is written at the
+        // row's right, and the tip says what a click turns it into.
+        Rectangle {
+            height: Theme.control-height;
+            portrait-toggle := Toggle {
+                // Crop section: the toggle that stands the aspect upright
+                label: @tr("Portrait");
+                tip: root.aspect-name == "1:1"
+                        // Crop section: the Portrait switch's hover text under 1:1
+                        ? @tr("A square is the same either way up.")
+                    : !root.portrait-live
+                        // Crop section: the Portrait switch's hover text under Free
+                        ? @tr("Pick a ratio to turn it upright.")
+                    : root.flipped-text == ""
+                        // Crop section: the Portrait switch's hover text, no ratio named
+                        ? @tr("Stands the crop up, or lays it down.")
+                    : root.portrait-shown
+                        // Crop section, Portrait on: tall ratio now, wide ratio after
+                        ? @tr("Lays {} down as {}.", root.shown-text, root.flipped-text)
+                        // Crop section, Portrait off: wide ratio now, tall ratio after
+                        : @tr("Stands {} up as {}.", root.shown-text, root.flipped-text);
+                checked: root.portrait-shown;
+                enabled: root.portrait-live;
+                follows: true;
+                toggled => {
+                    if (root.portrait-live) {
+                        root.portrait = !root.portrait;
+                        root.geometry-changed();
+                    }
                 }
+            }
+            Text {
+                accessible-role: none;
+                x: parent.width - self.width;
+                width: self.preferred-width;
+                height: 100%;
+                text: root.shown-text;
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
             }
         }
         // The guide over the crop in crop mode: a view's, so the
@@ -335,9 +386,14 @@ export component PerspectiveSection inherits Section {
     in-out property <bool> collapsed-perspective;
     in-out property <float> geo-vertical;
     in-out property <float> geo-horizontal;
-    /// The Vertical or the Horizontal slider being set, as the Angle
-    /// slider's `angle-moving`: the viewport lays its grid on.
+    in-out property <float> geo-stretch;
+    in-out property <float> geo-shear;
+    /// One of the section's sliders being set, as the Angle slider's
+    /// `angle-moving`: the viewport lays its grid on.
     in-out property <bool> perspective-moving;
+    function moved() {
+        root.perspective-moving = vertical.moving || horizontal.moving || stretch.moving || shear.moving;
+    }
     callback geometry-settled();
     callback crop-toggled();
     callback geometry-changed();
@@ -393,11 +449,11 @@ export component PerspectiveSection inherits Section {
                 value <=> root.geo-vertical;
                 text: (root.geo-vertical >= 0 ? "+" : "") + round(root.geo-vertical * 10) / 10 + "°";
                 changed(v) => {
-                    root.perspective-moving = self.moving || horizontal.moving;
+                    root.moved();
                     root.geometry-changed();
                 }
                 changed moving => {
-                    root.perspective-moving = self.moving || horizontal.moving;
+                    root.moved();
                     if (!root.perspective-moving) { root.geometry-settled(); }
                 }
             }
@@ -412,11 +468,51 @@ export component PerspectiveSection inherits Section {
                 value <=> root.geo-horizontal;
                 text: (root.geo-horizontal >= 0 ? "+" : "") + round(root.geo-horizontal * 10) / 10 + "°";
                 changed(v) => {
-                    root.perspective-moving = self.moving || vertical.moving;
+                    root.moved();
                     root.geometry-changed();
                 }
                 changed moving => {
-                    root.perspective-moving = self.moving || vertical.moving;
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
+            // What a strong tilt leaves out of proportion: one axis
+            // longer, and the picture drawn out along a diagonal.
+            stretch := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Stretch");
+                minimum: -140;
+                maximum: 140;
+                default: 0;
+                step: 0.1;
+                steps: Steps.tenths;
+                value <=> root.geo-stretch;
+                text: (root.geo-stretch >= 0 ? "+" : "") + round(root.geo-stretch * 10) / 10 + "%";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
+                    if (!root.perspective-moving) { root.geometry-settled(); }
+                }
+            }
+            shear := EditSlider {
+                // Perspective section: the slider
+                label: @tr("Shear");
+                minimum: -20;
+                maximum: 20;
+                default: 0;
+                step: 0.1;
+                steps: Steps.tenths;
+                value <=> root.geo-shear;
+                text: (root.geo-shear >= 0 ? "+" : "") + round(root.geo-shear * 10) / 10 + "°";
+                changed(v) => {
+                    root.moved();
+                    root.geometry-changed();
+                }
+                changed moving => {
+                    root.moved();
                     if (!root.perspective-moving) { root.geometry-settled(); }
                 }
             }

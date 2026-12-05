@@ -127,6 +127,395 @@ fn the_lens_switch_decides_a_new_edits_lens_section() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A folder listed with the lens switch on, read from disk as an open
+/// reads it: frame 0 none, frame 1 an edit recorded, frame 2 a rating
+/// and no state (§724), frame 3 none; frame 0 open.
+fn listed_with_lens_on(
+    name: &str,
+) -> (PathBuf, Vec<PathBuf>, App, Rc<Shared>, Rc<Worker>, Vec<u8>) {
+    let dir = scratch(name);
+    let files: Vec<PathBuf> = (0..4)
+        .map(|i| dir.join(format!("DSC_{i:04}.NEF")))
+        .collect();
+    for f in &files {
+        std::fs::write(f, b"raw").unwrap();
+    }
+    let mut brighter = greycard_edit::Edit::default();
+    brighter.light.exposure = 0.5;
+    let mut recorded = Sidecar::default();
+    recorded.record(brighter);
+    recorded
+        .save_unchecked(&files[1], Placement::Beside)
+        .unwrap();
+    let mut rated = Sidecar::default();
+    rated.meta.rating = 3;
+    rated.save_unchecked(&files[2], Placement::Beside).unwrap();
+    let rated_bytes = std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap();
+    let app = crate::testing::window(files.len());
+    let (state, worker) = crate::testing::state_for(&app, Vec::new());
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.window.placement = Placement::Beside;
+        assert!(st.window.lens_on_new);
+    }
+    let fresh = state.borrow().window.fresh();
+    let held = files
+        .iter()
+        .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+        .collect();
+    crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
+    crate::panel::browser::open_row(&mut state.borrow_mut(), &app, &worker, 0, false);
+    crate::testing::settle(&app);
+    {
+        let st = state.borrow();
+        assert_eq!(st.current, Some(0));
+        assert!(st.develop.edit.lens.enabled, "listed and opened with it on");
+        assert!((0..4).all(|f| crate::rows::file_is_loaded(&st, f)));
+    }
+    (dir, files, app, state, worker, rated_bytes)
+}
+
+/// The switch flipped in Settings with the switch's own callback.
+fn flip_lens_on_new(app: &App, on: bool) {
+    app.set_lens_on_new(on);
+    app.invoke_lens_on_new_changed();
+}
+
+/// Frame `row` opened; its lens section as the panel shows it, and
+/// whether its line holds a recorded state.
+fn open_lens(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>, row: usize) -> (bool, bool) {
+    crate::panel::browser::open_row(&mut state.borrow_mut(), app, worker, row as i32, false);
+    crate::testing::settle(app);
+    let st = state.borrow();
+    assert_eq!(st.current, Some(row));
+    let line = &st.sidecars[row].line;
+    assert_eq!(st.develop.edit.lens.enabled, line.current().lens.enabled);
+    (line.current().lens.enabled, line.recorded())
+}
+
+/// Issue 327: a folder listed with lens corrections on for new edits,
+/// the switch turned off, and another frame of the same folder opened:
+/// its lens section is off, as the guide says, though its sidecar (none)
+/// was read while the switch was on. The frame open at the flip,
+/// nobody having edited it, follows too. A frame with a rating and no
+/// state follows; one with an edit recorded keeps its own; nothing is
+/// recorded or written for any of them.
+#[test]
+fn frames_listed_before_the_lens_switch_flips_follow_it() {
+    let (dir, files, app, state, worker, rated_bytes) = listed_with_lens_on("lens-listed");
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        assert_eq!(
+            crate::panel::history::show_settled_pending(st, &app, &worker),
+            1,
+            "the open frame is shown again"
+        );
+        assert!(!st.develop.edit.lens.enabled, "the open frame follows");
+        assert!(!st.sidecars[0].line.recorded());
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (false, false));
+    assert_eq!(open_lens(&app, &state, &worker, 2), (false, false));
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true), "its own");
+    assert_eq!(open_lens(&app, &state, &worker, 0), (false, false));
+    {
+        let st = state.borrow();
+        for f in [0, 2, 3] {
+            assert!(greycard_edit_io::on_disk::never_developed(&st.sidecars[f]));
+            let (edited, _) = greycard_library::develop_marks(&st.sidecars[f], &files[f], None);
+            assert!(!edited, "frame {f} untouched");
+        }
+    }
+    assert!(Sidecar::find(&files[0]).is_none(), "nothing written");
+    assert!(Sidecar::find(&files[3]).is_none(), "nothing written");
+    assert_eq!(
+        std::fs::read(Sidecar::path_in(&files[2], Placement::Beside)).unwrap(),
+        rated_bytes,
+        "the rating's sidecar as it was"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The other way: listed with the switch off, turned on, and every
+/// frame nobody developed opens with its lens section on, the frame
+/// open at the flip too; the one with an edit keeps its own.
+#[test]
+fn frames_listed_with_the_lens_switch_off_follow_it_on() {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on("lens-listed-back");
+    // Off first, the folder then listed again under it, as a start with
+    // the switch off lists it.
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+    }
+    {
+        let fresh = state.borrow().window.fresh();
+        let held = files
+            .iter()
+            .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), fresh))
+            .collect();
+        crate::panel::browser::open_loaded(&state, &app, &worker, files.clone(), held, false, 0);
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 0), (false, false));
+    flip_lens_on_new(&app, true);
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        crate::panel::history::show_settled_pending(st, &app, &worker);
+        assert!(st.develop.edit.lens.enabled, "the open frame follows");
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (true, false));
+    assert_eq!(open_lens(&app, &state, &worker, 2), (true, false));
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true));
+    assert!(Sidecar::find(&files[0]).is_none());
+    assert!(Sidecar::find(&files[3]).is_none());
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A frame with an edit recorded keeps its own lens section through
+/// either flip, the open one included, and the panel is not shown again.
+#[test]
+fn a_recorded_edit_keeps_its_lens_section_through_a_flip() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-recorded");
+    // Its lens section turned off by hand on top of an exposure: a step.
+    assert_eq!(open_lens(&app, &state, &worker, 1), (true, true));
+    {
+        let mut st = state.borrow_mut();
+        let mut edit = st.sidecars[1].current().clone();
+        edit.lens.enabled = false;
+        st.sidecars[1].record(edit);
+        crate::panel::history::take_current_settled(&mut st, &app, &worker);
+        assert!(!st.develop.edit.lens.enabled);
+    }
+    for on in [false, true, false] {
+        flip_lens_on_new(&app, on);
+        let mut st = state.borrow_mut();
+        assert_eq!(
+            crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+            0
+        );
+        assert!(!st.sidecars[1].current().lens.enabled, "its own");
+        assert!(st.sidecars[1].current().light.exposure == 0.5);
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A sidecar read out when the switch flips lands started as the
+/// switch says now: the read was made at the switch as it was.
+#[test]
+fn a_read_out_across_the_lens_switch_lands_as_it_says_now() {
+    let (dir, files, app, state, _worker, _) = listed_with_lens_on("lens-read-out");
+    let read_before = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    assert!(crate::rows::land_read(&mut st, &app, 3, read_before));
+    let line = &st.sidecars[3].line;
+    assert!(!line.current().lens.enabled);
+    assert!(!line.recorded());
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An export of the open frame, queued at the switch's old start, lands
+/// after the flip: its seed turns the lens section back to what it was
+/// rendered at and records that as the root, and the panel shows it, so
+/// leaving the frame records no LENS step of its own.
+#[test]
+fn an_export_landing_after_the_flip_leaves_no_lens_step() {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on("lens-export");
+    let rendered = state.borrow().sidecars[0].current().clone();
+    assert!(rendered.lens.enabled);
+    flip_lens_on_new(&app, false);
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+        assert!(!st.develop.edit.lens.enabled);
+        let written = dir.join("out").join("DSC_0000.jpg");
+        crate::panel::history::record_export(
+            &mut st, &app, &files[0], &rendered, None, &written, None,
+        );
+        assert!(st.sidecars[0].line.recorded(), "the export's root");
+        assert!(st.sidecars[0].current().lens.enabled, "as rendered");
+        assert_eq!(
+            crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+            0,
+            "only the lens section is put on the panel"
+        );
+        assert!(st.develop.edit.lens.enabled, "the panel shows the root");
+        assert!(app.get_lens_enabled());
+    }
+    assert_eq!(open_lens(&app, &state, &worker, 3), (false, false));
+    let st = state.borrow();
+    assert!(st.sidecars[0].history.is_empty(), "no LENS step");
+    assert!(st.sidecars[0].current().lens.enabled);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A slider moved on the open frame, its save waiting on the panel to
+/// rest, when the switch flips: the move is recorded then, the waiting
+/// save put down so it cannot read the panel before the panel shows the
+/// frame's start, and the frame keeps its own lens section.
+#[test]
+fn a_save_waiting_on_the_panel_is_done_at_the_flip() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-save-timer");
+    app.set_exposure(0.8);
+    state.borrow().develop.save_timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_secs(60),
+        || {},
+    );
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    assert!(
+        !st.develop.save_timer.running(),
+        "the waiting save put down"
+    );
+    assert!(st.sidecars[0].line.recorded(), "the move recorded");
+    assert_eq!(st.sidecars[0].current().light.exposure, 0.8);
+    assert!(st.sidecars[0].current().lens.enabled, "its own");
+    assert!(app.get_can_undo(), "the History shows the step at once");
+    assert!(app.get_history_rows().row_count() >= 2);
+    assert_eq!(
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker),
+        0,
+        "the panel is the frame's already"
+    );
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A copy read before the flip taken whole in place of a frame's (a
+/// save's join, an archive's copy, a look renamed) starts as the switch
+/// says now: the one hook each of those takes it through.
+#[test]
+fn a_copy_taken_whole_after_the_flip_starts_as_the_switch_says() {
+    let (dir, files, app, state, _worker, _) = listed_with_lens_on("lens-taken");
+    flip_lens_on_new(&app, false);
+    let mut st = state.borrow_mut();
+    let mut copy = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    crate::rows::held_start(&st, 3, &mut copy);
+    assert!(!copy.line.current().lens.enabled);
+    st.sidecars[3] = greycard_edit_io::on_disk::fresh_sidecar(
+        &files[3],
+        greycard_edit_io::on_disk::Fresh { lens: true },
+    );
+    crate::sidecars::taken_from_disk(&mut st, 3);
+    assert!(!st.sidecars[3].line.current().lens.enabled);
+    assert!(!st.sidecars[3].line.recorded());
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An export of the open frame lands while a slider moved on it waits
+/// to be saved, `flip` saying whether the switch flipped between the
+/// render and the landing: the move stays on the panel and is recorded
+/// by its own save, the lens section is the line's, and leaving the
+/// frame records nothing more.
+fn export_lands_over_a_pending_move(name: &str, flip: bool) {
+    let (dir, files, app, state, worker, _) = listed_with_lens_on(name);
+    let rendered = state.borrow().sidecars[0].current().clone();
+    if flip {
+        flip_lens_on_new(&app, false);
+        crate::panel::history::show_settled_pending(&mut state.borrow_mut(), &app, &worker);
+    }
+    app.set_exposure(0.8);
+    state.borrow().develop.save_timer.start(
+        slint::TimerMode::SingleShot,
+        std::time::Duration::from_secs(60),
+        || {},
+    );
+    {
+        let mut st = state.borrow_mut();
+        let written = dir.join("out").join("DSC_0000.jpg");
+        crate::panel::history::record_export(
+            &mut st, &app, &files[0], &rendered, None, &written, None,
+        );
+        // The event loop's turn before the save's.
+        crate::panel::history::show_settled_pending(&mut st, &app, &worker);
+        assert_eq!(app.get_exposure(), 0.8, "the move stays on the panel");
+        assert!(app.get_lens_enabled(), "the lens section as rendered");
+        assert!(st.develop.edit.lens.enabled);
+        // The waiting save.
+        st.develop.save_timer.stop();
+        let edit = crate::panel::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::edit::save_edit(&mut st, edit);
+        let line = &st.sidecars[0].line;
+        assert!(line.recorded());
+        assert_eq!(line.current().light.exposure, 0.8, "the move recorded");
+        assert!(line.current().lens.enabled);
+        assert_eq!(st.sidecars[0].history.len(), 1, "the root and the move");
+    }
+    assert!(!open_lens(&app, &state, &worker, 3).1);
+    let st = state.borrow();
+    assert_eq!(st.sidecars[0].history.len(), 1, "no LENS step on leaving");
+    assert_eq!(st.sidecars[0].current().light.exposure, 0.8);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn an_export_over_a_pending_move_keeps_the_move() {
+    export_lands_over_a_pending_move("lens-export-move", false);
+}
+
+#[test]
+fn an_export_after_the_flip_over_a_pending_move_keeps_it_with_no_lens_step() {
+    export_lands_over_a_pending_move("lens-export-flip-move", true);
+}
+
+/// The flip sends the open frame's neighbors again, each as its open
+/// would now be sent: one made under the switch as it was is replaced.
+#[test]
+fn the_flip_sends_the_neighbors_again() {
+    use crate::worker::Side::Next;
+    let app = crate::testing::window(5);
+    let files = crate::testing::folder(5);
+    let (state, worker) = crate::testing::state_for(&app, files.clone());
+    let generation = 4;
+    worker.set_open_frame(Some(crate::versions::Key::file(files[2].clone())));
+    {
+        let mut st = state.borrow_mut();
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+        st.current = Some(2);
+        let sent = crate::panel::browser::neighbors_of(&st, 2);
+        assert!(sent.iter().all(|n| n.edit.lens.enabled));
+        st.develop.neighbors_sent =
+            Some(crate::panel::browser::NeighborsSent::of(&st, 2, generation));
+    }
+    // Made already: nothing waits.
+    worker.neighbors(generation, crate::worker::Heading::steady(Next), Vec::new());
+    flip_lens_on_new(&app, false);
+    let (at, waiting) = worker.neighbors_waiting().expect("sent");
+    assert_eq!(at, generation);
+    assert_eq!(waiting.len(), 3, "sent again");
+}
+
+/// A version "From the defaults" starts as a new edit of the frame
+/// does: its lens section as the switch says.
+#[test]
+fn a_version_from_the_defaults_starts_as_the_lens_switch_says() {
+    let (dir, _files, app, state, worker, _) = listed_with_lens_on("lens-version");
+    flip_lens_on_new(&app, false);
+    crate::panel::history::show_settled_pending(&mut state.borrow_mut(), &app, &worker);
+    crate::panel::versions::new_version(&state, &app, &worker, true, false);
+    let st = state.borrow();
+    let version = &st.sidecars[0].versions.last().expect("a version").line;
+    assert!(!version.recorded());
+    assert!(!version.current().lens.enabled);
+    drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
 #[test]
 fn the_sheet_opens_counts_and_moves() {
     let dir = scratch("sheet");
@@ -284,6 +673,33 @@ fn the_scale_row_takes_any_percentage_for_the_next_start() {
     assert_eq!(typed("125"), ("125".into(), 125));
     assert_eq!(crate::testing::count_id(&app, BY_HAND), 1);
     assert_eq!(crate::testing::count_id(&app, NEXT), base);
+}
+
+/// Done closing the sheet on a scale other than the window's says on
+/// the status line that it waits for the next start, since the
+/// sheet's note goes with the sheet (issue 241); a scale changed and
+/// changed back, or left alone, says nothing.
+#[test]
+fn done_on_a_changed_scale_says_it_waits_for_the_next_start() {
+    let closed = |typed: &[&str]| {
+        let app = crate::testing::window(0);
+        let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+        show_ui_scale(&app, 100);
+        app.set_ui_scale_started(100);
+        app.set_status("".into());
+        app.invoke_settings_asked();
+        for text in typed {
+            app.set_ui_scale((*text).into());
+            app.invoke_ui_scale_changed();
+        }
+        crate::testing::click_id(&app, "SettingsSheet::done");
+        crate::testing::press(&app, slint::platform::Key::Shift);
+        assert!(!app.get_settings_open());
+        app.get_status().to_string()
+    };
+    assert_eq!(closed(&["150"]), "the new scale applies at the next start");
+    assert_eq!(closed(&["150", "100"]), "", "changed back");
+    assert_eq!(closed(&[]), "", "left alone");
 }
 
 /// Start in: the last folder until a folder is chosen; a click on
@@ -699,14 +1115,13 @@ fn the_thumbnail_cache_is_said_in_megabytes() {
         cap,
         preview_cap: 0,
     };
-    assert_eq!(
-        thumb_cache_words(known(5 * mb / 2, 312, 300 * mb)),
-        "312 thumbnails kept, 2.5 MB of 300 MB."
-    );
-    assert_eq!(
-        thumb_cache_words(known(0, 1, mb)),
-        "1 thumbnail kept, 0.0 MB of 1 MB."
-    );
+    // On, the lines say it and the words nothing.
+    assert_eq!(thumb_cache_words(known(5 * mb / 2, 312, 300 * mb)), "");
+    let lines = thumb_cache_lines(known(5 * mb / 2, 312, 300 * mb));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].name, "Thumbnails");
+    assert_eq!(lines[0].words, "312 · 2.5 MB of 300 MB · 1%");
+    assert!((lines[0].fill - 2.5 / 300.0).abs() < 1e-6);
     // Off with nothing kept, and off with a cache left from before,
     // which the sheet still offers to clear.
     assert!(thumb_cache_words(known(0, 0, 0)).starts_with("Off:"));
@@ -731,10 +1146,13 @@ fn the_thumbnail_cache_is_said_in_megabytes() {
         cap: 300 * mb,
         preview_cap: 8192 * mb,
     };
-    assert_eq!(
-        thumb_cache_words(both),
-        "312 thumbnails kept, 2.5 MB of 300 MB. 40 local previews, 18.0 MB of 8192 MB."
-    );
+    let lines = thumb_cache_lines(both);
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1].name, "Local previews");
+    assert_eq!(lines[1].words, "40 · 18.0 MB of 8.0 GB · 0%");
+    // Off, there is nothing to measure.
+    assert!(thumb_cache_lines(known(3 * mb, 40, 0)).is_empty());
+    assert!(thumb_cache_lines(CacheShown::Counting).is_empty());
     assert_eq!(both.entries(), 352);
     assert_eq!(CacheShown::Counting.entries(), 0);
     assert_eq!(thumb_cache_words(CacheShown::Counting), "Counting...");
@@ -743,7 +1161,8 @@ fn the_thumbnail_cache_is_said_in_megabytes() {
 
 /// The network roots' minutes: shown as the window runs them, taken
 /// when a whole number and changed (the timer's every with it), and
-/// put back when not a number; zero is never.
+/// put back when not a number; zero is never, and so is the switch
+/// off, which a zero typed turns off.
 #[test]
 fn the_network_poll_field_takes_whole_minutes() {
     let app = crate::testing::window(0);
@@ -767,6 +1186,9 @@ fn the_network_poll_field_takes_whole_minutes() {
             Some(std::time::Duration::from_secs(25 * 60))
         );
     }
+    assert!(app.get_network_poll_on());
+    // A zero typed is never, and turns the switch off; the field keeps
+    // the last minutes for the switch turned back on.
     app.set_network_poll_minutes("0".into());
     app.invoke_network_poll_changed();
     assert_eq!(
@@ -774,8 +1196,31 @@ fn the_network_poll_field_takes_whole_minutes() {
         None,
         "zero is never"
     );
+    assert!(!app.get_network_poll_on());
+    assert_eq!(app.get_network_poll_minutes(), "25");
     app.invoke_settings_asked();
-    assert_eq!(app.get_network_poll_minutes(), "0");
+    assert!(!app.get_network_poll_on());
+    assert_eq!(app.get_network_poll_minutes(), "25");
+    app.set_network_poll_on(true);
+    app.invoke_network_poll_changed();
+    assert_eq!(
+        state.borrow().views.library.poll_every,
+        Some(std::time::Duration::from_secs(25 * 60))
+    );
+    // The switch off is never too, kept as a zero.
+    app.set_network_poll_on(false);
+    app.invoke_network_poll_changed();
+    assert_eq!(state.borrow().views.library.poll_every, None);
+    // On with nothing kept and no minutes of its own, the field offers ten.
+    app.set_network_poll_minutes("".into());
+    app.invoke_settings_asked();
+    assert_eq!(app.get_network_poll_minutes(), "10");
+    app.set_network_poll_on(true);
+    app.invoke_network_poll_changed();
+    assert_eq!(
+        state.borrow().views.library.poll_every,
+        Some(std::time::Duration::from_secs(10 * 60))
+    );
     // Past what a clock holds: saturates, as the launch's does.
     app.set_network_poll_minutes(u64::MAX.to_string().into());
     app.invoke_network_poll_changed();
@@ -920,10 +1365,23 @@ fn click_panel(app: &App, id: &str, option: &str) {
     crate::testing::click_segment(app, id, option);
 }
 
-fn open_editing(app: &App) {
-    app.set_settings_category("Editing".into());
+/// The sheet open at `category`.
+fn open_page(app: &App, category: &str) {
+    app.set_settings_category(category.into());
     app.invoke_settings_asked();
     assert!(app.get_settings_open());
+}
+
+/// The sheet open at Interface, where the canvas, the monitor, and the
+/// soft proof are.
+fn open_interface(app: &App) {
+    open_page(app, "Interface");
+}
+
+/// The sheet open at Export, where the export's format and color, Edit
+/// in, and the author and copyright are.
+fn open_export(app: &App) {
+    open_page(app, "Export");
 }
 
 /// The canvas, the monitor's profile, and the soft proof's profile
@@ -954,7 +1412,7 @@ fn the_editing_rows_are_the_panels_own_choices() {
     }
     let kept = || crate::panel::startup::remember(&app);
     // The sheet's rows, read back from the settings kept.
-    open_editing(&app);
+    open_interface(&app);
     for (name, shown) in crate::render::CANVAS_NAMES.iter().zip(&shown) {
         click_row(&app, "canvas-row", shown);
         assert_eq!(kept().canvas_color, *name);
@@ -987,7 +1445,7 @@ fn the_editing_rows_are_the_panels_own_choices() {
     let (at, size) = crate::testing::by_id(&app, "MonitorSection::canvas-swatches");
     crate::testing::click(&app, at.x + 4.0, at.y + size.height / 2.0);
     assert_eq!(kept().canvas_color, crate::render::CANVAS_NAMES[0]);
-    open_editing(&app);
+    open_interface(&app);
     // A row says its option's label, in the window's language: the
     // option is what the settings keep.
     assert_eq!(row_shows(&app, "canvas-row"), shown[0]);
@@ -1040,13 +1498,25 @@ fn file_after_a_tick() -> crate::settings::Settings {
     crate::settings::Settings::load()
 }
 
+/// The keeping timer's tick lets go a buffer a raw's length pooled
+/// past its idle time, with no reader calling in.
+#[test]
+fn the_tick_lets_an_idle_pooled_buffer_go() {
+    let (_app, _state, _worker, _timer, dir) = kept_window();
+    greycard_core::decode::pool_idle_buffer();
+    file_after_a_tick();
+    assert_eq!(greycard_core::decode::idle_pooled(), 0);
+    crate::settings::use_file(None);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A Mac's Quit ends the process inside the event loop, before the
 /// close's write: the canvas, the monitor, and the soft proof are
 /// in the file as soon as they are chosen.
 #[test]
 fn the_editing_choices_are_in_the_file_before_any_close() {
     let (app, _state, _worker, _timer, dir) = kept_window();
-    open_editing(&app);
+    open_interface(&app);
     let canvas = crate::render::CANVAS_NAMES[1];
     // The row's options are the canvases' names in the window's
     // language; the file keeps the name.
@@ -1075,7 +1545,7 @@ fn a_kept_field_outlives_the_next_write_of_the_choices() {
     let mut file = crate::settings::Settings::load();
     file.shared.xmp_sidecars = true;
     file.save();
-    open_editing(&app);
+    open_interface(&app);
     click_row(&app, "monitor-row", "Adobe RGB");
     let file = file_after_a_tick();
     assert_eq!(file.display_profile, "Adobe RGB");
@@ -1095,7 +1565,7 @@ fn a_broken_file_is_kept_aside_and_written_only_after_a_change() {
     assert!(!file.exists());
     choices.write(&app, &state.borrow(), true);
     assert!(!file.exists(), "the close wrote the defaults");
-    open_editing(&app);
+    open_interface(&app);
     click_row(&app, "monitor-row", "Adobe RGB");
     assert_eq!(file_after_a_tick().display_profile, "Adobe RGB");
     assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ not json");
@@ -1136,7 +1606,7 @@ fn a_file_broken_mid_run_is_kept_aside_by_the_next_change() {
     let (app, _state, _worker, _timer, dir) = kept_window();
     let file = dir.join("settings.json");
     std::fs::write(&file, "{ not json").unwrap();
-    open_editing(&app);
+    open_interface(&app);
     click_row(&app, "monitor-row", "Adobe RGB");
     assert_eq!(file_after_a_tick().display_profile, "Adobe RGB");
     assert_eq!(
@@ -1184,7 +1654,7 @@ fn the_window_is_written_at_the_close_alone() {
     };
     let normal = kept::normal_of((1300, 850), 1.0, Some((40, 30)), Some(&screen));
     kept::observe_as(kept::State::default(), normal);
-    open_editing(&app);
+    open_interface(&app);
     click_row(&app, "monitor-row", "Adobe RGB");
     let file = file_after_a_tick();
     assert_eq!(file.display_profile, "Adobe RGB");
@@ -1210,7 +1680,7 @@ fn the_window_is_written_at_the_close_alone() {
 fn the_export_rows_are_the_export_sheets_own() {
     let (app, _state, _worker) = develop_window();
     let kept = || crate::panel::startup::remember(&app);
-    open_editing(&app);
+    open_export(&app);
     assert_eq!(
         crate::testing::count_id(&app, "SettingsSheet::export-heading"),
         1
@@ -1228,18 +1698,38 @@ fn the_export_rows_are_the_export_sheets_own() {
     assert_eq!(kept().shared.export.format, "TIFF 16-bit");
     assert_eq!(kept().shared.export.space, "Rec.2020");
     app.set_export_open(false);
-    open_editing(&app);
+    open_export(&app);
     assert_eq!(row_shows(&app, "format-row"), crate::tr!("TIFF 16-bit"));
     assert_eq!(row_shows(&app, "space-row"), "Rec.2020");
-    // The grey spaces are the same choice, on a row of their own.
-    for space in crate::export::Space::GREY {
-        click_row(&app, "grey-row", space.name());
+    // The 8-bit TIFF, on either sheet, is the same choice.
+    click_row(&app, "format-row", "TIFF 8-bit");
+    assert_eq!(kept().shared.export.format, "TIFF 8-bit");
+    app.set_settings_open(false);
+    app.set_export_open(true);
+    assert_eq!(app.get_export_format(), "TIFF 8-bit");
+    crate::testing::click_segment(&app, "ExportSheet::format-row", "TIFF 16-bit");
+    crate::testing::click_segment(&app, "ExportSheet::format-row", "TIFF 8-bit");
+    assert_eq!(kept().shared.export.format, "TIFF 8-bit");
+    app.set_export_open(false);
+    open_export(&app);
+    // ProPhoto and the grey spaces are the same choice, on a row of
+    // their own.
+    let more = [crate::export::Space::ProPhotoRgb]
+        .into_iter()
+        .chain(crate::export::Space::GREY);
+    for space in more {
+        click_row(&app, "more-space-row", space.name());
         assert_eq!(kept().shared.export.space, space.name());
         assert_eq!(row_shows(&app, "space-row"), "");
     }
     app.set_settings_open(false);
     app.set_export_open(true);
-    crate::testing::click_segment(&app, "ExportSheet::grey-row", "Gray Gamma 2.2");
+    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "ProPhoto RGB");
+    assert_eq!(kept().shared.export.space, "ProPhoto RGB");
+    // Edit in hands a ProPhoto picture over as ProPhoto.
+    let edit_in = crate::panel::edit_in::settings_for(&app);
+    assert_eq!(edit_in.space, crate::export::Space::ProPhotoRgb);
+    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "Gray Gamma 2.2");
     assert_eq!(kept().shared.export.space, "Gray Gamma 2.2");
     // Edit in hands over color, which reads back as it was.
     let edit_in = crate::panel::edit_in::settings_for(&app);
@@ -1247,7 +1737,7 @@ fn the_export_rows_are_the_export_sheets_own() {
     crate::testing::click_segment(&app, "ExportSheet::space-row", "sRGB");
     assert_eq!(kept().shared.export.space, "sRGB");
     // The keys reach a row that holds no current option: from the row
-    // above into the grey one, and back. An arrow on the way
+    // above into the one below, along it, and back. An arrow on the way
     // moves whatever else has the keys, and the color row's within it.
     use crate::testing::press;
     use slint::platform::Key;
@@ -1259,7 +1749,9 @@ fn the_export_rows_are_the_export_sheets_own() {
             space() == wanted
         })
     };
-    assert!(round("Gray Gamma 2.2"));
+    assert!(round("ProPhoto RGB"));
+    press(&app, Key::RightArrow);
+    assert_eq!(space(), "Gray Gamma 2.2");
     assert!(round("sRGB"));
 }
 
@@ -1288,7 +1780,7 @@ fn type_into(app: &App, id: &str, text: &str, enter: bool) {
     }
 }
 
-/// The Author and Copyright fields, in Editing alone: typed and
+/// The Author and Copyright fields, in Export alone: typed and
 /// entered, they are the next export's rights; the sheet opened
 /// again shows them; one typed and not entered is taken as the
 /// sheet closes; emptied, it is none.
@@ -1299,7 +1791,7 @@ fn the_author_and_copyright_fields_set_the_exports_rights() {
         app.set_settings_open(false);
         app.set_settings_category(category.into());
         app.invoke_settings_asked();
-        let shown = usize::from(category == "Editing");
+        let shown = usize::from(category == "Export");
         assert_eq!(
             crate::testing::count_id(&app, "SettingsSheet::author-field"),
             shown,
@@ -1312,7 +1804,7 @@ fn the_author_and_copyright_fields_set_the_exports_rights() {
         );
     }
     app.set_settings_open(false);
-    open_editing(&app);
+    open_export(&app);
     assert_eq!(app.get_settings_author(), "");
     assert!(state.borrow().window.rights().is_empty());
 
@@ -1332,7 +1824,7 @@ fn the_author_and_copyright_fields_set_the_exports_rights() {
     app.set_settings_open(false);
     crate::testing::press(&app, slint::platform::Key::Shift);
     app.set_settings_author("stale".into());
-    open_editing(&app);
+    open_export(&app);
     assert_eq!(app.get_settings_author(), "Zoë Ångström; Jo Doe");
     assert_eq!(app.get_settings_copyright(), "© 2026 Zoë Ångström");
 
@@ -1349,7 +1841,7 @@ fn the_author_and_copyright_fields_set_the_exports_rights() {
         assert_eq!(st.window.rights().copyright, None);
         assert_eq!(st.window.author, "Zoë Ångström; Jo Doe");
     }
-    open_editing(&app);
+    open_export(&app);
     assert_eq!(app.get_settings_copyright(), "");
     // Tab goes from Author on to Copyright.
     type_into(&app, "author-field", "Jo Doe", false);
@@ -1365,7 +1857,7 @@ fn the_author_and_copyright_fields_set_the_exports_rights() {
 fn a_sheets_field_takes_every_key() {
     use slint::platform::Key;
     let (app, state, _worker) = develop_window();
-    open_editing(&app);
+    open_export(&app);
     let look = crate::panel::edit::read_look(&app);
     type_into(&app, "author-field", "gGeLx1[]/?c", false);
     for key in [
@@ -1415,7 +1907,7 @@ fn the_author_and_copyright_kept_in_the_file_are_left_out_empty() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// The Editing category with the two fields filled, at 150 % and in
+/// The Export category with the two fields filled, at 150 % and in
 /// Spanish and French as in English: the card in the smallest window, the
 /// fields inside the card and wide enough to type in.
 #[test]
@@ -1430,7 +1922,7 @@ fn the_author_and_copyright_rows_fit_at_150_percent_in_french() {
             .set_size(slint::LogicalSize::new(1024.0, 640.0));
         app.set_settings_author("Zoë Ångström; Jo Doe; A Third Author With A Long Name".into());
         app.set_settings_copyright("© 2026 Zoë Ångström, all rights reserved".into());
-        open_editing(&app);
+        open_export(&app);
         crate::testing::settle(&app);
         let done = ElementHandle::find_by_element_id(&app, "SettingsSheet::done")
             .next()

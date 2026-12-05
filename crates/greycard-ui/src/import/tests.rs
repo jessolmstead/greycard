@@ -406,6 +406,34 @@ fn an_import_copies_verifies_and_backs_up_and_a_second_is_already_there() {
     );
 }
 
+/// A frame already there is known without its probe, which reads most
+/// raws whole: off a slow card that was most of a second a frame
+/// before a single new one was copied. The first run probes each new
+/// frame (the count sees it); the second, all of them there, none.
+#[test]
+fn a_frame_already_there_is_not_probed() {
+    let root = dir("unprobed");
+    let card = root.join("card/DCIM/100OMSYS");
+    write(&card.join("P0000001.ORF"), &vec![3u8; 70_000]);
+    write(&card.join("P0000002.ORF"), &vec![4u8; 90_000]);
+    let dest = root.join("dest");
+    let o = options(&root.join("card/DCIM"), &dest);
+    greycard_core::decode::watch_maps_under(&card);
+    let first = go(&o);
+    assert_eq!((first.frames, first.error), (2, None));
+    let probed = greycard_core::decode::maps_under(&card);
+    assert_eq!(probed, 2, "each new frame probed once");
+
+    let again = go(&o);
+    assert_eq!((again.already, again.frames, again.error), (2, 0, None));
+    assert_eq!(
+        greycard_core::decode::maps_under(&card) - probed,
+        0,
+        "a frame already there probed"
+    );
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
 /// A frame already there still gets its companions and its backup:
 /// a run with no backup then one with a backup leaves a full backup,
 /// and a companion missing from the destination is put back.
@@ -1560,5 +1588,36 @@ fn an_import_name_takes_the_time_of_day() {
     assert_eq!(std::fs::read(dest.join(&want)).unwrap(), b"not a raw");
     o.name = "{date:%h%M%s}".into();
     assert!(check(&o).is_err());
+    greycard_render::testing::remove_dir_retry(&root);
+}
+
+/// A raw its camera rated, imported off the card with a preset: the
+/// `.gcd` the import writes for it holds the camera's stars, which the
+/// first `.gcd` would otherwise keep out of the frame for good.
+#[test]
+fn an_import_with_a_preset_keeps_the_camera_s_stars() {
+    let root = dir("camera-stars");
+    let card = root.join("card/DCIM");
+    std::fs::create_dir_all(&card).unwrap();
+    let three = greycard_library::fixture::camera_packet("3");
+    let rated = greycard_library::fixture::Rated {
+        packet: Some(&three),
+        tag: None,
+    };
+    greycard_library::fixture::write_rated_dng(&card.join("IMG_0001.dng"), (400, 300), &rated);
+    let mut edit = greycard_edit::Edit::default();
+    edit.light.exposure = 0.7;
+    let preset = Preset::from_edit("Press", &edit, &[greycard_edit::Section::Light]);
+    let dest = root.join("dest");
+    let mut o = options(&card, &dest);
+    o.preset = Some(preset);
+    o.placement = Some(Placement::Beside);
+    let r = go(&o);
+    assert_eq!((r.frames, r.preset), (1, 1), "{r:?}");
+    let s = greycard_edit::Sidecar::load_as_file(&dest.join("IMG_0001.dng"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.current_label(), Some("Preset: Press"));
+    assert_eq!(s.meta.rating, 3, "the camera's stars");
     greycard_render::testing::remove_dir_retry(&root);
 }

@@ -1,3 +1,4 @@
+use super::variants::Features;
 use super::*;
 
 #[repr(C)]
@@ -66,6 +67,10 @@ struct Params {
     /// (`grain.rs`): radius; spread, floor, tint, norm.
     grain0: [f32; 4],
     grain1: [f32; 4],
+    /// The Roughness (`Grain::rough`, `Rough::shader`): nothing to do at
+    /// its default.
+    grain2: [f32; 4],
+    grain3: [f32; 4],
     /// The canvas outside the frame, encoded: the panel's choice, not
     /// the picture's, so it skips the display table.
     canvas: [f32; 4],
@@ -171,6 +176,44 @@ struct Params {
     g_from: [[f32; 4]; 3],
     g_lms: [[f32; 4]; 3],
     g_cube: [[f32; 4]; 3],
+    /// The texels the wide mean is read from its texture at
+    /// ([`wide_mean::held_box`]).
+    wide_box: [f32; 4],
+}
+
+impl Params {
+    /// The parts of the shader a draw of these may run: each part's
+    /// bit set wherever the shader's own test of these values could
+    /// enter it (`variants`), so a part left out is one it skips.
+    fn features(&self) -> Features {
+        let masks = self.locals != 0.0 || self.range[0] > 0.5;
+        let agx = self.curve > 1.5 && self.curve <= 2.5;
+        // The pass acts for the mixer and the color only where a band or
+        // an amount is off zero, as the shader's `mixer_acts` and
+        // `color_acts` read them: a switch alone runs nothing.
+        let bands = [self.mix_hue, self.mix_sat, self.mix_lum];
+        let mixer = self.mixer > 0.5 && bands.iter().flatten().flatten().any(|v| *v != 0.0);
+        let color = self.color > 0.5 && (self.saturation != 0.0 || self.vibrance != 0.0);
+        Features::NONE
+            .with(Features::MASKS, masks)
+            .with(
+                Features::OKLAB,
+                masks
+                    || mixer
+                    || color
+                    || self.bw[0] > 0.5
+                    || self.tint[0] != 0.0
+                    || self.tint[1] != 0.0,
+            )
+            .with(Features::BW, self.bw[0] > 0.5)
+            .with(Features::SHADE, masks || self.shaded > 0.5)
+            .with(Features::LOOK, self.look[0] > 0.0)
+            .with(Features::AGX, agx)
+            .with(Features::PROFILE, self.curve > 2.5)
+            .with(Features::GAMUT, !(self.curve > 1.5 && self.curve < 2.5))
+            .with(Features::OSHARP, self.osharp[3] > 0.5)
+            .with(Features::GRAIN, self.grain0[0] > 0.0)
+    }
 }
 
 /// What of the picture and its overlays (the clipping paint, the
@@ -219,6 +262,59 @@ enum Through {
 }
 
 impl Renderer {
+    /// The parameters the wide mean's pass reads (`fs_wide`): the
+    /// preview's `white`, the Oklab matrices, and the factor `k` the
+    /// source went up reduced by, as a draw of it sets them.
+    pub(super) fn wide_params(&self, white: &[[f32; 3]; 3], k: u32) -> impl bytemuck::Pod {
+        let mut params = <Params as bytemuck::Zeroable>::zeroed();
+        let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
+        params.w0 = row(white[0]);
+        params.w1 = row(white[1]);
+        params.w2 = row(white[2]);
+        params.ok_in = self.oklab.to_lms.map(row);
+        params.minify[1] = k as f32;
+        params
+    }
+
+    /// The pipeline a draw of `params` goes through: the shader's
+    /// variant for what it runs where that is built, else the full one;
+    /// and whether it is the variant.
+    fn pipeline_for(&self, params: &Params) -> (gpu::RenderPipeline, bool) {
+        let mut variants = self.variants.lock().unwrap_or_else(|e| e.into_inner());
+        variants.pipeline(&self.device, params.features(), &self.pipeline)
+    }
+
+    /// Whether each draw through a variant is checked against the full
+    /// shader's ([`VariantBuild::Checked`]).
+    #[cfg(test)]
+    fn checking(&self) -> bool {
+        self.variants.lock().unwrap().build == VariantBuild::Checked
+    }
+
+    /// A copy of `texture` as it stands at this point of `encoder`: the
+    /// target a checked draw goes into twice.
+    #[cfg(test)]
+    fn copy_of(&self, encoder: &mut gpu::CommandEncoder, texture: &gpu::Texture) -> gpu::Texture {
+        let copy = self.device.create_texture(&gpu::TextureDescriptor {
+            label: Some("variant check"),
+            size: texture.size(),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            format: texture.format(),
+            usage: gpu::TextureUsages::RENDER_ATTACHMENT
+                | gpu::TextureUsages::COPY_DST
+                | gpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        encoder.copy_texture_to_texture(
+            texture.as_image_copy(),
+            copy.as_image_copy(),
+            texture.size(),
+        );
+        copy
+    }
+
     pub(super) fn make_target(&self, label: &str, width: u32, height: u32) -> gpu::Texture {
         self.device.create_texture(&gpu::TextureDescriptor {
             label: Some(label),
@@ -302,11 +398,25 @@ impl Renderer {
     /// by: 1 where it holds it whole, else the one [`Self::upload`]
     /// and [`Self::encoded_texture`] reduce by on this device.
     pub(super) fn factor_of(&self, texture: &gpu::Texture, full: (u32, u32)) -> u32 {
-        if (texture.width(), texture.height()) == full {
-            1
-        } else {
-            reduce::factor(full.0, full.1, self.most_side)
+        self.factor_between((texture.width(), texture.height()), full)
+    }
+
+    /// The whole factor a texture of `size` holds a picture of `full`
+    /// reduced by ([`Self::factor_of`]).
+    pub(super) fn factor_between(&self, size: (u32, u32), full: (u32, u32)) -> u32 {
+        if size == full {
+            return 1;
         }
+        // Found from the two sizes, so a stand-in reduced further for a
+        // lend ([`Self::lend`]) is read as it was made.
+        let mut k = full.0.div_ceil(size.0.max(1)).max(1);
+        while k <= full.0.max(full.1) {
+            if reduce::reduced_size(full.0, full.1, k) == size {
+                return k;
+            }
+            k += 1;
+        }
+        reduce::factor(full.0, full.1, self.most_side)
     }
 
     /// Draw the view of `source` into `target`, or into the part of it
@@ -325,6 +435,13 @@ impl Renderer {
     ) {
         let Part { rect, layer } = part;
         let encoded = through == Through::Encoded;
+        // The wide mean, where it was drawn for this source, of this
+        // full size, and white.
+        let (wide_texture, wide_held) = self.wide_mean.for_draw(
+            source.filter(|_| !encoded),
+            self.source.as_ref().filter(|_| !self.encoded),
+            &v.white,
+        );
         // The source the view is in: its full size, stood on end by
         // an odd turn the texture has not caught up with.
         let k = source.map_or(1, |(s, full)| self.factor_of(s, full));
@@ -457,6 +574,8 @@ impl Renderer {
                 let c = grain.kind.character();
                 [c.spread, c.floor, c.tint, c.norm]
             },
+            grain2: grain.rough().shader()[0],
+            grain3: grain.rough().shader()[1],
             canvas: [v.canvas[0], v.canvas[1], v.canvas[2], 1.0],
             bw: [
                 if v.bw.enabled { 1.0 } else { 0.0 },
@@ -543,6 +662,16 @@ impl Renderer {
             g_from: wide(g_mats[2]),
             g_lms: wide(g_mats[3]),
             g_cube: wide(g_cube),
+            wide_box: if wide_held {
+                wide_mean::held_box(
+                    v,
+                    image,
+                    k,
+                    source.map_or((1, 1), |(s, _)| (s.width(), s.height())),
+                )
+            } else {
+                wide_mean::NOWHERE
+            },
         };
         // The output sharpen on the developed picture drawn whole: not
         // on the camera's JPEG, nor a compare view's tile.
@@ -653,6 +782,7 @@ impl Renderer {
             let sample_view = self.sample.create_view(&Default::default());
             let look_view = self.look.texture.create_view(&Default::default());
             let across_view = osharp::OutputSharpen::layers_view(across);
+            let wide_mean_view = wide_texture.create_view(&Default::default());
             let texture = |binding: u32, view| gpu::BindGroupEntry {
                 binding,
                 resource: gpu::BindingResource::TextureView(view),
@@ -703,6 +833,7 @@ impl Renderer {
                         binding: 17,
                         resource: profile_buffer.as_entire_binding(),
                     },
+                    texture(18, &wide_mean_view),
                 ],
             });
             pass.set_pipeline(pipeline);
@@ -721,15 +852,35 @@ impl Renderer {
                 a: 1.0,
             })
         };
+        // A draw into the display texture, through the variant for what
+        // it runs where that is built; under `Checked` the same draw
+        // through the full shader too, into a copy of the target as it
+        // stood, both kept to compare (`check_variants`).
+        let shade_viewport = |encoder: &mut gpu::CommandEncoder,
+                              params: &Params,
+                              into: &gpu::Texture,
+                              load: gpu::LoadOp<gpu::Color>,
+                              across: &gpu::Texture| {
+            let (pipeline, variant) = self.pipeline_for(params);
+            #[cfg(test)]
+            if variant
+                && self.checking()
+                && into.format() == TARGET_FORMAT
+                && into.usage().contains(gpu::TextureUsages::COPY_SRC)
+            {
+                let full = self.copy_of(encoder, into);
+                shade(encoder, params, &self.pipeline, &full, load, across);
+                shade(encoder, params, &pipeline, into, load, across);
+                let drawn = self.copy_of(encoder, into);
+                self.checks.lock().unwrap().push((drawn, full));
+                return;
+            }
+            #[cfg(not(test))]
+            let _ = variant;
+            shade(encoder, params, &pipeline, into, load, across);
+        };
         match taps {
-            None => shade(
-                encoder,
-                &params,
-                &self.pipeline,
-                target,
-                load,
-                &self.osharp.none,
-            ),
+            None => shade_viewport(encoder, &params, target, load, &self.osharp.none),
             // The luminance, its blur across, then the picture with
             // the blur down read from that.
             Some(t) => {
@@ -771,17 +922,20 @@ impl Renderer {
                     tile: params.tile,
                     ..first
                 };
-                shade(encoder, &last, &self.pipeline, target, load, &across);
+                shade_viewport(encoder, &last, target, load, &across);
             }
         }
     }
 
     /// The developed picture on show, as uploaded or set: none while
-    /// an encoded one (the camera's JPEG) stands in. Handed back to
+    /// an encoded one (the camera's JPEG) stands in, or while it is
+    /// lent and a stand-in is drawn ([`Self::lend`]). Handed back to
     /// [`Renderer::set_source`] later, it shows again without another
     /// upload.
     pub fn developed(&self) -> Option<&gpu::Texture> {
-        self.source.as_ref().filter(|_| !self.encoded)
+        self.source
+            .as_ref()
+            .filter(|_| !self.encoded && self.lent.is_none())
     }
 
     /// Show a developed picture that is on the GPU already: an
@@ -807,8 +961,17 @@ impl Renderer {
         if (texture.width(), texture.height()) == full {
             self.reduced_said = None;
         }
+        // Landing while lent: into memory in the lent one's place, drawn
+        // through its stand-in.
+        if self.lent.is_some() {
+            if self.lend_texture(&texture) {
+                return;
+            }
+            self.take_back_replaced();
+        }
         self.source = Some(texture);
         self.encoded = false;
+        self.wide_mean.forget();
         // A new picture, perhaps of another shape: the readout under
         // the pointer reads nothing until its own analysis is back,
         // and no analysis taken of the last one is shown.
@@ -955,10 +1118,20 @@ impl Renderer {
     /// fits ([`reduce`]). The view stays in the picture's own pixels;
     /// 1:1 then shows the reduced picture magnified.
     pub fn upload(&mut self, image: &Halves) {
+        self.put_up(image, None);
+    }
+
+    /// [`Self::upload`] of a developed picture the caller shares: one
+    /// landing while lent is kept by its handle rather than copied.
+    pub fn upload_shared(&mut self, image: &Arc<Halves>) {
+        self.put_up(image, Some(image));
+    }
+
+    fn put_up(&mut self, image: &Halves, shared: Option<&Arc<Halves>>) {
         self.redraw = true;
         let full = (image.width, image.height);
         let k = reduce::factor(full.0, full.1, self.most_side);
-        let reduced;
+        let mut reduced = None;
         let (w, h, halves) = if k > 1 {
             let (w, h) = reduce::reduced_size(full.0, full.1, k);
             if self.reduced_said != Some((full, k)) {
@@ -970,13 +1143,29 @@ impl Renderer {
                 );
                 self.reduced_said = Some((full, k));
             }
-            reduced =
-                reduce::halves::<4>(&image.pixels, full.0 as usize, full.1 as usize, k as usize);
-            (w, h, &reduced)
+            reduced = Some(reduce::halves::<4>(
+                &image.pixels,
+                full.0 as usize,
+                full.1 as usize,
+                k as usize,
+            ));
+            (w, h, reduced.as_deref().unwrap_or_default())
         } else {
             self.reduced_said = None;
-            (full.0, full.1, &image.pixels)
+            (full.0, full.1, image.pixels.as_slice())
         };
+        // Landing while lent: into memory in the lent one's place, as it
+        // would have gone up, and drawn through its stand-in.
+        if self.lent.is_some() {
+            self.full = full;
+            let texels = match (reduced, shared) {
+                (Some(r), _) => lend::Texels::Made(r),
+                (None, Some(s)) => lend::Texels::Shared(s.clone()),
+                (None, None) => lend::Texels::Made(image.pixels.clone()),
+            };
+            self.lend_landed(texels, (w, h));
+            return;
+        }
         let texture = self.device.create_texture(&gpu::TextureDescriptor {
             label: Some("developed"),
             size: gpu::Extent3d {
@@ -1015,6 +1204,7 @@ impl Renderer {
         self.source = Some(texture);
         self.full = full;
         self.encoded = false;
+        self.wide_mean.forget();
         // A new picture, perhaps of another shape: the readout under
         // the pointer reads nothing until its own analysis is back,
         // and no analysis taken of the last one is shown.
@@ -1036,6 +1226,7 @@ impl Renderer {
     /// pixels per image pixel, the image pixel `center` in the middle.
     pub fn render(&mut self, width: u32, height: u32, v: &View) -> (gpu::Texture, bool) {
         self.sync_sample(v);
+        self.sync_wide(v);
         let same = !self.redraw
             && self
                 .drawn
@@ -1135,8 +1326,30 @@ impl Renderer {
         (target, true)
     }
 
+    /// Call `done` once the card has run everything submitted to the
+    /// queue so far, the last frame drawn among it, and whatever the
+    /// worker submitted to the same queue ahead of it: for how long a
+    /// frame waited to be on screen. Called from whichever thread polls
+    /// the device next.
+    pub fn when_done(&self, done: impl FnOnce() + Send + 'static) {
+        self.queue.on_submitted_work_done(done);
+    }
+
+    /// Have the device say what it has finished ([`Self::when_done`]),
+    /// without waiting.
+    pub fn poll_done(&self) {
+        let _ = crate::lost::poll(&self.device, gpu::PollType::Poll);
+    }
+
     /// The target as an 8-bit sRGB image, for a screenshot.
     pub fn read_back(&self, texture: &gpu::Texture) -> Result<image::RgbaImage> {
+        #[cfg(test)]
+        self.check_variants();
+        self.read_texture(texture)
+    }
+
+    /// [`Self::read_back`], the variants' checks aside.
+    pub(super) fn read_texture(&self, texture: &gpu::Texture) -> Result<image::RgbaImage> {
         let (w, h) = (texture.width(), texture.height());
         let row = (w * 4).div_ceil(256) * 256;
         let buffer = self.device.create_buffer(&gpu::BufferDescriptor {

@@ -306,6 +306,13 @@ export component AdjustmentsSection inherits Section {
     in-out property <float> range-hue-feather;
     in-out property <float> range-chroma;
     in-out property <float> range-chroma-feather;
+    // A depth window: fractions of the frame's depth map, 0 nearest.
+    in-out property <float> depth-near;
+    in-out property <float> depth-far;
+    in-out property <float> depth-near-feather;
+    in-out property <float> depth-far-feather;
+    // The Depth shape's model is in the store or can be had.
+    in property <bool> depth-offered;
     in property <brush> hue-circle;
     in-out property <string> picking;
     // The color pick's square, its side in the picture's pixels.
@@ -320,6 +327,10 @@ export component AdjustmentsSection inherits Section {
     // One per shape, beside its name: at a glance, not only the
     // chosen row's, in a card the others do not show.
     in-out property <[bool]> shape-invert;
+    // One per shape: its learned mask failed on every try, and a
+    // warning in its row asks for it again.
+    in property <[bool]> shape-failed;
+    callback retry-shape(int);
     in-out property <int> component;
     in-out property <bool> placing-into;
     in-out property <string> component-kind;
@@ -530,6 +541,48 @@ export component AdjustmentsSection inherits Section {
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
                             }
+                            // A learned shape whose model failed on
+                            // every try draws as nothing, which only
+                            // this warning says; a press asks again.
+                            // Lucide's triangle alert, drawn, as the
+                            // icons are stroked.
+                            if root.shape-failed[i]: retry-button := Rectangle {
+                                width: Theme.control-height - 4px;
+                                border-radius: Theme.radius-sm;
+                                border-width: retry-focus.has-focus ? 2px : 0;
+                                border-color: Theme.focus-ring;
+                                background: retry-hit.has-hover ? Theme.hover : transparent;
+                                accessible-role: button;
+                                accessible-label: @tr("This mask could not be made. Click to try again.");
+                                accessible-action-default => { root.retry-shape(i); }
+                                Path {
+                                    width: Theme.icon;
+                                    height: Theme.icon;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    viewbox-width: 24;
+                                    viewbox-height: 24;
+                                    commands: "M 21.73 18 l -8 -14 a 2 2 0 0 0 -3.48 0 l -8 14 A 2 2 0 0 0 4 21 h 16 a 2 2 0 0 0 1.73 -3 Z M 12 9 v 4 M 12 17 h 0.01";
+                                    stroke: Theme.warn-red;
+                                    stroke-width: 1.5px;
+                                    stroke-line-cap: round;
+                                    stroke-line-join: round;
+                                }
+                                retry-focus := FocusScope {
+                                    key-pressed(e) => {
+                                        if (e.text == " " || e.text == Key.Return) {
+                                            root.retry-shape(i);
+                                            return accept;
+                                        }
+                                        return ButtonKeys.pass(e) ? accept : reject;
+                                    }
+                                }
+                                retry-hit := TipArea {
+                                    words: @tr("This mask could not be made. Click to try again.");
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.retry-shape(i); }
+                                }
+                            }
                             // The shape's own invert, beside it here
                             // rather than only in the card below for
                             // whichever row happens to be chosen: a
@@ -661,7 +714,7 @@ export component AdjustmentsSection inherits Section {
             // Object) — a card with nothing in it but the row's own
             // name would say it twice.
             if root.component-kind != ""
-                && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color"): Rectangle {
+                && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.base;
                 border-width: 1px;
@@ -748,6 +801,69 @@ export component AdjustmentsSection inherits Section {
                             value <=> root.lum-high-feather;
                             scale: 100;
                             text: round(root.lum-high-feather * 100);
+                            changed(v) => { root.view-changed(); }
+                        }
+                    }
+                    // A depth window: the depth it takes in full, from Near
+                    // to Far, and how far past each it fades to nothing; an
+                    // end at 0 or 1 is open.
+                    if root.component-kind == "Depth": VerticalLayout {
+                        spacing: Theme.space-2;
+                        near-slider := EditSlider {
+                            label: @tr("Near");
+                            minimum: 0;
+                            maximum: 1;
+                            default: 0;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-near;
+                            scale: 100;
+                            text: round(root.depth-near * 100);
+                            // Near pushes Far ahead of it.
+                            changed(v) => {
+                                if (root.depth-far < v) { root.depth-far = v; }
+                                root.view-changed();
+                            }
+                        }
+                        near-fade-slider := EditSlider {
+                            // Depth range: the fade on the near side
+                            label: @tr("Near fade");
+                            minimum: 0;
+                            maximum: 0.5;
+                            default: 0;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-near-feather;
+                            scale: 100;
+                            text: round(root.depth-near-feather * 100);
+                            changed(v) => { root.view-changed(); }
+                        }
+                        far-slider := EditSlider {
+                            label: @tr("Far");
+                            minimum: 0;
+                            maximum: 1;
+                            default: 0.3;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-far;
+                            scale: 100;
+                            text: round(root.depth-far * 100);
+                            changed(v) => {
+                                if (root.depth-near > v) { root.depth-near = v; }
+                                root.view-changed();
+                            }
+                        }
+                        far-fade-slider := EditSlider {
+                            // Depth range: the fade on the far side
+                            label: @tr("Far fade");
+                            minimum: 0;
+                            maximum: 0.5;
+                            default: 0.1;
+                            step: 0.01;
+                            steps: Steps.percent;
+                            value <=> root.depth-far-feather;
+                            scale: 100;
+                            text: round(root.depth-far-feather * 100);
                             changed(v) => { root.view-changed(); }
                         }
                     }
@@ -965,7 +1081,7 @@ export component AdjustmentsSection inherits Section {
                             primary: root.placing == "Radial" && root.placing-into;
                             clicked => { root.add-shape("Radial", root.shape-mode); }
                         }
-                        PanelButton {
+                        brush-button := PanelButton {
                             // Add a shape: a brush; once one exists its button says Paint
                             text: root.component-kind == "Brush" ? @tr("Paint") : @tr("Brush");
                             icon: root.component-kind == "Brush" ? @image-url("../icons/brush.svg") : @image-url("../icons/plus.svg");
@@ -1104,6 +1220,11 @@ export component AdjustmentsSection inherits Section {
                             text: @tr("Color");
                             icon: @image-url("../icons/palette.svg");
                             clicked => { root.add-shape("Color", root.shape-mode); }
+                        }
+                        if root.depth-offered: depth-button := PanelButton {
+                            text: @tr("Depth");
+                            icon: @image-url("../icons/layers.svg");
+                            clicked => { root.add-shape("Depth", root.shape-mode); }
                         }
                     }
                 }

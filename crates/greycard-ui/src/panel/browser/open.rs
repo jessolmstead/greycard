@@ -64,6 +64,9 @@ fn hold_outgoing(st: &mut State, outgoing: &Edit) {
         st.develop.zoom = 0.0;
     } else if st.develop.held.is_none() {
         st.develop.held = Some(shown.unwrap_or_else(|| outgoing.clone()));
+        // Its masks, drawn with it until it goes.
+        let file = st.current.and_then(|c| st.path_at(c)).cloned();
+        crate::panel::mask::hold_masks(st, file.as_deref());
     }
 }
 
@@ -145,7 +148,13 @@ pub(crate) fn open_loaded(
     crate::sidecars::put_back(&mut st, carried);
     crate::sidecars::listed(&mut st);
     crate::panel::merge::held(&mut st);
+    // A read out when the lens setting for new edits flipped, and an
+    // edit not saved put back, start as it says now.
+    crate::rows::follow_fresh(&mut st);
     crate::versions::list(&mut st);
+    // The frame a Go to folder asked for, its stack opened when a closed
+    // one hides it: before anything is sized to the cells.
+    let gone_to = crate::panel::go_to_folder::landing(&mut st, select);
     st.views.thumb_want = worker::THUMB_WIDTH;
     st.views.grid_shown = None;
     st.views.strip_shown = None;
@@ -196,6 +205,9 @@ pub(crate) fn open_loaded(
         tweak(&mut st, select);
     }
     rebuild_browser(&mut st, app);
+    if let Some(c) = gone_to {
+        crate::panel::go_to_folder::shown(&mut st, app, c);
+    }
     // The header's count of frames not on the archive this source backs
     // up to, taken again for the new list.
     crate::panel::archive::want_count(&mut st, app);
@@ -210,7 +222,7 @@ pub(crate) fn open_loaded(
             .get(select)
             .is_some_and(|f| crate::open_note::same_file(f, died))
     });
-    let select = st.file_cell(select).unwrap_or(select);
+    let select = gone_to.or_else(|| st.file_cell(select)).unwrap_or(select);
     let mut row = row_of(&st, select).or_else(|| cull::nearest_row(&st.views.shown, select));
     if let Some(died) = &not_reopened {
         tracing::warn!(
@@ -274,6 +286,9 @@ pub(crate) fn open_loaded(
     }
     if let Some(row) = row {
         open_at_start(state, app, row);
+        if gone_to.is_some() {
+            app.invoke_reveal_selected();
+        }
     } else if !files.is_empty() && !deferred && not_reopened.is_none() {
         tracing::warn!("no frames pass the filter");
         app.set_status(filter::nothing_shown().into());
@@ -353,6 +368,7 @@ pub(crate) fn current_moved(st: &mut State) {
         crate::open_note::moved_to(file);
     }
     st.culling.tags.opened(file.as_deref());
+    crate::panel::straight::frame_moved(st);
     // The frame for the next run to come back to, however it was
     // chosen.
     crate::panel::startup::chosen(st, file.clone());
@@ -443,6 +459,9 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
         st.develop.target = None;
         st.develop.placing = None;
         app.set_placing("".into());
+        // A mask's dropper goes with the mask. The frame's own
+        // develop follows, so a defringe dropper's ask is not wanted.
+        let _ = crate::panel::viewport::dropper_off_panel(st, app);
         st.develop.guiding.clear();
         st.launch.overridden = None;
         panel_frame(st, Some(i));
@@ -585,6 +604,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.target = None;
         st.develop.placing = None;
         app.set_placing("".into());
+        // A mask's dropper goes with the mask. The frame's own
+        // develop follows, so a defringe dropper's ask is not wanted.
+        let _ = crate::panel::viewport::dropper_off_panel(st, app);
         st.develop.guiding.clear();
         panel_frame(st, Some(i));
         show_edit(st, &edit, app, None);
@@ -637,6 +659,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
             );
         }
     }
+    // A frame standing in from a row a pass has not read for its lift
+    // takes it now, before its panel and its first develop do.
+    crate::rows::lift_standing_in(st, st.file_of(i));
     // The cell's own line: a version gone from the sidecar since the
     // cells were made has nothing to open, and the list follows.
     let Some(line) = st.line(i) else {
@@ -681,6 +706,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     };
     st.develop.placing = None;
     app.set_placing("".into());
+    // A mask's dropper goes with the mask. The frame's own develop
+    // follows, so a defringe dropper's ask is not wanted.
+    let _ = crate::panel::viewport::dropper_off_panel(st, app);
     // Its people are not the last picture's, nor is an offer of one.
     crate::panel::parts::another_picture(st);
     crate::panel::parts_all::another_picture(st, app);
@@ -762,6 +790,7 @@ pub(crate) fn open_job(st: &mut State, i: usize, edit: Edit) -> Job {
     let file = st.file_of(i);
     crate::panel::mask::learned_for(st, &path);
     crate::panel::mask::learned_anew(st, st.cells[i].version.clone());
+    crate::panel::mask::opened_with(st, &edit);
     let learned = crate::panel::mask::asks_at_open(st, &edit);
     let version = st.cells[i].version.clone();
     sending_open(st, &path, &version);
@@ -867,6 +896,7 @@ pub(crate) fn reread_open(st: &mut State, app: &App, worker: &Worker) -> bool {
     app.set_busy(true);
     let version = st.cells[i].version.clone();
     crate::panel::mask::learned_anew(st, version.clone());
+    crate::panel::mask::opened_with(st, &edit);
     let learned = crate::panel::mask::asks_at_open(st, &edit);
     tracing::info!(
         "{}: written again under the window; read again",

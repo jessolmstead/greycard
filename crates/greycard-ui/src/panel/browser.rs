@@ -508,6 +508,9 @@ pub(crate) fn thumb_for(path: &Path, meta: &Meta, marks: (bool, bool)) -> Thumb 
         exported: marks.1,
         collected: false,
         paired: false,
+        behind: false,
+        unmade: false,
+        shows: 0,
         version: Default::default(),
         stack: 0,
         stack_place: 0,
@@ -602,6 +605,51 @@ pub(crate) fn show_badges(st: &State, app: &App, c: usize) {
     }
     if Some(c) == st.current {
         show_frame_tags(st, app);
+    }
+}
+
+/// What cell `c`'s marks say of its picture: whether it is behind the
+/// frame's edit (saved since the picture came, or the pool said its
+/// edit's pictures are on their way), whether they could not be made,
+/// and which picture the cell shows (`Thumb::shows`: 1 the camera
+/// preview, 2 the edit, 0 nothing to say, for a cell with no picture
+/// yet or a picture file showing itself).
+pub(crate) fn picture_marks(st: &State, c: usize) -> (bool, bool, i32) {
+    use crate::edited_pictures::Picture;
+    let Some(frame) = st.key_of(c) else {
+        return (false, false, 0);
+    };
+    let picture = st.views.pictures.get(&frame).copied().unwrap_or_default();
+    let saved = st.views.saved_since.contains(&frame);
+    let behind = saved || picture == Picture::Behind;
+    let unmade = !saved && picture == Picture::Unmade;
+    let shows = if st.views.thumb_base.get(c).is_none_or(Option::is_none) {
+        0
+    } else if picture == Picture::Edit {
+        2
+    } else if greycard_core::picture::is_picture_path(&frame.path) {
+        0
+    } else {
+        1
+    };
+    (behind, unmade, shows)
+}
+
+/// Put [`picture_marks`] on cell `c`'s row in the strip and the grid,
+/// when they moved.
+pub(crate) fn show_picture_marks(st: &State, app: &App, c: usize) {
+    let Some(row) = row_of(st, c) else {
+        return;
+    };
+    let (behind, unmade, shows) = picture_marks(st, c);
+    let model = app.get_thumbs();
+    if let Some(mut t) = model.row_data(row)
+        && (t.behind, t.unmade, t.shows) != (behind, unmade, shows)
+    {
+        t.behind = behind;
+        t.unmade = unmade;
+        t.shows = shows;
+        model.set_row_data(row, t);
     }
 }
 
@@ -884,6 +932,7 @@ pub(crate) fn turn_frames(
     // before. They are cheap beside a mask in the wrong place.
     st.develop.rasters.clear();
     st.develop.learned.clear();
+    st.develop.depth = None;
     st.develop.asked.clear();
     st.develop.masks_failed.clear();
     crate::panel::mask::tries_afresh(st);
@@ -1073,9 +1122,12 @@ impl OpenMosaic {
 /// a stance already read, then the library's row, which its indexer
 /// filled in the background.
 pub(crate) fn known_mosaic(st: &State, c: usize) -> OpenMosaic {
-    let Some(path) = st.path_at(c) else {
-        return OpenMosaic::Unknown;
-    };
+    st.path_at(c)
+        .map_or(OpenMosaic::Unknown, |path| known_mosaic_of(st, path))
+}
+
+/// [`known_mosaic`] of the file at `path`.
+pub(crate) fn known_mosaic_of(st: &State, path: &Path) -> OpenMosaic {
     if greycard_core::picture::is_picture_path(path) {
         return OpenMosaic::NotMosaic;
     }
@@ -1151,9 +1203,12 @@ pub(crate) fn mosaic_of(st: &mut State, c: usize) -> Option<greycard_core::raw::
         OpenMosaic::NotMosaic | OpenMosaic::Unreadable => None,
         OpenMosaic::Unknown => {
             let path = st.path_at(c)?.clone();
-            let read = greycard_core::decode::mosaic_path(&path)
-                .inspect_err(|e| tracing::warn!("{}: its mosaic: {e}", file_name(&path)))
-                .ok()?;
+            // On this thread, for the user's own sync: it never waits
+            // at the gate behind the library's reads.
+            let read =
+                greycard_core::decode::foreground(|| greycard_core::decode::mosaic_path(&path))
+                    .inspect_err(|e| tracing::warn!("{}: its mosaic: {e}", file_name(&path)))
+                    .ok()?;
             st.develop
                 .mosaics
                 .insert(path, read.map_or(OpenMosaic::NotMosaic, OpenMosaic::Known));
@@ -1960,7 +2015,11 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
             let file = st.cells[c].file;
             let offline = dimmed && crate::rows::is_offline(st, c);
             let stack = stacked.get(&st.cells[c]);
+            let (behind, unmade, shows) = picture_marks(st, c);
             Thumb {
+                behind,
+                unmade,
+                shows,
                 stack: stack.map_or(0, |m| m.count as i32),
                 stack_place: stack.map_or(0, |m| m.place as i32),
                 stack_open: stack.is_some_and(|m| m.open),
@@ -2083,6 +2142,7 @@ pub(crate) fn load_sidecar(f: &Path, write_sidecars: bool) -> (Sidecar, bool) {
         write_sidecars.then_some(greycard_edit::Placement::Beside),
         Default::default(),
         header_shape,
+        greycard_edit_io::on_disk::Lift::Read,
     );
     let seed = write_sidecars
         && !greycard_core::picture::is_picture_path(f)
@@ -2503,14 +2563,19 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 export_looking: _,
                 export_queue_file: _,
                 export_last_folder: _,
+                export_profiles: _,
                 export_choosing: _,
                 export_checks: _,
                 queue_probes: _,
                 queue_busy: _,
                 merge_relist: _,
+                // Words, no path.
+                export_said: _,
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 exporting: _,
+                export_held: _,
+                export_gathered: _,
                 export_one_line: _,
                 export_pending: _,
                 export_queue: _,
@@ -2557,6 +2622,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 collection_frames: _,
                 // Matched against the list when its read lands.
                 pick_pending: _,
+                go_to: _,
                 // The index's file.
                 index_path: _,
                 // By cell or file, or no path.
@@ -2582,6 +2648,13 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 thumb_shown: _,
                 thumb_made: _,
                 thumb_failed: _,
+                // By frame: a moved frame's next picture says it again.
+                pictures: _,
+                saved_since: _,
+                // By frame too, but followed: an ask the move left
+                // waiting is answered under the old path and thrown
+                // away, and only its note brings it back.
+                asked_again,
                 thumb_asked: _,
                 thumb_want: _,
                 making_said: _,
@@ -2704,8 +2777,10 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 refined: _,
                 retouching: _,
                 patch_stroke: _,
+                straight: _,
                 fill_resized: _,
                 fill_engines: _,
+                fills_missed: _,
                 patch_drag: _,
                 patch_handles: _,
                 patch_shape: _,
@@ -2717,16 +2792,21 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 guiding: _,
                 guide_kept: _,
                 learned: _,
+                depth: _,
+                depth_in_store: _,
                 asked: _,
                 mask_tries: _,
                 retries: _,
                 learned_version: _,
                 reasks: _,
                 quiet: _,
+                opened_shapes: _,
+                sought: _,
                 store: _,
                 lens: _,
                 lens_options: _,
                 lens_options_held: _,
+                lens_search_maker: _,
                 profiles: _,
                 profiles_kept: _,
                 camera: _,
@@ -2741,6 +2821,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 look_hover: _,
                 white_profile: _,
                 mask_handles: _,
+                mask_line_angles: _,
                 mask_boxes: _,
                 mask_picks: _,
                 person_boxes: _,
@@ -2756,6 +2837,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 hint: _,
                 peek: _,
                 held: _,
+                held_masks: _,
                 status_kept: _,
                 view_kept: _,
                 show_mask_kept: _,
@@ -2770,6 +2852,25 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
     follow_key(merge_edits, was, to);
     follow_member(monochromes, was, to);
     follow_member(reframed, was, to);
+    // Each frame of the file (its own and its versions'), under `to`; a
+    // frame noted at `to` was a file's gone from there, and goes.
+    asked_again.retain(|frame, _| frame.path != to);
+    let moved: Vec<_> = asked_again
+        .keys()
+        .filter(|frame| frame.path == was)
+        .cloned()
+        .collect();
+    for frame in moved {
+        if let Some(at) = asked_again.remove(&frame) {
+            asked_again.insert(
+                crate::versions::Key {
+                    path: to.to_path_buf(),
+                    ..frame
+                },
+                at,
+            );
+        }
+    }
     unsaved.file_moved(was, to);
     for (p, _) in opened_sizes.iter_mut() {
         follow(p, was, to);
@@ -2908,6 +3009,7 @@ fn neighbors_said(st: &State, i: usize, say: bool) -> Vec<crate::worker::Neighbo
                     steps,
                     read_first: Some(crate::worker::ReadFirst {
                         version: st.cell(c)?.version.clone(),
+                        fresh: st.window.fresh(),
                     }),
                 });
             };
@@ -3457,7 +3559,8 @@ pub(crate) fn meta_on_keys(
         meta::Change::AddKeywords(_) | meta::Change::RemoveKeyword(_) => {
             crate::rows::Request::Keyword
         }
-        meta::Change::Title(_) => crate::rows::Request::Title,
+        meta::Change::Text(meta::Text::Title, _) => crate::rows::Request::Title,
+        meta::Change::Text(..) => crate::rows::Request::Words,
         meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
             crate::rows::Request::TimeShift
         }
@@ -3826,7 +3929,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     && grid::asks_again(st.views.thumb_asked[i], want)
                 {
                     st.views.thumb_asked[i] = want;
-                    worker.send(crate::rows::thumb_job(&st, i));
+                    crate::rows::ask_shown(&mut st, &worker, i);
                 }
             }
             crate::rows::ask_reframed(&mut st, &worker, first as usize, last as usize);
@@ -3992,7 +4095,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     && grid::asks_again(st.views.thumb_asked[i], want)
                 {
                     st.views.thumb_asked[i] = want;
-                    worker.send(crate::rows::thumb_job(&st, i));
+                    crate::rows::ask_shown(&mut st, &worker, i);
                 }
             }
             crate::rows::ask_reframed(&mut st, &worker, first, last);

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use greycard_edit::{Edit, Exported, Placement, Sidecar};
+use greycard_edit::{Edit, Exported, HandedOver, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::{
     FrameShape, Fresh, Trouble, file_name, line_never_developed, migrate_from_file,
     read_sidecar_fresh,
@@ -13,7 +13,7 @@ use greycard_edit_io::xmp;
 
 pub fn not_kept(source: &Path) {
     log::info!(
-        "{}: exported under an edit that is no state of its history \
+        "{}: exported or handed over under an edit that is no state of its history \
          (undone and replaced since, or the command line's); not recorded",
         file_name(source)
     );
@@ -24,21 +24,41 @@ pub fn not_kept(source: &Path) {
 /// it on.
 pub fn no_version(source: &Path, version: Option<&str>) {
     log::warn!(
-        "{}: no version {}; export not recorded",
+        "{}: no version {}; not recorded",
         file_name(source),
         version.unwrap_or("(the file's own)")
     );
 }
 
-/// The window's `record_export` for a frame no window holds: its sidecar read
-/// from where it is and brought up to date as an open brings it, the
-/// export noted on the state that is `edit`, and written back where
-/// `placement` says, the frame's `.xmp` with it when `xmp` asks, as
-/// every sidecar write of the window's does (`write_sidecar`); true
-/// when it was written. The window's for a frame it has let go of,
-/// and the headless `--export`'s for every frame. `shape` says the
-/// frame's shape where a state waits on it: the window's mapped header
-/// read on its own thread, the unmapped one off it (§724).
+/// A record of a frame: an export made of it, or its raw handed to
+/// another app.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Record {
+    Export(Exported),
+    HandedOver(HandedOver),
+}
+
+impl Record {
+    /// What it is, for the log.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Record::Export(_) => "export",
+            Record::HandedOver(_) => "hand-over",
+        }
+    }
+
+    /// Noted on `line`, on the state that is `edit`
+    /// (`Line::record_export`, `Line::record_handed`); false when no
+    /// state is.
+    pub fn note(self, line: &mut Line, edit: &Edit) -> bool {
+        match self {
+            Record::Export(e) => line.record_export(edit, e),
+            Record::HandedOver(h) => line.record_handed(edit, h),
+        }
+    }
+}
+
+/// [`record_on_disk`] of an export.
 pub fn record_export_on_disk(
     source: &Path,
     edit: &Edit,
@@ -48,19 +68,54 @@ pub fn record_export_on_disk(
     xmp: bool,
     shape: FrameShape,
 ) -> bool {
+    let record = Record::Export(exported);
+    record_on_disk(source, edit, version, record, placement, xmp, shape)
+}
+
+/// The window's `record_export` for a frame no window holds: its sidecar read
+/// from where it is and brought up to date as an open brings it, the
+/// record noted on the state that is `edit`, and written back where
+/// `placement` says, the frame's `.xmp` with it when `xmp` asks, as
+/// every sidecar write of the window's does (`write_sidecar`); true
+/// when it was written. The window's for a frame it has let go of,
+/// and the headless `--export`'s for every frame. `shape` says the
+/// frame's shape where a state waits on it: the window's mapped header
+/// read on its own thread, the unmapped one off it (§724).
+pub fn record_on_disk(
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    record: Record,
+    placement: Placement,
+    xmp: bool,
+    shape: FrameShape,
+) -> bool {
     // Read as an open reads it (`read_sidecar_said`): the `.gcd`, a
     // picture's own default where there is none, and what an `.xmp`
     // beside the frame says that the sidecar has not taken yet. Read
     // without the `.xmp`, the write below would put the `.gcd`'s old
     // rating and turn over whatever another tool wrote there since.
-    let (mut sidecar, trouble) = read_sidecar_fresh(source, Fresh::default(), shape);
+    let (mut sidecar, trouble) = read_sidecar_fresh(
+        source,
+        Fresh::default(),
+        shape,
+        greycard_edit_io::on_disk::Lift::Read,
+    );
     if let Some(Trouble::Unreadable(e)) = trouble {
-        log::warn!("{}: sidecar: {e}; export not recorded", file_name(source));
+        log::warn!(
+            "{}: sidecar: {e}; {} not recorded",
+            file_name(source),
+            record.kind()
+        );
         return false;
     }
     // A newer build's (§724): read, never written, nor its XMP.
     if let Err(e) = sidecar.writable() {
-        log::warn!("{}: sidecar: {e}; export not recorded", file_name(source));
+        log::warn!(
+            "{}: sidecar: {e}; {} not recorded",
+            file_name(source),
+            record.kind()
+        );
         return false;
     }
     // The edit was rendered from the sidecar as an open leaves it, so
@@ -85,6 +140,14 @@ pub fn record_export_on_disk(
             not_kept(source);
             return false;
         }
+        let Record::Export(exported) = record else {
+            // A hand-over has nothing but a state to be noted on.
+            log::info!(
+                "{}: handed over with no window holding it, undeveloped; not recorded",
+                file_name(source)
+            );
+            return false;
+        };
         if line
             .last_export
             .as_ref()
@@ -92,7 +155,7 @@ pub fn record_export_on_disk(
         {
             line.last_export = Some(exported);
         }
-    } else if !line.record_export(edit, exported) {
+    } else if !record.note(&mut line, edit) {
         not_kept(source);
         return false;
     }
@@ -275,7 +338,7 @@ mod tests {
         let raw = dir.join("IMG_0000.CR3");
         std::fs::write(&raw, b"not a raw").unwrap();
         let path = Sidecar::path_for(&raw);
-        let newer = r#"{"floors": {"read": 10, "write": 11}, "current": {"version": 11, "light": {"exposure": 0.5}}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 18}, "current": {"version": 18, "light": {"exposure": 0.5}}}"#;
         std::fs::write(&path, newer).unwrap();
         let shown = Sidecar::load_as_file(&raw)
             .unwrap()
@@ -299,6 +362,45 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
         assert!(greycard_edit_io::xmp::paths_of(&raw).is_empty(), "no XMP");
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export of a raw its camera rated 3 and with no `.gcd`: the
+    /// first `.gcd`, written by the export's record, has the stars.
+    #[test]
+    fn an_export_s_record_writes_the_camera_s_stars_in_the_first_gcd() {
+        use crate::fixture::{Rated, camera_packet, write_rated_dng};
+        let dir =
+            std::env::temp_dir().join(format!("greycard-record-stars-{}", std::process::id()));
+        greycard_core::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0001.dng");
+        let three = camera_packet("3");
+        let rated = Rated {
+            packet: Some(&three),
+            tag: None,
+        };
+        write_rated_dng(&raw, (320, 240), &rated);
+        let exported = Exported {
+            file: "/out/IMG_0001.jpg".into(),
+            preset: None,
+            at: 1_700_000_000,
+        };
+        let recorded = record_export_on_disk(
+            &raw,
+            &Edit::default(),
+            None,
+            exported,
+            Placement::Beside,
+            false,
+            |_, _| None,
+        );
+        let rating = Sidecar::load_as_file(&raw)
+            .ok()
+            .flatten()
+            .map(|s| s.meta.rating);
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert!(recorded);
+        assert_eq!(rating, Some(3), "the first .gcd has the camera's stars");
     }
 
     /// The command line's export of a frame a window has open, the

@@ -764,7 +764,7 @@ fn a_ratio_picked_on_a_tall_frame_is_tall_with_the_switch_on() {
     // Reset puts the switch off and the aspect free.
     app.invoke_geometry_reset();
     assert!(!app.get_portrait() && app.get_aspect_name() == "Free");
-    pick(&app, "1:1");
+    pick(&app, "5:4");
     assert!(app.get_portrait(), "after a reset a ratio is a fresh pick");
 
     // A landscape frame takes the switch off.
@@ -1228,14 +1228,14 @@ fn the_crop_opens_under_the_starting_aspect() {
     assert_eq!(app.get_aspect_name(), "3:2");
     assert!(app.get_portrait(), "a tall frame's 3:2 is tall");
     // A custom ratio typed is a pick too.
-    app.set_aspect_custom("7:5".into());
+    app.set_aspect_custom("7:3".into());
     pick(&app, "Custom");
     press_done(&app);
     open_frame(&app, &state, 5, wide);
     press_crop(&app);
     assert_eq!(
         (app.get_aspect_name(), app.get_aspect_custom()),
-        ("Custom".into(), "7:5".into())
+        ("Custom".into(), "7:3".into())
     );
     press_done(&app);
     // And the cropped frame still keeps its own.
@@ -2028,9 +2028,9 @@ fn wheel(app: &App, id: &str, value: Value) {
     assert!(value(app) > before, "{id}: the wheel set it");
 }
 
-/// Each of the Crop tab's turn sliders, Angle, Vertical, and
-/// Horizontal, lays the grid over the picture while the wheel sets
-/// it, and the grid goes once the slider rests.
+/// Each of the Crop tab's turn sliders, Angle, Vertical, Horizontal,
+/// Stretch, and Shear, lays the grid over the picture while the wheel
+/// sets it, and the grid goes once the slider rests.
 #[test]
 fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     let (app, _state, _worker) = crop_tab();
@@ -2038,6 +2038,8 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
         ("RotateSection::angle", App::get_geo_angle as Value),
         ("PerspectiveSection::vertical", App::get_geo_vertical),
         ("PerspectiveSection::horizontal", App::get_geo_horizontal),
+        ("PerspectiveSection::stretch", App::get_geo_stretch),
+        ("PerspectiveSection::shear", App::get_geo_shear),
     ];
     for (id, value) in sliders {
         assert_eq!(grids(&app), 0, "{id}: no grid before the slider moves");
@@ -2050,24 +2052,39 @@ fn a_turn_slider_set_lays_the_grid_until_it_rests() {
     }
 }
 
-/// Vertical resting while Horizontal still moves leaves the grid
-/// on; it goes when both rest.
+/// One perspective slider resting while another still moves leaves
+/// the grid on; it goes when both rest.
 #[test]
 fn the_grid_stays_while_either_perspective_slider_moves() {
     let (app, _state, _worker) = crop_tab();
-    wheel(&app, "PerspectiveSection::vertical", App::get_geo_vertical);
-    wait(1500);
-    wheel(
-        &app,
-        "PerspectiveSection::horizontal",
-        App::get_geo_horizontal,
-    );
-    assert_eq!(grids(&app), 1);
-    // Vertical has rested by now, Horizontal not yet.
-    wait(1000);
-    assert_eq!(grids(&app), 1, "the grid while Horizontal moves");
-    wait(2500);
-    assert_eq!(grids(&app), 0, "the grid goes when both rest");
+    let pairs = [
+        (
+            (
+                "PerspectiveSection::vertical",
+                App::get_geo_vertical as Value,
+            ),
+            (
+                "PerspectiveSection::horizontal",
+                App::get_geo_horizontal as Value,
+            ),
+        ),
+        (
+            ("PerspectiveSection::shear", App::get_geo_shear),
+            ("PerspectiveSection::stretch", App::get_geo_stretch),
+        ),
+    ];
+    for ((first, first_value), (second, second_value)) in pairs {
+        wheel(&app, first, first_value);
+        wait(1500);
+        wheel(&app, second, second_value);
+        assert_eq!(grids(&app), 1);
+        // The first has rested by now, the second not yet.
+        wait(1000);
+        assert_eq!(grids(&app), 1, "the grid while {second} moves");
+        wait(2500);
+        assert_eq!(grids(&app), 0, "the grid goes when both rest");
+        crate::testing::press(&app, slint::platform::Key::Escape);
+    }
 }
 
 /// A slider dropped while it moves, its timer with it, leaves no
@@ -2573,4 +2590,270 @@ fn an_undo_across_a_crop_over_a_fill_develops() {
     // otherwise again.
     settle_to(greycard_edit::Geometry::default());
     assert_eq!(generation(&state), before + 2);
+}
+
+/// The Portrait switch says what a click turns the picked ratio into,
+/// by the ratio: wide to tall when off, and back when on.
+#[test]
+fn the_portrait_switch_says_what_it_does() {
+    let app = window(1);
+    let (_state, _worker) = retouch_state(&app);
+    app.set_panel_tab("Crop".into());
+    let tip = |app: &App| {
+        crate::testing::by_id(app, "CropSection::portrait-toggle");
+        i_slint_backend_testing::ElementHandle::find_by_element_id(
+            app,
+            "CropSection::portrait-toggle",
+        )
+        .next()
+        .and_then(|e| e.accessible_description())
+        .unwrap_or_default()
+        .to_string()
+    };
+    pick(&app, "Free");
+    assert_eq!(tip(&app), "Pick a ratio to turn it upright.");
+    pick(&app, "1:1");
+    assert!(
+        !app.get_portrait_live(),
+        "a square is the same either way up"
+    );
+    assert_eq!(tip(&app), "A square is the same either way up.");
+    pick(&app, "5:4");
+    assert_eq!(tip(&app), "Stands 5:4 up as 4:5.");
+    click_portrait(&app);
+    assert_eq!(tip(&app), "Lays 4:5 down as 5:4.");
+    pick(&app, "7:5");
+    assert_eq!(tip(&app), "Lays 5:7 down as 7:5.");
+    click_portrait(&app);
+    assert_eq!(tip(&app), "Stands 7:5 up as 5:7.");
+    pick(&app, "Custom");
+    assert_eq!(tip(&app), "Stands the crop up, or lays it down.");
+}
+
+/// Under 1:1 the switch is greyed, so a flag left on there said
+/// nothing and a ratio picked after it came up tall. Picking 1:1
+/// clears it, one step with the aspect: one undo gives back the
+/// tall 4:5.
+#[test]
+fn picking_a_square_clears_portrait() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let (sw, sh) = (6000.0, 4000.0);
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    app.set_panel_tab("Crop".into());
+    pick(&app, "5:4");
+    click_portrait(&app);
+    assert!(app.get_portrait(), "4:5");
+    rest();
+    pick(&app, "1:1");
+    assert!(!app.get_portrait(), "a square holds no way up");
+    rest();
+    app.invoke_undo();
+    assert_eq!(app.get_aspect_name(), "5:4");
+    assert!(app.get_portrait(), "one undo gives back 4:5");
+    let [_, _, w, h] = crop_px(&app, sw, sh);
+    assert!((h / w - 1.25).abs() < 1e-3, "{w} by {h} is not 4:5");
+
+    pick(&app, "1:1");
+    pick(&app, "3:2");
+    assert!(!app.get_portrait() && !app.get_portrait_shown());
+    let [_, _, w, h] = crop_px(&app, sw, sh);
+    assert!((w / h - 1.5).abs() < 1e-3, "{w} by {h} is not a wide 3:2");
+}
+
+/// A sidecar saved with 1:1 and the flag on, from before the switch
+/// was greyed under a square: opened and saved with nothing changed,
+/// its bytes are as they were; a ratio picked over it comes up wide.
+#[test]
+fn a_square_saved_with_portrait_on_reads_as_off() {
+    use greycard_edit::{Edit, Sidecar};
+    let dir = crate::testing::scratch_dir("crop-square-portrait");
+    let raw = dir.join("P1010001.ORF");
+    std::fs::write(&raw, b"not a raw").unwrap();
+    let mut edit = Edit::default();
+    edit.geometry.aspect = crate::Aspect::Ratio { w: 1.0, h: 1.0 };
+    edit.geometry.portrait = true;
+    edit.geometry.crop = Some(Crop {
+        x: 0.25,
+        y: 0.125,
+        w: 0.5,
+        h: 0.75,
+    });
+    let mut kept = Sidecar::default();
+    kept.record(edit);
+    kept.save(&raw).unwrap();
+    let bytes = std::fs::read(Sidecar::path_for(&raw)).unwrap();
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, vec![raw.clone()]);
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.sidecars[0] = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    }
+    app.set_panel_tab("Crop".into());
+    open_frame(&app, &state, 0, (6000, 4000));
+    assert_eq!(app.get_aspect_name(), "1:1");
+    assert!(!app.get_portrait_shown(), "the switch reads off");
+    rest();
+    {
+        let mut st = state.borrow_mut();
+        let edit = super::super::edit::read_edit(&app, &st.develop.edit, st.develop.target);
+        super::super::edit::save_edit(&mut st, edit);
+    }
+    rest();
+    assert!(
+        std::fs::read(Sidecar::path_for(&raw)).unwrap() == bytes,
+        "rewritten by opening it"
+    );
+
+    pick(&app, "3:2");
+    assert!(!app.get_portrait() && !app.get_portrait_shown());
+    let [_, _, w, h] = crop_px(&app, 6000.0, 4000.0);
+    assert!((w / h - 1.5).abs() < 1e-3, "{w} by {h} is not a wide 3:2");
+    drop(app);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// An edit that holds 5:7 (w 5, h 7), typed in the Custom box before
+/// 7:5 was listed: it shows as Custom 5:7 and reads back unchanged,
+/// so its crop and its sidecar stay as they were.
+#[test]
+fn a_typed_five_seven_stays_custom() {
+    let app = window(1);
+    let (_state, _worker) = retouch_state(&app);
+    let geometry = greycard_edit::Geometry {
+        aspect: crate::Aspect::Ratio { w: 5.0, h: 7.0 },
+        portrait: true,
+        crop: Some(Crop {
+            x: 0.2,
+            y: 0.0,
+            w: 0.4,
+            h: 1.0,
+        }),
+        ..Default::default()
+    };
+    show_geometry(&geometry, &app);
+    assert_eq!(
+        (app.get_aspect_name(), app.get_aspect_custom()),
+        ("Custom".into(), "5:7".into())
+    );
+    assert_eq!(super::read_geometry(&app), geometry);
+}
+
+/// A ratio typed in the custom box and accepted joins the list,
+/// latest first, and is chosen from it, with the box away; it is
+/// kept in the settings file; a preset typed is that preset; a
+/// ratio the box cannot read joins nothing; and a run started on the
+/// file shows the list as it was.
+#[test]
+fn a_typed_ratio_joins_the_list_and_outlives_the_session() {
+    use greycard_edit::geometry::Aspect;
+    use slint::Model;
+    let dir = crate::testing::scratch_dir("crop-saved");
+    let file = dir.join("settings.json");
+    let keys = |app: &App| -> Vec<String> {
+        app.get_aspect_keys()
+            .iter()
+            .map(|k| k.to_string())
+            .collect()
+    };
+    let type_in = |app: &App, text: &str| {
+        pick(app, "Custom");
+        app.set_aspect_custom(text.into());
+        app.invoke_custom_accepted();
+    };
+    {
+        let app = window(2);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+        state.borrow_mut().window.settings_file = Some(file.clone());
+        super::show_aspects(&app, &[]);
+        app.set_panel_tab("Crop".into());
+        assert_eq!(keys(&app).last().map(String::as_str), Some("Custom"));
+        let plain = keys(&app).len();
+
+        type_in(&app, "7:3");
+        assert_eq!(app.get_aspect_name(), "7:3");
+        assert_eq!(keys(&app).len(), plain + 1);
+        assert_eq!(keys(&app)[plain - 1], "7:3", "before Custom");
+        assert_eq!(app.invoke_aspect_index_of("7:3".into()), plain as i32 - 1);
+        assert_eq!(app.invoke_aspect_index_of("Custom".into()), plain as i32);
+        let ratio = super::read_geometry(&app).aspect;
+        assert_eq!(ratio, Aspect::Ratio { w: 7.0, h: 3.0 });
+
+        type_in(&app, "2.5/1");
+        type_in(&app, "7:3");
+        assert_eq!(
+            &keys(&app)[plain - 1..plain + 2],
+            ["7:3", "2.5:1", "Custom"]
+        );
+
+        type_in(&app, "16:9");
+        assert_eq!(app.get_aspect_name(), "16:9", "a preset stays a preset");
+        assert_eq!(keys(&app).len(), plain + 2);
+
+        type_in(&app, "nonsense");
+        assert_eq!(app.get_aspect_name(), "Custom", "unread, nothing kept");
+        assert_eq!(keys(&app).len(), plain + 2);
+    }
+    let kept = crate::settings::Settings::load_from(&file);
+    assert_eq!(kept.crop_saved_aspects, ["7:3", "2.5:1"]);
+
+    // The next run.
+    let app = window(2);
+    super::show_aspects(&app, &kept.crop_saved_aspects);
+    let keys: Vec<String> = app
+        .get_aspect_keys()
+        .iter()
+        .map(|k| k.to_string())
+        .collect();
+    assert_eq!(&keys[keys.len() - 3..], ["7:3", "2.5:1", "Custom"]);
+    // A frame whose crop holds a ratio in the list shows that entry.
+    super::show_geometry(
+        &greycard_edit::geometry::Geometry {
+            aspect: Aspect::Ratio { w: 2.5, h: 1.0 },
+            ..Default::default()
+        },
+        &app,
+    );
+    assert_eq!(app.get_aspect_name(), "2.5:1");
+    // And one not in it shows Custom, with its ratio in the box.
+    super::show_geometry(
+        &greycard_edit::geometry::Geometry {
+            aspect: Aspect::Ratio { w: 9.0, h: 4.0 },
+            ..Default::default()
+        },
+        &app,
+    );
+    assert_eq!(app.get_aspect_name(), "Custom");
+    assert_eq!(app.get_aspect_custom(), "9:4");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A ratio typed in a shape the list already has (6:4, 1.5, or 2:3 for
+/// 3:2; 14:6 or 3:7 for a kept 7:3) is chosen as that entry, not kept
+/// again: the crop lays any ratio down, so each is the same crop.
+#[test]
+fn a_typed_ratio_of_a_listed_shape_picks_that_entry() {
+    use slint::Model;
+    let app = window(2);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    super::show_aspects(&app, &[]);
+    let plain = app.get_aspect_keys().row_count();
+    let type_in = |text: &str| {
+        pick(&app, "Custom");
+        app.set_aspect_custom(text.into());
+        app.invoke_custom_accepted();
+        app.get_aspect_name().to_string()
+    };
+    for typed in ["6:4", "1.5", "2:3", "3/2"] {
+        assert_eq!(type_in(typed), "3:2", "{typed}");
+    }
+    assert_eq!(type_in("2:2"), "1:1");
+    assert_eq!(type_in("7:3"), "7:3");
+    for typed in ["14:6", "3:7"] {
+        assert_eq!(type_in(typed), "7:3", "{typed}");
+    }
+    assert_eq!(app.get_aspect_keys().row_count(), plain + 1);
 }

@@ -23,6 +23,9 @@ pub struct LensOption {
     pub choice: LensChoice,
     /// The lens's name.
     pub label: String,
+    /// Alternate names from the database (such as `<model lang="en">`)
+    /// matched by `Find a lens` alongside `label` and `maker`.
+    pub aliases: Vec<String>,
     /// Who made the lens, one spelling a maker (see [`options_in`]).
     pub maker: String,
     /// A lens for another mount than the body's, for one on an
@@ -83,10 +86,18 @@ impl LensOption {
         Self {
             choice,
             label,
+            aliases: Vec::new(),
             maker,
             off_mount,
             carries: Carried::Known(carries),
         }
+    }
+
+    /// Attach alternate searchable names (such as lensfun's localized
+    /// `<model lang="en">` names) to this option.
+    pub fn with_aliases(mut self, aliases: Vec<String>) -> Self {
+        self.aliases = aliases;
+        self
     }
 
     /// Which corrections its profile has for the frame. An Adobe
@@ -425,6 +436,7 @@ pub fn options_from(
                 false,
                 carries(l),
             )
+            .with_aliases(l.models.get(1..).unwrap_or_default().to_vec())
         })
         .collect();
     // The lenses on other mounts, for one on an adapter: labeled with
@@ -442,6 +454,7 @@ pub fn options_from(
                     true,
                     carries(l),
                 )
+                .with_aliases(l.models.get(1..).unwrap_or_default().to_vec())
             }),
     );
     // A profile made on another body is read at this body's sensor
@@ -549,6 +562,7 @@ pub fn options_from(
             maker: makers.of_profile(f.l),
             choice: LensChoice::Lcp(f.l.file.clone()),
             label: f.l.lens.clone(),
+            aliases: Vec::new(),
             off_mount: f.off_mount,
             carries: Carried::Adobe(Arc::new(AdobeRow {
                 path: f.l.path.clone(),
@@ -823,6 +837,7 @@ mod tests {
                 LensOption {
                     choice: LensChoice::Database("Sony FE 50mm F1.8".into()),
                     label: "Sony FE 50mm F1.8".into(),
+                    aliases: Vec::new(),
                     maker: "Sony".into(),
                     off_mount: false,
                     carries: DISTORTION_ONLY.into(),
@@ -830,6 +845,7 @@ mod tests {
                 LensOption {
                     choice: LensChoice::Database(name.into()),
                     label: format!("{name} (Canon EF, Nikon F AF)"),
+                    aliases: Vec::new(),
                     maker: "Sigma".into(),
                     off_mount: true,
                     carries: DISTORTION_ONLY.into(),
@@ -878,6 +894,7 @@ mod tests {
             [LensOption {
                 choice: LensChoice::Lcp("c.lcp".into()),
                 label: "Hand 35mm".into(),
+                aliases: Vec::new(),
                 maker: "Hand".into(),
                 off_mount: false,
                 carries: DISTORTION_ONLY.into(),
@@ -1496,6 +1513,75 @@ mod tests {
         assert_eq!(alone[0].choice, chosen);
         assert_eq!(alone[0].label, "Hand 50mm");
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A Panasonic frame whose lens is named only in its maker note,
+    /// under a sidecar written before the note was read, its Lens
+    /// section at its default: the lens is now the file's, matched,
+    /// corrected, and named for an export, where before the frame had
+    /// none; and the edit's develop key is not the one it had, so no
+    /// picture, preview, raster, or fill kept under the old key, all
+    /// made without the correction, is read back for it.
+    #[test]
+    fn a_maker_note_lens_under_an_old_sidecar_corrects_under_a_new_key() {
+        // The mount defined, as lensfun defines an interchangeable
+        // one, so a frame with no lens named is not taken for a
+        // compact's.
+        let mft = |maker: &str, model: &str, focal: &str| {
+            db_lens(maker, model, "Micro 4/3 System")
+                .replace("<cropfactor>1</cropfactor>", "<cropfactor>2</cropfactor>")
+                .replace("focal=\"50\"", &format!("focal=\"{focal}\""))
+        };
+        let mut db = Database::default();
+        db.read_xml(&format!(
+            "<lensdatabase version=\"2\"><mount><name>Micro 4/3 System</name></mount>\
+             <camera><maker>Panasonic</maker>\
+             <model>DMC-GM5</model><mount>Micro 4/3 System</mount>\
+             <cropfactor>2</cropfactor></camera>{}{}</lensdatabase>",
+            mft(
+                "Olympus",
+                "Olympus M.Zuiko Digital 17mm f/2.8 Pancake",
+                "17"
+            ),
+            mft("Panasonic", "Lumix G 20mm f/1.7 II Asph.", "20"),
+        ))
+        .unwrap();
+        // The sidecar as a build before the note was read wrote it.
+        let sidecar = serde_json::to_string(&greycard_edit::Edit::default()).unwrap();
+        let edit: greycard_edit::Edit = serde_json::from_str(&sidecar).unwrap();
+        assert_eq!(edit.lens.chosen, LensChoice::FromFile);
+        let head = greycard_core::testing::panasonic_lens_head("OLYMPUS M.17mm F2.8");
+        let before = Shot {
+            focal_length: Some(17.0),
+            ..Default::default()
+        };
+        let now = greycard_core::testing::shot_of_head("Panasonic", 17, &head);
+        assert_eq!(now.lens_model.as_deref(), Some("OLYMPUS M.17mm F2.8"));
+        let correction = |shot: &Shot| {
+            profile_correction_in(
+                (4592, 3448),
+                Orientation::Normal,
+                ("Panasonic", "DMC-GM5", shot, true),
+                &edit.lens,
+                Some(&db),
+                None,
+            )
+        };
+        assert!(correction(&before).is_none());
+        assert!(correction(&now).is_some(), "corrected by default");
+        let identity = ("Panasonic", "DMC-GM5", &now, true);
+        assert_eq!(
+            named_in(identity, &edit.lens, Some(&db), None).map(|n| n.model),
+            Some("OLYMPUS M.17mm F2.8".to_string())
+        );
+        // The key the old sidecar's pictures were kept under, by
+        // `DEVELOP_RECIPE` 7, the lens database named.
+        const UNDER_RECIPE_7: u64 = 0x83e8_772e_ddd5_caba;
+        assert_ne!(
+            edit.develop_key_with(&[], Some("lensfun")),
+            UNDER_RECIPE_7,
+            "a new key"
+        );
     }
 
     /// The picker's list over a tree of Adobe profiles, timed: the

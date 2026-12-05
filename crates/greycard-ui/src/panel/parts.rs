@@ -80,17 +80,18 @@ fn part_step(st: &State, part: &PartKind) -> Option<Step> {
 
 /// A part chosen from the menu, by its label, into the chosen mask:
 /// the people on the picture are found first, the model offered first
-/// if it is not downloaded.
-pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) {
+/// if it is not downloaded. Whether a develop is due, from the
+/// dropper the part put down (`mask::put_down`).
+pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) -> bool {
     let Some(part) = by_label(label) else {
         app.set_status(tr!("{label} is not on the People menu", label = label).into());
-        return;
+        return false;
     };
     let Some(index) = st.develop.target else {
-        return;
+        return false;
     };
     let Some(a) = st.develop.edit.adjustments.get(index) else {
-        return;
+        return false;
     };
     // A mask's first shape is always Add, as the other buttons have it.
     let mode = if a.mask.components.is_empty() {
@@ -99,10 +100,8 @@ pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) {
         Mode::from_name(mode).unwrap_or_default()
     };
     let id = a.id;
-    // Whatever else was in hand is put down.
-    if st.develop.placing.take().is_some() || st.develop.choosing.take().is_some() {
-        app.set_placing("".into());
-    }
+    // Whatever else was in hand is put down, by the one way.
+    let develop = crate::panel::mask::put_down(st, app);
     st.develop.part_pending = Some(Pending { id, part, mode });
     match part_step(st, part) {
         // The model is here and the runtime can be fetched: offered
@@ -120,6 +119,7 @@ pub(crate) fn chosen(st: &mut State, app: &App, label: &str, mode: &str) {
             app.set_status(tr!("the People model is not downloaded").into());
         }
     }
+    develop
 }
 
 fn ask_people(app: &App, part: &PartKind) {
@@ -452,6 +452,7 @@ pub(crate) fn dismissed(st: &mut State) {
 pub(crate) fn rearm(st: &mut State, app: &App) {
     if st.develop.placing.is_some()
         || st.develop.choosing.is_some()
+        || !app.get_picking().is_empty()
         || app.get_panel_tab() != "Masks"
     {
         return;
@@ -500,13 +501,22 @@ pub(crate) fn boxes(st: &State, app: &App) -> Vec<PersonBox> {
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let (x0, y0) = source_to_view(st, app, p.face[0], p.face[1]);
-            let (x1, y1) = source_to_view(st, app, p.face[2], p.face[3]);
+            // All four corners: a turn, a shear, or a keystone leaves
+            // the box's sides off the view's.
+            let [x0, y0, x1, y1] = p.face;
+            let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                .map(|(u, v)| source_to_view(st, app, u, v));
+            let low = corners
+                .iter()
+                .fold((f32::MAX, f32::MAX), |m, c| (m.0.min(c.0), m.1.min(c.1)));
+            let high = corners
+                .iter()
+                .fold((f32::MIN, f32::MIN), |m, c| (m.0.max(c.0), m.1.max(c.1)));
             PersonBox {
-                x: x0.min(x1),
-                y: y0.min(y1),
-                w: (x1 - x0).abs(),
-                h: (y1 - y0).abs(),
+                x: low.0,
+                y: low.1,
+                w: high.0 - low.0,
+                h: high.1 - low.1,
                 guess: choosing.ask.guess == Some(i),
             }
         })
@@ -520,7 +530,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            chosen(&mut state.borrow_mut(), &app, label.as_str(), mode.as_str());
+            if chosen(&mut state.borrow_mut(), &app, label.as_str(), mode.as_str()) {
+                app.invoke_develop_changed();
+            }
         });
     }
     {
@@ -538,7 +550,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use greycard_edit::brush::Raster;
@@ -550,7 +562,7 @@ mod tests {
 
     /// Two people side by side, faces only, each known by a signature
     /// of their own.
-    fn two() -> Vec<Candidate> {
+    pub(crate) fn two() -> Vec<Candidate> {
         [[0.2, 0.1, 0.3, 0.25], [0.6, 0.1, 0.7, 0.25]]
             .into_iter()
             .enumerate()
@@ -813,6 +825,56 @@ mod tests {
         assert!(matches!(&shapes(&st)[0], Shape::Part { person: None, .. }));
     }
 
+    /// A shape taken up while a placed part asks which person puts the
+    /// ask down as Esc does: dismissed, so the Masks tab shown again
+    /// does not go back to its mask for it. A decision, not an
+    /// accident of the one way tools are put down (`mask::put_down`).
+    #[test]
+    fn a_shape_taken_up_dismisses_a_parts_ask_as_esc_does() {
+        for by_shape in [true, false] {
+            let (app, state, _worker) = masks();
+            {
+                let mut st = state.borrow_mut();
+                st.develop.edit.adjustments[0]
+                    .mask
+                    .components
+                    .push(Component {
+                        shape: Shape::of_kind("Part:lips"),
+                        ..Default::default()
+                    });
+                asked(
+                    &mut st,
+                    &app,
+                    (1, 0),
+                    Ask {
+                        people: two(),
+                        guess: None,
+                        why: Asking::Unsure,
+                    },
+                );
+            }
+            assert_eq!(app.get_placing(), PICKING);
+            if by_shape {
+                app.invoke_add_shape("Linear".into(), "Add".into());
+                assert_eq!(app.get_placing(), "Linear");
+                let st = state.borrow();
+                assert!(
+                    st.develop.choosing.is_none(),
+                    "the ask left under the shape"
+                );
+                assert!(st.develop.part_dismissed.contains(&(1, 0)));
+            }
+            app.invoke_stop_placing();
+            let mut st = state.borrow_mut();
+            assert!(st.develop.choosing.is_none());
+            assert!(st.develop.part_dismissed.contains(&(1, 0)), "{by_shape}");
+            // Its mask let go, the Masks tab shown again does not go
+            // back to it, as for an ask put down with Escape.
+            st.develop.target = None;
+            assert_eq!(asking_mask(&st), None, "{by_shape}");
+        }
+    }
+
     /// `people` moved by `dx` across the picture: the same people found
     /// again on a picture written over.
     fn moved(people: &[Candidate], dx: f32) -> Vec<Candidate> {
@@ -997,21 +1059,27 @@ mod tests {
             .mask
             .components
             .push(Component {
-                shape: Shape::Part {
-                    phrase: "lips".into(),
-                    route: Route::Mouth,
-                    person: Some(greycard_edit::mask::Person {
-                        signature: greycard_edit::mask::Signature {
-                            kind: "colors-1".into(),
-                            values: vec![7.0; 22],
-                        },
-                        at: [0.9, 0.9],
-                        picture: Some("her portrait".into()),
-                    }),
-                },
+                shape: her_lips(),
                 ..Default::default()
             });
         st.current = Some(0);
+    }
+
+    /// The lips shape [`made_for_her`] adds: what the worker is asked
+    /// for, and so the shape its answer carries.
+    fn her_lips() -> Shape {
+        Shape::Part {
+            phrase: "lips".into(),
+            route: Route::Mouth,
+            person: Some(greycard_edit::mask::Person {
+                signature: greycard_edit::mask::Signature {
+                    kind: "colors-1".into(),
+                    values: vec![7.0; 22],
+                },
+                at: [0.9, 0.9],
+                picture: Some("her portrait".into()),
+            }),
+        }
     }
 
     /// A part whose person is not on the open picture, as the worker
@@ -1024,7 +1092,7 @@ mod tests {
         };
         Outcome::Mask {
             key: (1, 0),
-            shape: Shape::of_kind("Part:lips"),
+            shape: her_lips(),
             file: Some(file),
             raster: Arc::new(Raster::from_data(1.0, 4, vec![0; 16])),
             provider: Some("CPU"),
@@ -1135,7 +1203,7 @@ mod tests {
             &app,
             Outcome::Mask {
                 key: (1, 0),
-                shape: Shape::of_kind("Part:lips"),
+                shape: her_lips(),
                 file: Some(open),
                 raster: Arc::new(Raster::from_data(1.0, 4, vec![0; 16])),
                 provider: Some("CPU"),

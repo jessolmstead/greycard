@@ -299,6 +299,9 @@ pub(super) struct WorkerModels<'a> {
     /// A model run the card stayed short of, in a patient walk
     /// ([`crate::ai::CardShort`]): the export fails its item on it.
     pub short: Option<String>,
+    /// What an export's walk stops on: its set's cancel
+    /// ([`crate::queue::Set::stop`]); never set for any other.
+    pub stop: greycard_core::stop::Stop,
 }
 
 impl<'a> WorkerModels<'a> {
@@ -324,7 +327,13 @@ impl<'a> WorkerModels<'a> {
             run_unmade: false,
             patient: false,
             short: None,
+            stop: greycard_core::stop::Stop::new(),
         }
+    }
+
+    /// These models, for an export's walk that `stop` stops.
+    pub(super) fn with_stop(self, stop: greycard_core::stop::Stop) -> Self {
+        Self { stop, ..self }
     }
 }
 
@@ -336,15 +345,18 @@ impl WorkerModels<'_> {
         unmade: Option<&[u64]>,
         pending: &[u64],
         failed: &[String],
-    ) -> Vec<(String, u64, u64)> {
+    ) -> Vec<(String, u64, u64, bool, bool)> {
         self.ai.card_shorts(retouch, unmade, pending, failed)
     }
 
-    /// The fills still to make after a walk that did not run the
-    /// retouch but started past it: those its patched picture left
-    /// unmade that could be made on the base, by patch id. A walk that
-    /// ran it said each one as it was asked for.
-    pub(super) fn pending_after(&mut self, kept: &crate::walk::Kept) {
+    /// The fills its patched picture left unmade, after a walk that did
+    /// not run the retouch but started past it: those that could be
+    /// made on the base, by patch id, still to make, and the others
+    /// said again as the walk that left them said them (a model
+    /// missing, no GPU, a failure), so a develop that keeps the
+    /// picture never reads as one whose fills were all made. A walk
+    /// that ran it said each one as it was asked for.
+    pub(super) fn unmade_after(&mut self, kept: &crate::walk::Kept) {
         if self.retouched || self.budget.is_none() {
             return;
         }
@@ -366,6 +378,36 @@ impl WorkerModels<'_> {
             ..patched.retouch.clone()
         };
         self.fills.pending = self.ai.fills_unmade_ids(&left, base);
+        for patch in left
+            .patches
+            .iter()
+            .filter(|p| !self.fills.pending.contains(&p.id))
+        {
+            let Some(region) = patch.region(base.width, base.height) else {
+                continue;
+            };
+            match self.ai.why_unmade(patch, &region, base) {
+                Some(NoFill::Missing(model)) => self.fills.missing.push((patch.name(), model)),
+                Some(NoFill::NoGpu) => self.fills.no_gpu.push(patch.name()),
+                Some(NoFill::Card { need, have }) => {
+                    let why = crate::ai::FillNotHere::Card { need, have }.words();
+                    self.fills.never.push(patch.name());
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::TooLarge { need, card }) => {
+                    let why = crate::ai::too_large_words(need, card);
+                    self.fills.never.push(patch.name());
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::Failed(why)) => {
+                    if self.ai.never_here(&why) {
+                        self.fills.never.push(patch.name());
+                    }
+                    self.fills.failed.push((patch.name(), why));
+                }
+                Some(NoFill::Later) | None => {}
+            }
+        }
     }
 
     /// The learned denoiser `model`, loaded now if it is not yet; why
@@ -394,6 +436,16 @@ impl crate::walk::Models for WorkerModels<'_> {
         model: &'static greycard_ai::Model,
         frame: &RawFrame,
         prepared: &Prepared,
+    ) -> Result<Vec<f32>, NoLearned> {
+        self.denoise_until(model, frame, prepared, &|| false)
+    }
+
+    fn denoise_until(
+        &mut self,
+        model: &'static greycard_ai::Model,
+        frame: &RawFrame,
+        prepared: &Prepared,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, NoLearned> {
         // A patient walk stops asking at its first short.
         if let Some(why) = &self.short {
@@ -427,7 +479,7 @@ impl crate::walk::Models for WorkerModels<'_> {
         // Loaded again when the card was given back on the way.
         let denoiser = self.denoiser(model)?;
         let tiling = run_tiling(on, denoiser.tiling());
-        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling)
+        let (rgb, report) = network(frame, prepared, model, denoiser, cache, tiling, stop)
             .map_err(|e| learned_failure(&e))?;
         self.learned = report;
         Ok(rgb)
@@ -469,6 +521,11 @@ impl crate::walk::Models for WorkerModels<'_> {
         let started = Instant::now();
         let (deliver, generation, (of, made)) = (self.deliver, self.generation, self.ahead);
         let budget = self.budget;
+        // A removal whose window is past the remove's largest is LaMa's
+        // ([`crate::ai::engine_for`]): said so as it starts.
+        let (window, _) = self.ai.window_of(patch, region, picture);
+        let lesser =
+            patch.remove && greycard_ai::remove::factor_for(window.width, window.height).is_none();
         let fill = self.ai.fill_or_run(
             patch,
             region,
@@ -483,6 +540,7 @@ impl crate::walk::Models for WorkerModels<'_> {
                     name: patch.name(),
                     made,
                     of: of.max(made + 1),
+                    lesser,
                 });
                 true
             },
@@ -532,6 +590,22 @@ impl crate::walk::Models for WorkerModels<'_> {
                     self.short = Some(format!("fill {}: {why}", patch.name()));
                 }
                 self.fills.short.push((patch.name(), need, have));
+                self.fills.never.push(patch.name());
+                self.fills.failed.push((patch.name(), why));
+                None
+            }
+            // Too large for this card at any size, judged from its window
+            // before the walk ran anything: said once, as above.
+            Err(NoFill::TooLarge { need, card }) => {
+                // The figures, the window, and the size are the
+                // log's ([`crate::ai::Ai::fill_or_run`]).
+                let why = crate::ai::too_large_words(need, card);
+                if self.patient {
+                    self.short = Some(format!("fill {}: {why}", patch.name()));
+                }
+                self.fills.short.push((patch.name(), need, card));
+                self.fills.too_large.push(patch.name());
+                self.fills.never.push(patch.name());
                 self.fills.failed.push((patch.name(), why));
                 None
             }
@@ -557,7 +631,13 @@ impl crate::walk::Models for WorkerModels<'_> {
                 // What the window says of a removal the card was short
                 // of, now or still: its need and the card's free memory.
                 if let Some((need, free)) = self.ai.take_short_figures() {
+                    if self.ai.short_was_ours() {
+                        self.fills.short_ours.push(patch.name());
+                    }
                     self.fills.short.push((patch.name(), need, free));
+                }
+                if self.ai.never_here(&why) {
+                    self.fills.never.push(patch.name());
                 }
                 self.fills.failed.push((patch.name(), why));
                 None
@@ -628,6 +708,7 @@ impl crate::walk::Models for WorkerModels<'_> {
         // models, when the mask may run on the CPU instead
         // (`Ai::set_cpu_fallback`).
         self.ai.take_short();
+        self.ai.frame_curve(meta.own_curve.clone());
         let (rasters, left_out) = super::masks::learned_rasters(&self.edit, self.ai, &on);
         if let Some(why) = self.ai.take_short()
             && self.patient
@@ -700,7 +781,9 @@ pub(crate) fn cached(
 /// The network's camera RGB of `prepared` at `tiling`: from the disk
 /// cache when it is there ([`cached`]), else run and put there under
 /// `tiling`, once the card has the memory for it
-/// ([`crate::ai::denoise_room`]).
+/// ([`crate::ai::denoise_room`]). A run asks `stop` before each tile;
+/// stopped, it fails with [`greycard_ai::runtime::Error::Stopped`] and
+/// puts nothing in the cache.
 pub(crate) fn network(
     frame: &RawFrame,
     prepared: &Prepared,
@@ -708,6 +791,7 @@ pub(crate) fn network(
     denoiser: &mut greycard_ai::Denoiser,
     cache: Option<&greycard_ai::DenoiseCache>,
     tiling: greycard_ai::denoise::Tiling,
+    stop: &dyn Fn() -> bool,
 ) -> anyhow::Result<(Vec<f32>, LearnedReport)> {
     use anyhow::Context;
     bayer_or_xtrans(frame)?;
@@ -734,13 +818,14 @@ pub(crate) fn network(
             if denoiser.provider() == greycard_ai::Provider::WebGpu {
                 crate::ai::denoise_room(model, tiling.tile)?;
             }
-            let rgb = denoiser.run(
+            let rgb = denoiser.run_until(
                 &prepared.samples,
                 prepared.width,
                 prepared.height,
                 &pattern,
                 &noise,
                 tiling,
+                stop,
             )?;
             let report = LearnedReport::Ran {
                 version: denoiser.version().to_string(),

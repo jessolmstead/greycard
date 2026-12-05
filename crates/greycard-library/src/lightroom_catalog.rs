@@ -71,6 +71,9 @@ use crate::filter::{Filter, Saved};
 use crate::roots::{self, Roots};
 use crate::stacks::{self, Stack};
 
+#[cfg(test)]
+mod bench;
+mod listing;
 mod sheet;
 pub use sheet::Sheet;
 
@@ -79,7 +82,7 @@ pub use sheet::Sheet;
 /// catalogs it was tested on.
 pub const KNOWN: [(i64, &str); 2] = [
     (1_500_000, "Lightroom Classic 15.2 and 15.3"),
-    (1_504_001, "Lightroom Classic 15.4 and 15.5"),
+    (1_504_001, "Lightroom Classic 15.4 to 16.0"),
 ];
 
 /// How many of a root's files are looked for to take a mapping.
@@ -226,11 +229,14 @@ impl Pace {
 }
 
 /// What the catalog keeps of a file's frame, which its crop is laid
-/// over: its size before any turn and Lightroom's orientation code.
+/// over: its size before any turn, Lightroom's orientation code, and
+/// the focal length as 35 mm film would have it, which the Transform's
+/// tilt sliders go by.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shape {
     pub size: Option<(f64, f64)>,
     pub orientation: Option<String>,
+    pub focal35: Option<f64>,
 }
 
 /// A stack of the catalog: its images, the top first.
@@ -261,6 +267,9 @@ pub(crate) struct Image {
     pub(crate) master: Option<i64>,
     pub(crate) copy_name: Option<String>,
     pub(crate) meta: Meta,
+    /// The catalog states a rating, 0 included; a NULL says nothing of
+    /// it.
+    pub(crate) rated: bool,
     /// A label whose text is no color's (a renamed label set).
     pub(crate) odd_label: Option<String>,
     pub(crate) develop: Option<String>,
@@ -465,6 +474,10 @@ pub struct Written {
     pub crops: usize,
     pub crops_drawn_in: usize,
     pub crops_not_carried: BTreeMap<String, usize>,
+    /// Lightroom's Transforms (an Upright, the sliders, or both)
+    /// carried as a turn and tilts, and those not carried by why.
+    pub transforms: usize,
+    pub transforms_not_carried: BTreeMap<String, usize>,
     /// Frames turned in Lightroom whose turn was carried; those Flipped
     /// there, whose mirror is not; and orientation codes not read.
     pub turned: usize,
@@ -493,6 +506,10 @@ impl Written {
         self.crops_drawn_in += frame.crops_drawn_in;
         for (why, n) in frame.crops_not_carried {
             *self.crops_not_carried.entry(why).or_default() += n;
+        }
+        self.transforms += frame.transforms;
+        for (why, n) in frame.transforms_not_carried {
+            *self.transforms_not_carried.entry(why).or_default() += n;
         }
         self.turned += frame.turned;
         self.flips += frame.flips;
@@ -538,6 +555,11 @@ pub struct Report {
     /// each carried where the file says its size.
     pub crops: usize,
     pub crops_found: usize,
+    /// The developed images whose Transform (an Upright, the sliders,
+    /// or both) a turn and tilts come near, and those whose file was
+    /// found.
+    pub transforms: usize,
+    pub transforms_found: usize,
     /// The images with Lightroom's orientation; those whose orientation
     /// there is mirrored (a Flip), and those found; codes not read.
     pub oriented: usize,
@@ -587,6 +609,12 @@ pub enum Wal {
     /// In write-ahead mode with no log beside it: whole when Lightroom
     /// had quit before it was copied, else missing the newest changes.
     Absent,
+    /// [`Wal::Absent`] where Lightroom last had the catalog: most likely
+    /// whole, Lightroom having taken in its log and removed it as it
+    /// quit. Nothing in the file tells that clean close from a copy made
+    /// while Lightroom ran and put back at the same path, so it is still
+    /// said, as something the import can go ahead past.
+    InPlace,
     /// Its log beside it with changes in it, read with them.
     Read,
 }
@@ -681,6 +709,8 @@ fn import_on(
     // there.
     let mut at: HashMap<i64, PathBuf> = HashMap::new();
     let mut files: HashMap<i64, bool> = HashMap::new();
+    // Each folder listed once, for both looks.
+    let mut listings = listing::Listings::default();
     for image in &catalog.images {
         stopped()?;
         looked += 1;
@@ -698,7 +728,9 @@ fn import_on(
             files.entry(image.file).or_insert(false);
             continue;
         };
-        let there = *files.entry(image.file).or_insert_with(|| path.is_file());
+        let there = *files
+            .entry(image.file)
+            .or_insert_with(|| listings.is_file(&path));
         if there {
             at.insert(image.id, path);
         }
@@ -747,25 +779,60 @@ fn import_on(
                 Some(Ok(imported)) => {
                     // The crop is the frame's, carried beside the
                     // mapper's preset where the file says its size; one
-                    // that does not read is not, and stays named.
-                    let unread = image
+                    // that does not read is not, and stays named. A
+                    // Transform is carried with it where a turn and
+                    // tilts come near, and stays named where none do.
+                    let words = image
                         .develop
                         .as_deref()
-                        .is_some_and(|t| Crop::unreadable(&crate::lightroom_exports::words(t)));
+                        .map(crate::lightroom_exports::words)
+                        .unwrap_or_default();
+                    let unread = Crop::unreadable(&words);
+                    let transformed = would_carry(&words, &image.shape) == Transformed::Carried;
+                    if transformed {
+                        report.transforms += 1;
+                        report.transforms_found += usize::from(found);
+                    }
                     for name in imported
                         .unmapped
                         .into_iter()
                         .filter(|n| n != "crop" || unread)
+                        .filter(|n| !transformed || !lightroom::transform::is_transform_key(n))
                     {
                         *report.not_carried.entry(name).or_default() += 1;
                     }
                 }
                 _ => report.unreadable_develop += 1,
             }
-            if crop_of(image).is_some() {
-                report.crops += 1;
-                report.crops_found += usize::from(found);
+        } else if let Some(settings) = image.develop.as_deref() {
+            // Only cropped ([`crop_of`]): counted as the write lays it
+            // ([`developed`]), the crop and the Transform it was drawn
+            // over, and named as an edit's are where not carried.
+            let words = crate::lightroom_exports::words(settings);
+            let unread = Crop::unreadable(&words);
+            if Crop::of(&words).is_some() || unread {
+                if unread {
+                    *report.not_carried.entry("crop".into()).or_default() += 1;
+                }
+                if would_carry(&words, &image.shape) == Transformed::Carried {
+                    report.transforms += 1;
+                    report.transforms_found += usize::from(found);
+                } else if let Ok(imported) = lightroom::read_table(settings, "") {
+                    for name in imported
+                        .unmapped
+                        .into_iter()
+                        .filter(|n| lightroom::transform::is_transform_key(n))
+                    {
+                        *report.not_carried.entry(name).or_default() += 1;
+                    }
+                }
             }
+        }
+        // A frame Lightroom counts as undeveloped may still be cropped
+        // ([`crop_of`]).
+        if crop_of(image).is_some() {
+            report.crops += 1;
+            report.crops_found += usize::from(found);
         }
         if let Some(code) = image.shape.orientation.as_deref().map(str::trim) {
             report.oriented += 1;
@@ -826,6 +893,9 @@ fn import_on(
         let Some(raw) = at.get(&image.id) else {
             continue;
         };
+        if !listings.may_have_sidecar(raw) {
+            continue;
+        }
         match Sidecar::load_as_file(raw) {
             Ok(Some(s)) if has_content(&s) => {
                 report.already += 1;
@@ -961,14 +1031,20 @@ fn import_on(
     let done = write_frames(&frames, options, threads, progress);
     // In the catalog's order, as one frame after another would have.
     let mut versions: HashMap<i64, Option<String>> = HashMap::new();
+    // Each file's content hash, for the collections and the stacks: from
+    // the frame's read where it had the bytes, else read when asked.
+    let mut hashes: HashMap<PathBuf, Option<String>> = HashMap::new();
     for (frame, done) in frames.iter().zip(done) {
         match done {
             Wrote::LeftAlone(found) => {
                 written.left_alone += 1;
                 versions.extend(found);
             }
-            Wrote::Frame(Ok((wrote, made)), counted) => {
+            Wrote::Frame(Ok((wrote, made, hash)), counted) => {
                 written.absorb(*counted);
+                if let Some(hash) = hash {
+                    hashes.insert(frame.raw.clone(), Some(hash));
+                }
                 if let Some(placement) = wrote {
                     written.sidecars += 1;
                     if frame.held {
@@ -1006,7 +1082,7 @@ fn import_on(
     // The collections, joined to one of the same name already there.
     let dir = collections::dir_beside(&options.library);
     let mut there = collections::read_folder(&dir, collections::VERSION);
-    let mut hashes: HashMap<PathBuf, Option<String>> = HashMap::new();
+    let mut keys = crate::KeyPaths::default();
     for (node, name) in plain {
         let mut frames: Vec<collections::Frame> = Vec::new();
         for member in &node.members {
@@ -1033,7 +1109,7 @@ fn import_on(
             } else {
                 None
             };
-            frames.push((hash, crate::key_path(raw), version));
+            frames.push((hash, keys.of(raw), version));
         }
         // One of the same name there already, or made earlier in this
         // run (two of one name in the catalog), is joined.
@@ -1074,7 +1150,14 @@ fn import_on(
         written.smart += 1;
     }
 
-    write_stacks(&catalog, &at, &versions, &mut hashes, &dir, &mut written)?;
+    write_stacks(
+        &catalog,
+        &at,
+        &versions,
+        (&mut hashes, &mut keys),
+        &dir,
+        &mut written,
+    )?;
 
     // The roots, through the library's list.
     let confirmed: Vec<PathBuf> = report
@@ -1147,7 +1230,7 @@ fn has_content(s: &Sidecar) -> bool {
 /// Whether a sidecar's edit is Lightroom's and nothing since: its
 /// history the one state "Imported from Lightroom" over where it
 /// started (an XMP beside the frame taken, or an import before this
-/// one), with no step after it, and no snapshot, version, or export.
+/// one), with no step after it, and no snapshot, version, export, or hand-over.
 /// Judged on the history and the state alone: the meta is judged field
 /// by field when the import replaces it ([`greycard_edit::meta::Laid`]).
 /// An import replaces such a sidecar without being forced: an XMP
@@ -1160,8 +1243,10 @@ pub(crate) fn lightroom_only(s: &Sidecar) -> bool {
         && line.history.len() == 1
         && line.history[0].label().is_none()
         && line.history[0].exports.is_empty()
+        && line.history[0].handed.is_empty()
         && line.current_label() == Some(label.as_str())
         && line.current_exports.is_empty()
+        && line.current_handed.is_empty()
         && line.last_export.is_none()
 }
 
@@ -1202,6 +1287,10 @@ struct FrameRead {
     stance: Option<greycard_core::decode::Stance>,
     /// Bytes of a raw read for it; none counted for a picture.
     bytes: u64,
+    /// The file's content hash ([`crate::hash_file`]) from the bytes the
+    /// read had in hand, so the collections and the stacks after the
+    /// write need not open the file again; none when it had not them.
+    hash: Option<String>,
 }
 
 impl FrameRead {
@@ -1216,19 +1305,31 @@ impl FrameRead {
                     .and_then(|p| p.taken),
                 stance: greycard_core::decode::stance_path(raw).ok(),
                 bytes: 0,
+                hash: None,
             };
         }
         // A clip or a layered file in the catalog is no raw: nothing of
         // it read, as the probes' errors left it before.
-        let read = greycard_core::decode::is_raw_path(raw)
-            .then(|| greycard_core::decode::probe_and_stance_counted(raw));
-        let (probe, stance, bytes) = match read {
-            Some(Ok((probe, stance, bytes))) => (Some(probe), Some(stance), bytes),
+        let read = greycard_core::decode::is_raw_path(raw).then(|| {
+            #[cfg(test)]
+            if bench::the_old_way(raw) {
+                return greycard_core::decode::probe_and_stance_without_pieces(raw)
+                    .map(|(probe, stance, read)| (probe, stance, read, None));
+            }
+            greycard_core::decode::probe_and_stance_head(raw)
+        });
+        let (probe, stance, bytes, hash) = match read {
+            Some(Ok((probe, stance, bytes, head))) => (
+                Some(probe),
+                Some(stance),
+                bytes,
+                head.map(|(head, len)| crate::hash_bytes(&head, len)),
+            ),
             Some(Err(e)) => {
                 log::debug!("{}: {e}", raw.display());
-                (None, None, 0)
+                (None, None, 0, None)
             }
-            None => (None, None, 0),
+            None => (None, None, 0, None),
         };
         let (starting, camera) = starting_of(probe.as_ref());
         FrameRead {
@@ -1237,6 +1338,7 @@ impl FrameRead {
             taken: probe.and_then(|p| p.taken),
             stance,
             bytes,
+            hash,
         }
     }
 }
@@ -1253,11 +1355,11 @@ fn catalog_shift(catalog: &str, file: &str) -> Option<i64> {
 }
 
 /// The crop an image's develop settings hold, and whether Lightroom
-/// held it to its shape; none when they hold none.
+/// held it to its shape; none when they hold none. We take it developed
+/// or not: Lightroom does not count a crop as a develop adjustment, and a frame
+/// only cropped keeps `hasDevelopAdjustmentsEx` at -1 with the crop in
+/// its settings.
 fn crop_of(image: &Image) -> Option<(Crop, bool)> {
-    if !image.edited {
-        return None;
-    }
     crop_in(image.develop.as_deref()?)
 }
 
@@ -1271,21 +1373,56 @@ fn crop_in(settings: &str) -> Option<(Crop, bool)> {
     Crop::of(&words).map(|c| (c, constrained))
 }
 
-pub use greycard_edit_io::lightroom::crop::{Cropped, Turned};
+/// What would become of the Transform `words` hold on a file of the
+/// catalog's `shape`, before the file is read: the fit asked of the
+/// catalog's own size, which the file's differs from by a border at
+/// most, and at 3:2 where the catalog keeps none (a tilt's fit is by
+/// the frame's shape, not its size). The file is taken as untagged and
+/// stood as Lightroom's orientation says, as the write stands it: a
+/// frame Lightroom mirrors is refused here as it is there, a file's
+/// own tag being never a mirror, as the report's flipped count takes
+/// it.
+fn would_carry(words: &BTreeMap<String, String>, shape: &Shape) -> Transformed {
+    let (w, h) = shape.size.unwrap_or((3000.0, 2000.0));
+    let stance = greycard_core::decode::Stance {
+        orientation: greycard_core::raw::Orientation::Normal,
+        size: Some((w.round() as u32, h.round() as u32)),
+        mosaic: None,
+    };
+    let mut edit = Edit::default();
+    lightroom::crop::crop_and_transform_onto(
+        &mut edit,
+        Some(&stance),
+        words,
+        Some((w, h)),
+        shape
+            .orientation
+            .as_deref()
+            .and_then(lightroom::crop::orientation_of),
+        shape.focal35,
+        0,
+    )
+    .1
+}
 
-/// The catalog's crop laid onto `edit`'s geometry, for the file that
-/// stands as `stance` says (none when it would not say), its frame
-/// turned `turn` quarters over its tag: the settings' crop placed in
-/// the frame as the decoder reads its size and its tag, against the
-/// catalog's own size and orientation in `shape`.
-pub fn crop_onto(
+pub use greycard_edit_io::lightroom::crop::{Cropped, Turned};
+pub use greycard_edit_io::lightroom::transform::Transformed;
+
+/// The catalog's crop and its Transform laid onto `edit`'s geometry,
+/// for the file that stands as `stance` says (none when it would not
+/// say), its frame turned `turn` quarters over its tag: the settings'
+/// crop placed in the frame as the decoder reads its size and its tag,
+/// against the catalog's own size and orientation in `shape`, through
+/// the Upright and the Transform sliders it was drawn over when there
+/// are any.
+pub fn crop_and_transform_onto(
     edit: &mut Edit,
     stance: Option<&greycard_core::decode::Stance>,
     settings: &str,
     shape: &Shape,
     turn: u8,
-) -> Cropped {
-    lightroom::crop::crop_onto(
+) -> (Cropped, Transformed) {
+    lightroom::crop::crop_and_transform_onto(
         edit,
         stance,
         &crate::lightroom_exports::words(settings),
@@ -1294,6 +1431,7 @@ pub fn crop_onto(
             .orientation
             .as_deref()
             .and_then(lightroom::crop::orientation_of),
+        shape.focal35,
         turn,
     )
 }
@@ -1317,37 +1455,64 @@ pub fn turn_onto(
     lightroom::crop::turn_onto(edit, stance, lightroom, turn)
 }
 
-/// The catalog's develop settings for `image` laid over `base`, its crop
-/// and its turn in Lightroom with them, for the file standing as
-/// `stance` says turned `turn` over its tag; and what became of the
-/// crop and the turn. An image never developed takes only its turn,
-/// when it has one; there is no edit when it has neither or the
-/// settings will not read.
+/// The catalog's develop settings for `image` laid over `base`, its
+/// crop, its Transform and its turn in Lightroom with them, for the
+/// file standing as `stance` says turned `turn` over its tag; and what
+/// became of the crop, the Transform and the turn. An image never
+/// developed takes only its turn and its crop, when it has them (a
+/// crop is no develop adjustment to Lightroom: [`crop_of`]); there is
+/// no edit when it has neither or the settings will not read.
 fn developed(
     image: &Image,
     base: &Edit,
     stance: Option<&greycard_core::decode::Stance>,
     camera: Option<&str>,
     turn: u8,
-) -> (Option<Edit>, Cropped, Turned) {
+) -> (Option<Edit>, Cropped, Transformed, Turned) {
     let mut edit = base.clone();
     if !image.edited {
         let turned = turn_onto(&mut edit, stance, &image.shape, turn);
-        let carried = (turned == Turned::Turned).then_some(edit);
-        return (carried, Cropped::None, turned);
+        let (cropped, transformed) = match image.develop.as_deref() {
+            Some(settings) => {
+                let words = crate::lightroom_exports::words(settings);
+                if Crop::of(&words).is_some() || Crop::unreadable(&words) {
+                    lightroom::crop::crop_and_transform_onto(
+                        &mut edit,
+                        stance,
+                        &words,
+                        image.shape.size,
+                        image
+                            .shape
+                            .orientation
+                            .as_deref()
+                            .and_then(lightroom::crop::orientation_of),
+                        image.shape.focal35,
+                        turn,
+                    )
+                } else {
+                    (Cropped::None, Transformed::None)
+                }
+            }
+            None => (Cropped::None, Transformed::None),
+        };
+        let laid = turned == Turned::Turned
+            || matches!(cropped, Cropped::Carried { .. })
+            || transformed == Transformed::Carried;
+        return (laid.then_some(edit), cropped, transformed, turned);
     }
     let Some(imported) = image
         .develop
         .as_deref()
         .and_then(|s| lightroom::read_table_for(s, "", camera).ok())
     else {
-        return (None, Cropped::None, Turned::Same);
+        return (None, Cropped::None, Transformed::None, Turned::Same);
     };
     let settings = image.develop.as_deref().unwrap_or_default();
     let mut edit = imported.preset.applied(base);
     let turned = turn_onto(&mut edit, stance, &image.shape, turn);
-    let cropped = crop_onto(&mut edit, stance, settings, &image.shape, turn);
-    (Some(edit), cropped, turned)
+    let (cropped, transformed) =
+        crop_and_transform_onto(&mut edit, stance, settings, &image.shape, turn);
+    (Some(edit), cropped, transformed, turned)
 }
 
 /// What [`imported_edit`] gives: the edit, what the mapper had no
@@ -1370,9 +1535,9 @@ pub struct FrameEdit {
 /// sidecar yet: the settings mapped for the frame's body and laid over
 /// the frame's starting edit, and with `shape` (the catalog's size and
 /// orientation of the file) its crop. Beside it, what the mapper had
-/// no place for, the crop among them when it was not carried. Without
-/// `shape` the crop is left off and named, for a caller that cuts
-/// Lightroom's crop itself.
+/// no place for, the crop and the Transform among them when they were
+/// not carried. Without `shape` both are left off and named, for a
+/// caller that cuts Lightroom's crop itself.
 pub fn imported_edit(
     raw: &Path,
     settings: &str,
@@ -1402,8 +1567,13 @@ pub fn imported_edit_with(
     let mut unmapped = imported.unmapped;
     if let Some(shape) = shape {
         turn_onto(&mut edit, stance.as_ref(), shape, 0);
-        if let Cropped::Carried { .. } = crop_onto(&mut edit, stance.as_ref(), settings, shape, 0) {
+        let (cropped, transformed) =
+            crop_and_transform_onto(&mut edit, stance.as_ref(), settings, shape, 0);
+        if let Cropped::Carried { .. } = cropped {
             unmapped.retain(|n| n != "crop");
+        }
+        if transformed == Transformed::Carried {
+            unmapped.retain(|n| !lightroom::transform::is_transform_key(n));
         }
     }
     Ok(FrameEdit {
@@ -1419,9 +1589,14 @@ pub fn imported_edit_with(
 /// whose sidecars live there keeps them together; else as the editor's
 /// setting says.
 pub(crate) fn placement_for(raw: &Path, in_folder: bool) -> Placement {
-    if Sidecar::find(raw).is_some() {
-        return Placement::of(raw);
+    match Sidecar::find(raw) {
+        Some(at) => Placement::at(&at),
+        None => placement_for_new(raw, in_folder),
     }
+}
+
+/// [`placement_for`] a frame with no sidecar.
+fn placement_for_new(raw: &Path, in_folder: bool) -> Placement {
     if in_folder || raw.with_file_name(greycard_edit::SIDECAR_FOLDER).is_dir() {
         Placement::Folder
     } else {
@@ -1429,9 +1604,10 @@ pub(crate) fn placement_for(raw: &Path, in_folder: bool) -> Placement {
     }
 }
 
-/// Where a frame's sidecar was written, none when nothing was, and each
-/// virtual copy's version id by the copy's image.
-type FrameWritten = (Option<Placement>, Vec<(i64, String)>);
+/// Where a frame's sidecar was written, none when nothing was, each
+/// virtual copy's version id by the copy's image, and the file's content
+/// hash when its read had the bytes for it ([`FrameRead::hash`]).
+type FrameWritten = (Option<Placement>, Vec<(i64, String)>, Option<String>);
 
 /// How many frames a write works on at once: [`WRITE_THREADS`], or
 /// `GREYCARD_IMPORT_THREADS` when that is set, for measuring.
@@ -1519,8 +1695,13 @@ fn write_frames(
                     let Some(job) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) else {
                         return;
                     };
+                    // Whether a frame before this one on the file saved
+                    // a sidecar: a later one's find is then that write.
+                    let mut saved = false;
                     for &i in job {
-                        if tx.send((i, write_one(&frames[i], options))).is_err() {
+                        let wrote = write_one(&frames[i], options, !saved);
+                        saved |= matches!(wrote, Wrote::Frame(Ok((Some(_), ..)), _));
+                        if tx.send((i, wrote)).is_err() {
                             return;
                         }
                     }
@@ -1541,36 +1722,76 @@ fn write_frames(
 }
 
 /// One frame: left alone when its sidecar holds something and the
-/// write is not forced, else written.
-fn write_one(frame: &Frame<'_>, options: &Options) -> Wrote {
+/// write is not forced, else written. `unwritten`: no frame before it
+/// on the file has saved a sidecar there in this run.
+fn write_one(frame: &Frame<'_>, options: &Options, unwritten: bool) -> Wrote {
     if frame.held && !options.force {
-        // A re-import's copies are the versions it made last time,
-        // found by their names.
-        let mut found = Vec::new();
-        if let Ok(Some(s)) = Sidecar::load_as_file(frame.raw) {
-            for c in frame.copies {
-                let name = copy_name(c);
-                found.push((
-                    c.id,
-                    s.versions
-                        .iter()
-                        .find(|v| v.name == name)
-                        .map(|v| v.id.clone()),
-                ));
-            }
-        }
+        let found = match Sidecar::load_as_file(frame.raw) {
+            Ok(Some(s)) => versions_of(&s, frame.copies),
+            _ => Vec::new(),
+        };
         return Wrote::LeftAlone(found);
     }
     let mut counted = Written::default();
-    let wrote = write_frame(
+    let looked = Looked {
+        lightroom: frame.lightroom,
+        // The look saw no sidecar of the file: what the write finds is
+        // weighed as the look would have, until a frame of this run has
+        // saved one there (a later one's find is that write).
+        unseen: unwritten && !frame.held && frame.lightroom.is_none(),
+        force: options.force,
+    };
+    match write_frame(
         frame.raw,
         frame.image,
         frame.copies,
         options.sidecars_in_folder,
-        frame.lightroom,
+        looked,
         &mut counted,
-    );
-    Wrote::Frame(wrote, Box::new(counted))
+    ) {
+        Ok(Done::LeftAlone(found)) => Wrote::LeftAlone(found),
+        Ok(Done::Written(wrote)) => Wrote::Frame(Ok(wrote), Box::new(counted)),
+        Err(e) => Wrote::Frame(Err(e), Box::new(counted)),
+    }
+}
+
+/// A re-import's copies are the versions it made last time, found by
+/// their names in the sidecar `s`.
+fn versions_of(s: &Sidecar, copies: &[&Image]) -> Vec<(i64, Option<String>)> {
+    copies
+        .iter()
+        .map(|c| {
+            let name = copy_name(c);
+            (
+                c.id,
+                s.versions
+                    .iter()
+                    .find(|v| v.name == name)
+                    .map(|v| v.id.clone()),
+            )
+        })
+        .collect()
+}
+
+/// What the look before the write made of a frame's sidecar.
+#[derive(Debug, Clone, Copy)]
+struct Looked {
+    /// Lightroom's alone, at this save count ([`lightroom_only`]).
+    lightroom: Option<u64>,
+    /// None was seen: the look's folder listing was sure there was
+    /// none, which a sidecar made since, or a name the volume folds
+    /// otherwise, can make wrong. The write's own find decides.
+    unseen: bool,
+    /// The write goes over a sidecar holding edits of its own.
+    force: bool,
+}
+
+/// What [`write_frame`] did.
+enum Done {
+    Written(FrameWritten),
+    /// Left alone: a sidecar the look did not see holds edits of the
+    /// user's own. Each copy's version found by its name there.
+    LeftAlone(Vec<(i64, Option<String>)>),
 }
 
 /// One file's sidecar written: the meta, the develop as a named state,
@@ -1581,15 +1802,16 @@ fn write_frame(
     image: &Image,
     copies: &[&Image],
     in_folder: bool,
-    lightroom_alone: Option<u64>,
+    looked: Looked,
     written: &mut Written,
-) -> Result<FrameWritten, String> {
+) -> Result<Done, String> {
     let FrameRead {
         starting,
         camera,
         taken,
         stance,
         bytes,
+        hash,
     } = {
         // One frame's raw read at a time: on a share that waits on its
         // disk's seeks, readers side by side are slower than one; the
@@ -1599,8 +1821,27 @@ fn write_frame(
     };
     written.read += bytes;
     // Started where a frame with no sidecar starts (§724), so a line
-    // nobody developed builds on the same start either way.
-    let found = Sidecar::load(raw, &starting).map_err(|e| e.to_string())?;
+    // nobody developed builds on the same start either way. Found once,
+    // for the load and for where the save goes ([`placement_for`]).
+    let found_at = Sidecar::find(raw);
+    let found = found_at
+        .as_deref()
+        .map(|at| Sidecar::read(at, &starting))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    // A sidecar the look did not see is weighed here as the look weighs
+    // one: holding edits of the user's own, it is left alone unless the
+    // write is forced; Lightroom's alone, it is replaced.
+    let mut lightroom_alone = looked.lightroom;
+    if looked.unseen
+        && let Some(f) = &found
+    {
+        if has_content(f) && !looked.force {
+            return Ok(Done::LeftAlone(versions_of(f, copies)));
+        } else if lightroom_only(f) {
+            lightroom_alone = Some(f.saved);
+        }
+    }
     // Lightroom's alone as looked at, and not saved since by an image
     // before this one on the same file.
     let lightroom = found
@@ -1657,9 +1898,15 @@ fn write_frame(
         sidecar.lightroom = laid;
         changed = true;
     }
+    // A catalog silent on the rating (NULL: never rated in Lightroom)
+    // leaves the first `.gcd` the camera's stars, as an open would lay
+    // them; a 0 it states is a rating, and stays.
+    if !image.rated {
+        greycard_edit_io::on_disk::camera_stars_on_first(raw, &mut sidecar);
+    }
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
-    let mut tally = |cropped: Cropped, turned: Turned| {
+    let mut tally = |cropped: Cropped, transformed: Transformed, turned: Turned| {
         match cropped {
             Cropped::None => {}
             Cropped::Carried { drawn_in } => {
@@ -1667,6 +1914,11 @@ fn write_frame(
                 written.crops_drawn_in += usize::from(drawn_in);
             }
             Cropped::Not(why) => *written.crops_not_carried.entry(why).or_default() += 1,
+        }
+        match transformed {
+            Transformed::None => {}
+            Transformed::Carried => written.transforms += 1,
+            Transformed::Not(why) => *written.transforms_not_carried.entry(why).or_default() += 1,
         }
         match turned {
             Turned::Same => {}
@@ -1682,17 +1934,18 @@ fn write_frame(
         // builds over it in the turned frame is placed under that turn.
         sidecar.line = greycard_edit::Line::start(starting.clone(), turn)
             .expect("a fresh edit waits on no shape");
-        let (edit, cropped, turned) = developed(image, &starting, stance, camera.as_deref(), turn);
-        tally(cropped, turned);
+        let (edit, cropped, transformed, turned) =
+            developed(image, &starting, stance, camera.as_deref(), turn);
+        tally(cropped, transformed, turned);
         if let Some(edit) = edit {
             sidecar.record_as(edit, Some(label.clone()));
         }
         sidecar.line.fill_ids();
         changed |= sidecar.line != before;
     } else {
-        let (edit, cropped, turned) =
+        let (edit, cropped, transformed, turned) =
             developed(image, sidecar.current(), stance, camera.as_deref(), turn);
-        tally(cropped, turned);
+        tally(cropped, transformed, turned);
         if let Some(edit) = edit {
             changed |= sidecar.record_as(edit, Some(label.clone()));
         }
@@ -1719,9 +1972,9 @@ fn write_frame(
             }
         };
         if let Some(mut line) = sidecar.line_mut(Some(&id)) {
-            let (edit, cropped, turned) =
+            let (edit, cropped, transformed, turned) =
                 developed(copy, line.current(), stance, camera.as_deref(), turn);
-            tally(cropped, turned);
+            tally(cropped, transformed, turned);
             if let Some(edit) = edit {
                 changed |= line.record_as(edit, Some(label.clone()));
             }
@@ -1731,15 +1984,18 @@ fn write_frame(
     if !changed {
         // Nothing to say about the frame: no sidecar made for it, and
         // one there left as it was.
-        return Ok((None, made));
+        return Ok(Done::Written((None, made, hash)));
     }
-    let placement = placement_for(raw, in_folder);
+    let placement = match &found_at {
+        Some(at) => Placement::at(at),
+        None => placement_for_new(raw, in_folder),
+    };
     // Checked (§233): read just before, so a save another writer made
     // since is joined or kept, never written over.
     sidecar
         .save_checked(raw, placement, &greycard_edit::sync::Stamp::now())
         .map_err(|e| e.to_string())?;
-    Ok((Some(placement), made))
+    Ok(Done::Written((Some(placement), made, hash)))
 }
 
 /// The catalog's stacks written as ours, each a file in the stacks'
@@ -1753,7 +2009,7 @@ fn write_stacks(
     catalog: &Catalog,
     at: &HashMap<i64, PathBuf>,
     versions: &HashMap<i64, Option<String>>,
-    hashes: &mut HashMap<PathBuf, Option<String>>,
+    (hashes, keys): (&mut HashMap<PathBuf, Option<String>>, &mut crate::KeyPaths),
     collections_dir: &Path,
     written: &mut Written,
 ) -> Result<(), ImportError> {
@@ -1793,7 +2049,7 @@ fn write_stacks(
             let Some(hash) = hash else {
                 continue;
             };
-            let key_path = crate::key_path(raw);
+            let key_path = keys.of(raw);
             if let Some(folder) = key_path.parent() {
                 folders.push(folder.to_path_buf());
             }
@@ -2633,7 +2889,50 @@ pub(crate) fn open(path: &Path) -> Result<(Connection, i64, &'static str, Wal), 
                 .join(", "),
         });
     };
+    // No log beside a catalog where Lightroom last had it, and no lock:
+    // most likely Lightroom closed it here, its log taken in and removed
+    // as it quit. We find nothing in the file that tells that from a copy
+    // made while Lightroom ran and put back here, so we still say it,
+    // in words that let the import go ahead.
+    let wal = if wal == Wal::Absent && in_its_place(&db, path) {
+        Wal::InPlace
+    } else {
+        wal
+    };
     Ok((db, schema, written_by, wal))
+}
+
+/// Whether the catalog at `path` is the file Lightroom last opened, as
+/// its `Adobe_lastScannedCatalogPath` names it (an absolute path on the
+/// machine Lightroom ran on): the same file, not a copy of it elsewhere
+/// or from another machine. Our own path is made canonical first and
+/// compared as text; the setting's path, when absolute, is touched only
+/// when the text differs, and then once, as the read already touches
+/// each root the catalog names.
+fn in_its_place(db: &Connection, path: &Path) -> bool {
+    let last: Option<String> = db
+        .query_row(
+            "SELECT value FROM Adobe_variablesTable WHERE name = 'Adobe_lastScannedCatalogPath'",
+            [],
+            |r| text(r, 0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    let Some(last) = last.map(|l| l.trim().to_string()).filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    let last = Path::new(&last);
+    if !last.is_absolute() {
+        return false;
+    }
+    let Ok(ours) = std::fs::canonicalize(path) else {
+        return false;
+    };
+    if ours.as_path() == last {
+        return true;
+    }
+    std::fs::canonicalize(last).is_ok_and(|theirs| theirs == ours)
 }
 
 /// Open the catalog read-only and read what the import carries.
@@ -2665,23 +2964,32 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
         .prepare("SELECT image, caption FROM AgLibraryIPTC WHERE caption IS NOT NULL")?
         .query_map([], |r| Ok((r.get(0)?, text(r, 1)?)))?
         .collect::<Result<_, _>>()?;
-    let titles: HashMap<i64, String> = db
-        .prepare("SELECT image, xmp FROM Adobe_AdditionalMetadata")?
-        .query_map([], |r| {
-            let image: i64 = r.get(0)?;
-            let blob: Option<Vec<u8>> = match r.get_ref(1)? {
-                rusqlite::types::ValueRef::Blob(b) => Some(b.to_vec()),
-                rusqlite::types::ValueRef::Text(t) => Some(t.to_vec()),
-                _ => None,
-            };
-            Ok((image, blob))
-        })?
-        .filter_map(|row| {
-            let (image, blob) = row.ok()?;
-            let title = xmp_title(&blob?)?;
-            Some((image, title))
-        })
-        .collect();
+    // Each image's packet gives its title and the focal length its
+    // tilt goes by ([`lightroom::transform::focal_for`]): as a raw's and
+    // as a picture's, the file's name saying which only further down.
+    let mut titles: HashMap<i64, String> = HashMap::new();
+    let mut focals: HashMap<i64, (Option<f64>, Option<f64>)> = HashMap::new();
+    let mut packets = db.prepare("SELECT image, xmp FROM Adobe_AdditionalMetadata")?;
+    let rows = packets.query_map([], |r| {
+        let image: i64 = r.get(0)?;
+        let blob: Option<Vec<u8>> = match r.get_ref(1)? {
+            rusqlite::types::ValueRef::Blob(b) => Some(b.to_vec()),
+            rusqlite::types::ValueRef::Text(t) => Some(t.to_vec()),
+            _ => None,
+        };
+        Ok((image, blob))
+    })?;
+    for (image, blob) in rows.flatten() {
+        let Some(packet) = blob.as_deref().and_then(xmp_packet) else {
+            continue;
+        };
+        if let Some(title) = xmp_title(&packet) {
+            titles.insert(image, title);
+        }
+        let focal = |raw| lightroom::transform::focal_for(&packet, raw);
+        focals.insert(image, (focal(true), focal(false)));
+    }
+    drop(packets);
     let steps: HashMap<i64, i64> = db
         .prepare("SELECT image, count(*) FROM Adobe_libraryImageDevelopHistoryStep GROUP BY image")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
@@ -2723,6 +3031,7 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
                                 .ok()
                                 .flatten()
                                 .filter(|o| !o.trim().is_empty()),
+                            focal35: None,
                         },
                     ))
                 })?
@@ -2769,7 +3078,9 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let id: i64 = r.get(0)?;
-        let rating = r.get::<_, Option<f64>>(4)?.unwrap_or(0.0);
+        let rating = r.get::<_, Option<f64>>(4)?;
+        let rated = rating.is_some();
+        let rating = rating.unwrap_or(0.0);
         let pick = r.get::<_, Option<f64>>(5)?.unwrap_or(0.0);
         let label_text = text(r, 6)?;
         let (label, odd_label) = label_of(&label_text);
@@ -2797,7 +3108,17 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
         meta.set_title(titles.get(&id).map_or("", String::as_str));
         meta.set_caption(captions.get(&id).map_or("", String::as_str));
         let (develop_text, process, adjusted) = develop.get(&id).cloned().unwrap_or_default();
-        let shape = shapes.get(&id).cloned().unwrap_or_default();
+        let shape = Shape {
+            // The focal length a tilt goes by, none with no packet.
+            focal35: focals.get(&id).and_then(|&(raw, picture)| {
+                if greycard_core::picture::is_picture_path(Path::new(&name)) {
+                    picture
+                } else {
+                    raw
+                }
+            }),
+            ..shapes.get(&id).cloned().unwrap_or_default()
+        };
         let edited = match adjusted {
             Some(flag) => flag > 0.0,
             // Lightroom's own mark missing: a step past the one the
@@ -2812,6 +3133,7 @@ pub(crate) fn read(path: &Path) -> Result<Catalog, ImportError> {
             master: r.get(2)?,
             copy_name: r.get::<_, Option<String>>(3).ok().flatten(),
             meta,
+            rated,
             odd_label,
             develop: develop_text,
             process,
@@ -3082,15 +3404,19 @@ fn label_of(text: &str) -> (Label, Option<String>) {
     }
 }
 
-/// The title from an image's XMP as the catalog keeps it: four bytes
-/// of length and the packet deflated, or the packet as text.
-fn xmp_title(blob: &[u8]) -> Option<String> {
-    let packet = if blob.first() == Some(&b'<') {
-        String::from_utf8_lossy(blob).into_owned()
+/// An image's XMP as the catalog keeps it: four bytes of length and
+/// the packet deflated, or the packet as text.
+fn xmp_packet(blob: &[u8]) -> Option<String> {
+    if blob.first() == Some(&b'<') {
+        Some(String::from_utf8_lossy(blob).into_owned())
     } else {
-        inflated(blob)?
-    };
-    let title = greycard_edit_io::xmp::read(&packet).ok()?.meta.title;
+        inflated(blob)
+    }
+}
+
+/// The title a packet gives, none when it gives none.
+fn xmp_title(packet: &str) -> Option<String> {
+    let title = greycard_edit_io::xmp::read(packet).ok()?.meta.title;
     (!title.is_empty()).then_some(title)
 }
 
@@ -3389,6 +3715,16 @@ impl Report {
                      or the newest changes are not in it",
                 );
             }
+            Wal::InPlace => {
+                out.line(
+                    "log",
+                    "no -wal beside it, where Lightroom last had it: whole if Lightroom quit;",
+                );
+                out.more(
+                    "if this file was copied or restored here while Lightroom ran, \
+                     the newest changes are not in it",
+                );
+            }
         }
         for r in &self.roots {
             out.line("root", &format!("{} ({})", r.catalog, r.name));
@@ -3459,6 +3795,16 @@ impl Report {
                     "{}, {} of them found: each {would} carried with its angle where its file \
                      says its size",
                     self.crops, self.crops_found
+                ),
+            );
+        }
+        if self.transforms > 0 {
+            out.line(
+                "transforms",
+                &format!(
+                    "{}, {} of them found: each {would} carried as the turn and the tilts \
+                     nearest it where its file says its size, its crop placed through it",
+                    self.transforms, self.transforms_found
                 ),
             );
         }
@@ -3654,6 +4000,13 @@ impl Report {
                 }
                 if w.crops + w.crops_not_carried.values().sum::<usize>() > 0 {
                     out.line("crops", &crops);
+                }
+                let mut transforms = format!("{} carried as a turn and tilts", w.transforms);
+                if !w.transforms_not_carried.is_empty() {
+                    transforms.push_str(&format!("; not: {}", counted(&w.transforms_not_carried)));
+                }
+                if w.transforms + w.transforms_not_carried.values().sum::<usize>() > 0 {
+                    out.line("transforms", &transforms);
                 }
                 let unread: usize = w.orientations_unread.values().sum();
                 if w.turned + w.flips + unread > 0 {
@@ -3868,8 +4221,12 @@ pub(crate) mod tests {
                       hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', ?3)";
         db.execute(insert, rusqlite::params![100, DEVELOP, 1.0])
             .unwrap();
-        db.execute(insert, rusqlite::params![101, DEVELOP, -1.0])
-            .unwrap();
+        // Never developed, nor cropped: a crop would be carried alone.
+        db.execute(
+            insert,
+            rusqlite::params![101, DEVELOP.replace("CropLeft = 0.1,\n", ""), -1.0],
+        )
+        .unwrap();
         db.execute(insert, rusqlite::params![103, develop_at(-0.5), 1.0])
             .unwrap();
         db.execute(
@@ -3966,7 +4323,7 @@ pub(crate) mod tests {
         let report = import(&s.catalog, &s.options).unwrap();
         assert_eq!(tree(&s.dir), before, "a dry run writes nothing");
         assert_eq!(report.schema, 1_504_001);
-        assert_eq!(report.written_by, "Lightroom Classic 15.4 and 15.5");
+        assert_eq!(report.written_by, "Lightroom Classic 15.4 to 16.0");
         assert_eq!(
             (report.images, report.files, report.copies),
             (4, 3, 1),
@@ -4025,6 +4382,34 @@ pub(crate) mod tests {
         assert!(said.contains("would be written"), "{said}");
         assert!(said.contains("1 virtual copy,"), "{said}");
         assert!(said.contains("Either: skipped"), "{said}");
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A sidecar of the user's own made after the look, which the look's
+    /// folder listing was sure was not there, is left alone by the
+    /// write all the same: its rating kept, nothing of Lightroom's laid
+    /// on it.
+    #[test]
+    fn a_sidecar_made_after_the_look_is_left_alone() {
+        let s = setup("after-look");
+        let first = s.here.join("2026/harbor/IMG_0001.CR3");
+        let mut made = false;
+        let report = import_with(&s.catalog, &writing(&s), &mut |p| {
+            if matches!(p, Progress::Writing { done: 0, .. }) && !made {
+                made = true;
+                let mut own = Sidecar::starting_at(&Edit::default());
+                own.meta.rating = 1;
+                own.save(&first).unwrap();
+            }
+        })
+        .unwrap();
+        assert!(made);
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.left_alone), (1, 1), "{report}");
+        let kept = Sidecar::load_as_file(&first).unwrap().unwrap();
+        assert_eq!(kept.meta.rating, 1);
+        assert!(kept.versions.is_empty(), "the copy not made over it");
+        assert!(!kept.line.recorded(), "no develop laid on it");
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
@@ -4718,8 +5103,9 @@ pub(crate) mod tests {
         assert_eq!(label_of("red"), (Label::Red, None));
         assert_eq!(label_of(""), (Label::None, None));
         assert_eq!(label_of("Approved"), (Label::None, Some("Approved".into())));
-        assert_eq!(xmp_title(&xmp_blob("Boats")).as_deref(), Some("Boats"));
-        assert_eq!(xmp_title(b"junk"), None);
+        let title = |blob: &[u8]| xmp_packet(blob).and_then(|p| xmp_title(&p));
+        assert_eq!(title(&xmp_blob("Boats")).as_deref(), Some("Boats"));
+        assert_eq!(title(b"junk"), None);
         let dir = scratch("lrcat-keywords");
         let db = empty_catalog(&dir.join("k.lrcat"), "1504001");
         db.execute_batch(
@@ -4770,6 +5156,57 @@ pub(crate) mod tests {
         assert_eq!(report.wal, Wal::Read);
         assert_eq!(report.keyworded, 2, "the row in the log");
         drop(lightroom);
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A catalog with no log where Lightroom last had it is most likely
+    /// whole, but a copy made while Lightroom ran and put back there
+    /// looks the same: we still warn, in words that let the import go
+    /// ahead. A copy elsewhere keeps the copy's warning.
+    #[test]
+    fn a_write_ahead_catalog_where_lightroom_last_had_it_is_said_to_be_importable() {
+        let s = setup("wal-in-place");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch("PRAGMA journal_mode = WAL;").unwrap();
+        db.execute(
+            "INSERT INTO Adobe_variablesTable (name, value) \
+             VALUES ('Adobe_lastScannedCatalogPath', ?1)",
+            [s.catalog.to_string_lossy()],
+        )
+        .unwrap();
+        drop(db);
+        assert!(write_ahead(&s.catalog));
+        let mut log = s.catalog.as_os_str().to_owned();
+        log.push("-wal");
+        assert!(!Path::new(&log).exists());
+        let path = |p: &Path| p.display().to_string();
+        let report = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(report.wal, Wal::InPlace);
+        let (warning, remedy) = report.sheet(&path).warning.unwrap();
+        assert!(
+            warning.starts_with("You can import this catalog."),
+            "{warning}"
+        );
+        assert!(remedy.contains("copied or restored here"), "{remedy}");
+        assert!(report.to_string().contains("where Lightroom last had it"));
+
+        // The setting a relative path, or another file's: a copy.
+        let copy = s.dir.join("copied").join("Harbor.lrcat");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        std::fs::copy(&s.catalog, &copy).unwrap();
+        let report = import(&copy, &s.options).unwrap();
+        assert_eq!(report.wal, Wal::Absent, "a copy may lack the newest");
+        let (warning, _) = report.sheet(&path).warning.unwrap();
+        assert!(warning.contains("may be missing"), "{warning}");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute(
+            "UPDATE Adobe_variablesTable SET value = 'Harbor.lrcat' \
+             WHERE name = 'Adobe_lastScannedCatalogPath'",
+            [],
+        )
+        .unwrap();
+        drop(db);
+        assert_eq!(import(&s.catalog, &s.options).unwrap().wal, Wal::Absent);
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
@@ -4960,6 +5397,7 @@ pub(crate) mod tests {
         let shape = Shape {
             size: Some((4.0, 3.0)),
             orientation: Some("AB".into()),
+            focal35: None,
         };
         for settings in [
             "s = { CropLeft = 0.25, CropAngle = nan }",
@@ -4970,8 +5408,11 @@ pub(crate) mod tests {
         ] {
             let mut edit = Edit::default();
             assert_eq!(
-                crop_onto(&mut edit, frame.as_ref(), settings, &shape, 0),
-                Cropped::Not("its crop does not read".into()),
+                crop_and_transform_onto(&mut edit, frame.as_ref(), settings, &shape, 0),
+                (
+                    Cropped::Not("its crop does not read".into()),
+                    Transformed::None
+                ),
                 "{settings}"
             );
             assert_eq!(edit.geometry, Edit::default().geometry, "{settings}");
@@ -5039,6 +5480,385 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&s.dir);
     }
 
+    /// A frame only cropped: Lightroom counts no develop adjustment on
+    /// it (`hasDevelopAdjustmentsEx` -1, the crop's steps in its history)
+    /// and keeps the crop in its settings. The crop is carried over the
+    /// frame's start, and nothing else of the settings with it.
+    #[test]
+    fn a_frame_only_cropped_carries_its_crop_and_nothing_else() {
+        let s = cropped_shoot("crop-only");
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch(
+            "DELETE FROM Adobe_images WHERE id_local = 101;
+             DELETE FROM Adobe_imageDevelopSettings;
+             INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion,
+                 hasDevelopAdjustmentsEx) VALUES (100, 's = { Exposure2012 = 0,
+                 Temperature = 5800, CropLeft = 0.25, CropRight = 0.75,
+                 CropConstrainAspectRatio = true }', '15.4', -1.0);
+             INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES (1, 100, 'Import');
+             INSERT INTO Adobe_libraryImageDevelopHistoryStep VALUES (2, 100, 'Crop Rectangle');",
+        )
+        .unwrap();
+        drop(db);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(dry.with_edits, 0, "{dry}");
+        assert_eq!((dry.crops, dry.crops_found), (1, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.crops), (1, 1), "{report}");
+        let frame = s.here.join("frame.tif");
+        let side = Sidecar::load_as_file(&frame).unwrap().unwrap();
+        let (start, _) = starting_edit(&frame);
+        let c = side.current().geometry.crop.unwrap();
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        assert!(near(c.x, 0.25) && near(c.w, 0.5) && near(c.h, 1.0), "{c:?}");
+        let mut rest = side.current().clone();
+        rest.geometry = start.geometry.clone();
+        assert_eq!(rest, start, "the settings not mapped");
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A catalog's edit of a phone's DNG, and a RawTherapee profile's,
+    /// is laid over the frame's start with its own render on: Lightroom's
+    /// edit was made over Adobe's render of the same map and curve.
+    #[test]
+    fn a_phones_dng_is_imported_over_its_own_render() {
+        use greycard_core::testing::own_render::{MapAt, own_render_dng};
+        let dir = scratch("lrcat-own-render");
+        let raw = dir.join("IMG_0001.DNG");
+        std::fs::write(&raw, own_render_dng(MapAt::RawImage)).unwrap();
+        assert!(
+            FrameRead::of(&raw).starting.wants_own_render(),
+            "the catalog's"
+        );
+        assert!(starting_edit(&raw).0.wants_own_render(), "RawTherapee's");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// [`cropped_shoot`] with every frame only cropped as `settings` hold
+    /// (no develop adjustment to Lightroom), the master at `orientation`;
+    /// with `copy`, the copy cropped alone and the master not at all.
+    fn crop_only_shoot(what: &str, orientation: &str, settings: &str, copy: bool) -> Setup {
+        let s = cropped_shoot(what);
+        let db = Connection::open(&s.catalog).unwrap();
+        db.execute_batch("DELETE FROM Adobe_imageDevelopSettings;")
+            .unwrap();
+        db.execute(
+            "UPDATE Adobe_images SET orientation = ?1 WHERE id_local = 100",
+            [orientation],
+        )
+        .unwrap();
+        let insert = "INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion, \
+                      hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', -1.0)";
+        if copy {
+            db.execute(insert, rusqlite::params![100, "s = { Exposure2012 = 0 }"])
+                .unwrap();
+            db.execute(insert, rusqlite::params![101, settings])
+                .unwrap();
+        } else {
+            db.execute_batch("DELETE FROM Adobe_images WHERE id_local = 101;")
+                .unwrap();
+            db.execute(insert, rusqlite::params![100, settings])
+                .unwrap();
+        }
+        drop(db);
+        s
+    }
+
+    const HALF_ACROSS: &str = "s = { CropLeft = 0.25, CropRight = 0.75, \
+                               CropConstrainAspectRatio = false }";
+
+    /// A frame only cropped and turned in Lightroom: both carried.
+    #[test]
+    fn a_frame_only_cropped_and_turned_carries_both() {
+        let s = crop_only_shoot("crop-only-turned", "BC", HALF_ACROSS, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.with_edits, dry.crops), (0, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.turned), (1, 1), "{report}");
+        let side = Sidecar::load_as_file(&s.here.join("frame.tif"))
+            .unwrap()
+            .unwrap();
+        let g = &side.current().geometry;
+        assert!(g.crop.is_some());
+        assert_ne!(g.turns, 0);
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A frame only cropped and mirrored in Lightroom: no quarter turn
+    /// undoes a mirror, so the crop is not carried, and says why.
+    #[test]
+    fn a_frame_only_cropped_and_mirrored_is_not_carried_and_says_so() {
+        let s = crop_only_shoot("crop-only-mirrored", "BA", HALF_ACROSS, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.crops, dry.flipped), (1, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.flips), (0, 1), "{report}");
+        assert_eq!(
+            w.crops_not_carried
+                .get("Lightroom's orientation mirrors the frame"),
+            Some(&1),
+            "{report}"
+        );
+        let frame = s.here.join("frame.tif");
+        if let Some(side) = Sidecar::load_as_file(&frame).unwrap() {
+            assert!(side.current().geometry.crop.is_none());
+        }
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A virtual copy only cropped: its version carries the crop, the
+    /// master, uncropped, none.
+    #[test]
+    fn a_virtual_copy_only_cropped_carries_its_crop_on_its_version() {
+        let s = crop_only_shoot("crop-only-copy", "AB", HALF_ACROSS, true);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.with_edits, dry.crops), (0, 1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        assert_eq!(report.written.as_ref().unwrap().crops, 1, "{report}");
+        let side = Sidecar::load_as_file(&s.here.join("frame.tif"))
+            .unwrap()
+            .unwrap();
+        assert!(side.current().geometry.crop.is_none());
+        let c = side.versions[0].line.current().geometry.crop.unwrap();
+        assert!(
+            (c.x - 0.25).abs() < 1e-4 && (c.w - 0.5).abs() < 1e-4,
+            "{c:?}"
+        );
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A frame only cropped whose settings hold an Upright under the
+    /// crop: the write lays both, and the dry run counts both.
+    #[test]
+    fn a_frame_only_cropped_over_an_upright_is_counted_as_written() {
+        let settings = format!("s = {{ {GUIDED_AND_CROPPED} }}");
+        let s = crop_only_shoot("crop-only-upright", "AB", &settings, false);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(
+            (dry.crops, dry.transforms, dry.transforms_found),
+            (1, 1, 1),
+            "{dry}"
+        );
+        assert!(
+            !dry.not_carried
+                .keys()
+                .any(|k| lightroom::transform::is_transform_key(k)),
+            "{dry}"
+        );
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.transforms), (1, 1), "{report}");
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A Guided Upright as a catalog keeps one (the transform Lightroom
+    /// solved beside the mode), and the crop drawn over it.
+    const GUIDED_AND_CROPPED: &str = "PerspectiveUpright = 5, UprightTransformCount = 6, \
+        UprightTransform_5 = \"0.982027449,-0.006066586,-0.001837159,-0.011802760,\
+        0.985133847,0.000019972,-0.021299288,-0.015043209,1.000000000\", \
+        CropLeft = 0.185894, CropTop = 0.041166, CropRight = 0.803458, \
+        CropBottom = 0.967512, CropConstrainAspectRatio = false";
+
+    #[test]
+    fn a_write_carries_an_upright_and_the_crop_drawn_over_it() {
+        let s = cropped_shoot("upright");
+        // The master under the Upright and its crop; the copy the same
+        // with the Aspect slider stretching it besides, further than a
+        // turn and tilts of ours come near.
+        let upright = GUIDED_AND_CROPPED;
+        let db = Connection::open(&s.catalog).unwrap();
+        let set = "UPDATE Adobe_imageDevelopSettings SET text = ?2 WHERE image = ?1";
+        let master = format!("s = {{ Exposure2012 = 0.5, PerspectiveScale = 100, {upright} }}");
+        let copy = format!("s = {{ Exposure2012 = -0.5, PerspectiveAspect = 100, {upright} }}");
+        db.execute(set, rusqlite::params![100, master]).unwrap();
+        db.execute(set, rusqlite::params![101, copy]).unwrap();
+        drop(db);
+
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.transforms, dry.transforms_found), (1, 1), "{dry}");
+        assert_eq!((dry.crops, dry.crops_found), (2, 2), "{dry}");
+        // The copy's Upright and its slider are named; the master's is
+        // not, being carried.
+        assert_eq!(dry.not_carried.get("PerspectiveUpright"), Some(&1), "{dry}");
+        assert_eq!(dry.not_carried.get("PerspectiveAspect"), Some(&1), "{dry}");
+        assert!(
+            dry.to_string()
+                .contains("would be carried as the turn and the tilts nearest it"),
+            "{dry}"
+        );
+
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.crops, w.crops_drawn_in), (2, 0), "{report}");
+        assert_eq!(w.transforms, 1, "{report}");
+        assert_eq!(
+            w.transforms_not_carried,
+            BTreeMap::from([("its Transform is no turn and tilts of ours".to_string(), 1)]),
+            "{report}"
+        );
+        assert!(
+            report.to_string().contains("1 carried as a turn and tilts"),
+            "{report}"
+        );
+
+        // The master's: turned and tilted a little, as the transform
+        // does, its crop a rectangle of that plane, on the picture.
+        let frame = s.here.join("frame.tif");
+        let side = Sidecar::load_as_file(&frame).unwrap().unwrap();
+        let g = &side.current().geometry;
+        let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+        assert!(g.keystoned(), "{g:?}");
+        assert!(
+            near(g.vertical, -0.438, 0.01) && near(g.horizontal, 0.622, 0.01),
+            "{g:?}"
+        );
+        assert!(near(g.angle, 0.083, 0.01), "{g:?}");
+        let c = g.crop.unwrap();
+        assert!(g.fits(&c, 4.0, 3.0), "{g:?}");
+        assert!(near(c.x, 0.194, 0.002) && near(c.w, 0.611, 0.002), "{c:?}");
+        assert!(near(c.y, 0.050, 0.002) && near(c.h, 0.916, 0.002), "{c:?}");
+        assert_eq!(side.current().light.exposure, 0.5);
+        // The copy's: the crop laid as with no Upright, no tilt.
+        let g = &side.versions[0].line.current().geometry;
+        assert!(!g.keystoned() && g.angle == 0.0, "{g:?}");
+        let c = g.crop.unwrap();
+        assert!(
+            near(c.x, 0.185894, 1e-4) && near(c.w, 0.617564, 1e-4),
+            "{c:?}"
+        );
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    #[test]
+    fn a_frame_mirrored_in_lightroom_is_counted_alike_dry_and_written() {
+        let s = cropped_shoot("upright-mirrored");
+        // The same Upright on both; the copy mirrored in Lightroom,
+        // which no quarter turn of ours carries.
+        let db = Connection::open(&s.catalog).unwrap();
+        let set = "UPDATE Adobe_imageDevelopSettings SET text = ?2 WHERE image = ?1";
+        let settings = format!("s = {{ {GUIDED_AND_CROPPED} }}");
+        db.execute(set, rusqlite::params![100, settings]).unwrap();
+        db.execute(set, rusqlite::params![101, settings]).unwrap();
+        db.execute(
+            "UPDATE Adobe_images SET orientation = 'BA' WHERE id_local = 101",
+            [],
+        )
+        .unwrap();
+        drop(db);
+
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!(dry.transforms, 1, "{dry}");
+        assert_eq!(dry.not_carried.get("PerspectiveUpright"), Some(&1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!(w.transforms, dry.transforms, "{report}");
+        assert_eq!(
+            w.transforms_not_carried,
+            BTreeMap::from([("Lightroom's orientation mirrors the frame".to_string(), 1)]),
+            "{report}"
+        );
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    #[test]
+    fn the_edit_read_for_a_frame_names_a_transform_only_where_it_is_not_carried() {
+        let s = cropped_shoot("upright-read");
+        let frame = s.here.join("frame.tif");
+        let upright = GUIDED_AND_CROPPED;
+        let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+        let shape = Shape {
+            size: Some((4.0, 3.0)),
+            orientation: Some("AB".into()),
+            focal35: None,
+        };
+        // The Upright carried, and not named.
+        let carried = format!("s = {{ PerspectiveScale = 100, {upright} }}");
+        let read = imported_edit(&frame, &carried, Some(&shape)).unwrap();
+        assert!(read.edit.geometry.keystoned());
+        assert!(!read.unmapped.iter().any(|n| n == "PerspectiveUpright"));
+        // Under an Aspect no turn and tilts come near: both named.
+        let stretched = format!("s = {{ PerspectiveAspect = 100, {upright} }}");
+        let read = imported_edit(&frame, &stretched, Some(&shape)).unwrap();
+        assert!(!read.edit.geometry.keystoned());
+        assert!(read.unmapped.iter().any(|n| n == "PerspectiveUpright"));
+        assert!(read.unmapped.iter().any(|n| n == "PerspectiveAspect"));
+        // A tilt is by the focal length Lightroom has for the file, and
+        // with none to go by it is not carried on a guess.
+        let tilted = format!("s = {{ PerspectiveVertical = 10, {upright} }}");
+        let read = imported_edit(&frame, &tilted, Some(&shape)).unwrap();
+        assert!(!read.edit.geometry.keystoned());
+        assert!(read.unmapped.iter().any(|n| n == "PerspectiveVertical"));
+        let film = Shape {
+            focal35: Some(28.0),
+            ..shape.clone()
+        };
+        let read = imported_edit(&frame, &tilted, Some(&film)).unwrap();
+        assert!(read.edit.geometry.keystoned());
+        assert!(!read.unmapped.iter().any(|n| n.starts_with("Perspective")));
+        // A Scale over the Upright is carried with it, neither named:
+        // the same turn and tilts, the crop the smaller by the scale.
+        let scaled = format!("s = {{ PerspectiveScale = 114, {upright} }}");
+        let read = imported_edit(&frame, &scaled, Some(&shape)).unwrap();
+        let g = &read.edit.geometry;
+        assert!(
+            near(g.vertical, -0.438, 0.02) && near(g.angle, 0.083, 0.02),
+            "{g:?}"
+        );
+        assert!(near(g.crop.unwrap().w, 0.611 / 1.14, 0.002), "{g:?}");
+        assert!(!read.unmapped.iter().any(|n| n.starts_with("Perspective")));
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    #[test]
+    fn an_upright_with_no_crop_is_carried_with_the_frame_lightroom_showed() {
+        let s = cropped_shoot("upright-alone");
+        let db = Connection::open(&s.catalog).unwrap();
+        let set = "UPDATE Adobe_imageDevelopSettings SET text = ?2 WHERE image = ?1";
+        // Auto, with every mode's transform kept as Lightroom keeps
+        // them once it has solved one: the mode in force is taken.
+        let auto = "s = { PerspectiveUpright = 1, \
+            UprightTransform_0 = \"1,0,0,0,1,0,0,0,1\", \
+            UprightTransform_1 = \"1.018988782,-0.007759423,-0.004934913,0.019090474,\
+            1.019980469,-0.018844329,0.000124045,0.001367346,1.000000000\", \
+            UprightTransform_5 = \"1,0,0,0,1,0,0,0,1\" }";
+        // A mode with no transform kept, as settings synced onto a
+        // frame Lightroom has not solved it for.
+        let unsolved = "s = { PerspectiveUpright = 4, UprightTransformCount = 6 }";
+        db.execute(set, rusqlite::params![100, auto]).unwrap();
+        db.execute(set, rusqlite::params![101, unsolved]).unwrap();
+        drop(db);
+        let dry = import(&s.catalog, &s.options).unwrap();
+        assert_eq!((dry.transforms, dry.crops), (1, 0), "{dry}");
+        assert_eq!(dry.not_carried.get("PerspectiveUpright"), Some(&1), "{dry}");
+        let report = import(&s.catalog, &writing(&s)).unwrap();
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.transforms, w.crops), (1, 0), "{report}");
+        assert_eq!(
+            w.transforms_not_carried,
+            BTreeMap::from([("Lightroom kept no transform for its Upright".to_string(), 1)]),
+            "{report}"
+        );
+        let side = Sidecar::load_as_file(&s.here.join("frame.tif"))
+            .unwrap()
+            .unwrap();
+        // This Upright fills its frame from the picture, no blank
+        // beside it, so the frame is the crop; Lightroom's settings
+        // held none, and none is counted.
+        let g = &side.current().geometry;
+        let c = g.crop.unwrap();
+        assert!(g.angle != 0.0 && g.fits(&c, 4.0, 3.0), "{g:?}");
+        assert!(
+            (c.w - 0.982).abs() < 0.002 && (c.x - 0.0087).abs() < 0.002,
+            "{g:?}"
+        );
+        let g = &side.versions[0].line.current().geometry;
+        assert_eq!(*g, greycard_edit::geometry::Geometry::default());
+        greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
     #[test]
     fn a_lens_rule_takes_the_name_the_index_reads_off_the_catalog_s_file() {
         // Lightroom spells the lens one way, the file's reading another:
@@ -5073,6 +5893,57 @@ pub(crate) mod tests {
         );
         assert_eq!((report.exif_rules, report.exif_rules_skipped), (1, 0));
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// Two raws their camera rated 3, labeled in Lightroom: one the
+    /// catalog never rated (a NULL), one it rated none (a 0). The first
+    /// `.gcd` of the one takes the camera's stars, as an open would; the
+    /// other keeps the catalog's 0.
+    #[test]
+    fn a_catalog_silent_on_the_rating_leaves_the_camera_s_stars() {
+        use crate::fixture::{Rated, camera_packet, write_rated_dng};
+        let dir = scratch("lrcat-camera-stars");
+        let catalog = dir.join("Stars.lrcat");
+        let here = dir.join("photos");
+        let shoot = here.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let three = camera_packet("3");
+        let rated = Rated {
+            packet: Some(&three),
+            tag: None,
+        };
+        for name in ["IMG_0001.DNG", "IMG_0002.DNG"] {
+            write_rated_dng(&shoot.join(name), (320, 240), &rated);
+        }
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/Shoots/', 'Shoots', NULL);
+             INSERT INTO AgLibraryFolder VALUES (2, 'f', NULL, 'shoot/', 1);
+             INSERT INTO AgLibraryFile VALUES (10, 'a', 'IMG_0001', 'DNG', 2);
+             INSERT INTO AgLibraryFile VALUES (11, 'b', 'IMG_0002', 'DNG', 2);
+             INSERT INTO Adobe_images VALUES (100, 'i', 10, NULL, NULL, NULL, 0.0, 'Red');
+             INSERT INTO Adobe_images VALUES (101, 'j', 11, NULL, NULL, 0.0, 0.0, 'Red');",
+        )
+        .unwrap();
+        drop(db);
+        let options = Options {
+            roots: vec![("D:/Shoots".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let report = import(&catalog, &options).unwrap();
+        assert_eq!(report.written.as_ref().unwrap().sidecars, 2, "{report}");
+        let meta = |name: &str| {
+            Sidecar::load_as_file(&shoot.join(name))
+                .unwrap()
+                .unwrap()
+                .meta
+        };
+        let (silent, none) = (meta("IMG_0001.DNG"), meta("IMG_0002.DNG"));
+        greycard_core::testing::remove_dir_retry(&dir);
+        assert_eq!((silent.rating, silent.label), (3, Label::Red), "a NULL");
+        assert_eq!((none.rating, none.label), (0, Label::Red), "a 0");
     }
 
     /// The import applies the body's offset where the user takes it:
@@ -5174,6 +6045,7 @@ pub(crate) mod tests {
         let shape = Shape {
             size: Some((4.0, 3.0)),
             orientation: Some("AB".into()),
+            focal35: None,
         };
         let FrameEdit { edit, unmapped, .. } =
             imported_edit(&frame, settings, Some(&shape)).unwrap();
@@ -5741,6 +6613,61 @@ pub(crate) mod tests {
             let v = r.version.as_deref().unwrap();
             assert!(sidecar.versions.iter().any(|s| s.id == v), "{v} dangles");
         }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Two of the catalog's files on one file here, its sidecar of the
+    /// user's own made after the look: the first leaves it alone, and so
+    /// does the second, which finds no write of this run there.
+    #[test]
+    fn a_sidecar_made_after_the_look_is_left_alone_by_each_file_on_it() {
+        let dir = scratch("lrcat-one-file-after-look");
+        let catalog = dir.join("Twice.lrcat");
+        let here = dir.join("photos");
+        std::fs::create_dir_all(&here).unwrap();
+        let frame = here.join("frame.dng");
+        crate::fixture::write_mosaic_dng_for(&frame, "RGGB", "Canon", "R5");
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/A/', 'A', NULL);
+             INSERT INTO AgLibraryRootFolder VALUES (2, 's', 'E:/B/', 'B', NULL);
+             INSERT INTO AgLibraryFolder VALUES (3, 'f', NULL, '', 1);
+             INSERT INTO AgLibraryFolder VALUES (4, 'g', NULL, '', 2);
+             INSERT INTO AgLibraryFile VALUES (10, 'a', 'frame', 'dng', 3);
+             INSERT INTO AgLibraryFile VALUES (20, 'b', 'frame', 'dng', 4);
+             INSERT INTO Adobe_images VALUES (100, 'i', 10, NULL, NULL, 4.0, 0.0, '');
+             INSERT INTO Adobe_images VALUES (200, 'k', 20, NULL, NULL, 2.0, 0.0, '');",
+        )
+        .unwrap();
+        drop(db);
+        let options = Options {
+            roots: vec![("D:/A".into(), here.clone()), ("E:/B".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let never = AtomicBool::new(false);
+        let mut made = false;
+        let report = import_on(
+            &catalog,
+            &options,
+            &mut |p| {
+                if matches!(p, Progress::Writing { done: 0, .. }) && !made {
+                    made = true;
+                    let mut own = Sidecar::starting_at(&Edit::default());
+                    own.meta.rating = 1;
+                    own.save(&frame).unwrap();
+                }
+            },
+            &never,
+            WRITE_THREADS,
+        )
+        .unwrap();
+        assert!(made);
+        let w = report.written.as_ref().unwrap();
+        assert_eq!((w.sidecars, w.left_alone), (0, 2), "{report}");
+        let kept = Sidecar::load_as_file(&frame).unwrap().unwrap();
+        assert_eq!(kept.meta.rating, 1);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

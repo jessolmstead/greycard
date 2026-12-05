@@ -165,8 +165,13 @@ fn drawn(seed: u64, k: u64, looks: &[String]) -> Edit {
     let mut g = Rng::new(seed ^ 0x6772_6169, k);
     if std::env::var_os("GREYCARD_REDUCED_GRAIN").is_some() || g.chance(0.35) {
         edit.grain.enabled = true;
-        edit.grain.amount = g.range(0.2, 1.0);
+        edit.grain.amount = g.range(0.2, 2.0);
         edit.grain.size = g.range(0.3, 2.0);
+        // Its Roughness, even or clumped, at its default a third of the
+        // time.
+        if g.chance(0.67) {
+            edit.grain.roughness = g.range(0.0, 1.0);
+        }
     }
     // A mask's Texture and Dehaze, from a generator of their own for
     // the same reason, so the masks' detail planes are made and
@@ -342,7 +347,7 @@ fn the_reduced_develop_is_the_full_one_within_the_limit() {
             let settings = |edge: u32| greycard_render::export::Settings {
                 format: greycard_render::export::Format::Jpeg,
                 long_edge: Some(edge),
-                space: greycard_render::export::Space::Srgb,
+                space: greycard_render::export::Space::Srgb.into(),
                 sharpen: greycard_render::export::Sharpen::Off,
                 watermark: None,
                 ..greycard_render::export::Settings::default()
@@ -399,6 +404,7 @@ fn the_reduced_develop_is_the_full_one_within_the_limit() {
                 white: developed.white.clone(),
                 detail: developed.detail.clone(),
                 camera: developed.camera,
+                own_curve: developed.own_curve.clone(),
             };
             let made = crate::edited_pictures::make(&developed.image, &finish).unwrap();
             let reduced_ms = started.elapsed().as_secs_f64() * 1e3;
@@ -548,6 +554,7 @@ fn the_reduced_develop_of_the_samples_timed() {
                 white: developed.white.clone(),
                 detail: developed.detail.clone(),
                 camera: developed.camera,
+                own_curve: developed.own_curve.clone(),
             };
             let before_finish = started.elapsed().as_secs_f64();
             let made = crate::edited_pictures::make(&developed.image, &finish).unwrap();
@@ -568,7 +575,11 @@ fn the_reduced_develop_of_the_samples_timed() {
                     run + 1,
                     None,
                     &made,
+                    &edited
+                        .mark(&hash, run + 1, crate::edited_pictures::EDITED_RECIPE)
+                        .unwrap(),
                 )
+                .unwrap()
                 .unwrap();
             let total = started.elapsed().as_secs_f64();
             println!(

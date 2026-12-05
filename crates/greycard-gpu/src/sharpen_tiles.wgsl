@@ -30,7 +30,7 @@ struct Params {
     floor_pedestal: f32,
     // What the levels are read at, `SharpenOptions::level_scale`.
     level_scale: f32,
-    kernel: array<vec4<f32>, 4>,
+    kernel: array<vec4<f32>, 7>,
 }
 
 @group(0) @binding(0) var<uniform> p: Params;
@@ -44,17 +44,18 @@ struct Params {
 // Per tile of the batch: how many blocks are still going.
 @group(0) @binding(7) var<storage, read_write> left: array<atomic<u32>>;
 
-// The widest kernel reaches six each side; a workgroup's 16x16 patch
-// of a tile is blurred from a region that much wider all round, which
-// the arrays are sized for, and each kernel reads only its own reach.
-const REACH: u32 = 6u;
-const REGION: u32 = 28u;
+// The widest kernel reaches twelve each side (a merge's of two pixels
+// a photosite; six on any other frame); a workgroup's 16x16 patch of a
+// tile is blurred from a region that much wider all round, which the
+// arrays are sized for, and each kernel reads only its own reach.
+const REACH: u32 = 12u;
+const REGION: u32 = 40u;
 const BLOCK: u32 = 32u;
 // A block whose blend never reaches this is left as it is.
 const SETTLED_BLEND: f32 = 0.01;
 
-var<workgroup> region: array<f32, 784>;
-var<workgroup> rowblur: array<f32, 448>;
+var<workgroup> region: array<f32, 1600>;
+var<workgroup> rowblur: array<f32, 640>;
 var<workgroup> scratch: array<f32, 256>;
 var<workgroup> wg_flag: u32;
 
@@ -259,21 +260,13 @@ fn stop_floor(l: f32, b: f32) -> f32 {
     return ((l - p.pedestal) * 0.5 + p.floor_pedestal) * b;
 }
 
-// After an iteration: a block whose estimate has dropped under its
-// floor anywhere stops here, its estimate committed as it is; a
-// workgroup a block.
-@compute @workgroup_size(32, 8, 1)
-fn check(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+// Check whether any pixel in an active 32x32 block has dropped below its
+// early-stop floor, and commit the block if so.
+fn check_block(wid: vec3<u32>, lid: vec3<u32>) {
     let t = wid.z;
     let bps = blocks_per_side();
     let b = t * bps * bps + wid.y * bps + wid.x;
     let li = lid.y * 32u + lid.x;
-    if li == 0u {
-        wg_flag = settled[b];
-    }
-    if workgroupUniformLoad(&wg_flag) != 0u {
-        return;
-    }
     let tile = tile_of(t);
     let tx = wid.x * BLOCK + lid.x;
     var worst = bitcast<f32>(0x7f800000u);
@@ -310,6 +303,38 @@ fn check(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) li
         settled[b] = 1u;
         atomicSub(&left[t], 1u);
     }
+}
+
+// Early-stop check for the two-pass fallback (`blur_ratio` + `blur_multiply`).
+@compute @workgroup_size(32, 8, 1)
+fn check(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let bps = blocks_per_side();
+    let b = wid.z * bps * bps + wid.y * bps + wid.x;
+    if lid.x == 0u && lid.y == 0u {
+        wg_flag = settled[b];
+    }
+    if workgroupUniformLoad(&wg_flag) != 0u {
+        return;
+    }
+    check_block(wid, lid);
+}
+
+// Early-stop check for the single-pass iteration (`sharpen_iterate.wgsl`).
+// Only inspects unsettled blocks whose candidate mark was set in the second
+// half of `settled` by the following iteration, then clears the mark.
+@compute @workgroup_size(32, 8, 1)
+fn check_marked(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id) lid: vec3<u32>) {
+    let bps = blocks_per_side();
+    let b = wid.z * bps * bps + wid.y * bps + wid.x;
+    if lid.x == 0u && lid.y == 0u {
+        let mark = arrayLength(&settled) / 2u + b;
+        wg_flag = select(1u, 0u, settled[b] == 0u && settled[mark] != 0u);
+        settled[mark] = 0u;
+    }
+    if workgroupUniformLoad(&wg_flag) != 0u {
+        return;
+    }
+    check_block(wid, lid);
 }
 
 // After the last iteration: every block still going is committed.

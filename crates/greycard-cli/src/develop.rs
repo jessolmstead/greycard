@@ -349,6 +349,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         }),
     };
     let settings = DevelopSettings {
@@ -357,6 +358,9 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         profile_look: true,
         // Settled per file once it is decoded, as the demosaic is.
         look_baseline: 0.0,
+        // The develop tool tones with its own curves: a phone's own
+        // render is the editor's and the export's.
+        gain_table: None,
         // Settled per file once its mosaic is known
         // (`demosaic_for`).
         demosaic: demosaic.unwrap_or_default(),
@@ -868,7 +872,11 @@ fn correct_lens(
     }
     // After the geometry, so the resample does not smear a chroma the
     // defringe has just neutralized, and before the sharpen.
-    if let Some(options) = lens.defringe() {
+    // The radius is in the sensor's pixels, as in the editor.
+    if let Some(options) = lens
+        .defringe()
+        .map(|o| o.at_pixels_per_site(shot.pixels_per_site()))
+    {
         let start = std::time::Instant::now();
         let stats = defringe::defringe(image, &options);
         tracing::info!(
@@ -967,7 +975,10 @@ fn correct_and_sharpen(
             d.transmission_min,
         );
     }
+    // A fixed radius is in the sensor's pixels, as in the editor.
+    let per_site = identity.2.pixels_per_site();
     Ok(sharpening.map(|options| {
+        let options = options.at_pixels_per_site(per_site);
         sharpen::sharpen_with_mask(image, guide.as_ref(), &options, measured_radius, clip_level).0
     }))
 }
@@ -1139,8 +1150,12 @@ fn run_develop(
     let settings = &DevelopSettings {
         demosaic: demosaic_for(&frame.layout, demosaic_asked)?,
         // A DCP's look table is read where the editor's default
-        // develop of this body reads it.
-        look_baseline: greycard_edit::Edit::default().look_baseline(
+        // develop of this body reads it, its capture's lift and all.
+        look_baseline: greycard_edit::Edit {
+            lift: greycard_edit::baseline::lift(frame.shot.exposure_lift),
+            ..Default::default()
+        }
+        .look_baseline(
             &frame.make,
             &frame.model,
             greycard_edit::baseline::headroom(&frame),
@@ -1858,6 +1873,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
 
         let mut got = source.clone();
@@ -1926,6 +1942,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let dehazing = DehazeOptions { amount: 0.6 };
         let mut got = source.clone();
@@ -1977,6 +1994,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let mut got = source.clone();
         let shot = Shot::default();
@@ -2054,6 +2072,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
 
         let sharpened = dir.join("sharpened.tiff");

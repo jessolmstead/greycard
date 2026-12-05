@@ -2,8 +2,8 @@ use std::path::Path;
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::{Edit, Exported, Row};
-use greycard_library::export_record::{no_version, not_kept, record_export_on_disk, take_seed};
+use greycard_edit::{Edit, Exported, HandedOver, Row};
+use greycard_library::export_record::{Record, no_version, not_kept, record_on_disk, take_seed};
 use greycard_render::finish;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -72,6 +72,16 @@ pub(crate) fn show_history(st: &State, app: &App) {
                     undone: state > position,
                 }
             }
+            Row::Handed { state, handed } => {
+                let h = &sidecar.handed(state)[handed];
+                HistoryRow {
+                    // History: the raw handed to another app by Edit in
+                    name: tr!("Sent to {app}", app = h.app).into(),
+                    exported: true,
+                    time: row_time(h.at, now).into(),
+                    undone: state > position,
+                }
+            }
         })
         .collect();
     app.set_history_rows(ModelRc::new(VecModel::from(rows)));
@@ -112,6 +122,30 @@ fn state_name(sidecar: &greycard_edit::Line, i: usize) -> String {
     }
 }
 
+/// The open frame's lens section switched under the panel by an
+/// export's seed ([`record_export`]): that switch alone put on the
+/// panel and into its edit, and the picture developed again; nothing
+/// else of the panel moves, so a slider moved and not yet saved stays.
+fn lens_seeded(st: &mut State, app: &App, on: bool) {
+    st.develop.edit.lens.enabled = on;
+    app.set_lens_enabled(on);
+    let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) else {
+        return;
+    };
+    if !crate::panel::edit::develops_here(st) {
+        return;
+    }
+    st.develop.generation += 1;
+    app.set_status(tr!("developing...").into());
+    app.set_busy(true);
+    worker.send(Job::Develop {
+        edit: edit_to_develop(app, &st.develop.edit),
+        generation: st.develop.generation,
+        turn: current_turn(st),
+        of: crate::panel::edit::develop_of(st),
+    });
+}
+
 /// Note in `source`'s history that `written` was exported from it
 /// under `edit`, with `preset` the export preset the sheet was: on
 /// the state that is `edit`, which is the one the file was rendered
@@ -140,6 +174,37 @@ pub(crate) fn record_export(
         preset,
         at: now(),
     };
+    record(st, app, source, edit, version, Record::Export(exported));
+}
+
+/// Note in `source`'s history that the raw was handed to the app named
+/// `to` by Edit in under `edit`, as [`record_export`] notes an export:
+/// a record of where the raw went, on the state it went with, and no
+/// export.
+pub(crate) fn record_handed(
+    st: &mut State,
+    app: &App,
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    to: &str,
+) {
+    let handed = HandedOver {
+        app: to.to_string(),
+        at: now(),
+    };
+    record(st, app, source, edit, version, Record::HandedOver(handed));
+}
+
+/// [`record_export`]'s and [`record_handed`]'s record, kept.
+fn record(
+    st: &mut State,
+    app: &App,
+    source: &Path,
+    edit: &Edit,
+    version: Option<&str>,
+    record: Record,
+) {
     // A frame in the list whose sidecar stands in from its row (the
     // list replaced while the export ran) is recorded on disk below,
     // as a frame the window has let go of is: a stand-in is never
@@ -152,37 +217,60 @@ pub(crate) fn record_export(
         // and is not recorded in it.
         if let Err(e) = st.sidecars[file].writable() {
             tracing::warn!(
-                "{}: sidecar: {e}; export not recorded",
-                crate::panel::browser::file_name(source)
+                "{}: sidecar: {e}; {} not recorded",
+                crate::panel::browser::file_name(source),
+                record.kind()
             );
             return;
         }
         // A line never opened: its blend was seeded for the export as
         // its first open would have, and that line takes the seed now.
+        let lens_of = |st: &State| {
+            st.sidecars[file]
+                .line(version)
+                .map(|l| l.current().lens.enabled)
+        };
+        let lens_was = lens_of(st);
         take_seed(&mut st.sidecars[file], source, version, edit);
+        let lens_now = lens_of(st);
         let Some(mut line) = st.sidecars[file].line_mut(version) else {
             no_version(source, version);
             return;
         };
-        if !line.record_export(edit, exported) {
+        if !record.note(&mut line, edit) {
             not_kept(source);
             return;
         }
         write_file(st, file);
-        if st.current.is_some_and(|c| st.file_at(c) == Some(file)) {
+        if let Some(c) = st.current
+            && st.file_at(c) == Some(file)
+        {
             show_history(st, app);
+            // The seed turned the lens section to what the export was
+            // rendered at (the switch for new edits flipped since): the
+            // panel takes that section alone, or its next save would
+            // record the difference as a step; any move on it waiting to
+            // be saved stays, and is recorded by its own save.
+            if let Some(on) = lens_now
+                && lens_now != lens_was
+                && st.cells[c].version.as_deref() == version
+                && crate::rows::panel_is_frames(st, c)
+            {
+                lens_seeded(st, app, on);
+            }
         }
         // The mark on the version's cell, the file's other cells as
         // they were.
         crate::panel::browser::show_badges_of_file(st, app, file);
         return;
     }
+    let exports = matches!(record, Record::Export(_));
     if st.window.write_sidecars
-        && record_export_on_disk(
+        && record_on_disk(
             source,
             edit,
             version,
-            exported,
+            record,
             st.window.placement,
             st.window.xmp_sidecars,
             // On the window's thread: the header through a memory map,
@@ -202,6 +290,7 @@ pub(crate) fn record_export(
             && let Some(from) = st.from_row.get_mut(file)
         {
             match version {
+                _ if !exports => {}
                 None => from.exported = true,
                 Some(id) => {
                     if let Some(v) = from.versions.iter_mut().find(|v| v.id == id) {
@@ -896,6 +985,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         file = e.file,
                         when = local_date_of(e.at),
                         preset = preset
+                    );
+                    peek(&mut st, &app, Some(edit), &what);
+                }
+                Some((edit, Row::Handed { state, handed }, _)) => {
+                    let h = &sidecar.handed(state)[handed];
+                    let what = tr!(
+                        "the raw, sent to {app} {when}; click to go back to the state it was \
+                         sent under",
+                        app = h.app,
+                        when = local_date_of(h.at)
                     );
                     peek(&mut st, &app, Some(edit), &what);
                 }

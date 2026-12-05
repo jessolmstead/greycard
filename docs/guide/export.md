@@ -73,6 +73,9 @@ shows shifted tones.
 - **None**: nothing but the color profile. The camera, the time, any
   location, and your author and copyright are left out.
 
+Under **All** and **No edit**, the frame's star rating and color label
+go in too, as Lightroom writes them; a reject is not written.
+
 ### Watermark
 
 Choose **Text** to type a line, such as "© Your Name", and pick
@@ -181,6 +184,13 @@ pattern with an unknown token, an unclosed `{`, or nothing left in it
 names each frame as `{name}` would; the line shows that name in
 yellow, and the log says why. The pattern is kept in a preset and
 for **Ctrl+E**.
+
+A `/` in the pattern makes a folder under the destination:
+`{date:%Y}/{camera}/{name}` writes `2026/Canon EOS R5/IMG_0001.jpg`,
+and the line under the field shows the path. The folders are made as
+the files are written. Only a `/` you type makes one: a `/` inside
+what a token becomes, as in `{date:%Y/%m}`, is written `_`. A pattern
+cannot lead out of the destination.
 
 Two frames of one name, such as a raw and its camera JPEG, or two the
 pattern names alike, are told apart with `-1` on the second
@@ -325,7 +335,7 @@ queued twice shows twice.
 ## Edit in another app
 
 To finish a frame in another editor, add its app once with **Add...**
-under **Settings > Editing > Export > Edit in**: an application on a
+under **Settings > Export > Edit in**: an application on a
 Mac, a program on Windows, and a program or its desktop entry
 (`.desktop`) on Linux. The frame menu then offers **Edit in...**; with
 two or more apps, **Edit in** opens a submenu of them by name. An app
@@ -352,6 +362,23 @@ stack. Saving to a file of its own instead, such as Affinity Photo's
 `.afphoto` or Evoto's own export, leaves the TIFF as greycard wrote
 it. In a folder under a watched root, the TIFF is listed as soon as
 it is written and joins the stack at the app's first save.
+
+### A raw-first tool
+
+A tool that develops raws itself, such as DxO PureRAW, wants the raw
+and not a TIFF. On its row under **Settings > Export > Edit in**,
+choose **Raw** in place of **TIFF**. **Edit in** then exports
+nothing: it starts the app with the raw's own path, and the frame's
+**HISTORY** gets a line, "Sent to" and the app's name, once the app
+has started. A raw app is greyed in the menu for a JPEG, a TIFF, or a
+DNG that is no camera raw.
+
+Each row also takes a name, shown in the menu in place of the
+program's own, and arguments to start it with. Arguments are words as
+typed, with a pair of double quotes around one that holds spaces;
+`{file}` stands for the files, and without it they come last. No
+shell reads them. A desktop entry on Linux takes none. On a Mac, an
+app that is already running gets the files but none of the arguments.
 
 ## An export in History
 
@@ -408,7 +435,7 @@ where they go.
 notice: EXIF Artist and Copyright, and in the XMP `dc:creator` and
 `dc:rights`, in JPEG, PNG, TIFF, and WebP. Set them once, for the
 window's exports and the command line's alike, in **Settings**,
-**Editing**: **Author** and **Copyright**, taken on Enter or as the
+**Export**: **Author** and **Copyright**, taken on Enter or as the
 sheet closes, and written into the next export. Or for one run with
 the two flags. Separate several authors with `;`. Yours replace what
 the camera wrote; with neither set, the camera's stay as they were.

@@ -215,6 +215,8 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
             .is_some_and(|f| crate::panel::versions::compare_set(&st, f).0.len() > 1),
     );
     crate::panel::stacks::menu_asked(&st, app, file);
+    crate::panel::collections::menu_asked(&st);
+    app.set_menu_go_to_folder(crate::panel::go_to_folder::offered(&st, file));
     app.set_menu_can_meta(!frames.is_empty());
     app.set_menu_count(frames.len().max(1) as i32);
     app.set_menu_paste_count(
@@ -228,6 +230,7 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
     app.set_menu_label(shared(metas.iter().map(|m| m.label.code())));
     crate::panel::archive::menu_asked(&st, app);
     crate::panel::cull::show_back(&st, app);
+    crate::panel::edit_in::menu_for(&mut st, Some(file));
     crate::panel::edit_in::offer(app, &mut st.work.edit_in);
 }
 
@@ -290,6 +293,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     path.display()
                 );
                 app.set_status(tr!("could not show {}: {e}", file_name(path), e = e).into());
+            }
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_menu_go_to_folder_asked(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::go_to_folder::go(&state, &app, &worker);
             }
         });
     }

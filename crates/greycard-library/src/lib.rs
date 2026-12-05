@@ -30,6 +30,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use greycard_core::decode::Probe;
 use greycard_core::raw::{Shot, camera_name};
+use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::Meta;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
@@ -58,7 +59,7 @@ pub mod thumbs;
 
 pub use far::{NetworkReads, READ_LIMIT, READS_AT_ONCE, nothing_mounted, reads_out};
 pub use filter::{Facet, Filter, ParseError};
-pub use hash::hash_file;
+pub use hash::{hash_bytes, hash_file, hash_open};
 pub use index::{GIVE_UP_AFTER, Progress, Rehash, Report, TreeWalk, is_indexed_path, read_meta};
 pub use order::{Order, SortBy, SortKey};
 pub use roots::{BackupDefault, Change, Pairing, Roots, Watcher};
@@ -116,7 +117,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 21;
+pub const SCHEMA_VERSION: i32 = 25;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -218,7 +219,33 @@ macro_rules! taken_at {
 /// every Leica DNG row with no maker is marked unread and the next
 /// pass reads its tags, as schema 19's step did; the reader holds the
 /// style to the M11's own DNG, so the others read as before, with
-/// their maker now named.
+/// their maker now named. Schema 22 adds the
+/// lift a frame's capture gives a new edit of it (`lift`, stops,
+/// `Probe::exposure_lift`: a Fujifilm DR200 or DR400 frame's; 0 for
+/// none, NULL not read yet), which a listing gives a frame's start
+/// without opening its raw; a schema 21 row that is not a RAF has none
+/// and is marked read, and a RAF row's next pass reads the file's head
+/// for it, once, and nothing else. Schema 23 adds `camera_stars`: the
+/// stars the raw's own head gives, 0 for none, apart from the frame's
+/// rating (a `.gcd`'s or an XMP's may stand over them); NULL until
+/// read, so every row before it is, and a later pass over its folder
+/// reads the raw's head once for a frame nothing else rates. Schema 24
+/// adds `style_failed`: the version of the build whose read of the
+/// maker's tags completed and found none it could take (NULL for none),
+/// so a row it names is not read again until the file changes (which
+/// clears it) or a build of another version reads it, once. Every row
+/// before it comes up NULL, and nothing is read for the step. It adds
+/// `exif_unread` too: 1 for a row whose EXIF is to be read again with
+/// the file unchanged, a new file's probe an I/O error cut short (the
+/// row is written all the same, so the frame shows), NULL otherwise.
+/// The step marks the Panasonic and Olympus or OM rows with no lens,
+/// whose lens names a later reader finds, so each is read once. Schema
+/// 25 adds `own_render`: 1 for a DNG that carries its own render
+/// (`Probe::own_render`, a phone's), which a new edit of it starts
+/// with, 0 otherwise; read with the lift, whose NULL still says the
+/// frame's start is not read. The step marks every DNG row's start
+/// unread, and the next pass over its folder reads the file's IFDs
+/// for it, once.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -319,6 +346,27 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Leica%'
              AND lower(name) LIKE '%.dng';",
     ),
+    (
+        21,
+        "UPDATE files SET lift = 0 WHERE lower(name) NOT LIKE '%.raf';",
+    ),
+    // Every row is from before the camera's stars: the column comes in
+    // NULL (`COLUMNS_ADDED`), so each is read once more by a later pass
+    // over its folder that needs them, and no row is written here.
+    (22, ""),
+    // `style_failed` comes in NULL (`COLUMNS_ADDED`): no row failed
+    // yet. The Panasonic and Olympus or OM rows with no lens are marked
+    // to have their EXIF read once more, for the lens names their
+    // makers' tags give, nothing else of them touched.
+    (
+        23,
+        "UPDATE files SET exif_unread = 1 WHERE (lens IS NULL OR lens = '')
+             AND (make LIKE 'Panasonic%' OR make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%');",
+    ),
+    (
+        24,
+        "UPDATE files SET lift = NULL WHERE lower(name) LIKE '%.dng';",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -326,7 +374,14 @@ const MIGRATIONS: &[(i32, &str)] = &[
 /// step met again (a library a build of this schema wrote and an older
 /// one marked back) adds nothing twice. The steps before these add
 /// theirs in their statements.
-const COLUMNS_ADDED: &[(i32, &str, &str)] = &[(16, "camera_frame", "TEXT")];
+const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
+    (16, "camera_frame", "TEXT"),
+    (21, "lift", "REAL"),
+    (22, "camera_stars", "INTEGER"),
+    (23, "style_failed", "TEXT"),
+    (23, "exif_unread", "INTEGER"),
+    (24, "own_render", "INTEGER NOT NULL DEFAULT 0"),
+];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
 /// lacks it.
@@ -486,7 +541,12 @@ CREATE TABLE IF NOT EXISTS files (
     taken_at!(),
     ") VIRTUAL,
     focus         REAL,
-    camera_frame  TEXT
+    camera_frame  TEXT,
+    lift          REAL,
+    camera_stars  INTEGER,
+    style_failed  TEXT,
+    exif_unread   INTEGER,
+    own_render    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -581,7 +641,7 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.rating, files.flag, files.label, files.keywords, files.missing_since, \
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
-    files.camera_frame";
+    files.camera_frame, files.lift, files.own_render";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -591,7 +651,8 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     (SELECT json_group_array(json_array(v.version, v.name, v.made, v.edited, v.exported, \
      v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
-    files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END";
+    files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
+    files.lift, files.camera_stars, files.own_render";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -687,6 +748,9 @@ pub struct Library {
     /// its size and time then: a pass reports a file again only when
     /// they changed ([`Report::sets`]).
     sets_seen: HashMap<PathBuf, carry::Seen>,
+    /// The files whose stat answered on this connection, every pass and
+    /// folder ([`index::Progress::read`]).
+    files_read: std::sync::Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What a file's EXIF says that a filter can ask about.
@@ -723,6 +787,10 @@ pub struct Exif {
     /// ([`FOCUS_SQL`]); `None` for a file not scored yet, one with no
     /// preview, and one that would not read.
     pub focus: Option<f32>,
+    /// What the frame gives a new edit of it, read with the EXIF: its
+    /// capture's lift in stops (`Probe::exposure_lift`) and whether its
+    /// file carries its own render (`Probe::own_render`).
+    pub start: FrameStart,
 }
 
 /// A row's focus score in SQL, over a `files` row: nought to one, the
@@ -851,6 +919,10 @@ impl Exif {
             style: StyleTags::default(),
             mosaic: None,
             focus: None,
+            start: FrameStart {
+                lift: greycard_edit::baseline::lift(probe.exposure_lift),
+                own_render: probe.own_render,
+            },
         }
     }
 
@@ -867,6 +939,10 @@ impl Exif {
             exposure_time: self.shutter.map(|v| v as f32),
             camera_frame: self.style.camera_frame,
             focus_point: None,
+            // The index keeps it for a frame's start (`RowMeta::lift`),
+            // not for the exposure the panel shows.
+            exposure_lift: None,
+            pixels_per_site: None,
         }
     }
 }
@@ -1040,6 +1116,17 @@ pub struct RowMeta {
     /// be read from the file's head), `Some(None)` where they say the
     /// camera framed the whole.
     pub camera_frame: Option<Option<greycard_core::raw::CameraFrame>>,
+    /// What the frame gives a new edit of it (its capture's lift, its
+    /// file's own render), as the index read it from the file's head:
+    /// what a listing gives the frame's start without opening the raw.
+    /// `None` for a RAF or DNG row not read yet, until a pass fills it,
+    /// which a load of the frame reads for itself.
+    pub start: Option<FrameStart>,
+    /// The stars the raw's own head gives, `Some(0)` for none, apart
+    /// from `meta.rating`; `None` until the index has read them. What a
+    /// load of a frame with no `.gcd` lays, with no raw read, and what
+    /// the frame shows with sidecars off.
+    pub camera_stars: Option<u8>,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -1175,6 +1262,35 @@ pub struct StyleFrame {
 /// holds.
 pub fn key_path(path: &Path) -> PathBuf {
     canonical_file(path)
+}
+
+/// [`key_path`] for many files, each folder made canonical once: a
+/// folder's canonical path is a look at each of its components, which
+/// over a share is a round trip each, and a pass over an archive keys
+/// thousands of files in a few hundred folders.
+#[derive(Debug, Default)]
+pub struct KeyPaths {
+    folders: HashMap<PathBuf, PathBuf>,
+}
+
+impl KeyPaths {
+    /// [`key_path`] of `path`.
+    pub fn of(&mut self, path: &Path) -> PathBuf {
+        match (path.parent(), path.file_name()) {
+            (Some(parent), Some(name)) => self
+                .folders
+                .entry(parent.to_path_buf())
+                .or_insert_with(|| {
+                    nearest_canonical(if parent.as_os_str().is_empty() {
+                        Path::new(".")
+                    } else {
+                        parent
+                    })
+                })
+                .join(name),
+            _ => canonical_file(path),
+        }
+    }
 }
 
 /// A folder's path as the index keys it (canonical, or as near as the
@@ -1390,6 +1506,7 @@ impl Library {
                     read_only: false,
                     jpegs_apart: false,
                     lightroom: None,
+                    files_read: Default::default(),
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
@@ -1499,6 +1616,7 @@ impl Library {
                     read_only,
                     jpegs_apart: false,
                     lightroom: None,
+                    files_read: Default::default(),
                     renames: index::Renames::default(),
                     sets_seen: HashMap::new(),
                     network: None,
@@ -1603,6 +1721,7 @@ impl Library {
             read_only,
             jpegs_apart: false,
             lightroom: None,
+            files_read: Default::default(),
             renames: index::Renames::default(),
             sets_seen: HashMap::new(),
             network: None,
@@ -2552,9 +2671,16 @@ impl Library {
 
     /// How many raws, under `roots` or in the whole library, have not
     /// had their maker's tags read yet: rows from before the tags were
-    /// indexed, which the next pass over their folders fills.
+    /// indexed, which the next pass over their folders fills. A row
+    /// whose read this build made and found wanting is not one.
     pub fn styles_unread(&self, roots: Option<&[PathBuf]>) -> Result<usize> {
-        self.count_raws("style_read = 0", roots)
+        self.count_raws(
+            &format!(
+                "style_read = 0 AND style_failed IS NOT '{}'",
+                env!("CARGO_PKG_VERSION")
+            ),
+            roots,
+        )
     }
 
     /// How many raws, under `roots` or in the whole library, had their
@@ -3057,6 +3183,12 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 .as_deref()
                 .and_then(FileMosaic::from_text),
             focus: focus_of_column(row.get(31)?),
+            start: FrameStart {
+                lift: greycard_edit::baseline::lift(
+                    row.get::<_, Option<f64>>(33)?.map(|v| v as f32),
+                ),
+                own_render: row.get::<_, i64>(34)? != 0,
+            },
         },
         meta,
         sidecar: row
@@ -3099,12 +3231,62 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         camera_frame: row
             .get::<_, Option<String>>(from + 18)?
             .map(|t| camera_frame_of_column(Some(t))),
+        start: match row.get::<_, Option<f64>>(from + 19)? {
+            Some(v) => Some(FrameStart {
+                lift: greycard_edit::baseline::lift(Some(v as f32)),
+                own_render: row.get::<_, i64>(from + 21)? != 0,
+            }),
+            None => None,
+        },
+        camera_stars: row
+            .get::<_, Option<i64>>(from + 20)?
+            .map(|v| v.clamp(0, 5) as u8),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone's frame at its start, its own render on, is no develop;
+    /// with the own render turned off it is one, so the frame shows its
+    /// edited mark and a picture of ours, not the phone's JPEG.
+    #[test]
+    fn turning_a_phones_own_render_off_is_an_edit() {
+        let raw = Path::new("IMG_0001.DNG");
+        let start = FrameStart {
+            lift: None,
+            own_render: true,
+        }
+        .start(greycard_edit::Edit::default());
+        assert!(is_default_edit(&start, raw, None));
+        let mut off = start.clone();
+        off.own_render = Some(false);
+        assert!(!is_default_edit(&off, raw, None));
+    }
+
+    /// A frame an earlier build recorded at its start (an export of it,
+    /// a snapshot) holds that start at the sharpen's twenty iterations,
+    /// which it keeps: no develop, so no edited mark, and the Original
+    /// that Reset and a section's reset put back.
+    #[test]
+    fn a_start_at_the_old_sharpen_count_is_no_develop() {
+        use greycard_edit::Edit;
+        let raw = Path::new("IMG_0001.CR3");
+        for file in [
+            r#"{"version": 10, "process": 4}"#,
+            r#"{"version": 10, "process": 4, "lens": {"enabled": false}}"#,
+        ] {
+            let old = Edit::from_json(file).unwrap();
+            assert_eq!(old.sharpen.iterations, 20);
+            assert!(is_default_edit(&old, raw, None), "{file}");
+        }
+        let picture = Edit::for_picture().with_iterations_left_out();
+        assert!(is_default_edit(&picture, Path::new("a.tif"), None));
+        let mut set = Edit::default();
+        set.sharpen.iterations = 30;
+        assert!(!is_default_edit(&set, raw, None));
+    }
 
     #[test]
     fn the_date_is_normalized_for_lexical_order() {

@@ -171,7 +171,8 @@ fn a_join_never_restamps_a_state() {
 /// A field moved ahead of `process` fails here, not silently.
 #[test]
 fn the_process_changes_no_id_at_9_and_no_picture_key() {
-    let mut e = Edit::default();
+    // At the sharpen's twenty, where an edit started then.
+    let mut e = Edit::default().with_iterations_left_out();
     e.light.exposure = 2.0;
     e.process = 1;
     let whole = sync::whole_id(sync::ZERO_ID, &e, Some("x"));
@@ -188,4 +189,5 @@ fn the_process_changes_no_id_at_9_and_no_picture_key() {
 
 const PIN_WHOLE: &str = "00c1096bbf0bb5bbaf4d2d46098bf16098a9a4c9d7a88478172a2b8fea9a47c3";
 const PIN_FILLED: &str = "1bb549c98a70c1b119f520e1d682ff9fbe11ef6d697da468e646e9e3c4e1b727";
-const PIN_KEY: u64 = 0x7ef1_7a29_0e80_3a59;
+// Raised with `DEVELOP_RECIPE` 8, which is in the key; the process is not.
+const PIN_KEY: u64 = 0x8be0_02a7_804a_4a74;

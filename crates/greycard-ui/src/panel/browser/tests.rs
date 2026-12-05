@@ -100,7 +100,10 @@ fn the_neighbors_are_the_frames_the_arrow_keys_reach() {
     );
     assert_eq!(
         near[1].read_first,
-        Some(crate::worker::ReadFirst { version: None }),
+        Some(crate::worker::ReadFirst {
+            version: None,
+            fresh: Default::default(),
+        }),
         "the edited stand-in read first"
     );
     // A mirror the row shows is no default geometry: read first.
@@ -142,14 +145,21 @@ fn a_neighbor_read_first_then_read_is_sent_again() {
     let sent = NeighborsSent {
         generation: 1,
         open: "/nowhere/IMG_0000.CR3".into(),
-        neighbors: vec![n(Some(crate::worker::ReadFirst { version: None }))],
+        neighbors: vec![n(Some(crate::worker::ReadFirst {
+            version: None,
+            fresh: Default::default(),
+        }))],
         filter: String::new(),
         sort: crate::sort::Choice::Hand,
     };
-    assert!(sent.serves(&[n(Some(crate::worker::ReadFirst { version: None }))]));
+    assert!(sent.serves(&[n(Some(crate::worker::ReadFirst {
+        version: None,
+        fresh: Default::default(),
+    }))]));
     assert!(!sent.serves(&[n(None)]));
     assert!(!sent.serves(&[n(Some(crate::worker::ReadFirst {
-        version: Some("v".into())
+        version: Some("v".into()),
+        fresh: Default::default(),
     }))]));
 }
 
@@ -185,7 +195,8 @@ fn a_version_standing_in_is_read_first_by_its_version() {
     assert_eq!(
         copy.read_first,
         Some(crate::worker::ReadFirst {
-            version: Some(std::sync::Arc::from(id.as_str()))
+            version: Some(std::sync::Arc::from(id.as_str())),
+            fresh: Default::default(),
         })
     );
 }
@@ -504,6 +515,8 @@ fn picture_shaped(
         rgb: vec![0; (width * height * 3) as usize],
         cached: false,
         seconds: 0.0,
+        began: std::time::Instant::now(),
+        picture: Default::default(),
     }
 }
 
@@ -528,6 +541,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 1,
             frame: crate::versions::Key::file(files[1].clone()),
+            began: std::time::Instant::now(),
         },
     );
     assert!(failed(1));
@@ -542,6 +556,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 0,
             frame: crate::versions::Key::file("/elsewhere/IMG_0000.CR3"),
+            began: std::time::Instant::now(),
         },
     );
     assert!(!failed(0));
@@ -557,6 +572,7 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
         crate::worker::Outcome::NoThumbnail {
             index: 0,
             frame: crate::versions::Key::file(files[0].clone()),
+            began: std::time::Instant::now(),
         },
     );
     assert!(!failed(0));
@@ -631,6 +647,8 @@ fn a_row_carries_its_picture_while_a_view_has_a_cell_for_it() {
             rgb: vec![0; 24],
             cached: true,
             seconds: 0.0,
+            began: std::time::Instant::now(),
+            picture: Default::default(),
         },
     );
     assert_eq!(pictured(900), 0);
@@ -1260,6 +1278,8 @@ fn scrolling_to_the_end_and_back_keeps_the_current_frame_and_its_picture() {
                 rgb: vec![0; (w * h * 3) as usize],
                 cached: true,
                 seconds: 0.0,
+                began: std::time::Instant::now(),
+                picture: Default::default(),
             },
         );
         assert!(app.invoke_scroll_by(-1e9));
@@ -3117,6 +3137,7 @@ fn an_xmp_turn_on_a_frame_with_a_mask_is_made_in_the_window() {
         Some(greycard_edit::Placement::Beside),
         Default::default(),
         |_, _| None,
+        greycard_edit_io::on_disk::Lift::Read,
     )
     .sidecar;
     assert_eq!((owed.turn, owed.turn_owed), (0, Some(turn)));

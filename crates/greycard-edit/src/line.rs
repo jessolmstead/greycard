@@ -487,6 +487,10 @@ pub struct Line {
     /// Written as `exported` after `step`, left out when there are
     /// none, and read loosely, a record at a time.
     pub current_exports: Vec<Exported>,
+    /// The apps the raw was handed to with [`Self::current`]: see
+    /// [`Step::handed`]. Written as `handed_over` after `exported`, left
+    /// out when there are none, and read loosely, a record at a time.
+    pub current_handed: Vec<HandedOver>,
     /// The last export made of the frame, whatever state it was made
     /// from: a fact about what went out, not the state, so it outlives
     /// an undo past that state, a history that replaces it and the
@@ -697,8 +701,10 @@ struct LineIn {
     current: Option<ReadEdit>,
     #[serde(rename = "step", deserialize_with = "meta::loose")]
     current_label: Option<String>,
-    #[serde(rename = "exported", deserialize_with = "loose_exports")]
+    #[serde(rename = "exported", deserialize_with = "loose_records")]
     current_exports: Vec<Exported>,
+    #[serde(rename = "handed_over", deserialize_with = "loose_records")]
+    current_handed: Vec<HandedOver>,
     #[serde(deserialize_with = "meta::loose")]
     last_export: Option<Exported>,
     #[serde(rename = "id", deserialize_with = "meta::loose")]
@@ -736,6 +742,7 @@ impl From<LineIn> for Line {
             current,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -771,6 +778,7 @@ impl From<LineIn> for Line {
             current,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -821,6 +829,8 @@ struct LineOut<'a> {
     current_label: &'a Option<String>,
     #[serde(rename = "exported", skip_serializing_if = "Vec::is_empty")]
     current_exports: &'a Vec<Exported>,
+    #[serde(rename = "handed_over", skip_serializing_if = "Vec::is_empty")]
+    current_handed: &'a Vec<HandedOver>,
     #[serde(skip_serializing_if = "Option::is_none")]
     last_export: &'a Option<Exported>,
     #[serde(rename = "id", skip_serializing_if = "Option::is_none")]
@@ -858,6 +868,7 @@ impl Serialize for Line {
             current: current.as_ref().map(|c| &c.1),
             current_label: &self.current_label,
             current_exports: &self.current_exports,
+            current_handed: &self.current_handed,
             last_export: &self.last_export,
             current_id: &self.current_id,
             current_parent: &self.current_parent,
@@ -888,6 +899,7 @@ impl PartialEq for Line {
             current_written,
             current_label,
             current_exports,
+            current_handed,
             last_export,
             current_id,
             current_parent,
@@ -913,6 +925,7 @@ impl PartialEq for Line {
             && *current_order == other.current_order
             && *current_label == other.current_label
             && *current_exports == other.current_exports
+            && *current_handed == other.current_handed
             && *last_export == other.last_export
             && *current_id == other.current_id
             && *current_parent == other.current_parent
@@ -950,7 +963,8 @@ impl PartialEq for Line {
 /// no label rather than costing the state.
 ///
 /// The exports made from the state ride on it the same way, under an
-/// `exported` key beside `step`: see [`Step::exports`].
+/// `exported` key beside `step`: see [`Step::exports`]. So do the
+/// hand-overs of the raw, under `handed_over`: see [`Step::handed`].
 ///
 /// [`Sidecar::record_as`]: crate::Sidecar::record_as
 #[derive(Debug, Clone, Default)]
@@ -968,6 +982,10 @@ pub struct Step {
     /// state that goes (undone and then replaced, or past the cap)
     /// takes its records with it.
     pub exports: Vec<Exported>,
+    /// The apps the raw was handed to with this state, oldest first
+    /// ([`HandedOver`]): carried as the exports are, and apart from
+    /// them, since nothing was written.
+    pub handed: Vec<HandedOver>,
     /// The state's id: blake3 of its parent state's id, the edit as
     /// compact JSON and the label ([`sync::state_id`]), computed once
     /// when the state is recorded and carried with it through undo
@@ -1007,6 +1025,7 @@ impl PartialEq for Step {
     fn eq(&self, other: &Self) -> bool {
         self.label == other.label
             && self.exports == other.exports
+            && self.handed == other.handed
             && self.id == other.id
             && self.parent == other.parent
             && self.order == other.order
@@ -1099,6 +1118,7 @@ impl Step {
             edit,
             label: None,
             exports: Vec::new(),
+            handed: Vec::new(),
             id: None,
             parent: None,
             order: Order::BEFORE,
@@ -1182,16 +1202,36 @@ impl Exported {
     }
 }
 
-/// The export records under a key, each read on its own: one that
-/// will not read is left out, the rest kept, and a key that is not a
-/// list reads as none.
-fn loose_exports<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> std::result::Result<Vec<Exported>, D::Error> {
-    Ok(exports_from(serde_json::Value::deserialize(d)?))
+/// A raw handed to another app by Edit in: the app, by the name the
+/// Settings sheet shows, and when.
+///
+/// Kept on the state the raw went with, as an export is
+/// ([`Step::handed`], [`Line::current_handed`]), under a key of its own:
+/// nothing was written, so it is no [`Exported`], marks no frame as
+/// exported, and is never [`Line::last_export`]. The history panel shows
+/// it as a row of its own above its state's.
+///
+/// A build from before it reads a sidecar with such records as though
+/// they were not there, and drops them at its next save.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct HandedOver {
+    /// The app's name.
+    pub app: String,
+    /// When, seconds since the Unix epoch.
+    #[serde(default, deserialize_with = "meta::loose")]
+    pub at: u64,
 }
 
-fn exports_from(value: serde_json::Value) -> Vec<Exported> {
+/// The records under a key, each read on its own: one that will not
+/// read is left out, the rest kept, and a key that is not a list reads
+/// as none.
+fn loose_records<'de, T: serde::de::DeserializeOwned, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Vec<T>, D::Error> {
+    Ok(records_from(serde_json::Value::deserialize(d)?))
+}
+
+fn records_from<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Vec<T> {
     match value {
         serde_json::Value::Array(items) => items
             .into_iter()
@@ -1202,21 +1242,24 @@ fn exports_from(value: serde_json::Value) -> Vec<Exported> {
 }
 
 /// A row of the history panel, newest first: a state, or an export
-/// made from one ([`Sidecar::rows`]).
+/// made from one, or a hand-over of the raw with one
+/// ([`Sidecar::rows`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     /// The state at this index among [`Sidecar::states`].
     State(usize),
     /// Export `export` (oldest first) of the state at `state`.
     Exported { state: usize, export: usize },
+    /// Hand-over `handed` (oldest first) of the state at `state`.
+    Handed { state: usize, handed: usize },
 }
 
 impl Row {
     /// The state the row goes to when clicked: its own, or the one it
-    /// was exported from.
+    /// was exported from or handed over with.
     pub fn state(self) -> usize {
         match self {
-            Self::State(i) | Self::Exported { state: i, .. } => i,
+            Self::State(i) | Self::Exported { state: i, .. } | Self::Handed { state: i, .. } => i,
         }
     }
 }
@@ -1246,6 +1289,8 @@ impl Serialize for Step {
             step: &'a Option<String>,
             #[serde(skip_serializing_if = "Vec::is_empty")]
             exported: &'a Vec<Exported>,
+            #[serde(skip_serializing_if = "Vec::is_empty")]
+            handed_over: &'a Vec<HandedOver>,
             #[serde(skip_serializing_if = "Option::is_none")]
             id: &'a Option<String>,
             #[serde(skip_serializing_if = "Option::is_none")]
@@ -1256,6 +1301,7 @@ impl Serialize for Step {
             edit: &written.1,
             step: &self.label,
             exported: &self.exports,
+            handed_over: &self.handed,
             id: &self.id,
             parent: &self.parent,
         }
@@ -1278,7 +1324,12 @@ impl<'de> Deserialize<'de> for Step {
         let exports = value
             .as_object_mut()
             .and_then(|o| o.remove("exported"))
-            .map(exports_from)
+            .map(records_from)
+            .unwrap_or_default();
+        let handed = value
+            .as_object_mut()
+            .and_then(|o| o.remove("handed_over"))
+            .map(records_from)
             .unwrap_or_default();
         let mut take = |key: &str| {
             value
@@ -1298,6 +1349,7 @@ impl<'de> Deserialize<'de> for Step {
             edit,
             label,
             exports,
+            handed,
             id,
             parent,
             order: Order::BEFORE,
@@ -1608,6 +1660,37 @@ impl Line {
         self.current != was
     }
 
+    /// The start of a line nobody developed given its frame's start
+    /// fact (`baseline::FrameStart`: its capture's lift, its file's own
+    /// render): part of the start as the frame makes it, not a seed, so
+    /// the seed flag is left as it is. A line with a recorded state is
+    /// never touched. True when the start changed.
+    pub fn frame_start(&mut self, start: crate::baseline::FrameStart) -> bool {
+        if self.recorded {
+            return false;
+        }
+        let now = start.start(self.current.clone());
+        if now == self.current {
+            return false;
+        }
+        self.current = now;
+        true
+    }
+
+    /// The start of a line nobody developed changed by `change` where
+    /// the setting it was made from changed since (the lens section a
+    /// new edit starts with): part of the start, not a seed, so the seed
+    /// flag and the seed itself are left as they are. A line with a
+    /// recorded state is never touched. True when the start changed.
+    pub fn restart(&mut self, change: impl FnOnce(&mut Edit)) -> bool {
+        if self.recorded {
+            return false;
+        }
+        let was = self.current.clone();
+        change(&mut self.current);
+        self.current != was
+    }
+
     /// The start of a line nobody developed (§724), as its reader makes
     /// it from the settings and the frame; one with a recorded state is
     /// left as it is, unless a build before version 10 wrote it untouched
@@ -1742,6 +1825,7 @@ impl Line {
             || !self.redo.is_empty()
             || !self.snapshots.is_empty()
             || !self.current_exports.is_empty()
+            || !self.current_handed.is_empty()
             || self.current_label.is_some()
         {
             return false;
@@ -1750,6 +1834,13 @@ impl Line {
         was.placed_under = 0;
         let unseeded = was.noise.learned_strength == Edit::default().noise.learned_strength;
         was.noise.learned_strength = start.noise.learned_strength;
+        // Judged against its own build's start, whose sharpen ran
+        // twenty iterations: at twenty it is that start, and at any
+        // other count it was set, a develop it keeps.
+        if was.sharpen.iterations != crate::Sharpen::ITERATIONS_LEFT_OUT {
+            return false;
+        }
+        was.sharpen.iterations = start.sharpen.iterations;
         // The process a state was made under is no develop.
         was.develops_as(start)
             || (unseeded
@@ -2060,6 +2151,30 @@ impl Line {
     /// line shown under another turn is shown under this one first, so
     /// what undo hands back is in the frame `edit` is.
     pub fn record_as(&mut self, edit: Edit, label: Option<String>, turn: u8) -> bool {
+        self.record_with(edit, label, turn, None)
+    }
+
+    /// [`Self::record`] of the panel at rest: the step its pause makes
+    /// and nothing else (not the record an Undo, a Redo, or a click in
+    /// the history makes of the panel first, whose position the action
+    /// then counts on). A switch flipped back takes the step it undoes
+    /// back instead of adding a second ([`Self::flips_back`]). `held`
+    /// are the edits a job still to finish was given (an export queued,
+    /// asked about, or running; an Edit in): a state one of them is
+    /// stays, so the job's record has its state to go on.
+    pub fn record_rested(&mut self, edit: Edit, turn: u8, held: &[Edit]) -> bool {
+        self.record_with(edit, None, turn, Some(held))
+    }
+
+    /// [`Self::record_as`], and with `rested` the held edits
+    /// [`Self::record_rested`] is given.
+    fn record_with(
+        &mut self,
+        edit: Edit,
+        label: Option<String>,
+        turn: u8,
+        rested: Option<&[Edit]>,
+    ) -> bool {
         let turn = turn % 4;
         if self.shown_elsewhere(turn) {
             self.show(turn, None);
@@ -2075,6 +2190,14 @@ impl Line {
         edit.process = self.current.process;
         if edit == self.current {
             return false;
+        }
+        // A switch flipped back: the step it undoes goes, not a second.
+        let label = label.filter(|l| !l.trim().is_empty());
+        if let Some(held) = rested
+            && !held.contains(&self.current)
+            && self.flips_back(&edit, label.as_deref())
+        {
+            return self.take_back_flip();
         }
         edit.process = crate::process_now();
         // A copy of a state that waits, or an edit made from one (an
@@ -2092,6 +2215,60 @@ impl Line {
             return false;
         }
         self.push_recorded(edit, Written::at(turn), label)
+    }
+
+    /// Whether recording `edit` under `label` would flip back the last
+    /// step: the step just made, this session, from the state before it
+    /// (nothing undone, gone to, or cleared since), by the same words,
+    /// that changed nothing but switches, while `edit` is that state
+    /// before it again. A switch is any field that is true or false in
+    /// the edit (a section's, a mask's or a shape's on and off, the
+    /// tone curve's own, an invert, the flip): a slider moved and moved
+    /// back, or a choice among several, is two steps as before. Not
+    /// when the state it would leave is kept anywhere: an export made
+    /// from it, or a snapshot of it (a job still holding it is the
+    /// caller's to say: [`Self::record_rested`]).
+    ///
+    /// The file then holds what an Undo of that step would leave
+    /// written (its id among the undone), which a join already takes
+    /// as a state this copy moved away from (§724): a copy that saw
+    /// the step does not bring it back, nor lose a step of its own.
+    fn flips_back(&self, edit: &Edit, label: Option<&str>) -> bool {
+        let Some(before) = self.history.last() else {
+            return false;
+        };
+        self.recorded
+            && self.redo.is_empty()
+            && self.clear_undo.is_none()
+            && self.clear_redo.is_none()
+            && self.current_order.tick() != Order::BEFORE.tick()
+            && self.current_parent.is_some()
+            && self.current_parent == before.id
+            && self.current_label.as_deref() == label
+            && self.current_exports.is_empty()
+            && self.current_handed.is_empty()
+            && !self.snapshots.iter().any(|s| s.edit == self.current)
+            && !before.written.unturned(&before.edit)
+            && {
+                // The process a state was made under is no step.
+                let mut back = edit.clone();
+                back.process = before.edit.process;
+                back == before.edit
+            }
+            && switches_only(&before.edit, &self.current)
+    }
+
+    /// The last step taken back as [`Self::flips_back`] found it: an
+    /// Undo whose undone state is let go at once, as a step lets the
+    /// redo go, so Redo offers nothing and the history reads as if
+    /// neither step was made.
+    fn take_back_flip(&mut self) -> bool {
+        if !self.step_back() {
+            return false;
+        }
+        self.leave_redo();
+        self.drop_clear_undo();
+        true
     }
 
     /// Whether the state at `index` among [`Self::states`] has its masks
@@ -2140,6 +2317,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, edit),
             label: std::mem::replace(&mut self.current_label, label),
             exports: std::mem::take(&mut self.current_exports),
+            handed: std::mem::take(&mut self.current_handed),
             id: self.current_id.replace(id),
             parent: std::mem::replace(&mut self.current_parent, parent),
             order: std::mem::replace(&mut self.current_order, Order::next()),
@@ -2217,15 +2395,31 @@ impl Line {
     }
 
     /// The history panel's rows, newest first: every state, each
-    /// under the exports made from it, newest of those first. An
-    /// export's row sits between its state and the next, since that
-    /// is where the look it sent out stands in the history, whenever
-    /// the file itself finished.
+    /// under the exports made from it and the hand-overs of its raw,
+    /// newest of those first. Such a row sits between its state and the
+    /// next, since that is where the look it sent out stands in the
+    /// history, whenever the file itself finished.
     pub fn rows(&self) -> Vec<Row> {
         let mut rows = Vec::with_capacity(self.states());
         for state in (0..self.states()).rev() {
-            let n = self.exports(state).len();
-            rows.extend((0..n).rev().map(|export| Row::Exported { state, export }));
+            // By time, an export after a hand-over of its second.
+            let mut records: Vec<(u64, Row)> = (0..)
+                .zip(self.handed(state))
+                .map(|(handed, h)| (h.at, Row::Handed { state, handed }))
+                .collect();
+            let exports = self.exports(state);
+            if records.is_empty() {
+                let n = exports.len();
+                rows.extend((0..n).rev().map(|export| Row::Exported { state, export }));
+            } else {
+                records.extend(
+                    (0..)
+                        .zip(exports)
+                        .map(|(export, e)| (e.at, Row::Exported { state, export })),
+                );
+                records.sort_by_key(|(at, _)| *at);
+                rows.extend(records.into_iter().rev().map(|(_, r)| r));
+            }
             rows.push(Row::State(state));
         }
         rows
@@ -2239,17 +2433,31 @@ impl Line {
     /// The exports made from the state at `index` among
     /// [`Self::states`], oldest first.
     pub fn exports(&self, index: usize) -> &[Exported] {
+        self.records(index).0
+    }
+
+    /// The hand-overs of the raw with the state at `index` among
+    /// [`Self::states`], oldest first.
+    pub fn handed(&self, index: usize) -> &[HandedOver] {
+        self.records(index).1
+    }
+
+    /// Both of [`Self::exports`] and [`Self::handed`].
+    fn records(&self, index: usize) -> (&[Exported], &[HandedOver]) {
         let position = self.position();
         if index < position {
-            self.history.get(index).map_or(&[], |s| &s.exports)
+            self.history
+                .get(index)
+                .map_or((&[], &[]), |s| (&s.exports, &s.handed))
         } else if index == position {
-            &self.current_exports
+            (&self.current_exports, &self.current_handed)
         } else {
             let past = index - position - 1;
             self.redo
                 .len()
                 .checked_sub(past + 1)
-                .map_or(&[], |i| &self.redo[i].exports)
+                .map(|i| &self.redo[i])
+                .map_or((&[], &[]), |s| (&s.exports, &s.handed))
         }
     }
 
@@ -2287,6 +2495,30 @@ impl Line {
             Some(step) => {
                 step.exports.push(exported);
                 self.keep_last_export(last);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Note that the raw was handed to an app with `edit`, on the state
+    /// [`Self::record_export`] would note an export on, and false as it
+    /// is; nothing is exported, so [`Self::last_export`] stays as it was.
+    pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
+        if self.current == *edit {
+            self.record_root();
+            self.current_handed.push(handed);
+            return true;
+        }
+        match self
+            .history
+            .iter_mut()
+            .rev()
+            .chain(self.redo.iter_mut().rev())
+            .find(|s| s.edit == *edit)
+        {
+            Some(step) => {
+                step.handed.push(handed);
                 true
             }
             None => false,
@@ -2574,6 +2806,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, previous.edit),
             label: std::mem::replace(&mut self.current_label, previous.label),
             exports: std::mem::replace(&mut self.current_exports, previous.exports),
+            handed: std::mem::replace(&mut self.current_handed, previous.handed),
             id: std::mem::replace(&mut self.current_id, previous.id),
             parent: std::mem::replace(&mut self.current_parent, previous.parent),
             order: Order::next(),
@@ -2664,6 +2897,7 @@ impl Line {
             edit: std::mem::replace(&mut self.current, next.edit),
             label: std::mem::replace(&mut self.current_label, next.label),
             exports: std::mem::replace(&mut self.current_exports, next.exports),
+            handed: std::mem::replace(&mut self.current_handed, next.handed),
             id: std::mem::replace(&mut self.current_id, next.id),
             parent: std::mem::replace(&mut self.current_parent, next.parent),
             order: std::mem::replace(&mut self.current_order, Order::next()),
@@ -2672,6 +2906,20 @@ impl Line {
         self.history.push(current);
         self.head_at = Some(HeadAt::now());
         true
+    }
+
+    /// Every edit this line writes, as its `Serialize` does: none for a
+    /// line nobody developed (§724); else the current one, the history,
+    /// and the snapshots. What was undone is written as ids alone.
+    pub fn written_edits(&self) -> impl Iterator<Item = &Edit> {
+        self.recorded
+            .then(|| {
+                std::iter::once(&self.current)
+                    .chain(self.history.iter().map(|s| &s.edit))
+                    .chain(self.snapshots.iter().map(|s| &s.edit))
+            })
+            .into_iter()
+            .flatten()
     }
 
     /// Every edit of this line: the current one, the history, what was
@@ -2770,6 +3018,40 @@ impl Line {
         }
         renamed
     }
+}
+
+/// Whether `a` and `b` differ, as their fields are written, in fields
+/// that are true or false and nothing else: a field one has and the
+/// other leaves out at its default counts when it is one of those.
+/// The process each was made under is no difference.
+fn switches_only(a: &Edit, b: &Edit) -> bool {
+    use serde_json::Value;
+    fn same_but_switches(a: Option<&Value>, b: Option<&Value>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) if a == b => true,
+            (Some(Value::Bool(_)) | None, Some(Value::Bool(_)) | None) => true,
+            (Some(Value::Object(a)), Some(Value::Object(b))) => a
+                .keys()
+                .chain(b.keys())
+                .all(|k| same_but_switches(a.get(k), b.get(k))),
+            (Some(Value::Array(a)), Some(Value::Array(b))) => {
+                a.len() == b.len()
+                    && a.iter()
+                        .zip(b)
+                        .all(|(a, b)| same_but_switches(Some(a), Some(b)))
+            }
+            _ => false,
+        }
+    }
+    let (Ok(mut a), Ok(mut b)) = (serde_json::to_value(a), serde_json::to_value(b)) else {
+        return false;
+    };
+    for v in [&mut a, &mut b] {
+        if let Value::Object(m) = v {
+            m.remove("process");
+        }
+    }
+    a != b && same_but_switches(Some(&a), Some(&b))
 }
 
 #[cfg(test)]
@@ -3314,8 +3596,10 @@ mod tests {
         // was made against.
         let mut want = exposed(1.0);
         want.light.baseline = Some(baseline::BEFORE_BODIES);
-        // And the first process, which it was made under.
+        // And the first process, which it was made under, and the
+        // sharpen's twenty it left out then.
         want.process = 1;
+        want.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
         assert_eq!(odd.history[0], want);
         assert_eq!(odd.history[0].label, None);
         greycard_core::testing::remove_dir_retry(&dir);
@@ -3509,6 +3793,100 @@ mod tests {
                 at: 0,
             }]
         );
+    }
+
+    /// A hand-over of the raw is a record under a key of its own: no
+    /// export, so no exported mark and no last export; read back whole;
+    /// and to a build without the key, the sidecar it had before, key
+    /// for key.
+    #[test]
+    fn hand_overs_round_trip_and_an_older_build_reads_past_them() {
+        let exposed = |ev: f32| {
+            let mut e = Edit::default();
+            e.light.exposure = ev;
+            e
+        };
+        let to = |app: &str, at: u64| HandedOver {
+            app: app.into(),
+            at,
+        };
+        let mut sidecar = Sidecar::default();
+        sidecar.record(exposed(1.0));
+        sidecar.record(exposed(2.0));
+        let web = Exported {
+            file: "/out/IMG_0001.jpg".into(),
+            preset: None,
+            at: 30,
+        };
+        assert!(sidecar.record_export(&exposed(1.0), web.clone()));
+        let without = serde_json::to_value(&sidecar).unwrap();
+        assert!(sidecar.record_handed(&exposed(1.0), to("PureRAW", 20)));
+        assert!(sidecar.record_handed(&exposed(1.0), to("Photo AI", 40)));
+        assert!(sidecar.record_handed(&exposed(2.0), to("PureRAW", 50)));
+        assert!(!sidecar.record_handed(&exposed(9.0), to("PureRAW", 60)));
+        assert_eq!(sidecar.last_export, Some(web));
+        // Nothing is a step: undo and redo carry them with their state.
+        assert!(sidecar.undo());
+        assert_eq!(sidecar.handed(2).len(), 1);
+        assert!(sidecar.redo());
+        // Each a row above its state, by time among the exports.
+        assert_eq!(
+            sidecar.rows(),
+            [
+                Row::Handed {
+                    state: 2,
+                    handed: 0
+                },
+                Row::State(2),
+                Row::Handed {
+                    state: 1,
+                    handed: 1
+                },
+                Row::Exported {
+                    state: 1,
+                    export: 0
+                },
+                Row::Handed {
+                    state: 1,
+                    handed: 0
+                },
+                Row::State(1),
+                Row::State(0),
+            ]
+        );
+        let json = serde_json::to_string(&sidecar).unwrap();
+        let back: Sidecar = crate::sidecar::plain(&json).unwrap();
+        assert_eq!(back, sidecar);
+
+        // A build from before reads none of a key it does not know, on
+        // the line or a state: what it reads is the file without them.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let o = value.as_object_mut().unwrap();
+        assert!(o.remove("handed_over").is_some());
+        for s in o["history"].as_array_mut().unwrap() {
+            s.as_object_mut().unwrap().remove("handed_over");
+        }
+        assert_eq!(value, without);
+        #[derive(Deserialize)]
+        struct Before {
+            current: Edit,
+            history: Vec<Edit>,
+            #[serde(default)]
+            exported: Vec<Exported>,
+        }
+        let before: Before = serde_json::from_str(&json).unwrap();
+        assert_eq!(before.current, exposed(2.0));
+        assert_eq!(before.history, vec![Edit::default(), exposed(1.0)]);
+        assert!(before.exported.is_empty());
+
+        // Read loosely, a record at a time.
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["handed_over"] = serde_json::json!([{"app": 3}, {"app": "x", "at": "noon"}]);
+        value["history"][1]["handed_over"] = serde_json::json!("lots");
+        let back: Sidecar = crate::sidecar::plain_value(value).unwrap();
+        assert_eq!(back.current_handed, [to("x", 0)]);
+        assert!(back.history[1].handed.is_empty());
+        assert_eq!(back.history[1].exports.len(), 1);
     }
 
     /// A chosen source changes no state as written (§724): states that
@@ -3965,5 +4343,265 @@ mod tests {
         let before = sidecar.clone();
         assert!(!sidecar.rename_look("Neon", "Other"));
         assert_eq!(sidecar, before);
+    }
+
+    /// The current edit of `s` with `change` made, as the panel hands
+    /// a step in.
+    fn changed(s: &Sidecar, change: impl FnOnce(&mut Edit)) -> Edit {
+        let mut e = s.current().clone();
+        change(&mut e);
+        e
+    }
+
+    fn flip_lens(e: &mut Edit) {
+        e.lens.enabled = !e.lens.enabled;
+    }
+
+    /// `change` recorded as the panel's pause records it, no job
+    /// holding any state.
+    fn rest(s: &mut Sidecar, change: impl FnOnce(&mut Edit)) -> bool {
+        let e = changed(s, change);
+        s.line_mut(None).unwrap().record_rested(e, &[])
+    }
+
+    /// A switch flipped and flipped back at rest is no step: the step
+    /// the flip made goes, the history is as it was before it, Redo
+    /// offers nothing, and the state left is kept among the undone, as
+    /// an Undo that a new step followed would keep it. So with a mask's
+    /// switch and its invert, two switches at once, and down to the
+    /// first state.
+    #[test]
+    fn a_switch_flipped_back_takes_its_step_back() {
+        let mut s = Sidecar::default();
+        s.record(exposed(0.5));
+        let before = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 3);
+        let flipped = s.current_id.clone().unwrap();
+        assert!(rest(&mut s, flip_lens), "a change, to be saved");
+        assert_eq!(s.states(), 2);
+        assert_eq!(s.history, before.history);
+        assert_eq!(s.current(), before.current());
+        assert_eq!(s.current_id, before.current_id);
+        assert_eq!(s.current_parent, before.current_parent);
+        assert!(!s.can_redo(), "nothing to redo");
+        assert_eq!(s.undone, vec![flipped]);
+        assert!(s.undo(), "Undo goes on to the step before");
+        assert_eq!(s.current().light.exposure, 0.0);
+        assert!(s.redo());
+
+        // A mask's switch, and its invert with the lens's at once.
+        let mut masked = s.current().clone();
+        masked.adjustments.push(crate::Adjustment {
+            id: 1,
+            ..Default::default()
+        });
+        assert!(s.record(masked));
+        let n = s.states();
+        assert!(rest(&mut s, |e| e.adjustments[0].enabled = false));
+        assert!(rest(&mut s, |e| e.adjustments[0].enabled = true));
+        assert_eq!(s.states(), n, "a mask's switch");
+        let both = |e: &mut Edit| {
+            e.adjustments[0].mask.invert = !e.adjustments[0].mask.invert;
+            flip_lens(e);
+        };
+        assert!(rest(&mut s, both));
+        assert!(rest(&mut s, both));
+        assert_eq!(s.states(), n, "two switches together");
+
+        // The first step of a line taken back leaves its first state.
+        let mut first = Sidecar::default();
+        assert!(rest(&mut first, flip_lens));
+        assert!(rest(&mut first, flip_lens));
+        assert_eq!(first.states(), 1);
+        assert!(first.recorded());
+        assert!(!first.can_undo() && !first.can_redo());
+        assert_eq!(*first.current(), Edit::default());
+    }
+
+    /// At the cap the flip's step pushed the earliest state but one out
+    /// (§757's cap keeps the first): taking the flip back cannot bring
+    /// that state back, so the history is the one before less it, one
+    /// state shorter.
+    #[test]
+    fn a_flip_back_at_the_cap_leaves_the_history_less_what_the_flip_pushed_out() {
+        let mut s = Sidecar::default();
+        for n in 0..HISTORY + 5 {
+            s.record(exposed(n as f32 / 10.0 + 0.1));
+        }
+        assert_eq!(s.history.len(), HISTORY);
+        let before = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.history.len(), HISTORY, "the cap took one");
+        assert!(rest(&mut s, flip_lens));
+        let mut expected = before.history.clone();
+        expected.remove(1);
+        assert_eq!(s.history, expected);
+        assert_eq!(s.current(), before.current());
+        assert_eq!(s.current_id, before.current_id);
+        assert!(!s.can_redo());
+    }
+
+    /// What does not flip back: a step that is not the panel's pause (a
+    /// record an Undo, a Redo, or a click makes first), a slider moved
+    /// and moved back, a choice among several, a flip back by other
+    /// words, after an Undo, after a Clear history, one back to a state
+    /// that is not the one before, one whose parent is not the step
+    /// before it though the state before it is the one asked for, a step
+    /// read from the file, and one whose state a snapshot, an export, or
+    /// a job still holds. Each is two steps, as before.
+    #[test]
+    fn only_a_switch_flipped_back_at_rest_takes_its_step_back() {
+        let mut base = Sidecar::default();
+        base.record(exposed(0.5));
+        let n = base.states();
+        let twice = |s: &mut Sidecar, a: &dyn Fn(&mut Edit), b: &dyn Fn(&mut Edit)| {
+            assert!(rest(s, a));
+            assert!(rest(s, b));
+        };
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.record(changed(&s, flip_lens)));
+        assert_eq!(s.states(), n + 2, "not at rest");
+
+        let mut s = base.clone();
+        twice(&mut s, &|e| e.light.exposure = 1.5, &|e| {
+            e.light.exposure = 0.5
+        });
+        assert_eq!(s.states(), n + 2, "a slider and back");
+
+        let mut s = base.clone();
+        let agx = |e: &mut Edit| e.display_curve = crate::DisplayCurve::Agx;
+        let back = base.current().display_curve;
+        twice(&mut s, &agx, &|e| e.display_curve = back);
+        assert_eq!(s.states(), n + 2, "a choice and back");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.record_as(changed(&s, flip_lens), Some("Preset: Plain".into())));
+        assert_eq!(s.states(), n + 2, "back by other words");
+
+        // After an Undo the state is not the one a step just made.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(s.undo());
+        assert!(rest(&mut s, flip_lens));
+        assert!(!s.can_redo(), "a step leaves the redo");
+        assert_eq!(s.states(), n + 2, "the flip after an Undo is a step");
+
+        // A Clear history since the flip (it took only what was
+        // undone, so the flip still hangs off the state before it).
+        let mut s = Sidecar::default();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(s.undo());
+        assert!(s.clear_history());
+        assert!(s.redo.is_empty() && s.clear_undo.is_some());
+        assert_eq!(s.current_parent, s.history[0].id);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 3, "after a Clear history");
+        // And after a Clear history's Undo, its Redo waiting.
+        let mut s = Sidecar::default();
+        assert!(rest(&mut s, |e| e.light.exposure = 2.0));
+        assert!(rest(&mut s, flip_lens));
+        assert!(s.clear_history());
+        assert!(s.undo(), "the clear taken back");
+        assert!(s.redo.is_empty() && s.clear_redo.is_some());
+        assert_eq!(s.current_parent, s.history.last().unwrap().id);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), 4, "after a Clear history's Undo");
+
+        // A flip, then a slider: flipping back is a step of its own.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(rest(&mut s, |e| e.light.exposure = 1.0));
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 3, "not the step before");
+
+        // The state before is the one asked for, but the flip was not
+        // made from it: a branch a join carried in, say.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        s.line.current_parent = Some("a state of another copy".into());
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "another parent");
+
+        // A step read from the file, not made this session.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let mut s = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "read from the file");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        s.take_snapshot("Kept", 1);
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "kept by a snapshot");
+
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let edit = s.current().clone();
+        let out = Exported {
+            file: "out.jpg".into(),
+            preset: None,
+            at: 1,
+        };
+        assert!(s.record_export(&edit, out));
+        assert!(rest(&mut s, flip_lens));
+        assert_eq!(s.states(), n + 2, "exported from");
+
+        // An export still to finish holds the state: its record will
+        // need it when it lands.
+        let mut s = base.clone();
+        assert!(rest(&mut s, flip_lens));
+        let held = vec![s.current().clone()];
+        let e = changed(&s, flip_lens);
+        assert!(s.line_mut(None).unwrap().record_rested(e, &held));
+        assert_eq!(s.states(), n + 2, "held by a job");
+    }
+
+    /// The file a flip back leaves is the one an Undo of the flip
+    /// leaves (once a step lets its redo go): the same states, ids and
+    /// undone, all but when the head moved. A copy that saw the flip
+    /// meets in a join what it meets after an Undo (§724).
+    #[test]
+    fn a_flip_back_writes_what_an_undo_writes() {
+        let mut s = Sidecar::default();
+        s.record(exposed(0.5));
+        rest(&mut s, flip_lens);
+        let mut undone = s.clone();
+        assert!(rest(&mut s, flip_lens));
+        assert!(undone.undo());
+        let file = |s: &Sidecar| {
+            let mut v: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+            v.as_object_mut().unwrap().remove("head_at");
+            v
+        };
+        assert_eq!(file(&s), file(&undone));
+        let read = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        assert_eq!(read.states(), 2);
+        assert!(read.redo.is_empty());
+    }
+
+    /// `switches_only` reads the fields as written: a switch left out
+    /// at its default on one side counts, and nothing else does.
+    #[test]
+    fn switches_only_is_true_or_false_fields_and_nothing_else() {
+        let a = Edit::default();
+        let mut b = a.clone();
+        assert!(!switches_only(&a, &b), "no difference is no flip");
+        b.process = a.process + 1;
+        assert!(!switches_only(&a, &b), "nor the process alone");
+        b.curves.enabled = !b.curves.enabled;
+        b.geometry.flip = !b.geometry.flip;
+        assert!(switches_only(&a, &b));
+        b.highlight_fill = Some("hl-1".into());
+        assert!(!switches_only(&a, &b));
+        let mut c = a.clone();
+        c.adjustments.push(crate::Adjustment::default());
+        assert!(!switches_only(&a, &c), "a mask added");
     }
 }

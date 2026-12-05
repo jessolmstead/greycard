@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 
 pub mod beside;
 pub mod crop;
+pub mod transform;
 
 use greycard_edit::curve::Point;
 use greycard_edit::grading::Wheel;
@@ -1275,11 +1276,14 @@ fn map(
         };
     }
 
-    // Grain: Lightroom's size 25 is about this engine's default cell.
+    // Grain: Lightroom's size 25 is about this engine's default cell;
+    // its Roughness (`GrainFrequency`, 0 to 100, 50 by default) is ours
+    // on the same scale, its default ours.
     if let Some(amount) = num("GrainAmount") {
         sections.push(Section::Grain);
         edit.grain.amount = (amount / 100.0).clamp(0.0, 1.0);
         edit.grain.size = (num("GrainSize").unwrap_or(25.0) / 50.0).clamp(0.1, 2.0);
+        edit.grain.roughness = (num("GrainFrequency").unwrap_or(50.0) / 100.0).clamp(0.0, 1.0);
     }
 
     // The lens: the profile's switch and the manual distortion, whose
@@ -1307,13 +1311,24 @@ fn map(
         "BlueHue",
         "BlueSaturation",
         "ShadowTint",
-        "PerspectiveUpright",
-        "PerspectiveVertical",
-        "PerspectiveHorizontal",
-        "PerspectiveRotate",
     ];
     for k in NO_PLACE {
         if num(k).is_some_and(|v| v != 0.0) {
+            unmapped.push(k.to_string());
+        }
+    }
+    // The Transform: the Upright's mode and the sliders, each off its
+    // own rest (the scale's is 100). Named here, where the settings are
+    // all there is: a preset's Upright is a mode for Lightroom to solve
+    // on each frame, and the sliders' transform is by the frame's size
+    // and focal length. A frame's own are carried with its crop
+    // ([`crop::crop_and_transform_onto`]), and the caller takes their names off
+    // ([`transform::is_transform_key`]).
+    if num("PerspectiveUpright").is_some_and(|v| v != 0.0) {
+        unmapped.push("PerspectiveUpright".to_string());
+    }
+    for (k, rest) in transform::SLIDERS {
+        if num(k).is_some_and(|v| v != rest as f32) {
             unmapped.push(k.to_string());
         }
     }
@@ -1481,6 +1496,7 @@ mod tests {
    crs:PostCropVignetteRoundness="+20"
    crs:GrainAmount="30"
    crs:GrainSize="40"
+   crs:GrainFrequency="70"
    crs:LensProfileEnable="1"
    crs:LensManualDistortionAmount="+10"
    crs:ToneCurveName2012="Custom"
@@ -1611,6 +1627,7 @@ mod tests {
         assert!((e.vignette.roundness - 0.2).abs() < 1e-6);
         assert!((e.grain.amount - 0.3).abs() < 1e-6);
         assert!((e.grain.size - 0.8).abs() < 1e-6);
+        assert!((e.grain.roughness - 0.7).abs() < 1e-6);
         assert!(e.lens.profile);
         assert!((e.lens.manual + 0.02).abs() < 1e-6);
         assert_eq!(unmapped, vec!["ColorNoiseReduction"]);
@@ -1845,6 +1862,36 @@ mod tests {
             );
             assert!(imported.unmapped.is_empty(), "{:?}", imported.unmapped);
         }
+    }
+
+    #[test]
+    fn the_transform_is_named_by_each_key_off_its_rest() {
+        // As Lightroom writes a frame nobody transformed: nothing named.
+        let rest = "s = { PerspectiveUpright = 0, PerspectiveVertical = 0, \
+            PerspectiveHorizontal = 0, PerspectiveRotate = 0, PerspectiveAspect = 0, \
+            PerspectiveScale = 100, PerspectiveX = 0, PerspectiveY = 0, \
+            UprightTransformCount = 6, UprightVersion = 151388160, \
+            UprightCenterNormX = 0.5, UprightFocalLength35mm = 35 }";
+        assert_eq!(read_table(rest, "").unwrap().unmapped, Vec::<String>::new());
+        // The sliders, the scale against its rest of 100; a mode, which
+        // a preset can only ask Lightroom to solve.
+        let moved = "s = { PerspectiveUpright = 5, PerspectiveVertical = 16, \
+            PerspectiveHorizontal = -56, PerspectiveRotate = 0.5, PerspectiveAspect = -3, \
+            PerspectiveScale = 114, PerspectiveX = 1.5, PerspectiveY = -2, \
+            UprightTransform_5 = \"1,0,0.01,0,1,0,0,0,1\" }";
+        assert_eq!(
+            read_table(moved, "").unwrap().unmapped,
+            [
+                "PerspectiveUpright",
+                "PerspectiveVertical",
+                "PerspectiveHorizontal",
+                "PerspectiveRotate",
+                "PerspectiveAspect",
+                "PerspectiveScale",
+                "PerspectiveX",
+                "PerspectiveY",
+            ]
+        );
     }
 
     #[test]
@@ -2172,6 +2219,7 @@ mod tests {
             "PostCropVignetteRoundness",
             "GrainAmount",
             "GrainSize",
+            "GrainFrequency",
             "LensProfileEnable",
             "LensManualDistortionAmount",
             "CropAngle",

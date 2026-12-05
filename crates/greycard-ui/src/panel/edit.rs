@@ -224,6 +224,23 @@ fn send_move(st: &mut State, app: &App, which: Timed, low: bool) {
     });
 }
 
+/// A control on the frame moved, its preview drawn at once and its
+/// develop to come once the controls rest: the worker's background
+/// work stands aside, and the drag is timed for the log.
+pub(crate) fn moving(worker: &Worker) {
+    worker.window_at_work();
+    crate::panel::drag::moved(std::time::Instant::now());
+}
+
+/// The window draws on the card at every move of a drag that changes
+/// no develop control (a crop's handles, a stroke, a shape's handles,
+/// a curve point or a picked color dragged, a pan, a zoom): the
+/// worker's background work stands aside as for a slider, and nothing
+/// is timed, the log's drag line being a slider's.
+pub(crate) fn drawing(worker: &Worker) {
+    worker.window_at_work();
+}
+
 /// How long they must rest before the sidecar is written.
 pub(crate) const SAVE_MS: u64 = 800;
 
@@ -307,7 +324,7 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
             };
             let mut st = state.borrow_mut();
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            if save_edit(&mut st, edit)
+            if save_edit_rested(&mut st, edit)
                 && let Some(c) = st.current
                 && let Some(why) = crate::rows::not_kept(&st, c)
             {
@@ -386,6 +403,50 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
 /// replace it whole, and the caller with a status line says why
 /// ([`crate::rows::not_kept`]).
 pub(crate) fn save_edit(st: &mut State, edit: Edit) -> bool {
+    save_edit_with(st, edit, false)
+}
+
+/// The edits a job still to finish holds, whatever frame it is of: a
+/// set's frames not yet done (an Edit in is a set), an export waiting
+/// on a look at its folder or on the chooser, a set the overwrite sheet
+/// is asking about, and the export queue's entries. A state one
+/// of them is stays in the history at a switch flipped back
+/// ([`greycard_edit::Line::record_rested`]), so the job's record has
+/// it to land on.
+pub(crate) fn held_edits(st: &State) -> Vec<Edit> {
+    let work = &st.work;
+    work.export_held
+        .iter()
+        .map(|(_, _, e)| e.clone())
+        .chain(
+            work.export_gathered
+                .iter()
+                .filter(|(token, _)| token.strong_count() > 0)
+                .map(|(_, e)| e.clone()),
+        )
+        .chain(
+            work.export_pending
+                .iter()
+                .flat_map(|p| p.frames.iter().map(|f| f.1.clone())),
+        )
+        .chain(
+            work.export_queue
+                .iter()
+                .flat_map(|q| q.frames.iter().map(|f| f.edit.clone())),
+        )
+        .collect()
+}
+
+/// [`save_edit`] of the panel at rest, the step the save timer makes:
+/// a switch flipped back takes its step back instead of adding one
+/// ([`greycard_edit::Line::record_rested`]). Only here: the record an
+/// Undo, a Redo, or a history click makes of the panel first is a step
+/// as any is, so the position the action counts on stands.
+fn save_edit_rested(st: &mut State, edit: Edit) -> bool {
+    save_edit_with(st, edit, true)
+}
+
+fn save_edit_with(st: &mut State, edit: Edit, rested: bool) -> bool {
     // In culling the panel is no frame's: it holds the last-developed
     // frame's edit, or the default for a run begun in culling, and the
     // selection moves on without loading it (`cull_select`). The panel
@@ -404,7 +465,15 @@ pub(crate) fn save_edit(st: &mut State, edit: Edit) -> bool {
     if !crate::rows::panel_is_frames(st, c) {
         return st.line(c).is_some_and(|l| *l.current() != edit);
     }
-    if !st.line_mut(c).is_some_and(|mut l| l.record(edit)) {
+    let held = if rested { held_edits(st) } else { Vec::new() };
+    let recorded = st.line_mut(c).is_some_and(|mut l| {
+        if rested {
+            l.record_rested(edit, &held)
+        } else {
+            l.record(edit)
+        }
+    });
+    if !recorded {
         return false;
     }
     if crate::sidecars::writable(st, c) {
@@ -541,6 +610,7 @@ pub(crate) fn develop_soon(
         return;
     }
     crate::panel::original::off(st, &app, true);
+    moving(&worker);
     app.window().request_redraw();
     schedule_save(st, app_weak.clone());
     st.develop.debounce.start(
@@ -629,6 +699,19 @@ pub(crate) fn read_highlight_fill(app: &App, base: &Edit) -> Option<String> {
             .last()
             .map(|v| v.to_string())
     })
+}
+
+/// The grain's Roughness as the panel holds it, over `base`'s: on the
+/// slider's whole steps, as it shows them, so a drag to the pixel that
+/// reads 50 is the default exactly (the grain as it was, no floor raised
+/// in the file); but `base`'s own where the panel shows the same step,
+/// so a value between steps (a hand-written preset's 0.123) is kept as
+/// it is by a read that moved nothing, and opening and leaving a frame
+/// records no step.
+fn read_roughness(shown: f32, base: f32) -> f32 {
+    let step = |r: f32| (r * 100.0).round() / 100.0;
+    let shown = step(shown);
+    if shown == step(base) { base } else { shown }
 }
 
 pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
@@ -736,6 +819,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         enabled: app.get_grain_enabled(),
         amount: app.get_grain_amount(),
         size: app.get_grain_size(),
+        roughness: read_roughness(app.get_grain_roughness(), base.grain.roughness),
         kind: greycard_edit::grain::Kind::from_name(app.get_grain_kind().as_str())
             .unwrap_or_default(),
     };
@@ -768,6 +852,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     // Global, as the black and white is: the curve under every look.
     edit.display_curve = greycard_edit::DisplayCurve::from_name(app.get_display_curve().as_str())
         .unwrap_or_default();
+    let was_embedded = edit.camera.profile.is_embedded();
     edit.camera
         .choose(greycard_edit::camera::ProfileChoice::from_name(
             app.get_camera_profile().as_str(),
@@ -777,6 +862,15 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.camera.tone_curve = app.get_camera_tone_curve()
         && app.get_camera_profile_has_curve()
         && !edit.camera.profile.is_embedded();
+    // On the file's own profile, shown, the switch is the frame's own
+    // render (`assets::tone_switch`); written only where it moved, so
+    // an edit that never had the render keeps none.
+    if was_embedded && edit.camera.profile.is_embedded() && app.get_camera_profile_has_curve() {
+        let on = app.get_camera_tone_curve();
+        if on != edit.wants_own_render() {
+            edit.own_render = Some(on);
+        }
+    }
     edit.look_lut.lut = greycard_edit::look::LutChoice::from_name(app.get_look_name().as_str());
     edit.look_lut.strength = app.get_look_strength().clamp(0.0, 1.0);
     edit.retouch.enabled = app.get_retouch_enabled();
@@ -1014,6 +1108,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_grain_enabled(edit.grain.enabled);
     app.set_grain_amount(edit.grain.amount);
     app.set_grain_size(edit.grain.size);
+    app.set_grain_roughness(edit.grain.roughness);
     app.set_grain_kind(edit.grain.kind.name().into());
     app.set_output_sharpen_enabled(edit.output_sharpen.enabled);
     app.set_output_sharpen_amount(edit.output_sharpen.amount);
@@ -1083,7 +1178,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     // The list and its warning follow the choice, so an undo or a
     // preset that brings another camera's profile says so at once.
     show_profiles(st, &edit.camera, app);
-    app.set_camera_tone_curve(edit.camera.tone_curve);
+    app.set_camera_tone_curve(crate::panel::assets::tone_switch(edit));
     // The list, its note and the strength follow the choice, so an
     // undo or a preset that brings a look says so at once.
     show_looks(st, &edit.look_lut, app);
@@ -1339,6 +1434,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             crate::panel::cull::leave_developed(&mut st, &app);
             crate::panel::original::off(&mut st, &app, true);
+            moving(&worker);
             let picked = st.develop.edit.lens.chosen.clone();
             st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
             // Another lens picked: the line under the picker names it.

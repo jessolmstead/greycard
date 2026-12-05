@@ -31,6 +31,11 @@ pub struct Settings {
     /// preset that names a subfolder never asks, and one that asks
     /// opens where the last export went. Empty for none.
     pub export_last_folder: String,
+    /// The ICC profiles last loaded from files for the export sheet's
+    /// color space, by path, the latest first, a few at most: offered
+    /// again by their descriptions. One whose file is gone is dropped
+    /// at the next start.
+    pub export_profiles: Vec<String>,
     /// Whether an export has gone out from the sheet, in this run or
     /// an earlier one: Ctrl+E then sends the selection as the sheet
     /// stands, with no sheet, and before it opens the sheet. Written
@@ -38,11 +43,13 @@ pub struct Settings {
     pub exported: bool,
     /// The apps Edit in hands a frame to, as added on the Settings
     /// sheet and in that order: application bundles, programs, or
-    /// desktop entries. Empty for none, and the frame menu then offers
-    /// no Edit in. An earlier build's one app, a string, reads as a
-    /// list of it and is written as a list from then on.
+    /// desktop entries, each with what it is handed (a TIFF, or the raw
+    /// for a raw-first tool; `crate::edit_in::EditInApp`). Empty for
+    /// none, and the frame menu then offers no Edit in. An earlier
+    /// build's one app, a string, reads as a list of it and is written
+    /// as a list from then on.
     #[serde(deserialize_with = "apps_leniently")]
-    pub edit_in: Vec<String>,
+    pub edit_in: Vec<crate::edit_in::EditInApp>,
     pub scope: String,
     /// Which curve the CURVES section shows: "Parametric" or "Point".
     pub curve_mode: String,
@@ -230,7 +237,9 @@ pub struct Settings {
     /// SMB, sshfs), which is not watched, is passed over for what
     /// changed on it. Zero for never: the pass at launch and the list's
     /// reads as the index reports are then all it gets. A local root is
-    /// watched and never passed over on a timer.
+    /// watched and never passed over on a timer. The sheet shows it as
+    /// a switch and the minutes, but a zero stays on disk for off, which
+    /// a build before the switch reads as it always has.
     pub network_poll_minutes: u64,
     /// The import sheet as it was last started: written when an
     /// import begins, not gathered when the window closes.
@@ -262,9 +271,13 @@ pub struct Settings {
     /// "Original", "Last used" or "Free". Written as it is chosen.
     pub crop_start: String,
     /// The aspect last picked from the crop's list, as
-    /// `panel::crop::aspect_key` spells it ("3:2", "Custom 7:5"):
+    /// `panel::crop::aspect_key` spells it ("3:2", "Custom 7:3"):
     /// what "Last used" opens under. Written as it is picked.
     pub crop_last: String,
+    /// The ratios typed in the crop's custom box and kept in its aspect
+    /// list, as the box reads them ("7:3", "2.7:1"), the latest first, a
+    /// few at most. Written as one is accepted.
+    pub crop_saved_aspects: Vec<String>,
     /// The guide drawn inside the crop in crop mode, by
     /// `panel::crop::overlay::Overlay::name` ("Thirds", "Golden
     /// spiral"), and how far the spiral or the triangles are turned: a
@@ -333,7 +346,15 @@ pub struct Settings {
 
 /// The Settings sheet's categories, top to bottom, by the names the
 /// sheet shows.
-pub const CATEGORIES: [&str; 6] = ["Interface", "Library", "Editing", "Models", "Keys", "About"];
+pub const CATEGORIES: [&str; 7] = [
+    "Interface",
+    "Library",
+    "Editing",
+    "Export",
+    "Models",
+    "Keys",
+    "About",
+];
 
 /// The category `name` names, or the first for a name that is none.
 pub fn category_named(name: &str) -> &'static str {
@@ -461,31 +482,38 @@ where
 }
 
 /// The Edit in apps of a file edited by hand or written by an earlier
-/// build: a list's strings kept in order, each app once (by
-/// `edit_in::same_app`), anything else in it left out; one string, the single app those builds kept, a list of it,
-/// and an empty one none; anything else none.
-fn apps_leniently<'de, D>(d: D) -> Result<Vec<String>, D::Error>
+/// build: a list's apps kept in order (`EditInApp::from_value`: a path,
+/// or an object naming what the app takes), each app once (by
+/// `edit_in::same_app`), anything else in it left out; one string, the
+/// single app earlier builds kept, a list of it, and an empty one none;
+/// anything else none.
+fn apps_leniently<'de, D>(d: D) -> Result<Vec<crate::edit_in::EditInApp>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
+    use crate::edit_in::EditInApp;
     match serde_json::Value::deserialize(d)? {
         serde_json::Value::String(s) if s.is_empty() => Ok(Vec::new()),
-        serde_json::Value::String(s) => Ok(vec![s]),
+        serde_json::Value::String(s) => Ok(vec![EditInApp::tiff(s)]),
         serde_json::Value::Array(list) => {
-            let mut apps: Vec<String> = Vec::new();
+            let mut apps: Vec<EditInApp> = Vec::new();
             for v in list {
-                match v {
-                    serde_json::Value::String(s) if !s.is_empty() => {
-                        let same = |a: &String| {
-                            crate::edit_in::same_app(std::path::Path::new(a), s.as_ref())
+                let shown = v.to_string();
+                match EditInApp::from_value(v) {
+                    Some(app) => {
+                        let same = |a: &EditInApp| {
+                            crate::edit_in::same_app(
+                                std::path::Path::new(&a.path),
+                                app.path.as_ref(),
+                            )
                         };
                         if apps.iter().any(same) {
-                            tracing::warn!("settings: edit_in: {s} twice; once");
+                            tracing::warn!("settings: edit_in: {} twice; once", app.path);
                         } else {
-                            apps.push(s);
+                            apps.push(app);
                         }
                     }
-                    other => tracing::warn!("settings: edit_in: {other} is not an app; left out"),
+                    None => tracing::warn!("settings: edit_in: {shown} is not an app; left out"),
                 }
             }
             Ok(apps)
@@ -793,6 +821,7 @@ impl Default for Settings {
         Self {
             shared: Shared::default(),
             export_last_folder: String::new(),
+            export_profiles: Vec::new(),
             exported: false,
             edit_in: Vec::new(),
             scope: crate::scope::Scope::default().name().into(),
@@ -848,6 +877,7 @@ impl Default for Settings {
             sync_shift: SyncShift::default(),
             crop_start: "Original".into(),
             crop_last: "Free".into(),
+            crop_saved_aspects: Vec::new(),
             crop_overlay: "Thirds".into(),
             crop_overlay_turn: 0,
             fill_choice: String::new(),
@@ -1446,10 +1476,16 @@ mod tests {
             preset_favorites: vec!["warm.gcp".into(), "Film/portra.gcp".into()],
             preset_folds: vec!["group:Film".into()],
             export_last_folder: "/home/x/Pictures/out".into(),
+            export_profiles: vec!["/home/x/profiles/paper.icc".into()],
             exported: true,
             edit_in: vec![
-                "/Applications/Photoshop.app".into(),
-                "/usr/share/applications/gimp.desktop".into(),
+                crate::edit_in::EditInApp::tiff("/Applications/Photoshop.app"),
+                crate::edit_in::EditInApp::tiff("/usr/share/applications/gimp.desktop"),
+                crate::edit_in::EditInApp {
+                    path: "/opt/pureraw".into(),
+                    takes: crate::edit_in::Takes::Raw,
+                    ..Default::default()
+                },
             ],
             recent_folders: vec!["/home/x/Pictures/b".into(), "/mnt/gone/a".into()],
             recent_collections: vec!["collection-b".into(), "collection-a".into()],
@@ -1507,7 +1543,8 @@ mod tests {
                 exposure: true,
             },
             crop_start: "Last used".into(),
-            crop_last: "Custom 7:5".into(),
+            crop_last: "Custom 7:3".into(),
+            crop_saved_aspects: vec!["7:3".into(), "2.7:1".into()],
             crop_overlay: "Golden spiral".into(),
             crop_overlay_turn: 3,
             fill_choice: "Fast".into(),
@@ -1769,13 +1806,99 @@ mod tests {
     /// as a list of it and is written back as a list; an empty string
     /// is none; a list keeps its order; anything else is none, or left
     /// out of a list, at no cost to the rest of the file.
+    fn tiff(path: &str) -> crate::edit_in::EditInApp {
+        crate::edit_in::EditInApp::tiff(path)
+    }
+
+    /// What a build before raw apps makes of a list written here: 0.13.1's
+    /// own reader takes the paths and leaves the objects out, and its
+    /// next save writes the paths alone, which read here as the TIFF
+    /// apps they were. A list of plain TIFF apps goes through it whole.
+    #[test]
+    fn an_older_build_reads_the_paths_of_the_edit_in_apps() {
+        // `apps_leniently` as 0.13.1 has it.
+        fn older(v: serde_json::Value) -> Vec<String> {
+            match v {
+                serde_json::Value::String(s) if s.is_empty() => Vec::new(),
+                serde_json::Value::String(s) => vec![s],
+                serde_json::Value::Array(list) => {
+                    let mut apps: Vec<String> = Vec::new();
+                    for v in list {
+                        if let serde_json::Value::String(s) = v
+                            && !s.is_empty()
+                            && !apps.iter().any(|a| {
+                                crate::edit_in::same_app(std::path::Path::new(a), s.as_ref())
+                            })
+                        {
+                            apps.push(s);
+                        }
+                    }
+                    apps
+                }
+                _ => Vec::new(),
+            }
+        }
+        let through = |apps: &[crate::edit_in::EditInApp]| -> Vec<crate::edit_in::EditInApp> {
+            let here = Settings {
+                edit_in: apps.to_vec(),
+                ..Settings::default()
+            };
+            let written = serde_json::to_value(&here).unwrap();
+            let kept = older(written["edit_in"].clone());
+            let again = serde_json::json!({"edit_in": kept});
+            serde_json::from_value::<Settings>(again).unwrap().edit_in
+        };
+        let plain = [tiff("/b/gimp"), tiff("/a/krita")];
+        assert_eq!(through(&plain), plain);
+        let named = crate::edit_in::EditInApp {
+            name: Some("Krita".into()),
+            ..tiff("/a/krita")
+        };
+        let raw = crate::edit_in::EditInApp {
+            takes: crate::edit_in::Takes::Raw,
+            ..tiff("/opt/pureraw")
+        };
+        assert_eq!(through(&[tiff("/b/gimp"), named, raw]), [tiff("/b/gimp")]);
+    }
+
+    /// The network roots' rescan switched off is a zero on disk, never
+    /// a null: 0.13.1 reads the field as a plain number and, on
+    /// anything else, drops the whole file and starts on the defaults.
+    /// A file from before, a zero or a number, reads as it did.
+    #[test]
+    fn the_rescan_off_is_a_zero_an_older_build_reads() {
+        // The field as 0.13.1 has it, in a struct that takes a default
+        // for a field the file lacks, as its `Settings` does.
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Older {
+            network_poll_minutes: u64,
+        }
+        for minutes in [0, 25] {
+            let here = Settings {
+                network_poll_minutes: minutes,
+                ..Settings::default()
+            };
+            let written = serde_json::to_string(&here).unwrap();
+            let older: Older = serde_json::from_str(&written).expect("0.13.1 reads it");
+            assert_eq!(older.network_poll_minutes, minutes);
+        }
+        // What the field as an option wrote for off, which 0.13.1 refuses.
+        assert!(serde_json::from_str::<Older>(r#"{"network_poll_minutes": null}"#).is_err());
+        for minutes in [0, 10, 30] {
+            let old = format!(r#"{{"network_poll_minutes": {minutes}}}"#);
+            let read: Settings = serde_json::from_str(&old).unwrap();
+            assert_eq!(read.network_poll_minutes, minutes);
+        }
+    }
+
     #[test]
     fn the_edit_in_apps_are_read_from_one_app_or_a_list() {
         let read: Settings = serde_json::from_str("{}").unwrap();
         assert!(read.edit_in.is_empty());
         let old = r#"{"ui_scale": 150, "edit_in": "/Applications/Photoshop.app"}"#;
         let read: Settings = serde_json::from_str(old).unwrap();
-        assert_eq!(read.edit_in, ["/Applications/Photoshop.app"]);
+        assert_eq!(read.edit_in, [tiff("/Applications/Photoshop.app")]);
         let written = serde_json::to_value(&read).unwrap();
         assert_eq!(
             written["edit_in"],
@@ -1786,7 +1909,23 @@ mod tests {
         let read: Settings =
             serde_json::from_str(r#"{"edit_in": ["/b/gimp", 3, "", "/a/krita", "/b/gimp"]}"#)
                 .unwrap();
-        assert_eq!(read.edit_in, ["/b/gimp", "/a/krita"]);
+        assert_eq!(read.edit_in, [tiff("/b/gimp"), tiff("/a/krita")]);
+        // A raw app beside TIFF apps, each once whatever it takes.
+        let read: Settings = serde_json::from_str(
+            r#"{"edit_in": ["/b/gimp", {"path": "/opt/pureraw", "takes": "raw"},
+                {"path": "/b/gimp", "takes": "raw"}, {"takes": "raw"}]}"#,
+        )
+        .unwrap();
+        let raw = crate::edit_in::EditInApp {
+            path: "/opt/pureraw".into(),
+            takes: crate::edit_in::Takes::Raw,
+            ..Default::default()
+        };
+        assert_eq!(read.edit_in, [tiff("/b/gimp"), raw]);
+        assert_eq!(
+            serde_json::to_value(&read).unwrap()["edit_in"],
+            serde_json::json!(["/b/gimp", {"path": "/opt/pureraw", "takes": "raw"}])
+        );
         for text in [
             r#"{"ui_scale": 150, "edit_in": 3}"#,
             r#"{"ui_scale": 150, "edit_in": null}"#,

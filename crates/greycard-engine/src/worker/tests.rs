@@ -42,6 +42,7 @@ fn run_fake_set(
                 version: None,
                 turn: 0,
                 time_shift: 0,
+                said: Default::default(),
                 seed_blend: false,
                 moved_from: None,
                 out: dir.join("out").join(format!("{n}.jpg")),
@@ -2837,8 +2838,8 @@ fn a_develop_without_its_model_says_what_was_left_out() {
 
 /// A base made as the engine's stand-in for a learned denoiser
 /// whose model is missing keeps saying so when a later develop
-/// keeps it: that develop reports `Kept`, and the export of its
-/// picture must still say what it went without.
+/// keeps it: that develop reports the stand-in again, not `Kept`, and
+/// the export of its picture still says what it went without.
 #[test]
 fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
     let frame = Arc::new(aberrated_frame(160, 120));
@@ -2891,11 +2892,11 @@ fn a_kept_stand_in_base_still_says_its_denoiser_was_missing() {
     assert!(matches!(
         &second,
         Outcome::Developed {
-            learned: LearnedReport::Kept,
+            learned: LearnedReport::Missing(_) | LearnedReport::Failed(_),
             ..
         }
     ));
-    assert!(left_out_of(&second, None).is_empty(), "the outcome alone");
+    assert_eq!(left_out_of(&second, None).len(), 1, "the outcome alone");
     let said = left_out_of(&second, base.as_ref());
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].starts_with("the learned denoiser"), "{}", said[0]);
@@ -2984,6 +2985,104 @@ fn a_raw_s_develop_carries_its_body_s_baseline() {
     assert_eq!(
         base.expect("a base").meta.source,
         greycard_render::finish::Source::SCENE
+    );
+}
+
+/// A Fujifilm frame its dynamic range exposed two stops under: an edit
+/// made before the lift (none of its own) renders to the bit as on a
+/// frame whose lift was never read, as a build before rendered it; one
+/// with the frame's lift (`Edit::lift`, as its start is given it) opens
+/// two stops brighter under the shoulder, within an 8-bit level of the
+/// same edit at +2 on the slider (the display white further off bends
+/// the curve under it a little), with its sensor's clip still white and
+/// no more of it at white than before the lift or at +2.
+#[test]
+fn a_dr400_frame_nobody_developed_opens_two_stops_over_and_an_edit_made_as_it_was() {
+    use greycard_render::export::Pixels;
+    let mut frame = aberrated_frame(160, 120);
+    (frame.make, frame.model) = (crate::testing::GFX.0.into(), crate::testing::GFX.1.into());
+    // Exposed as a DR400 frame is: two stops and more under, its
+    // brightest corner at the sensor's clip.
+    if let greycard_core::raw::Samples::U16(s) = &mut frame.samples {
+        for (i, v) in s.iter_mut().enumerate() {
+            let (x, y) = (i % 160, i / 160);
+            *v = if x < 24 && y < 24 {
+                1100
+            } else {
+                100 + (*v - 100) / 16
+            };
+        }
+    }
+    let input = |lift: Option<f32>| {
+        let mut f = frame.clone();
+        f.shot.exposure_lift = lift;
+        Input::Raw(Arc::new(f))
+    };
+
+    let settings = greycard_render::export::Settings {
+        format: greycard_render::export::Format::Tiff,
+        sharpen: greycard_render::export::Sharpen::Off,
+        ..Default::default()
+    };
+    let mut ai = Ai::new();
+    let mut export = |input: &Input, edit: &Edit| {
+        let Input::Raw(f) = input else { unreachable!() };
+        let (r, _) = export_held(f, edit, None, &mut ai, &settings);
+        r
+    };
+    let dr400 = input(Some(2.0));
+    let made = export(&dr400, &Edit::default());
+    same_pixels(&made, &export(&input(None), &Edit::default()));
+
+    let lifted = Edit {
+        lift: greycard_edit::baseline::lift(Some(2.0)),
+        ..Edit::default()
+    };
+    let opened = export(&dr400, &lifted);
+    let mut slid = Edit::default();
+    slid.light.exposure = 2.0;
+    let slid = export(&dr400, &slid);
+    let sixteen = |r: &greycard_render::export::Rendered| match &r.pixels {
+        Pixels::Sixteen(p) => p.clone(),
+        _ => panic!("a TIFF is sixteen bits"),
+    };
+    let (made, opened, slid) = (sixteen(&made), sixteen(&opened), sixteen(&slid));
+    let mean = |p: &[u16]| p.iter().map(|v| f64::from(*v)).sum::<f64>() / p.len() as f64;
+    assert!(
+        mean(&opened) > mean(&made) * 1.5,
+        "{} {}",
+        mean(&opened),
+        mean(&made)
+    );
+    // Under the shoulder, where the display white has no say.
+    let under: Vec<(u16, u16)> = opened
+        .iter()
+        .zip(&slid)
+        .filter(|(a, b)| **a < 32768 && **b < 32768)
+        .map(|(a, b)| (*a, *b))
+        .collect();
+    assert!(under.len() > 1000, "{} channels under", under.len());
+    let worst = under.iter().map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(worst <= 257, "{worst} levels apart");
+    let white = |p: &[u16]| p.iter().filter(|v| **v == u16::MAX).count();
+    eprintln!(
+        "at white: made {}, opened {}, slid {}",
+        white(&made),
+        white(&opened),
+        white(&slid)
+    );
+    // The clip is white as it was, and no more of the frame with it
+    // than before the lift.
+    assert!(
+        white(&opened) >= 3 * 24 * 24 - 3 * 24 * 2,
+        "the clip is white"
+    );
+    assert!(white(&opened) <= white(&made), "clipped harder than before");
+    assert!(
+        white(&opened) <= white(&slid),
+        "{} at white against {}",
+        white(&opened),
+        white(&slid)
     );
 }
 
@@ -3362,6 +3461,82 @@ fn a_base_standing_in_for_the_learned_denoiser_is_taken_back() {
         "B from the shelf"
     );
     assert_eq!(shelf.len(), 1, "A's base alone on the shelf");
+}
+
+/// A frame whose learned denoiser did not run says so on every develop
+/// of it, not only the one that made its base: a turn's develop, on the
+/// base kept, and a return to the frame, its base taken back from the
+/// shelf, report the stand-in as the first develop did, never `Kept`,
+/// which the window reads as the learned denoiser's answer kept.
+#[test]
+fn a_base_standing_in_says_so_on_every_develop_of_it() {
+    use super::engine::{stands_in, swap_base};
+    use super::shelf::{Budget, Shelf};
+    let mut edit = Edit::default();
+    edit.noise.enabled = true;
+    edit.noise.learned = greycard_edit::Learned::Fast;
+    // A store of its own with nothing in it: the machine's may hold
+    // the model.
+    let ai = || Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let report = |frame: &Arc<RawFrame>, turn: u8, base: &mut Option<FrameKept>| {
+        let deliver: Deliver = Arc::new(|_| {});
+        let (outcome, _) = develop_job(
+            &Input::Raw(frame.clone()),
+            &edit,
+            turn,
+            1,
+            base,
+            &mut ai(),
+            None,
+            None,
+            &mut None,
+            &deliver,
+        );
+        match outcome {
+            Outcome::Developed { learned, .. } => learned,
+            _ => panic!("a develop"),
+        }
+    };
+    let stood_in =
+        |r: &LearnedReport| matches!(r, LearnedReport::Missing(_) | LearnedReport::Failed(_));
+    let a = Arc::new(aberrated_frame(120, 80));
+    let b = Arc::new(aberrated_frame(64, 48));
+    let (ka, kb) = (shelf_key("a.CR2", &a), shelf_key("b.CR2", &b));
+    let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+    let mut base = None;
+    let first = report(&a, 0, &mut base);
+    assert!(stood_in(&first), "the first develop: {first:?}");
+    let turned = report(&a, 1, &mut base);
+    assert!(
+        stood_in(&turned),
+        "a turn's develop, on the base kept: {turned:?}"
+    );
+    let swap =
+        |base: &mut Option<FrameKept>, shelf: &mut Shelf, from: &_, to: (&_, &Arc<RawFrame>)| {
+            swap_base(
+                base,
+                shelf,
+                (
+                    Some(Clone::clone(from)),
+                    Some((to.0, &Input::Raw(to.1.clone()))),
+                ),
+                (&edit, 1, &|e, x| stands_in(&ai(), e, x)),
+                None,
+                None,
+            );
+        };
+    swap(&mut base, &mut shelf, &ka, (&kb, &b));
+    report(&b, 1, &mut base);
+    swap(&mut base, &mut shelf, &kb, (&ka, &a));
+    assert!(
+        base.as_ref().is_some_and(|b| b.from_shelf),
+        "A from the shelf"
+    );
+    let back = report(&a, 1, &mut base);
+    assert!(
+        stood_in(&back),
+        "back on A, its base from the shelf: {back:?}"
+    );
 }
 
 /// On the GPU, a base shelved lets go of what it held on the device
@@ -4439,7 +4614,10 @@ fn walk_timing() {
         let sent = Instant::now();
         let open = match &edited {
             Some(_) => {
-                let (sidecar, _) = greycard_edit_io::on_disk::read_sidecar_said(path);
+                let (sidecar, _) = greycard_edit_io::on_disk::read_sidecar_said(
+                    path,
+                    greycard_edit_io::on_disk::Lift::Read,
+                );
                 Job::Open {
                     path: path.clone(),
                     version: None,
@@ -5101,7 +5279,12 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
     // base the panel's mask was not made from.
     for i in 0..5 {
         let at = start + tick * i;
-        super::engine::after_develop(&lock, (Vec::new(), vec![((1, 0), sky.clone(), None)]), at);
+        super::engine::after_develop(
+            &lock,
+            (Vec::new(), vec![((1, 0), sky.clone(), None)]),
+            None,
+            at,
+        );
         let mut q = lock.lock().unwrap();
         super::engine::settle_due(&mut q, at + tick / 2);
         assert!(q.masks.is_empty(), "nothing made during the drag ({i})");
@@ -5112,7 +5295,7 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
         let left = masks::settling_left(&q.settling, last).unwrap();
         assert_eq!(left, masks::SETTLE, "due a settle after the last develop");
         super::engine::settle_due(&mut q, last + masks::SETTLE);
-        let queued: Vec<_> = q.masks.iter().map(|(k, s, _)| (*k, s.clone())).collect();
+        let queued: Vec<_> = q.masks.iter().map(|(k, s, ..)| (*k, s.clone())).collect();
         assert_eq!(queued, vec![((1, 0), sky.clone())], "one mask job");
         assert!(q.settling.is_none());
         q.masks.clear();
@@ -5122,8 +5305,18 @@ fn a_drag_s_new_bases_ask_for_their_masks_once_after_it() {
     // A develop back on the mask's own base asks nothing, and lets go of
     // what a drag's earlier develop held; a fill's moved patches are
     // asked for at once.
-    super::engine::after_develop(&lock, (Vec::new(), vec![((1, 0), sky.clone(), None)]), last);
-    super::engine::after_develop(&lock, (vec![((2, 0), sky.clone(), None)], Vec::new()), last);
+    super::engine::after_develop(
+        &lock,
+        (Vec::new(), vec![((1, 0), sky.clone(), None)]),
+        None,
+        last,
+    );
+    super::engine::after_develop(
+        &lock,
+        (vec![((2, 0), sky.clone(), None)], Vec::new()),
+        None,
+        last,
+    );
     let mut q = lock.lock().unwrap();
     assert!(q.settling.is_none());
     assert_eq!(q.masks.len(), 1);
@@ -5140,16 +5333,17 @@ fn a_mask_asked_again_leaves_a_queued_ask_of_the_same_key() {
     lock.lock()
         .unwrap()
         .masks
-        .push_back(((1, 0), sky.clone(), None));
+        .push_back(((1, 0), sky.clone(), None, None));
     super::engine::ask_again(
         &lock,
         vec![
             ((1, 0), Shape::Subject {}, None),
             ((2, 0), Shape::Subject {}, None),
         ],
+        None,
     );
     let q = lock.lock().unwrap();
-    let queued: Vec<_> = q.masks.iter().map(|(k, s, _)| (*k, s.clone())).collect();
+    let queued: Vec<_> = q.masks.iter().map(|(k, s, ..)| (*k, s.clone())).collect();
     assert_eq!(queued, vec![((1, 0), sky), ((2, 0), Shape::Subject {})]);
 }
 
@@ -5784,6 +5978,7 @@ fn the_edits_pictures_are_refined() {
             white: developed.white.clone(),
             detail: developed.detail.clone(),
             camera: developed.camera,
+            own_curve: developed.own_curve.clone(),
         };
         (
             developed.guide.picture.is_some(),
@@ -6104,6 +6299,74 @@ fn at(image: &WorkingImage, u: f32) -> f32 {
     image.data[(y * image.width + x) * 3]
 }
 
+/// A removal whose window is past the remove's largest is made by LaMa,
+/// as before, and its start says so (issue 310): `lesser` on its
+/// `Filling`, and not on a removal the remove makes, nor on a Patch.
+#[test]
+fn a_removal_past_the_remove_s_largest_says_so_as_it_starts() {
+    use greycard_edit::retouch::{Method, Patch};
+    let mut image = WorkingImage::new(4400, 300);
+    image.data.fill(0.4);
+    let fill = |id, points: Vec<[f32; 2]>, remove| Patch {
+        id,
+        method: Method::Fill,
+        points,
+        radius: 0.004,
+        remove,
+        ..Default::default()
+    };
+    let edit = Edit {
+        retouch: Retouch {
+            enabled: true,
+            patches: vec![
+                // Across the frame: a window past 4096.
+                fill(1, vec![[0.02, 0.034], [0.98, 0.034]], true),
+                fill(2, vec![[0.5, 0.034]], true),
+                fill(3, vec![[0.3, 0.034]], false),
+            ],
+        },
+        ..Default::default()
+    };
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    ai.fill_by_test = Some(0.9);
+    let input = picture_input(&Arc::new(image));
+    let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let deliver: Deliver = {
+        let said = said.clone();
+        Arc::new(move |o| {
+            if let Outcome::Filling { name, lesser, .. } = o {
+                said.lock().unwrap().push((name, lesser));
+            }
+        })
+    };
+    let mut base = None;
+    let mut round = Round::first();
+    for _ in 0..4 {
+        develop_round(
+            &input,
+            &edit,
+            0,
+            1,
+            &mut base,
+            &mut ai,
+            (None, None),
+            &mut None,
+            &deliver,
+            &mut round,
+            &crate::walk::NoHold,
+        );
+        round = Round::next(round.ahead);
+    }
+    assert_eq!(
+        *said.lock().unwrap(),
+        [
+            ("Fill 1".to_string(), true),
+            ("Fill 2".to_string(), false),
+            ("Fill 3".to_string(), false)
+        ]
+    );
+}
+
 /// The window's develop delivers its picture before its fills, with
 /// each left as it was; each round after makes the next, says where
 /// the develop's count is, and delivers the picture with it in; the
@@ -6256,6 +6519,129 @@ fn a_fill_remade_for_a_crop_shows_the_old_one_until_it_lands() {
     round = Round::next(round.ahead);
     let (_, v) = develop(&edit, &mut ai, &mut round, &mut base);
     assert_eq!(v, 0.4, "a failed fill has no stand-in");
+}
+
+/// A Fill that did not run (no fill model in the store, or no ONNX
+/// Runtime here) is said so on every develop of the frame, not only
+/// the one that left it: a develop past the retouch, its patched
+/// picture kept, says it again as the first did, and the export's
+/// words for it with it. A fill it is told to try again is asked
+/// for once more.
+#[test]
+fn a_fill_that_did_not_run_says_so_on_every_develop() {
+    use greycard_edit::retouch::{Method, Patch};
+    let mut image = WorkingImage::new(256, 256);
+    image.data.fill(0.4);
+    let input = picture_input(&Arc::new(image));
+    let mut edit = Edit {
+        retouch: Retouch {
+            enabled: true,
+            patches: vec![Patch {
+                id: 1,
+                method: Method::Fill,
+                points: vec![[0.5, 0.5]],
+                radius: 0.04,
+                ..Default::default()
+            }],
+        },
+        ..Default::default()
+    };
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let deliver: Deliver = Arc::new(|_| {});
+    let mut base = None;
+    let mut develop = |edit: &Edit, ai: &mut Ai| {
+        let (outcome, _) = develop_round(
+            &input,
+            edit,
+            0,
+            1,
+            &mut base,
+            ai,
+            (None, None),
+            &mut None,
+            &deliver,
+            &mut Round::first(),
+            &crate::walk::NoHold,
+        );
+        let Outcome::Developed { fills, .. } = outcome else {
+            panic!("developed");
+        };
+        fills
+    };
+    let said = |fills: &FillReport| {
+        let mut names: Vec<String> = fills.missing.iter().map(|(n, _)| n.clone()).collect();
+        names.extend(fills.failed.iter().map(|(n, _)| n.clone()));
+        names
+    };
+    // No runtime is for good only where none can be fetched.
+    let runtime_off = greycard_ai::runtime::status().is_err();
+    let for_good = runtime_off && greycard_ai::runtime::fetchable().is_none();
+    let first = develop(&edit, &mut ai);
+    assert_eq!(said(&first), ["Fill 1"], "the first develop: {first:?}");
+    assert_eq!(first.never.len(), usize::from(for_good), "{first:?}");
+    // A slider past the retouch: its patched picture is kept.
+    edit.detail.enabled = true;
+    edit.detail.clarity = 0.3;
+    let kept = develop(&edit, &mut ai);
+    assert_eq!(said(&kept), ["Fill 1"], "past the retouch: {kept:?}");
+    assert_eq!(kept.never, first.never);
+    assert_eq!(
+        super::engine::left_out_words(&LearnedReport::Off, None, &kept),
+        super::engine::left_out_words(&LearnedReport::Off, None, &first),
+    );
+    assert!(kept.pending.is_empty(), "nothing to make: {kept:?}");
+
+    // A fill that failed when it ran is kept as failed, said on a
+    // develop past it; told to try again, it is still to come.
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    ai.fill_by_test = Some(0.9);
+    let image = WorkingImage::new(256, 256);
+    let patch = edit.retouch.patches[0].clone();
+    let region = patch.region(256, 256).expect("a region");
+    let (window, _) = ai.window_of(&patch, &region, &image);
+    ai.remember_failure(&patch, window, (256, 256), "bad input".into());
+    let failed = develop(&edit, &mut ai);
+    assert_eq!(
+        failed.failed,
+        [("Fill 1".to_string(), "bad input".to_string())]
+    );
+    assert!(failed.never.is_empty(), "a failure is tried again");
+    edit.detail.clarity = 0.4;
+    let kept = develop(&edit, &mut ai);
+    assert_eq!(kept.failed, failed.failed, "past the retouch");
+    ai.try_fill_again(1);
+    edit.detail.clarity = 0.5;
+    let again = develop(&edit, &mut ai);
+    assert!(again.failed.is_empty(), "{again:?}");
+    assert_eq!(again.pending, [1], "asked for again");
+}
+
+/// A try again pressed on a frame since left lets go of no failure of
+/// the frame open now, whose patch of that id is another; pressed on
+/// the frame open, it lets its failure go.
+#[test]
+fn a_fills_try_again_of_a_frame_left_is_let_go() {
+    use greycard_edit::retouch::{Method, Patch};
+    let patch = Patch {
+        id: 1,
+        method: Method::Fill,
+        points: vec![[0.5, 0.5]],
+        radius: 0.04,
+        ..Default::default()
+    };
+    let image = WorkingImage::new(256, 256);
+    let region = patch.region(256, 256).expect("a region");
+    let mut ai = Ai::for_test(greycard_ai::Store::at("no-store"), Vec::new());
+    let (window, _) = ai.window_of(&patch, &region, &image);
+    ai.remember_failure(&patch, window, (256, 256), "bad input".into());
+    let (a, b) = (std::path::Path::new("a.CR3"), std::path::Path::new("b.CR3"));
+    super::engine::fill_again(&mut ai, 1, Some(a), Some(b));
+    assert!(
+        ai.failed_before(&patch, &region, &image).is_some(),
+        "another frame's failure kept"
+    );
+    super::engine::fill_again(&mut ai, 1, Some(b), Some(b));
+    assert_eq!(ai.failed_before(&patch, &region, &image), None, "let go");
 }
 
 /// A removal remade for a crop on a card that refuses it each round:
@@ -7329,6 +7715,7 @@ fn a_set_short_by_the_engines_own_sets_waits_for_nothing() {
             version: None,
             turn: 0,
             time_shift: 0,
+            said: Default::default(),
             seed_blend: false,
             out: dir.join(format!("waits-none-{i}.jpg")),
             moved_from: None,
@@ -7401,6 +7788,7 @@ fn a_set_short_of_the_card_waits_once() {
             version: None,
             turn: 0,
             time_shift: 0,
+            said: Default::default(),
             seed_blend: false,
             out: dir.join(format!("waits-once-{i}.jpg")),
             moved_from: None,
@@ -7745,6 +8133,7 @@ fn a_set_short_of_the_card_gives_it_back_once() {
         version: None,
         turn: 0,
         time_shift: 0,
+        said: Default::default(),
         seed_blend: false,
         out: dir.join(format!("short-set-{i}.jpg")),
         moved_from: None,
@@ -7806,6 +8195,7 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
         version: None,
         turn: 0,
         time_shift: 0,
+        said: Default::default(),
         seed_blend: false,
         out: dir.join(format!("short-set-big-{i}.jpg")),
         moved_from: None,
@@ -7825,8 +8215,11 @@ fn a_set_short_of_1024_alone_is_written_at_512() {
 }
 
 /// A set canceled while its frame runs, its big removal refused at
-/// 1024 with nothing to give back: the frame is not tried again at 512,
-/// and fails as a canceled frame short of the card does.
+/// 1024 with nothing to give back: the cancel stops the frame, which is
+/// counted canceled and never tried again at 512, so its fills are
+/// asked for once (an uncanceled set's frame is tried again and asks
+/// for them a second time, `a_set_short_of_1024_alone_is_written_at_512`
+/// above).
 #[test]
 fn a_canceled_set_is_not_tried_again_at_512() {
     const GIB: u64 = 1 << 30;
@@ -7840,9 +8233,15 @@ fn a_canceled_set_is_not_tried_again_at_512() {
     let (tx, rx) = std::sync::mpsc::channel();
     let tx = Mutex::new(tx);
     let canceling = set.clone();
+    // The set frame's fills asked for (its generation is none of the
+    // window's develops'), the cancel pressed as the first starts.
+    let fills = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = fills.clone();
     let worker = Worker::new(move |o| match o {
-        // Canceled as its first fill starts.
-        Outcome::Filling { .. } => canceling.cancel(),
+        Outcome::Filling { generation: 0, .. } => {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            canceling.cancel();
+        }
         Outcome::SetFrameDone { done, .. } => tx.lock().unwrap().send(done).unwrap(),
         _ => {}
     });
@@ -7868,6 +8267,7 @@ fn a_canceled_set_is_not_tried_again_at_512() {
             version: None,
             turn: 0,
             time_shift: 0,
+            said: Default::default(),
             seed_blend: false,
             out: dir.join("short-set-cancel.jpg"),
             moved_from: None,
@@ -7876,11 +8276,13 @@ fn a_canceled_set_is_not_tried_again_at_512() {
     let done = rx
         .recv_timeout(std::time::Duration::from_secs(600))
         .expect("the frame done");
-    assert!(
-        matches!(done, crate::queue::Done::Failed { .. }),
-        "{done:?}"
-    );
+    assert!(matches!(done, crate::queue::Done::Canceled), "{done:?}");
     worker.stop();
+    let fills = fills.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        (1..=3).contains(&fills),
+        "one pass of its fills, not two: {fills}"
+    );
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -8037,6 +8439,47 @@ fn a_learned_mask_not_made_yet_is_asked_for_after_the_picture() {
     });
     until("the ask is answered", &|| seen.lock().unwrap().len() == 2);
     assert_eq!(seen.lock().unwrap()[1], Seen::MaskFailed((1, 0)));
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A mask the window asked for on one frame, still queued when the next
+/// is opened, is let go: never made on the next frame's picture and
+/// answered as that frame's, which has no mask at all.
+#[test]
+fn a_mask_asked_for_a_frame_left_is_not_made_on_the_next() {
+    let (dir, paths, edit, store) =
+        sky_frames("mask-left", &[("asked.dng", None), ("bare.dng", None)]);
+    let (worker, seen) = seeing_worker(store);
+    // Sent at once, while the worker opens the first: the mask waits
+    // behind the second open, which goes ahead of it.
+    worker.send(open_with(&paths[0], &edit, 1));
+    worker.send(Job::Mask {
+        key: (1, 0),
+        shape: Shape::Sky { picks: Vec::new() },
+        model: None,
+    });
+    let mut bare = open_with(&paths[1], &Edit::default(), 2);
+    if let Job::Open { learned, .. } = &mut bare {
+        learned.clear();
+    }
+    worker.send(bare);
+    until("the second open develops", &|| {
+        seen.lock().unwrap().contains(&Seen::Developed(2))
+    });
+    std::thread::sleep(masks::SETTLE + std::time::Duration::from_millis(300));
+    let masks: Vec<Seen> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|s| !matches!(s, Seen::Developed(_)))
+        .cloned()
+        .collect();
+    assert_eq!(
+        masks,
+        Vec::new(),
+        "nothing made or failed on the bare frame"
+    );
     worker.stop();
     crate::testing::remove_dir_retry(&dir);
 }
@@ -8531,7 +8974,8 @@ fn a_develop_of_a_frame_whose_open_failed_is_that_failure() {
 
 /// Two opens in quick succession: the second, and a develop of its
 /// frame folded into it as it waits, are not the first's, which reads
-/// its file meanwhile and lands at its own generation.
+/// its file meanwhile and says it at its own generation; its develop,
+/// of a frame the window has left, gives way to the second open.
 #[test]
 fn two_opens_in_quick_succession_land_each_at_its_own() {
     let (dir, paths) = dngs("open-read-two", &["rf-1.dng", "rf-2.dng"], 64, 48);
@@ -8540,16 +8984,11 @@ fn two_opens_in_quick_succession_land_each_at_its_own() {
     worker.send(open_of(&paths[1], Edit::default(), 2));
     worker.send(develop_of(&paths[1], hazed(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8747,16 +9186,12 @@ fn a_develop_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    // The first open's develop gives way to the open under the new path.
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8780,16 +9215,12 @@ fn an_open_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 3));
     drop(go);
-    let all = next_said(&said, 4);
+    // The first open's develop gives way to the open under the new path.
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(3),
-                Said::Developed(3, ..)
-            ]
+            [Said::Opened(1), Said::Opened(3), Said::Developed(3, ..)]
         ),
         "{all:?}"
     );
@@ -8799,10 +9230,10 @@ fn an_open_waiting_when_its_file_moves_gives_way_to_the_open_again() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// An open running when its file moves finishes on what it read and
-/// says so at its own generation, which the window, waiting on the open
-/// again, refuses; that open then sets the new path, and the frame
-/// develops under it.
+/// An open running when its file moves says what it read at its own
+/// generation, which the window, waiting on the open again, refuses,
+/// and its develop gives way to that open; that open then sets the new
+/// path, and the frame develops under it.
 #[test]
 fn an_open_running_when_its_file_moves_is_followed_by_the_open_again() {
     let (dir, paths) = dngs("moved-running", &["mr-A.dng"], 64, 48);
@@ -8812,16 +9243,11 @@ fn an_open_running_when_its_file_moves_is_followed_by_the_open_again() {
     std::fs::rename(a, &to).unwrap();
     worker.send(open_of(&to, Edit::default(), 2));
     drop(go);
-    let all = next_said(&said, 4);
+    let all = next_said(&said, 3);
     assert!(
         matches!(
             all[..],
-            [
-                Said::Opened(1),
-                Said::Developed(1, ..),
-                Said::Opened(2),
-                Said::Developed(2, ..)
-            ]
+            [Said::Opened(1), Said::Opened(2), Said::Developed(2, ..)]
         ),
         "{all:?}"
     );
@@ -8861,6 +9287,7 @@ fn read_first_at(path: &std::path::Path, version: Option<&str>, side: Side) -> N
     Neighbor {
         read_first: Some(super::ReadFirst {
             version: version.map(Arc::from),
+            fresh: Default::default(),
         }),
         ..neighbor_at(path, Edit::default(), side)
     }
@@ -9039,6 +9466,7 @@ fn the_read_first_takes_no_lightroom_develop() {
         Some(greycard_edit::Placement::Beside),
         greycard_edit_io::on_disk::Fresh::default(),
         |_, _| None,
+        greycard_edit_io::on_disk::Lift::Read,
     );
     assert_ne!(folder_as_it_is(&dir), before, "the window's read takes it");
     crate::testing::remove_dir_retry(&dir);
@@ -9225,16 +9653,63 @@ fn the_read_first_gives_way_before_and_after_the_read() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Which save is made now (`keep::next`): one of the open frame waits
+/// for the editor's quiet, unless a develop waits or the worker stops;
+/// one of another frame passes it at once; and a save that waits is no
+/// request a prefetch gives way to.
+#[test]
+fn a_save_of_the_open_frame_waits_for_quiet_and_others_pass_it() {
+    use super::keep::{QUIET, next};
+    let edited = crate::edited_pictures::Edited::new(Arc::new(Mutex::new(None)));
+    let open = Frame::file("open.dng");
+    edited.set_open(Some(open.clone()));
+    let keep = |frame: &Frame| Job::Keep {
+        frame: frame.clone(),
+        edit: Edit::default(),
+        turn: 0,
+        iso: None,
+    };
+    let mut q = Queue::default();
+    assert_eq!(next(&q, &edited), Err(None), "none waits");
+    q.keeps.push_back(keep(&open));
+    // Touched before each check, each within the quiet however slow the
+    // machine.
+    edited.touch();
+    let Err(Some(wait)) = next(&q, &edited) else {
+        panic!("the open frame's waits");
+    };
+    assert!(wait <= QUIET);
+    edited.touch();
+    assert!(!super::prefetch::asked(&q, true, next(&q, &edited).is_ok()));
+    q.keeps.push_back(keep(&Frame::file("other.dng")));
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(1), "another frame's passes it");
+    q.keeps.pop_back();
+    q.develop = Some(open_default(std::path::Path::new("open.dng"), 2));
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(0), "ahead of a develop");
+    q.develop = None;
+    q.stopping = true;
+    edited.touch();
+    assert_eq!(next(&q, &edited), Ok(0), "stopping");
+    q.stopping = false;
+    std::thread::sleep(QUIET);
+    assert_eq!(next(&q, &edited), Ok(0), "quiet");
+}
+
 /// What the read asks is anything at all queued, the open of any frame
 /// and a save among them; nothing queued, nothing.
 #[test]
 fn the_read_first_asks_whether_anything_is_queued() {
     use super::prefetch::asked;
     let mut q = Queue::default();
-    assert!(!asked(&q, true));
-    assert!(asked(&q, false), "the editor left");
+    assert!(!asked(&q, true, !q.keeps.is_empty()));
+    assert!(asked(&q, false, false), "the editor left");
     q.develop = Some(open_default(std::path::Path::new("b.dng"), 2));
-    assert!(asked(&q, true), "an open, even of its own frame");
+    assert!(
+        asked(&q, true, !q.keeps.is_empty()),
+        "an open, even of its own frame"
+    );
     q.develop = None;
     q.keeps.push_back(Job::Keep {
         frame: Frame::file("a.dng"),
@@ -9242,28 +9717,33 @@ fn the_read_first_asks_whether_anything_is_queued() {
         turn: 0,
         iso: None,
     });
-    assert!(asked(&q, true), "a save");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "a save");
     q.keeps.clear();
     q.mask_picture = Some(Job::MaskPicture {
         edit: Box::new(Edit::default()),
         generation: 1,
     });
-    assert!(asked(&q, true), "the refined masks' picture");
+    assert!(
+        asked(&q, true, !q.keeps.is_empty()),
+        "the refined masks' picture"
+    );
     q.mask_picture = None;
     q.gpu_lost = Some(true);
-    assert!(asked(&q, true), "the device lost");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "the device lost");
     q.gpu_lost = None;
     // Masks settling: not while they wait, once they are due.
     q.settling = Some(super::masks::Settling {
         due: Instant::now() + std::time::Duration::from_secs(60),
         asks: Vec::new(),
+        of: None,
     });
-    assert!(!asked(&q, true), "settling");
+    assert!(!asked(&q, true, !q.keeps.is_empty()), "settling");
     q.settling = Some(super::masks::Settling {
         due: Instant::now() - std::time::Duration::from_millis(1),
         asks: Vec::new(),
+        of: None,
     });
-    assert!(asked(&q, true), "settled");
+    assert!(asked(&q, true, !q.keeps.is_empty()), "settled");
 }
 
 /// A line never developed is read first with its seed still to come,
@@ -9300,6 +9780,41 @@ fn a_line_never_developed_is_read_first_with_its_seed_to_come() {
     assert_eq!(read(None), (true, 2), "the file's own, turned");
     assert_eq!(read(Some(&fresh)), (true, 2), "a version never developed");
     assert_eq!(read(Some(&edited)), (false, 2), "an edited version");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A neighbor whose sidecar holds a rating and no state (§724) is read
+/// first with the lens section the window's switch for new edits says,
+/// the edit its open will send (issue 327); one with an edit recorded
+/// keeps its own.
+#[test]
+fn a_neighbor_never_developed_is_read_first_as_the_lens_switch_says() {
+    use super::prefetch::Peeked;
+    let (dir, paths) = dngs(
+        "prefetch-read-lens",
+        &["pf-rf-lens-B.dng", "pf-rf-lens-C.dng"],
+        64,
+        48,
+    );
+    let mut rated = greycard_edit::Sidecar::default();
+    rated.meta.rating = 3;
+    rated
+        .save_unchecked(&paths[0], greycard_edit::Placement::Beside)
+        .expect("written");
+    write_sidecar(&paths[1], white_at(6500.0), 0);
+    let lens = |path: &std::path::Path, on: bool| {
+        let mut n = read_first_at(path, None, Side::Next);
+        if let Some(first) = n.read_first.as_mut() {
+            first.fresh = greycard_edit_io::on_disk::Fresh { lens: on };
+        }
+        match peek(&n, &|| false) {
+            Peeked::Ready(ready) => ready.edit.lens.enabled,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!(!lens(&paths[0], false), "the switch off");
+    assert!(lens(&paths[0], true), "the switch on");
+    assert!(lens(&paths[1], false), "its own");
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -9653,6 +10168,7 @@ fn a_set_queued_behind_another_sees_its_last_file() {
             version: None,
             turn: 0,
             time_shift: 0,
+            said: Default::default(),
             seed_blend: false,
             out: out.clone(),
             moved_from: None,
@@ -9727,6 +10243,7 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
                 version: None,
                 turn: 0,
                 time_shift: 0,
+                said: Default::default(),
                 seed_blend: false,
                 out: dir.join(format!("beside-{i}.jpg")),
                 moved_from: None,
@@ -9751,4 +10268,542 @@ fn a_set_s_frames_are_written_beside_the_next_develop_with_room() {
         worker.stop();
         crate::testing::remove_dir_retry(&dir);
     }
+}
+
+/// A window whose take back is done on the test's thread, as the
+/// window's own is done on its event loop: asked from the worker, it
+/// waits there for the test to answer.
+struct SlowWindow {
+    lent: std::sync::atomic::AtomicUsize,
+    asked: Mutex<std::sync::mpsc::Sender<()>>,
+    done: Mutex<std::sync::mpsc::Receiver<()>>,
+    /// Where given, each lend says so on the first and waits on the
+    /// second before it answers.
+    lending: Option<Lending>,
+}
+
+/// A lend's word that it was asked, and the word it waits on.
+type Lending = (
+    Mutex<std::sync::mpsc::Sender<()>>,
+    Mutex<std::sync::mpsc::Receiver<()>>,
+);
+
+impl crate::ai::WindowCard for SlowWindow {
+    fn lend(&self) -> crate::ai::WindowLent {
+        self.lent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some((said, go)) = &self.lending {
+            let _ = said.lock().unwrap().send(());
+            let _ = go
+                .lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(60));
+        }
+        crate::ai::WindowLent::lent(vec![("the developed picture", 1 << 29)])
+    }
+
+    fn take_back(&self) {
+        let _ = self.asked.lock().unwrap().send(());
+        let _ = self
+            .done
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(60));
+    }
+}
+
+/// The window lends its pictures for the open frame's first removal
+/// short of the card, and the loan stands across the fills after it.
+/// It is taken back once, after the last fill's picture is delivered,
+/// and the worker waits for the window to have them up before its next
+/// job (a mask here) reads the card: the window's answer held back,
+/// the mask is not made.
+#[test]
+fn the_worker_waits_for_the_windows_pictures_before_its_next_job() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan", 0.9, (128, 96));
+    // 5.9 free, the engine's 0.2 not enough for a cold 6.3, the
+    // window's 0.5 more than enough.
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: None,
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    worker.send(Job::Mask {
+        key: (1, 0),
+        shape: Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.8, 0.5],
+        },
+        model: None,
+    });
+    // The take back asked: by then every fill's picture was delivered,
+    // and the mask not made.
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    let said: Vec<String> = rx.try_iter().collect();
+    assert_eq!(
+        said,
+        [
+            "developed 1: [1, 2, 3]",
+            "filling 1: Fill 1",
+            "developed 1: [2, 3]",
+            "filling 1: Fill 2",
+            "developed 1: [3]",
+            "filling 1: Fill 3",
+            "developed 1: []",
+        ]
+    );
+    assert_eq!(window.lent.load(Ordering::Relaxed), 1, "lent once");
+    // The window's answer held back: the worker waits for it.
+    assert!(
+        rx.recv_timeout(Duration::from_millis(300)).is_err(),
+        "nothing done before the pictures are up"
+    );
+    done_tx.send(()).unwrap();
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(60)).as_deref(),
+        Ok("mask")
+    );
+    assert!(asked_rx.try_recv().is_err(), "taken back once");
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// With nothing asked after the open frame's last fill, the worker still
+/// has the window's pictures back before it waits for work: a loan is
+/// never left standing over an idle worker.
+#[test]
+fn an_idle_worker_has_the_windows_pictures_back() {
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan-idle", 0.9, (128, 96));
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: None,
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    assert_eq!(
+        rx.try_iter().last().as_deref(),
+        Some("developed 1: []"),
+        "after the last fill's picture"
+    );
+    done_tx.send(()).unwrap();
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A window that lends half a GiB and holds every texture delivered to
+/// it on the card until it is asked for its pictures back, as the real
+/// one holds a picture landed while lent until it has read it back.
+#[derive(Default)]
+struct HoldingWindow {
+    lent: std::sync::atomic::AtomicBool,
+    held: Arc<std::sync::atomic::AtomicU64>,
+    textures: Mutex<Vec<greycard_gpu::wgpu::Texture>>,
+    /// Textures delivered while lent.
+    while_lent: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::ai::WindowCard for HoldingWindow {
+    fn lend(&self) -> crate::ai::WindowLent {
+        self.lent.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::ai::WindowLent::lent(vec![("the developed picture", 1 << 29)])
+    }
+
+    fn take_back(&self) {
+        self.lent.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.textures.lock().unwrap().clear();
+        self.held.store(0, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Under the window's loan each fill's picture reaches the window in
+/// memory, never as a texture of the frame's size: the next removal
+/// reads the card without it. The test's card is short of each removal
+/// by any byte the window holds.
+#[test]
+fn the_removals_under_a_loan_deliver_their_pictures_in_memory() {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    let Some(ctx) = greycard_gpu::Context::own().ok() else {
+        skipped("the removals' pictures under a loan");
+        return;
+    };
+    let (dir, paths) = dngs("loan-memory", &["loan-memory.dng"], 128, 96);
+    let window = Arc::new(HoldingWindow::default());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = Mutex::new(tx);
+    let seen = window.clone();
+    let worker = Worker::new(move |o| {
+        if let Outcome::Developed { image, fills, .. } = o {
+            if let Developed::Texture(t) = image
+                && seen.lent.load(Ordering::Relaxed)
+            {
+                seen.while_lent.fetch_add(1, Ordering::Relaxed);
+                let bytes = u64::from(t.width()) * u64::from(t.height()) * 8;
+                seen.held.fetch_add(bytes, Ordering::Relaxed);
+                seen.textures.lock().unwrap().push(t);
+            }
+            let short: Vec<String> = fills.short.iter().map(|(n, ..)| n.clone()).collect();
+            tx.lock().unwrap().send((fills.pending, short)).unwrap();
+        }
+    });
+    worker.fill_by_test(0.9);
+    // Nothing of the engine's kept to let go, which would cover a held
+    // texture's bytes.
+    ctx.keep_local_contrast_planes(false);
+    ctx.keep_sharpen_planes(false);
+    worker.set_context(ctx);
+    // Exactly the need once the window has lent.
+    worker.free_by_test(crate::ai::remove_needs(512, false) - (1 << 29), 0, 0);
+    worker.held_by_test(window.held.clone());
+    worker.set_window_card(window.clone());
+    worker.send(Job::Open {
+        path: paths[0].to_path_buf(),
+        version: None,
+        edit: three_removes(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    let mut short = Vec::new();
+    loop {
+        let (pending, s) = rx
+            .recv_timeout(Duration::from_secs(120))
+            .expect("a develop");
+        short.extend(s);
+        if pending.is_empty() {
+            break;
+        }
+    }
+    assert!(short.is_empty(), "short of {short:?}");
+    assert_eq!(window.while_lent.load(Ordering::Relaxed), 0);
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A develop asked for while a removal has the window's pictures lent
+/// (a slider moved during the fills) is not made until they are back:
+/// the worker takes them back before it, whatever the queue holds.
+#[test]
+fn a_develop_during_the_removals_waits_for_the_windows_pictures() {
+    use std::time::Duration;
+    const GIB: u64 = 1 << 30;
+    let (worker, dir, path, rx, go) = fill_worker_at("window-loan-develop", 0.9, (128, 96));
+    worker.free_by_test(59 * GIB / 10, 0, 0);
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    worker.fills_release_by_test(2 * GIB / 10, calls);
+    let (asked_tx, asked_rx) = std::sync::mpsc::channel();
+    let (done_tx, done_rx) = std::sync::mpsc::channel();
+    let (said_tx, said_rx) = std::sync::mpsc::channel();
+    let (lend_tx, lend_rx) = std::sync::mpsc::channel();
+    let window = Arc::new(SlowWindow {
+        lent: Default::default(),
+        asked: Mutex::new(asked_tx),
+        done: Mutex::new(done_rx),
+        lending: Some((Mutex::new(said_tx), Mutex::new(lend_rx))),
+    });
+    worker.set_window_card(window.clone());
+    go.send(()).unwrap();
+    let edit = three_removes();
+    worker.send(Job::Open {
+        path: path.to_path_buf(),
+        version: None,
+        edit: edit.clone(),
+        generation: 1,
+        seed_blend: false,
+        turn: 0,
+        stance_known: false,
+        learned: Vec::new(),
+    });
+    // The first removal lending: a develop asked for meanwhile.
+    said_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the window asked to lend");
+    worker.send(Job::Develop {
+        edit,
+        generation: 2,
+        turn: 0,
+        of: None,
+    });
+    lend_tx.send(()).unwrap();
+    asked_rx
+        .recv_timeout(Duration::from_secs(60))
+        .expect("the pictures asked back");
+    let said: Vec<String> = rx.try_iter().collect();
+    assert!(
+        !said.iter().any(|s| s.starts_with("developed 2")),
+        "the develop waits for the pictures: {said:?}"
+    );
+    done_tx.send(()).unwrap();
+    loop {
+        let s = rx
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the develop");
+        if s.starts_with("developed 2") {
+            break;
+        }
+    }
+    worker.stop();
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A slider kept moving on the open frame for `long`, a move every
+/// `every`: the largest gap between two moves, which a test of what
+/// waits for the editor's quiet checks against that quiet, since a
+/// loaded machine may oversleep one.
+fn keep_moving(
+    worker: &Worker,
+    long: std::time::Duration,
+    every: std::time::Duration,
+) -> std::time::Duration {
+    let moving = Instant::now();
+    let mut last = Instant::now();
+    let mut gap = std::time::Duration::ZERO;
+    while moving.elapsed() < long {
+        worker.window_at_work();
+        gap = gap.max(last.elapsed());
+        last = Instant::now();
+        // Not a sleep: a Mac's runner coalesces a 5 ms sleep into 45,
+        // longer than the quiet under test, at every try.
+        while last.elapsed() < every {
+            std::thread::yield_now();
+        }
+    }
+    gap.max(last.elapsed())
+}
+
+/// How many times a test whose moves overslept the quiet is run again
+/// before it is given up as a machine too loaded to say.
+const OVERSLEPT_TRIES: usize = 4;
+
+/// A slider moved on the open frame (the window's preview, which asks
+/// the worker for nothing) has a prefetch under way give way at its next
+/// stage, said as the window's doing, and none begins again until the
+/// window has rested.
+#[test]
+fn a_prefetch_gives_way_to_the_window_at_work_and_waits_for_its_rest() {
+    use super::prefetch::{AtCheck, QUIET, at_next_check, said};
+    for attempt in 0..OVERSLEPT_TRIES {
+        let a = format!("pf-win-{attempt}-A.dng");
+        let b = format!("pf-win-{attempt}-B.dng");
+        let (dir, p) = dngs(&format!("prefetch-window-{attempt}"), &[&a, &b], 96, 64);
+        let (worker, rx) = walking_worker();
+        let wait = std::time::Duration::from_secs(60);
+        let (at_tx, at_rx) = std::sync::mpsc::channel();
+        let (go_tx, go_rx) = std::sync::mpsc::channel();
+        at_next_check(&p[1], AtCheck::Hold(at_tx, go_rx));
+        worker.send(open_default(&p[0], 1));
+        worker.neighbors(
+            1,
+            Heading::steady(Side::Next),
+            vec![deep_at(&p[1], Side::Next, 1)],
+        );
+        assert_eq!(rx.recv_timeout(wait).expect("the open lands"), 1);
+        let stage = at_rx.recv_timeout(wait).expect("held");
+        worker.window_at_work();
+        go_tx.send(()).unwrap();
+        let count = |line: &str| said(&b).iter().filter(|l| l.contains(line)).count();
+        until("given way to the window", &|| {
+            count(&format!(
+                "the prefetch of the next frame, {b}, abandoned before its {stage}: \
+                 the window is at work on the open frame"
+            )) == 1
+        });
+        // The slider goes on for ten quiets: nothing begins.
+        let gap = keep_moving(&worker, QUIET * 10, QUIET / 6);
+        let begun = count("prefetching the next frame");
+        if gap < QUIET {
+            assert_eq!(begun, 1, "not begun again");
+            until("made once the window rests", &|| {
+                count(&format!("prefetched {b}")) == 1
+            });
+        }
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+        if gap < QUIET {
+            return;
+        }
+        eprintln!("moves {gap:?} apart against a quiet of {QUIET:?}: again");
+    }
+    panic!("every try's moves overslept the quiet");
+}
+
+/// A prefetch past its dear stages goes on to its base past the window
+/// at work (a slider moved on the open frame): the move into the working
+/// space left is short, and giving way there would throw the decode,
+/// the prepare, and the demosaic away. Anything asked of the worker
+/// there is given way to all the same. On the device, where the walk
+/// asks between each of its stages.
+#[test]
+fn a_prefetch_past_its_demosaic_goes_on_past_the_window_only() {
+    use super::prefetch::{Ahead, AtCheck, Fetched, at_next_check, prefetch};
+    use super::shelf::{Budget, Shelf};
+    use std::sync::atomic::{AtomicU8, Ordering};
+    if greycard_gpu::Context::own().is_err() {
+        skipped("a prefetch's cheap tail on the device");
+        return;
+    }
+    let (dir, p) = dngs("prefetch-tail", &["pf-tail.dng"], 1600, 1200);
+    let path = p[0].clone();
+    // Nothing until the demosaic's check has been answered, and `later`
+    // at every check after it.
+    let fetch = |later: Ahead| {
+        let ctx = greycard_gpu::Context::own().expect("a context");
+        let asked = Arc::new(AtomicU8::new(0));
+        let fetching = {
+            let (path, asked) = (path.clone(), asked.clone());
+            std::thread::spawn(move || {
+                let n = deep_at(&path, Side::Next, 1);
+                let mut shelf = Shelf::new(Budget::Bytes(u64::MAX));
+                let ahead = |_: &crate::stages::Facts| match asked.load(Ordering::SeqCst) {
+                    0 => Ahead::Nothing,
+                    1 => {
+                        asked.store(2, Ordering::SeqCst);
+                        Ahead::Nothing
+                    }
+                    _ => later,
+                };
+                prefetch(&n, None, &[], &mut shelf, &mut Some(ctx), None, &ahead)
+            })
+        };
+        let wait = std::time::Duration::from_secs(60);
+        let mut seen = Vec::new();
+        // Each check is held before the last is let go, so none slips by.
+        let hold = || {
+            let (at_tx, at_rx) = std::sync::mpsc::channel();
+            let (go_tx, go_rx) = std::sync::mpsc::channel();
+            at_next_check(&path, AtCheck::Hold(at_tx, go_rx));
+            (at_rx, go_tx)
+        };
+        let (mut at_rx, mut go_tx) = hold();
+        loop {
+            let Ok(stage) = at_rx.recv_timeout(wait) else {
+                panic!("a check after {seen:?}: {:?}", fetching.join());
+            };
+            seen.push(stage);
+            if stage == "demosaic" {
+                asked.store(1, Ordering::SeqCst);
+                go_tx.send(()).unwrap();
+                break;
+            }
+            let (next_at, next_go) = hold();
+            go_tx.send(()).unwrap();
+            (at_rx, go_tx) = (next_at, next_go);
+        }
+        let fetched = fetching.join().unwrap();
+        assert_eq!(
+            asked.load(Ordering::SeqCst),
+            2,
+            "the demosaic's check asked"
+        );
+        fetched
+    };
+    assert_eq!(fetch(Ahead::Window), Fetched::Landed);
+    assert!(matches!(
+        fetch(Ahead::Work),
+        Fetched::Abandoned(at, _) if at == "move into the working space"
+    ));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A save of the open frame is not made while a control on it moves:
+/// its pictures are read back from the card the window draws the
+/// slider's preview on. They are made once the window rests. A save of
+/// another frame sent behind it (a paste onto others) reads nothing
+/// back and is not held behind it.
+#[test]
+fn a_save_s_pictures_wait_for_the_window_to_rest() {
+    use crate::testing::edited::Heard;
+    let quiet = super::keep::QUIET;
+    for attempt in 0..OVERSLEPT_TRIES {
+        let rig = crate::testing::edited::rig(&format!("rests-{attempt}"));
+        let other = rig.dir.join("other.png");
+        std::fs::copy(&rig.png, &other).unwrap();
+        let mut brighter = Edit::for_picture();
+        brighter.light.exposure = 0.5;
+        rig.worker.send(Job::Develop {
+            edit: brighter.clone(),
+            generation: 2,
+            turn: 0,
+            of: None,
+        });
+        while !matches!(rig.next(), Heard::Developed) {}
+        rig.worker.window_at_work();
+        rig.save(&brighter, 0);
+        rig.worker.send(Job::Keep {
+            frame: Frame::file(other.clone()),
+            edit: brighter.clone(),
+            turn: 0,
+            iso: None,
+        });
+        let gap = keep_moving(&rig.worker, quiet * 10, quiet / 6);
+        let heard: Vec<PathBuf> = rig
+            .heard
+            .try_iter()
+            .filter_map(|h| match h {
+                Heard::Kept(path) => Some(path),
+                _ => None,
+            })
+            .collect();
+        if gap < quiet {
+            assert_eq!(
+                heard,
+                std::slice::from_ref(&other),
+                "only the other frame's while moving"
+            );
+            rig.kept();
+        }
+        rig.worker.stop();
+        crate::testing::remove_dir_retry(&rig.dir);
+        if gap < quiet {
+            return;
+        }
+        eprintln!("moves {gap:?} apart against a quiet of {quiet:?}: again");
+    }
+    panic!("every try's moves overslept the quiet");
 }

@@ -48,6 +48,7 @@ pub mod dng;
 pub mod error;
 pub mod exif;
 pub mod fs;
+pub mod gain_table;
 pub mod guided;
 pub mod horizon;
 pub mod image;
@@ -62,6 +63,7 @@ pub mod raw;
 pub mod register;
 pub mod sharpness;
 pub mod stack;
+pub mod stop;
 pub mod tone_curve;
 
 #[cfg(any(test, feature = "testing"))]

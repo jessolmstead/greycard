@@ -37,6 +37,50 @@ fn the_profiled_strength_slider_runs_over_the_edit_s_range() {
     assert_eq!(read_edit(&app, &edit, Some(0)).noise.strength, 0.1);
 }
 
+/// A slider moved tells the worker at once, before any develop is asked
+/// for: the preview is drawn on the card the worker shares, and its
+/// background work stands aside while the slider moves. A look slider
+/// the shader draws alone (Exposure, `view-changed`) as much as one the
+/// develop makes (`develop-changed`). Taken once the open (sent with the
+/// select, and of a file not there, so over at once) has ended and the
+/// worker has been quiet a while, so its word at the open's end is not
+/// read for the slider's.
+#[test]
+fn a_slider_moved_tells_the_worker_at_once() {
+    use std::time::{Duration, Instant};
+    let app = window(1);
+    let (_state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let edited = worker.edited();
+    let quiet = Instant::now();
+    while edited.idle_for() < Duration::from_millis(300) {
+        assert!(
+            quiet.elapsed() < Duration::from_secs(60),
+            "the worker rests"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let before = Instant::now();
+    std::thread::sleep(Duration::from_millis(5));
+    app.set_exposure(0.4);
+    app.invoke_view_changed();
+    assert!(edited.touched_after(before), "a look slider");
+    let before = Instant::now();
+    std::thread::sleep(Duration::from_millis(5));
+    app.invoke_develop_changed();
+    assert!(edited.touched_after(before), "a develop slider");
+    // Drags the window draws at every move without a develop control:
+    // a pan, a crop's handle.
+    let before = Instant::now();
+    std::thread::sleep(Duration::from_millis(5));
+    app.invoke_pan(4.0, 2.0);
+    assert!(edited.touched_after(before), "a pan");
+    let before = Instant::now();
+    std::thread::sleep(Duration::from_millis(5));
+    app.invoke_crop_dragged(0, 4.0, 2.0);
+    assert!(edited.touched_after(before), "a crop's handle");
+}
+
 /// The learned blend's chroma slider has one name on both sides,
 /// and the slider reads and writes the edit's field.
 #[test]
@@ -1483,4 +1527,38 @@ fn a_waiting_frame_is_measured_by_its_header_not_its_thumbnail() {
     assert_eq!(app.get_status().as_str(), "", "the read-only line is down");
     drop(st);
     testing::remove_scratch(state, &dir);
+}
+
+/// The Crop tab's sections, with every section open by default: under
+/// One section open at a time the tab comes up with one of them open,
+/// and a header opened folds the other two, as on Develop.
+#[test]
+fn crops_sections_fold_under_one_section_open() {
+    const CROP: [&str; 3] = ["crop", "rotate", "perspective"];
+    let crop_open = |app: &App| -> Vec<&str> {
+        open_folds(app)
+            .into_iter()
+            .filter(|f| CROP.contains(f))
+            .collect()
+    };
+    let (app, _state, _worker) = one_open_window(false, Vec::new());
+    for (_, _, set) in FOLDS {
+        set(&app, false);
+    }
+    app.set_one_section(true);
+    crate::testing::settle(&app);
+    show_tab(&app, "Crop");
+    assert_eq!(crop_open(&app).len(), 1, "{:?}", crop_open(&app));
+    for (header, open) in [
+        ("CropSection", "crop"),
+        ("RotateSection", "rotate"),
+        ("PerspectiveSection", "perspective"),
+    ] {
+        if crop_open(&app) == [open] {
+            click_header(&app, header);
+            assert!(crop_open(&app).is_empty(), "{header} folded alone");
+        }
+        click_header(&app, header);
+        assert_eq!(crop_open(&app), [open], "{header} opened alone");
+    }
 }

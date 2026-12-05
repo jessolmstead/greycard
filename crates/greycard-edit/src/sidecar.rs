@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::VERSION;
 use crate::migration::{migrate_line, refused};
 use crate::{
-    Edit, Exported, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync, versions, xmp,
+    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync,
+    versions, xmp,
 };
 
 /// What sits beside a file: the current edit, the ones before it,
@@ -368,11 +369,12 @@ impl PartialEq for Sidecar {
 
 /// What may read a file, and what may write it (§724): the oldest
 /// schema a build must know to read it, and to write it. Written at the
-/// top of every file, as this build's own ([`Floors::OURS`]). A later
-/// build raises `write` when it writes what this one would lose on a
-/// write (a field it does not know), and `read` when it writes what
-/// this one would read wrongly (a difference it does not know). A file
-/// with none says nothing, and is judged by its states' versions.
+/// top of every file, as low as what it holds allows ([`Floors::OURS`],
+/// raised by [`Sidecar::floors`]). A later build raises `write` when it
+/// writes what an earlier one would lose on a write (a field it does
+/// not know), and `read` when it writes what that one cannot show at
+/// all. A file with none says nothing, and is judged by its states'
+/// versions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct Floors {
     pub read: u32,
@@ -380,11 +382,17 @@ pub struct Floors {
 }
 
 impl Floors {
-    /// This build's: its own schema for both.
+    /// A file's that holds nothing a build at this schema would lose:
+    /// this schema for both.
     pub const OURS: Floors = Floors {
         read: VERSION,
         write: VERSION,
     };
+
+    /// The highest floor this build reads and writes under: the last
+    /// of the feature levels ([`crate::levels`]). A file whose floors
+    /// pass it is a newer build's.
+    pub const KNOWN: u32 = crate::levels::KNOWN;
 
     /// The floors `v` says, loosely: a floor that is not a whole number
     /// is none (0).
@@ -397,6 +405,20 @@ impl Floors {
         Floors {
             read: floor("read"),
             write: floor("write"),
+        }
+    }
+}
+
+impl Sidecar {
+    /// The floors this file is written with: [`Floors::OURS`], its
+    /// write floor raised to the highest feature level any state it
+    /// writes holds ([`crate::levels::write_floor`]). Only what is
+    /// written counts: a line nobody developed writes no state, so its
+    /// start (a seed, an import's or a preset's) raises nothing.
+    pub fn floors(&self) -> Floors {
+        Floors {
+            write: crate::levels::write_floor(self.lines().flat_map(Line::written_edits)),
+            ..Floors::OURS
         }
     }
 }
@@ -530,7 +552,7 @@ impl Serialize for Sidecar {
             original_at: u64,
         }
         let mut out = Out {
-            floors: Floors::OURS,
+            floors: self.floors(),
             line: &self.line,
             stop: None,
             meta: &self.meta,
@@ -845,10 +867,10 @@ impl Sidecar {
     /// is refused when any state is past this schema, as before them.
     pub fn from_value(mut value: serde_json::Value, start: &Edit) -> Result<Self> {
         let floors = value.get("floors").map(Floors::read).unwrap_or_default();
-        if floors.read > VERSION {
+        if floors.read > Floors::KNOWN {
             return Err(crate::Error::Newer(floors.read));
         }
-        let newer = (floors.write > VERSION).then_some(floors.write);
+        let newer = (floors.write > Floors::KNOWN).then_some(floors.write);
         if let Some(obj) = value.as_object_mut() {
             // The turn as the struct reads it, loosely: every state a
             // build before version 10 wrote was turned to it in place.
@@ -938,6 +960,11 @@ impl Sidecar {
     /// [`Line::record_export`] on version 0.
     pub fn record_export(&mut self, edit: &Edit, exported: Exported) -> bool {
         self.line.record_export(edit, exported)
+    }
+
+    /// [`Line::record_handed`] on version 0.
+    pub fn record_handed(&mut self, edit: &Edit, handed: HandedOver) -> bool {
+        self.line.record_handed(edit, handed)
     }
 
     /// [`Line::go_to`] on version 0.
@@ -1299,6 +1326,17 @@ impl Sidecar {
         base.turn = base.turn % 4 + 4;
     }
 
+    /// The rating `stars` as a read found it, not as one set here: a
+    /// camera's, laid as a frame with no `.gcd` is loaded. The next save
+    /// stamps no time on it, and a file another writer saved meanwhile
+    /// with a rating set, none included, is told from what this one
+    /// read, so that rating is believed over these stars (§233).
+    pub fn rating_as_read(&mut self, stars: u8) {
+        self.known_as_changed(|s| s.meta.set_rating(stars));
+        let base = self.baseline.get_or_insert_with(meta::Facts::default);
+        base.meta.set_rating(stars);
+    }
+
     /// Whether any state of any version has something a turn needs the
     /// frame's shape for: work placed on the picture ([`Edit::placed`]),
     /// or version 4's step still to do ([`Edit::needs_frame`]).
@@ -1592,7 +1630,7 @@ fn by_newer_build(path: &Path) -> bool {
     serde_json::from_str::<serde_json::Value>(&rest[open..=close])
         .ok()
         .map(|v| Floors::read(&v))
-        .is_some_and(|f| f.read > VERSION || f.write > VERSION)
+        .is_some_and(|f| f.read > Floors::KNOWN || f.write > Floors::KNOWN)
 }
 
 /// What a copy of a frame's sidecar is to this build, for whether it
@@ -1634,7 +1672,7 @@ impl Sidecar {
                 Ok(v)
                     if v.get("floors")
                         .map(Floors::read)
-                        .is_some_and(|f| f.read > VERSION || f.write > VERSION) =>
+                        .is_some_and(|f| f.read > Floors::KNOWN || f.write > Floors::KNOWN) =>
                 {
                     CopyIs::Kept
                 }
@@ -2386,6 +2424,52 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// The caption and the location ride in the meta as the title does:
+    /// saved and read back, each stamped in `meta_at` under its own key,
+    /// and never a state of the edit.
+    #[test]
+    fn the_caption_and_the_location_round_trip_beside_the_edit() {
+        use meta::Text;
+        let dir = std::env::temp_dir().join(format!("greycard-location-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let raw = dir.join("IMG_0003.CR3");
+        let mut sidecar = Sidecar::default();
+        let mut e = Edit::default();
+        e.light.exposure = 0.5;
+        assert!(sidecar.record(e));
+        sidecar.save(&raw).unwrap();
+        let states = sidecar.states();
+        let history = sidecar.history.len();
+        let caption = "Boats & nets at <dusk>, \"the\" last;\nsecond line: 港の夕暮れ";
+        for (field, text) in [
+            (Text::Caption, caption),
+            (Text::Sublocation, "Bryggen"),
+            (Text::City, "Bergen"),
+            (Text::State, "Vestland"),
+            (Text::Country, "Norway"),
+        ] {
+            sidecar.meta.set_text(field, text);
+        }
+        assert_eq!(sidecar.states(), states, "no state");
+        assert_eq!(sidecar.history.len(), history, "no step");
+        sidecar.save(&raw).unwrap();
+        let back = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(back.meta, sidecar.meta);
+        assert_eq!(back.meta.caption, caption);
+        assert_eq!(back.meta.text(Text::State), "Vestland");
+        for set in [
+            &back.meta_at.caption,
+            &back.meta_at.sublocation,
+            &back.meta_at.city,
+            &back.meta_at.state,
+            &back.meta_at.country,
+        ] {
+            assert!(!set.rev.is_empty(), "stamped by the save: {set:?}");
+        }
+        assert!(back.meta_at.title.is_unset(), "the title was never set");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_meta_that_says_nothing_is_not_written_and_a_bad_one_costs_no_edit() {
         // A developed frame nobody has rated: no meta block at all.
@@ -2857,6 +2941,8 @@ mod before_versions {
             file: "IMG_0001.xmp".into(),
             len: 1234,
             hash: "0123456789abcdef".into(),
+            // A mark from before the location was read.
+            place: false,
         });
         s.absorbed = vec!["00112233445566778899aabbccddeeff".into()];
         s.advance(&sync::Stamp {
@@ -2907,6 +2993,8 @@ mod before_versions {
             }
             // Made before there was a process: the first.
             e.process = 1;
+            // Written whole at the sharpen's twenty, which it keeps.
+            e.sharpen.iterations = crate::Sharpen::ITERATIONS_LEFT_OUT;
             e
         };
         let made_states: Vec<_> = states(&made.line)

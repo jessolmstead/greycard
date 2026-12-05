@@ -30,11 +30,20 @@ export struct BindRow {
     wide: bool,
 }
 
-/// A line of the Settings sheet's Models category: the model as the
-/// registry names it (up to its first comma), what it is for, its
+/// A line of the Settings sheet's cache section: what is kept, how
+/// much of it in words, and how full its cap is, 0 to 1.
+export struct CacheLine {
+    name: string,
+    words: string,
+    fill: float,
+}
+
+/// A line of the Settings sheet's Models category: the heading of its
+/// kind (the registry's `Kind`), the model as the registry names it (up to its first comma), what it is for, its
 /// license's name, its size, and where it stands: in the store,
 /// fetching, skipped and why.
 export struct ModelLine {
+    section: string,
     name: string,
     purpose: string,
     license: string,
@@ -118,23 +127,23 @@ export struct Pt {
     y: float,
 }
 
+/// A point on a hue circle, 0 to 1 across and down.
+export struct WheelPoint {
+    x: float,
+    y: float,
+}
+
 /// The guide a wheel in a held drag shows (`panel::color::wheel_guide`):
-/// `kind` 0 none, 1 the held hue's line, 2 the held strength's circle.
-/// In the wheel's picture, 0 to 1 across and down. The line is two
-/// strokes, (x0, y0) to (x1, y1) and (x2, y2) to (x3, y3), with the
-/// marker between; the circle is an arc of radius `r` about the
-/// center from (x0, y0) round the long way to (x1, y1), the marker in
-/// the short way's gap.
+/// `kind` 0 none, 1 the held hue's line from `(x0, y0)` to `(x1, y1)`,
+/// 2 the held strength's circle of radius `r` about the center. All
+/// coordinates are 0 to 1 across and down. `WheelMarker` sits above the
+/// guide, so neither breaks for the marker.
 export struct WheelGuide {
     kind: int,
     x0: float,
     y0: float,
     x1: float,
     y1: float,
-    x2: float,
-    y2: float,
-    x3: float,
-    y3: float,
     r: float,
 }
 
@@ -185,6 +194,17 @@ export struct Thumb {
     /// The camera's JPEG of the frame is beside its raw, and goes where
     /// it goes: a fourth mark. Only on the file's own cell.
     paired: bool,
+    /// The picture is behind the frame's edit: from a change to the
+    /// edit until the picture made from it shows (`behind`), or its
+    /// making failed and the camera's stands in (`unmade`). Marks of
+    /// their own beside the others.
+    behind: bool,
+    unmade: bool,
+    /// Which picture the cell shows, for the marks' tip: 1 the camera
+    /// preview, 2 the frame's edit, 0 nothing to say (no picture yet,
+    /// or a picture file's own). Rust owns the numbers; see
+    /// `browser::picture_marks`.
+    shows: int,
     /// The version of the file the cell is, by its name ("Warm"): a
     /// tag on its picture, and the grid's label under it. Empty for
     /// the file's own.
@@ -326,6 +346,28 @@ export struct KeywordChip {
     all: bool,
 }
 
+/// The METADATA section's text fields, one text each, in the order of
+/// `meta::Text::ALL`: what the selection shares, or what is typed.
+export struct FrameTexts {
+    title: string,
+    caption: string,
+    sublocation: string,
+    city: string,
+    state: string,
+    country: string,
+}
+
+/// One mark for each of the METADATA section's text fields, as
+/// `FrameTexts` has them: whether it reads Mixed, or was typed in.
+export struct FrameMarks {
+    title: bool,
+    caption: bool,
+    sublocation: bool,
+    city: bool,
+    state: bool,
+    country: bool,
+}
+
 /// One chip of an EXIF facet: what it shows, the value it hands
 /// back when pressed, how many frames hold that value among the
 /// frames the other tests leave, and whether it is on. The count is
@@ -386,6 +428,17 @@ export struct CollectionChip {
 export struct CollectionChoice {
     name: string,
     id: string,
+    // Listed and not taken.
+    greyed: bool,
+}
+
+/// A collection holding some of the frames the frame menu acts on, for
+/// its Remove from: its name, sets and all, its id, and how many of
+/// those frames it holds.
+export struct CollectionHeld {
+    name: string,
+    id: string,
+    count: int,
 }
 
 /// One of the library's roots, as the grid's left pane lists it: the
@@ -438,11 +491,14 @@ export struct FolderTile {
 }
 
 /// A facet's row of chips: its caption, which facet it is (its place
-/// in `greycard_library::Facet::ALL`), and the chips.
+/// in `greycard_library::Facet::ALL`), the chips, and whether the row
+/// is shown disabled, there to be read but with nothing a press could
+/// narrow (a kind with one chip, off).
 export struct FacetRow {
     name: string,
     code: int,
     chips: [FacetChip],
+    inert: bool,
 }
 
 /// A number facet as the CULLING section's range (ISO, the focal
@@ -529,8 +585,9 @@ export struct LookRow {
     folded: bool,
     /// A heading for the open frame's own body.
     own: bool,
-    /// A look under a heading, set in under its text.
-    indented: bool,
+    /// How many headings the row is under: a look under one is set in
+    /// under its text, a folder's heading under its folder's.
+    depth: int,
 }
 
 /// A row of the CAMERA PROFILE list: a profile, or, with every camera

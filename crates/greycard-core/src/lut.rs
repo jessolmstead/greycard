@@ -12,7 +12,7 @@
 //! What this module deliberately does not do: decide where LUT files
 //! live, or what a look means in an edit. Those belong to consumers.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use rawcolor::RgbSpace;
@@ -250,6 +250,29 @@ const FROM_1D_SIZE: usize = 64;
 /// rather than guessed at.
 const HEADER_BYTES: usize = 64 * 1024;
 
+/// The largest `.cube` read whole: a table of [`MAX_SIZE`] nodes an
+/// axis is some 110 MB with every number written out to nine digits.
+/// `.cube` is other programs' extension too, and a listing that came on
+/// one of theirs, gigabytes with no size line, would read it all.
+const MOST_CUBE: u64 = 256 * 1024 * 1024;
+
+/// A `.cube` file's whole text, none past [`MOST_CUBE`].
+fn read_whole(path: &Path) -> Result<String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    if len > MOST_CUBE {
+        return Err(lut_err(format!(
+            "the file is more than {} MB, larger than any table this build reads",
+            MOST_CUBE / (1024 * 1024)
+        )));
+    }
+    let mut text = String::new();
+    // No further than that should the file grow meanwhile.
+    file.take(MOST_CUBE).read_to_string(&mut text)?;
+    Ok(text)
+}
+
 /// The first [`HEADER_BYTES`] of a file as text, and whether that cut
 /// it short.
 ///
@@ -411,10 +434,7 @@ impl Lut3d {
     /// `.png`.
     pub fn load(path: &Path) -> Result<Self> {
         match extension(path).as_deref() {
-            Some("cube") => {
-                let text = std::fs::read_to_string(path)?;
-                Self::from_cube(&text)
-            }
+            Some("cube") => Self::from_cube(&read_whole(path)?),
             Some("png") => Self::from_hald(&std::fs::read(path)?),
             Some(other) => Err(lut_err(format!(
                 "{other:?} is not a LUT this build reads; it reads .cube and HaldCLUT .png"
@@ -438,7 +458,7 @@ impl Lut3d {
                             "look {}: {e} in the first chunk; reading it whole",
                             path.display()
                         );
-                        cube_header(&std::fs::read_to_string(path)?)
+                        cube_header(&read_whole(path)?)
                     }
                     other => other,
                 }
@@ -975,28 +995,6 @@ fn cube_header(text: &str) -> Result<Info> {
 
 fn extension(path: &Path) -> Option<String> {
     Some(path.extension()?.to_string_lossy().to_ascii_lowercase())
-}
-
-/// Every look file in a directory, by its stem, sorted.
-///
-/// A file that is not a LUT is passed over; what is wrong with it is
-/// the caller's to say, so its error comes back with it.
-pub fn list_dir(dir: &Path) -> Vec<(String, PathBuf, Result<Info>)> {
-    let Ok(read) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    let mut out: Vec<(String, PathBuf, Result<Info>)> = read
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| extension(p).is_some_and(|x| EXTENSIONS.contains(&x.as_str())))
-        .filter_map(|path| {
-            let name = path.file_stem()?.to_string_lossy().into_owned();
-            let info = Lut3d::info(&path);
-            Some((name, path, info))
-        })
-        .collect();
-    out.sort_by_key(|(name, _, _)| name.to_lowercase());
-    out
 }
 
 /// A look ready to run on the working space's linear color: a table, a
@@ -1548,19 +1546,50 @@ mod tests {
         assert_eq!(info.size, 5);
         assert_eq!(info.encoding, Encoding::Linear);
         assert_eq!(info.kind, Kind::Cube3d);
-        // And the directory lists it.
-        let listed = list_dir(&dir);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].0, "Some Look");
-        // A file that is not a LUT at all is listed with its error,
-        // not dropped silently.
+        // And the walk of a look folder lists it.
+        let listed = || {
+            let kind = crate::profile_folder::Kind {
+                extensions: &EXTENSIONS,
+                what: "looks",
+                named_with_extension: false,
+            };
+            crate::profile_folder::walk(&dir, kind, crate::profile_folder::BOUNDS, &mut |_| {})
+        };
+        assert_eq!(listed().len(), 1);
+        assert_eq!(listed()[0].0, "Some Look");
+        // A file that is not a LUT at all is listed, its header read to
+        // its error, not dropped silently.
         std::fs::write(dir.join("broken.cube"), "not a lut\n").unwrap();
-        let listed = list_dir(&dir);
-        assert_eq!(listed.len(), 2);
-        assert!(listed.iter().any(|(n, _, i)| n == "broken" && i.is_err()));
+        let both = listed();
+        assert_eq!(both.len(), 2);
+        assert!(
+            both.iter()
+                .any(|(n, p)| n == "broken" && Lut3d::info(p).is_err())
+        );
         // And something that is neither is not listed at all.
         std::fs::write(dir.join("notes.txt"), "hello").unwrap();
-        assert_eq!(list_dir(&dir).len(), 2);
+        assert_eq!(listed().len(), 2);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A `.cube` larger than any table (another program's, gigabytes with
+    /// no size line) is refused unread, by a listing and a load alike.
+    #[test]
+    fn a_cube_larger_than_any_table_is_not_read() {
+        let dir = std::env::temp_dir().join(format!("greycard-lut-large-{}", std::process::id()));
+        crate::testing::remove_dir_retry(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("Density.cube");
+        std::fs::File::create(&path)
+            .unwrap()
+            .set_len(MOST_CUBE + 1)
+            .unwrap();
+        for said in [
+            Lut3d::info(&path).map(|_| ()).unwrap_err().to_string(),
+            Lut3d::load(&path).map(|_| ()).unwrap_err().to_string(),
+        ] {
+            assert!(said.contains("more than 256 MB"), "{said}");
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 

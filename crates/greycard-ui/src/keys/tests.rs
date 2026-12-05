@@ -294,7 +294,29 @@ fn f11_is_bound_everywhere_but_a_mac() {
     };
     assert!(full(false));
     assert!(!full(true));
-    assert_eq!(rows("", true).len() + 1, rows("", false).len());
+    // F11's line and Ctrl+Q's (`ctrl_q_is_bound_everywhere_but_a_mac`).
+    assert_eq!(rows("", true).len() + 2, rows("", false).len());
+}
+
+/// Ctrl+Q quits (issue 300) but on a Mac, where Slint reads Cmd+Q as
+/// it and the system's quit has it.
+#[test]
+fn ctrl_q_is_bound_everywhere_but_a_mac() {
+    KEYMAP.with(|m| m.borrow_mut().reset());
+    let q = SharedString::from("q");
+    assert_eq!(
+        chord_on(&q, true, false, false, false, false, LOUPE),
+        "Ctrl+Q"
+    );
+    assert_eq!(chord_on(&q, true, false, false, false, true, LOUPE), "");
+    let quit = |mac| {
+        let does = crate::i18n::text("Quit");
+        rows("", mac)
+            .iter()
+            .any(|r| !r.heading && r.does == does && r.keys == "Ctrl+Q")
+    };
+    assert!(quit(false));
+    assert!(!quit(true));
 }
 
 #[test]
@@ -1443,7 +1465,7 @@ fn the_settings_categories_step_by_the_keys() {
     app.set_settings_category("Editing".into());
     app.invoke_settings_asked();
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::crop-heading"),
+        crate::testing::count_id(&app, "SettingsSheet::new-edits-heading"),
         1
     );
     assert_eq!(
@@ -1451,9 +1473,19 @@ fn the_settings_categories_step_by_the_keys() {
         0
     );
     press(&app, Key::DownArrow);
+    assert_eq!(app.get_settings_category(), "Export");
+    assert_eq!(
+        crate::testing::count_id(&app, "SettingsSheet::new-edits-heading"),
+        0
+    );
+    assert_eq!(
+        crate::testing::count_id(&app, "SettingsSheet::export-heading"),
+        1
+    );
+    press(&app, Key::DownArrow);
     assert_eq!(app.get_settings_category(), "Models");
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::crop-heading"),
+        crate::testing::count_id(&app, "SettingsSheet::export-heading"),
         0
     );
     assert_eq!(
@@ -1462,9 +1494,12 @@ fn the_settings_categories_step_by_the_keys() {
     );
     press(&app, Key::DownArrow);
     assert_eq!(app.get_settings_category(), "Keys");
+    // The Keys page has no heading of its own, only its groups': its
+    // chords say it is shown.
+    assert!(crate::testing::count_id(&app, "SettingsSheet::bind-chip") > 0);
     assert_eq!(
-        crate::testing::count_id(&app, "SettingsSheet::keys-heading"),
-        1
+        crate::testing::count_id(&app, "SettingsSheet::models-heading"),
+        0
     );
     press(&app, Key::DownArrow);
     press(&app, Key::DownArrow);
@@ -1970,7 +2005,7 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     click_on(&app, "MetaSection::title-field");
     over_the_picture(&app);
     type_text(&app, "5");
-    assert_eq!(app.get_title_text(), "5");
+    assert_eq!(app.get_texts_typed().title, "5");
     keys_back(&app, "the title");
     click_on(&app, "MetaSection::keyword-field");
     over_the_picture(&app);

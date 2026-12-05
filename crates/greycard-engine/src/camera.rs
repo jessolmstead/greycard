@@ -55,9 +55,9 @@ fn camera_picture_sized(
             return Ok((to_srgb.rgb8(&decoded), orientation));
         }
         let orientation = greycard_core::picture::orientation_path(path)?;
-        let mut decoder = image::ImageReader::open(path)?
-            .with_guessed_format()?
-            .into_decoder()?;
+        let mut decoder = greycard_core::picture::picture_decoder(
+            image::ImageReader::open(path)?.with_guessed_format()?,
+        )?;
         let icc = image::ImageDecoder::icc_profile(&mut decoder)
             .ok()
             .flatten();

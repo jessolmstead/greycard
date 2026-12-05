@@ -262,6 +262,19 @@ pub(crate) fn state_with(
     worker: Rc<Worker>,
 ) -> Rc<Shared> {
     let state = Rc::new(Shared::new(State::empty(files, app)));
+    // Held as read, as a sidecar read holds them: each line with no
+    // state carries its frame's lift (`on_disk::lift_unrecorded`).
+    {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        for (path, sidecar) in st.files.iter().zip(st.sidecars.iter_mut()) {
+            greycard_edit_io::on_disk::lift_unrecorded(
+                path,
+                sidecar,
+                greycard_edit_io::on_disk::Lift::Read,
+            );
+        }
+    }
     // What culling asks of its decode threads, kept for the tests to
     // read; a shipping build keeps none of it.
     state.borrow().culling.prefetch.record();
@@ -863,6 +876,17 @@ pub(crate) fn type_text(app: &App, text: &str) {
     for c in text.chars() {
         press(app, c.to_string());
     }
+}
+
+/// The METADATA section's `field` as typed: `text` in it, and marked
+/// typed in, as a hand at the keys leaves it.
+pub(crate) fn typed_into(app: &App, field: greycard_edit::meta::Text, text: &str) {
+    let mut typed = app.get_texts_typed();
+    *crate::panel::words::text_mut(&mut typed, field) = text.into();
+    app.set_texts_typed(typed);
+    let mut dirty = app.get_texts_dirty();
+    crate::panel::words::set_mark(&mut dirty, field, true);
+    app.set_texts_dirty(dirty);
 }
 
 /// A test's scratch folder removed once the state has let go of what

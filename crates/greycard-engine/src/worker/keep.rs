@@ -2,6 +2,50 @@
 
 use super::*;
 
+/// How long the editor is left alone (no develop asked for or ended,
+/// no control on the frame moved) before a save of the open frame has
+/// its pictures made: the window's own rest before a save, so a save
+/// that comes as the editor rests is made when it comes, and one that
+/// comes as another slider is taken up waits for that one to rest. The
+/// making reads the picture back from the card the window draws on,
+/// which on a slow card holds the slider's frames for up to a second.
+#[cfg(not(any(test, feature = "testing")))]
+pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(800);
+// Under test, as the prefetch's: longer than a loaded runner's stalls.
+#[cfg(any(test, feature = "testing"))]
+pub(super) const QUIET: std::time::Duration = std::time::Duration::from_millis(120);
+
+/// Which save in `q` is made now, the first of those due, or else how
+/// long until one is (none with no save waiting). A save of the open
+/// frame waits for the editor to be [`QUIET`], unless the picture it is
+/// read from is about to be replaced or left (a develop or an open
+/// waits, or the editor is stopping): then it is taken now, ahead of
+/// them, and held for its develop as before. A save of any other frame
+/// reads nothing back and is due at once, passing one of the open frame
+/// that waits.
+pub(super) fn next(
+    q: &Queue,
+    edited: &crate::edited_pictures::Edited,
+) -> Result<usize, Option<std::time::Duration>> {
+    if q.keeps.is_empty() {
+        return Err(None);
+    }
+    let wait = if q.stopping || q.develop.is_some() {
+        None
+    } else {
+        QUIET
+            .checked_sub(edited.idle_for())
+            .filter(|d| !d.is_zero())
+    };
+    let Some(wait) = wait else {
+        return Ok(0);
+    };
+    q.keeps
+        .iter()
+        .position(|job| !matches!(job, Job::Keep { frame, .. } if edited.is_open(frame)))
+        .ok_or(Some(wait))
+}
+
 /// A save of the open frame (`Job::Keep`): its edit's pictures made
 /// from the develop the worker holds when that is of this edit, on the
 /// keeping thread; a reset edit's taken out of the cache; a frame not
@@ -15,6 +59,7 @@ pub(super) fn keep_open(
     hand: InHand<'_>,
     ai: &mut Ai,
     edited: &Arc<crate::edited_pictures::Edited>,
+    reducer: Option<&crate::reduced::Reducer>,
     deliver: &Deliver,
 ) -> Option<Keep> {
     let frame = keep.frame.clone();
@@ -45,9 +90,20 @@ pub(super) fn keep_open(
         left(edited);
         return None;
     }
-    let Ok(hash) = greycard_library::hash_file(&path) else {
-        left(edited);
-        return None;
+    // What a keep that cannot be made says to the frame's tile, as the
+    // reducer's own makings do.
+    let failed = |why: crate::reduced::Why| {
+        if let Some(r) = reducer {
+            r.left(&frame, edited.key_of(&path, &keep.edit), &why);
+        }
+    };
+    let hash = match greycard_library::hash_file(&path) {
+        Ok(hash) => hash,
+        Err(e) => {
+            failed(crate::reduced::Why::Unread(e.to_string()));
+            left(edited);
+            return None;
+        }
     };
     let key = edited.key_of(&path, &keep.edit);
     // Kept already from a develop of the frame (a save that changed
@@ -64,6 +120,18 @@ pub(super) fn keep_open(
     // Being made already, from a save or a develop just before: that
     // making says when it is kept, and nothing waits here.
     let marked = edited.mark(&hash, key, crate::edited_pictures::EDITED_RECIPE)?;
+    // The develop in hand is of the bytes the file held at its decode. A
+    // rewrite in place since (another app's save past the hashed head,
+    // the same hash and key) leaves it the old picture: nothing is kept
+    // of it, and the reread the rewrite asked for keeps the new one. A
+    // rewrite after this look comes after the mark, and its
+    // `Edited::content_rewritten` lets this making go unkept.
+    if !hand.file.is_some_and(|f| f.path == path && f.unchanged()) {
+        tracing::info!("the edit's pictures of {name}: the file changed since its decode; let go");
+        drop(marked);
+        left(edited);
+        return None;
+    }
     // The develop in hand of this edit at this turn: the frame's turn is
     // not in the key, but the picture in hand is turned by it, and the
     // making takes it back out.
@@ -127,6 +195,7 @@ pub(super) fn keep_open(
         for why in keep_lines(&left_out) {
             tracing::info!("the edit's pictures of {name}: not kept, {why}");
         }
+        failed(why_left(ai, &keep, left_out));
         left(edited);
         return None;
     }
@@ -195,6 +264,7 @@ pub(super) fn keep_open(
             ),
             edit: keep.edit,
             camera,
+            own_curve: base.meta.own_curve.clone(),
         },
     };
     let (on, deliver) = (edited.clone(), deliver.clone());
@@ -202,6 +272,24 @@ pub(super) fn keep_open(
         crate::edited_pictures::keep(&on, job, |frame| deliver(Outcome::EditedKept { frame }))
     }));
     None
+}
+
+/// What the tile of a frame whose keep left `left_out` out says: a
+/// model not downloaded or a person not picked yet leaves the camera's
+/// picture unmarked, as the reducer's makings do; anything else (a look
+/// not in the directory, a model that failed) is the warning.
+fn why_left(ai: &mut Ai, keep: &Keep, left_out: Vec<String>) -> crate::reduced::Why {
+    use crate::reduced::Why;
+    let by_design = left_out.iter().all(|w| w.contains(crate::ai::PART_ASKS))
+        || matches!(
+            crate::reduced::masks_ready(ai, &keep.frame.path, &keep.edit, keep.turn),
+            Err(Why::NoModel(_))
+        ) && super::masks::look_left_out(&keep.edit).is_none();
+    if by_design {
+        Why::NoModel(left_out)
+    } else {
+        Why::Without(left_out)
+    }
 }
 
 /// What a keep's log says of `left_out`: each item once, and the People

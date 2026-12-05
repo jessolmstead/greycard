@@ -81,9 +81,17 @@ const SPIKE_RATIO: f32 = 4.0;
 /// in pixels of standard deviation; RawTherapee's range.
 pub const MIN_RADIUS: f32 = 0.4;
 pub const MAX_RADIUS: f32 = 2.0;
-/// The width assumed when the mosaic cannot say.
+/// The width assumed when the mosaic cannot say: a frame with no edge
+/// above the dark limit and clear of the clip, or a mosaic neither
+/// Bayer nor X-Trans. RawTherapee's default, and about what the
+/// measurement reads on sharp Bayer frames (0.73 to 0.74 on two ISO
+/// 125 and 200 frames), so a frame that cannot be measured is
+/// sharpened as a typical one is.
 pub const DEFAULT_RADIUS: f32 = 0.75;
-pub const DEFAULT_ITERATIONS: usize = 20;
+/// The Richardson–Lucy iterations by default: at twenty, fine random
+/// texture (wool, a knit, dry brush) is lifted four to five times and
+/// reads crunchy at 400% on either mosaic; at ten, about three times.
+pub const DEFAULT_ITERATIONS: usize = 10;
 
 /// The point spread's standard deviation.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,9 +133,63 @@ pub struct SharpenOptions {
     /// read at its own levels, a merge's shadows were taken for darker
     /// than its reference's and sharpened less.
     pub level_scale: f32,
+    /// The picture's pixels a unit of a fixed radius: a camera merge's
+    /// pixels a photosite (`raw::Shot::pixels_per_site`), whose lens
+    /// blur is that much wider in pixels than the single frame's; one
+    /// for every other frame. A measured radius is the picture's own
+    /// and takes none of it.
+    pub pixels_per_site: f32,
 }
 
 impl SharpenOptions {
+    /// These options on a frame of `pixels_per_site` pixels a
+    /// photosite: a camera merge's scale, one for any other frame,
+    /// which keeps the options as they are.
+    pub fn at_pixels_per_site(self, pixels_per_site: f32) -> Self {
+        Self {
+            pixels_per_site,
+            ..self
+        }
+    }
+
+    /// The point spread the deconvolution assumes, in the picture's
+    /// pixels, `measured` the mosaic's own when it could be measured.
+    /// Auto takes the measurement, or [`DEFAULT_RADIUS`], held to
+    /// [`MIN_RADIUS`]..[`MAX_RADIUS`]. A fixed radius is in the
+    /// sensor's pixels: held to the range there, so a merge reaches as
+    /// far as its single frame does, and never under [`MIN_RADIUS`] of
+    /// the picture's; on a frame of one pixel a photosite, the radius
+    /// held to the range. Shared.
+    pub fn sigma(&self, measured: Option<f32>) -> f32 {
+        match self.radius {
+            Radius::Auto => measured
+                .unwrap_or(DEFAULT_RADIUS)
+                .clamp(MIN_RADIUS, MAX_RADIUS),
+            Radius::Fixed(r) => {
+                let s = self.pixels_per_site;
+                (r * s).clamp(MIN_RADIUS, MAX_RADIUS * s)
+            }
+        }
+    }
+
+    /// The deconvolution's kernel at [`Self::sigma`]. A fixed radius's
+    /// reaches as many sigmas as its single frame's: [`kernel`]'s
+    /// half-width at the radius in the sensor's pixels, times the
+    /// pixels a photosite, rounded up, so a merge's spread is truncated
+    /// where its single frame's is and never sooner. On a frame of one
+    /// pixel a photosite, and for Auto, [`kernel`] itself. Shared.
+    pub fn kernel(&self, measured: Option<f32>) -> Vec<f32> {
+        let sigma = self.sigma(measured);
+        match self.radius {
+            Radius::Fixed(r) if self.pixels_per_site != 1.0 => {
+                let s = self.pixels_per_site;
+                let half = (half_for(r.clamp(MIN_RADIUS / s, MAX_RADIUS)) as f32 * s).ceil();
+                kernel_of(sigma, (half as usize).min(MOST_HALF))
+            }
+            _ => kernel(sigma),
+        }
+    }
+
     /// These options on a file whose samples are `stops` under the
     /// scene's exposure: a merge's headroom, zero for any other file,
     /// which keeps the options as they are.
@@ -154,6 +216,7 @@ impl Default for SharpenOptions {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         }
     }
 }
@@ -234,7 +297,7 @@ pub fn iterations_seen_at(zoom: f32, sigma: f32, iterations: usize) -> usize {
         return iterations;
     }
     let f = f64::from(zoom) / 2.0;
-    let s = f64::from(sigma.clamp(MIN_RADIUS, MAX_RADIUS));
+    let s = f64::from(sigma.max(MIN_RADIUS));
     let pi = std::f64::consts::PI;
     let kept = (-2.0 * pi * pi * s * s * f * f).exp();
     let left = 1.0 - kept * kept;
@@ -253,7 +316,8 @@ pub fn iterations_seen_at(zoom: f32, sigma: f32, iterations: usize) -> usize {
 /// What a sharpen did.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SharpenStats {
-    /// The point spread deconvolved, pixels.
+    /// The point spread deconvolved, in the picture's pixels
+    /// ([`SharpenOptions::sigma`]).
     pub radius: f32,
     /// The contrast threshold used; zero means everything unclipped.
     pub threshold: f32,
@@ -269,9 +333,10 @@ pub struct SharpenStats {
 /// gives its standard deviation as `sqrt(1 / ln(ratio))`. Samples below
 /// `lower` are too dark to trust; a pair with a neighbor at or above
 /// `upper` is clipped and skipped. None on a mosaic with no edge at all,
-/// or that is not Bayer. A heuristic, RawTherapee's: it reads the
-/// sharpest edge in the picture, and an isolated wide star would fool
-/// it; the caller clamps the answer.
+/// or that is neither Bayer nor X-Trans. A heuristic, RawTherapee's: it
+/// reads the sharpest edge in the picture, and an isolated wide star
+/// would fool it; the caller clamps the answer. An X-Trans mosaic is
+/// read the same way ([`measure_radius_xtrans`]).
 pub fn measure_radius(
     samples: &[f32],
     width: usize,
@@ -280,6 +345,9 @@ pub fn measure_radius(
     lower: f32,
     upper: f32,
 ) -> Option<f32> {
+    if pattern.is_xtrans() {
+        return measure_radius_xtrans(samples, width, height, pattern, lower, upper);
+    }
     if pattern.width != 2 || pattern.height != 2 || width < 10 || height < 10 {
         return None;
     }
@@ -345,6 +413,97 @@ pub fn measure_radius(
                         .iter()
                         .all(|&(r, c)| at(r, c) * SPIKE_RATIO < hi);
                     if !clipped && !spike {
+                        best = hi / lo;
+                    }
+                }
+            }
+            best
+        })
+        .reduce(|| 1.0f32, f32::max);
+    if max_ratio <= 1.0 {
+        return None;
+    }
+    let radius = (1.0 / max_ratio.ln()).sqrt();
+    radius.is_finite().then_some(radius)
+}
+
+/// [`measure_radius`] on an X-Trans mosaic, ours. The pairs are the
+/// same, diagonal greens one row and one column apart: those within a
+/// 2x2 block of greens and those from a solitary green to a corner of
+/// a block, which between them span every column step at every phase,
+/// as Bayer's do. The guards are Bayer's, read where X-Trans has its
+/// sites: a pair with any green of the 4x4 around it at or above
+/// `upper` (green's clip, as on Bayer, whose neighbors read are all
+/// green) is clipped, and a bright site [`SPIKE_RATIO`] times every
+/// green two sites out (its 5x5's ring) is a spike. On one scene
+/// mosaicked both ways the two read the same blur to a few percent.
+/// On nine real X-Trans frames it reads 0.57 to 0.78. RawTherapee
+/// measures X-Trans too, by other pairs, and reads 0.57 to 0.64 on
+/// four of them where this reads 0.65 to 0.70, while both read 0.73
+/// to 0.75 on Bayer; we kept the reading that agrees with our Bayer
+/// one.
+fn measure_radius_xtrans(
+    samples: &[f32],
+    width: usize,
+    height: usize,
+    pattern: &CfaPattern,
+    lower: f32,
+    upper: f32,
+) -> Option<f32> {
+    if width < 12 || height < 12 {
+        return None;
+    }
+    let green: [[bool; 6]; 6] =
+        std::array::from_fn(|r| std::array::from_fn(|c| pattern.color_at(r, c) == CfaColor::Green));
+    let is_green = |row: usize, col: usize| green[row % 6][col % 6];
+    let at = |row: usize, col: usize| samples[row * width + col];
+    let max_ratio = (4..height - 4)
+        .into_par_iter()
+        .map(|row| {
+            let mut best = 1.0f32;
+            for col in 5..width - 5 {
+                if !is_green(row, col) {
+                    continue;
+                }
+                let center = at(row, col);
+                if center <= 0.0 {
+                    continue;
+                }
+                for other_col in [col - 1, col + 1] {
+                    if !is_green(row + 1, other_col) {
+                        continue;
+                    }
+                    let other = at(row + 1, other_col);
+                    if other <= 0.0 {
+                        continue;
+                    }
+                    let (hi, lo, hr, hc) = if center > other {
+                        (center, other, row, col)
+                    } else {
+                        (other, center, row + 1, other_col)
+                    };
+                    if hi <= lower || hi <= best * lo {
+                        continue;
+                    }
+                    let left = col.min(other_col) - 1;
+                    // Greens only, as Bayer's guard reads: red and blue
+                    // carry their own gains, and `upper` is green's clip.
+                    let clipped = (row - 1..=row + 2)
+                        .any(|r| (left..left + 4).any(|c| is_green(r, c) && at(r, c) >= upper));
+                    if clipped {
+                        continue;
+                    }
+                    let mut spike = true;
+                    'ring: for r in hr - 2..=hr + 2 {
+                        for c in hc - 2..=hc + 2 {
+                            let ring = r.abs_diff(hr) == 2 || c.abs_diff(hc) == 2;
+                            if ring && is_green(r, c) && at(r, c) * SPIKE_RATIO >= hi {
+                                spike = false;
+                                break 'ring;
+                            }
+                        }
+                    }
+                    if !spike {
                         best = hi / lo;
                     }
                 }
@@ -468,11 +627,7 @@ fn deconvolved(
     measured: Option<f32>,
     clip_level: f32,
 ) -> Deconvolved {
-    let radius = match options.radius {
-        Radius::Auto => measured.unwrap_or(DEFAULT_RADIUS),
-        Radius::Fixed(r) => r,
-    }
-    .clamp(MIN_RADIUS, MAX_RADIUS);
+    let radius = options.sigma(measured);
     let (w, h) = (image.width, image.height);
     let n = w * h;
 
@@ -517,7 +672,7 @@ fn deconvolved(
     let blend = blend_mask(&lstar, &clip, w, h, threshold);
     let blend_mean = mean(&blend);
 
-    let sharpened = deconvolve(&luminance, &blend, w, h, radius, options);
+    let sharpened = deconvolve(&luminance, &blend, w, h, &options.kernel(measured), options);
     Deconvolved {
         stats: SharpenStats {
             radius,
@@ -770,7 +925,13 @@ pub fn contrast_threshold(lstar: &[f32], w: usize, x0: usize, y0: usize, size: u
 /// A truncated Gaussian, one dimension, normalized. RawTherapee's
 /// kernel sizes by sigma. Shared.
 pub fn kernel(sigma: f32) -> Vec<f32> {
-    let half: i32 = if sigma < 0.6 {
+    kernel_of(sigma, half_for(sigma))
+}
+
+/// The half-width RawTherapee's kernel takes at `sigma`, in taps: at
+/// most [`HALF_CAP`].
+fn half_for(sigma: f32) -> usize {
+    if sigma < 0.6 {
         1
     } else if sigma <= 0.84 {
         2
@@ -779,8 +940,23 @@ pub fn kernel(sigma: f32) -> Vec<f32> {
     } else if sigma <= 1.5 {
         4
     } else {
-        6
-    };
+        HALF_CAP
+    }
+}
+
+/// The widest half-width [`kernel`] takes, at a sigma of 1.5 and over.
+pub const HALF_CAP: usize = 6;
+
+/// The widest half-width any sharpen takes: [`HALF_CAP`] on a frame
+/// of [`MOST_PIXELS_PER_SITE`] pixels a photosite. What the GPU's
+/// tiles are sized to reach. Shared.
+pub const MOST_HALF: usize = 12;
+
+const _: () = assert!(MOST_HALF as f32 >= HALF_CAP as f32 * crate::raw::MOST_PIXELS_PER_SITE);
+
+/// [`kernel`] at `sigma`, `half` taps each side.
+fn kernel_of(sigma: f32, half: usize) -> Vec<f32> {
+    let half = half as i32;
     let mut k: Vec<f32> = (-half..=half)
         .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
         .collect();
@@ -853,10 +1029,10 @@ fn deconvolve(
     blend: &[f32],
     w: usize,
     h: usize,
-    sigma: f32,
+    k: &[f32],
     options: &SharpenOptions,
 ) -> Vec<f32> {
-    deconvolve_in_tiles(luminance, blend, w, h, sigma, options, tile_for(h))
+    deconvolve_in_tiles(luminance, blend, w, h, k, options, tile_for(h))
 }
 
 /// [`deconvolve`] with the tile named, for the test that the tiling
@@ -866,11 +1042,10 @@ fn deconvolve_in_tiles(
     blend: &[f32],
     w: usize,
     h: usize,
-    sigma: f32,
+    k: &[f32],
     options: &SharpenOptions,
     tile: usize,
 ) -> Vec<f32> {
-    let k = kernel(sigma);
     let half = k.len() / 2;
     let border = border_for(half, options.iterations);
     let full = tile + 2 * border;
@@ -952,13 +1127,13 @@ fn deconvolve_in_tiles(
                 }
                 for iteration in 0..options.iterations {
                     // ratio = original / blur(estimate); estimate *= blur(ratio).
-                    blur_rows(&estimate, &mut scratch, full, &k);
-                    blur_columns(&scratch, &mut ratio, full, &k);
+                    blur_rows(&estimate, &mut scratch, full, k);
+                    blur_columns(&scratch, &mut ratio, full, k);
                     for i in 0..full * full {
                         ratio[i] = original[i] / ratio[i].max(1e-6);
                     }
-                    blur_rows(&ratio, &mut scratch, full, &k);
-                    blur_columns(&scratch, &mut ratio, full, &k);
+                    blur_rows(&ratio, &mut scratch, full, k);
+                    blur_columns(&scratch, &mut ratio, full, k);
                     for i in 0..full * full {
                         estimate[i] *= ratio[i];
                     }
@@ -1012,15 +1187,23 @@ fn deconvolve_in_tiles(
 }
 
 /// The context a tile carries around its edge for `half` taps each
-/// side of the kernel and this many iterations: RawTherapee's sizes.
-/// Shared.
+/// side of the kernel and this many iterations: RawTherapee's sizes,
+/// and past [`HALF_CAP`] (a merge's kernel) its 8 scaled with the
+/// half-width, so a merge's tile carries as many of its sigmas of
+/// context as its single frame's. Shared.
 pub fn border_for(half: usize, iterations: usize) -> usize {
     if half <= 3 {
         if iterations <= 30 { 5 } else { 7 }
-    } else {
+    } else if half <= HALF_CAP {
         8
+    } else {
+        (8 * half).div_ceil(HALF_CAP)
     }
 }
+
+/// The widest border [`border_for`] gives: a tile's at [`MOST_HALF`].
+/// Shared.
+pub const MOST_BORDER: usize = (8 * MOST_HALF).div_ceil(HALF_CAP);
 
 /// One pass of a separable blur over a square tile, along its rows,
 /// reads clamped at the edge.
@@ -1116,6 +1299,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let (stats, mask) = sharpen_with_mask(&mut image, None, &options, None, 10.0);
         assert_eq!(mask.len(), w * h);
@@ -1146,6 +1330,7 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
         let stats = sharpen(&mut image, &options, None, 10.0);
         let after = slope(&image, h / 2);
@@ -1454,10 +1639,12 @@ mod tests {
             stop_early: true,
             part: None,
             level_scale: 1.0,
+            pixels_per_site: 1.0,
         };
-        let whole = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, 256);
-        let old = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, 32);
-        let new = deconvolve_in_tiles(&luminance, &blend, w, h, 1.0, &options, TILE);
+        let k = kernel(1.0);
+        let whole = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, 256);
+        let old = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, 32);
+        let new = deconvolve_in_tiles(&luminance, &blend, w, h, &k, &options, TILE);
         let off = |a: &[f32], b: &[f32], i: usize| (a[i] - b[i]).abs() / a[i].abs().max(1e-3);
         let mut apart = 0f32;
         let (mut was, mut is) = (0f64, 0f64);
@@ -1615,6 +1802,100 @@ mod tests {
         assert_eq!(a, b);
     }
 
+    /// On a frame of one pixel a photosite the point spread is what it
+    /// was before a fixed radius was in the sensor's pixels, to the
+    /// bit. On a merge a fixed radius is held to the range in the
+    /// sensor's pixels, so the panel's widest reaches past
+    /// [`MAX_RADIUS`] of the picture's; Auto is measured in the
+    /// picture's pixels and takes none of the scale.
+    #[test]
+    fn a_fixed_radius_is_in_the_sensors_pixels() {
+        for i in 0..=60 {
+            let r = i as f32 * 0.05;
+            let fixed = SharpenOptions {
+                radius: Radius::Fixed(r),
+                ..Default::default()
+            };
+            let was = r.clamp(MIN_RADIUS, MAX_RADIUS);
+            assert_eq!(fixed.sigma(None).to_bits(), was.to_bits(), "{r}");
+            assert_eq!(fixed.at_pixels_per_site(1.0), fixed);
+            let auto = SharpenOptions::default();
+            assert_eq!(auto.sigma(Some(r)).to_bits(), was.to_bits(), "{r}");
+            assert_eq!(auto.at_pixels_per_site(1.574).sigma(Some(r)), was);
+        }
+        assert_eq!(SharpenOptions::default().sigma(None), DEFAULT_RADIUS);
+        let merge = |r: f32| {
+            SharpenOptions {
+                radius: Radius::Fixed(r),
+                ..Default::default()
+            }
+            .at_pixels_per_site(1.574)
+        };
+        assert_eq!(merge(1.0).sigma(None), 1.574);
+        assert_eq!(merge(MAX_RADIUS).sigma(None), MAX_RADIUS * 1.574);
+        assert_eq!(merge(9.0).sigma(None), MAX_RADIUS * 1.574);
+        assert_eq!(merge(0.1).sigma(None), MIN_RADIUS);
+        // What the pass ran at is what it reports.
+        let mut image = WorkingImage::new(48, 48);
+        for (i, v) in image.data.iter_mut().enumerate() {
+            *v = if (i / 3 / 6) % 2 == 0 { 0.6 } else { 0.1 };
+        }
+        let stats = sharpen(&mut image, &merge(MAX_RADIUS), None, 2.0);
+        assert_eq!(stats.radius, MAX_RADIUS * 1.574);
+    }
+
+    /// A merge's kernel is truncated as many sigmas out as its single
+    /// frame's at the same radius: its last tap's weight over its
+    /// center's is the single frame's on a tripod's merge (2, where
+    /// the half-width doubles exactly), and on a hand-held one (1.574,
+    /// where it is rounded up) no larger, and no smaller than one tap
+    /// further out would give. On a frame of one pixel a photosite, and
+    /// for Auto, the kernel is the plain one, to the bit, wherever the
+    /// cap truncates it.
+    #[test]
+    fn a_merges_kernel_reaches_as_far_as_its_single_frames() {
+        let fixed = |r: f32| SharpenOptions {
+            radius: Radius::Fixed(r),
+            ..Default::default()
+        };
+        let edge = |k: &[f32]| k[0] / k[k.len() / 2];
+        for i in 0..=32 {
+            let r = MIN_RADIUS + (MAX_RADIUS - MIN_RADIUS) * i as f32 / 32.0;
+            let single = fixed(r).kernel(None);
+            assert_eq!(single, kernel(r.clamp(MIN_RADIUS, MAX_RADIUS)), "{r}");
+            assert_eq!(fixed(r).at_pixels_per_site(1.0).kernel(None), single);
+            assert_eq!(
+                SharpenOptions::default()
+                    .at_pixels_per_site(1.574)
+                    .kernel(Some(r)),
+                kernel(r),
+            );
+            let tripod = fixed(r).at_pixels_per_site(2.0).kernel(None);
+            assert_eq!(tripod.len() / 2, 2 * (single.len() / 2), "{r}");
+            assert!(
+                (edge(&tripod) - edge(&single)).abs() <= 1e-5 * edge(&single).max(1e-3),
+                "{r}: {} against {}",
+                edge(&tripod),
+                edge(&single)
+            );
+            let s = 1.574f32;
+            let hand = fixed(r).at_pixels_per_site(s).kernel(None);
+            let half = (hand.len() / 2) as f32;
+            assert_eq!(half, ((single.len() / 2) as f32 * s).ceil(), "{r}");
+            let sigma = r * s;
+            let one_more = (-((half + 1.0) * (half + 1.0)) / (2.0 * sigma * sigma)).exp();
+            assert!(edge(&hand) <= edge(&single) * (1.0 + 1e-5), "{r}");
+            assert!(edge(&hand) >= one_more, "{r}");
+        }
+        assert_eq!(
+            fixed(MAX_RADIUS).at_pixels_per_site(2.0).kernel(None).len(),
+            2 * MOST_HALF + 1
+        );
+        assert_eq!(border_for(HALF_CAP, 10), 8);
+        assert_eq!(border_for(10, 10), 14);
+        assert_eq!(border_for(MOST_HALF, 10), MOST_BORDER);
+    }
+
     #[test]
     fn the_radius_follows_the_edge_and_ignores_a_spike() {
         // A Bayer mosaic of a vertical edge under a Gaussian: the ratio
@@ -1656,6 +1937,197 @@ mod tests {
         assert!(radius(&clipped).unwrap() > r[1] * 1.5);
         // Flat: nothing to measure at all.
         assert_eq!(radius(&vec![0.2; w * h]), None);
+    }
+
+    /// A scene of a blurred edge at an angle, a blurred disc, and
+    /// grain, as a function of the site: what the mosaic tests read.
+    fn scene(w: usize, h: usize, sigma: f32, seed: u32) -> Vec<f32> {
+        let mut s = seed;
+        let mut out = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                s ^= s << 13;
+                s ^= s >> 17;
+                s ^= s << 5;
+                let grain = (s as f32 / u32::MAX as f32 - 0.5) * 0.004;
+                let (fx, fy) = (x as f32, y as f32);
+                let k = 1.0 / (sigma * std::f32::consts::SQRT_2);
+                let edge = (1.0 + erf((fx - 0.3 * fy - w as f32 / 3.0) * k)) / 2.0;
+                let r = ((fx - 0.7 * w as f32).powi(2) + (fy - h as f32 / 2.0).powi(2)).sqrt();
+                let disc = (1.0 + erf((h as f32 / 4.0 - r) * k)) / 2.0;
+                out[y * w + x] = 0.04 + 0.3 * edge + 0.4 * disc + grain;
+            }
+        }
+        out
+    }
+
+    /// A vertical edge blurred by `sigma`, sampled at the sites.
+    fn edge_mosaic(w: usize, h: usize, sigma: f32) -> Vec<f32> {
+        let mut out = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let d = (x as f32 - 23.5) / (sigma * std::f32::consts::SQRT_2);
+                out[y * w + x] = 0.05 + 0.45 * (1.0 + erf(d)) / 2.0;
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn the_bayer_radius_is_as_it_was() {
+        // Pinned to the bit on master before the X-Trans measurement
+        // came in: a Bayer frame's radius, and so its sharpen, is
+        // unchanged.
+        let (w, h) = (96, 64);
+        let got: Vec<u32> = [
+            (CfaPattern::rggb(), 0.6f32, 1u32),
+            (CfaPattern::rggb(), 1.1, 2),
+            (CfaPattern::rggb().shifted(1, 1), 0.8, 3),
+        ]
+        .iter()
+        .map(|(p, sigma, seed)| {
+            measure_radius(&scene(w, h, *sigma, *seed), w, h, p, 0.015, 0.99)
+                .unwrap()
+                .to_bits()
+        })
+        .collect();
+        assert_eq!(got, [1_062_073_877, 1_065_451_770, 1_063_529_675]);
+    }
+
+    #[test]
+    fn the_xtrans_radius_reads_an_edge_at_every_phase() {
+        // A vertical edge: every column step has a diagonal green pair
+        // across it at every phase of the 6x6, as on Bayer, so the
+        // sharpest pair is the edge's own sharpest step and the radius
+        // is the estimator's answer for that step, whatever the phase.
+        let (w, h) = (48, 36);
+        let base = CfaPattern::xtrans();
+        let mut previous = 0.0;
+        for sigma in [0.5f32, 0.8, 1.2] {
+            let m = edge_mosaic(w, h, sigma);
+            // The answer from the profile itself, every step taken.
+            let best = (5..w - 5)
+                .map(|x| {
+                    let (a, b) = (m[x], m[x + 1]);
+                    a.max(b) / a.min(b)
+                })
+                .fold(1.0f32, f32::max);
+            let expected = (1.0 / best.ln()).sqrt();
+            let bayer = measure_radius(&m, w, h, &CfaPattern::rggb(), 0.015, 0.99).unwrap();
+            assert!((bayer - expected).abs() < 1e-6, "{bayer} {expected}");
+            for dy in 0..6 {
+                for dx in 0..6 {
+                    let p = base.shifted(dy, dx);
+                    let r = measure_radius(&m, w, h, &p, 0.015, 0.99).unwrap();
+                    assert!(
+                        (r - expected).abs() < 1e-6,
+                        "sigma {sigma} phase ({dy}, {dx}): {r} against {expected}"
+                    );
+                }
+            }
+            assert!(expected > previous, "the radius rises with the blur");
+            previous = expected;
+        }
+    }
+
+    #[test]
+    fn the_xtrans_radius_agrees_with_bayer_on_one_scene() {
+        // One scene mosaicked both ways: the two read the same blur,
+        // within the few percent that which pairs each samples allows.
+        let (w, h) = (120, 96);
+        for (sigma, seed) in [(0.55f32, 7u32), (0.8, 8), (1.2, 9)] {
+            let s = scene(w, h, sigma, seed);
+            let bayer = measure_radius(&s, w, h, &CfaPattern::rggb(), 0.015, 0.99).unwrap();
+            for (dy, dx) in [(0, 0), (2, 2), (3, 5)] {
+                let p = CfaPattern::xtrans().shifted(dy, dx);
+                let xt = measure_radius(&s, w, h, &p, 0.015, 0.99).unwrap();
+                assert!(
+                    (xt / bayer - 1.0).abs() < 0.05,
+                    "sigma {sigma}: X-Trans {xt} against Bayer {bayer}"
+                );
+                // Deterministic: the same answer a second time.
+                assert_eq!(
+                    measure_radius(&s, w, h, &p, 0.015, 0.99).map(f32::to_bits),
+                    Some(xt.to_bits())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_red_or_blue_over_greens_clip_does_not_stop_the_measurement() {
+        // White-balanced samples: red at gain 2 and blue at 1.5 sit
+        // above green's clip where they are not clipped. An edge in
+        // the greens, the red and blue saturated in color but under
+        // their own clip: both mosaics read the edge as if grey.
+        let (w, h) = (48, 36);
+        let grey = edge_mosaic(w, h, 0.8);
+        let upper = 0.98; // green's gain 1 times the clip fraction
+        for p in [
+            CfaPattern::rggb(),
+            CfaPattern::xtrans(),
+            CfaPattern::xtrans().shifted(2, 3),
+        ] {
+            let colored: Vec<f32> = (0..w * h)
+                .map(|i| match p.color_at(i / w, i % w) {
+                    CfaColor::Red => 1.2,
+                    CfaColor::Blue => 1.1,
+                    _ => grey[i],
+                })
+                .collect();
+            assert_eq!(
+                measure_radius(&colored, w, h, &p, 0.015, upper),
+                measure_radius(&grey, w, h, &p, 0.015, upper),
+                "{p}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_xtrans_radius_falls_back_on_flat_clipped_or_spiked_frames() {
+        let (w, h) = (48, 36);
+        let p = CfaPattern::xtrans();
+        // Flat: nothing to measure; the caller takes DEFAULT_RADIUS.
+        assert_eq!(
+            measure_radius(&vec![0.2; w * h], w, h, &p, 0.015, 0.99),
+            None
+        );
+        // Too dark to trust.
+        assert_eq!(
+            measure_radius(
+                &edge_mosaic(w, h, 0.8)
+                    .iter()
+                    .map(|v| v * 0.02)
+                    .collect::<Vec<_>>(),
+                w,
+                h,
+                &p,
+                0.015,
+                0.99
+            ),
+            None
+        );
+        // Clipped wherever it is bright: the sharp step is skipped and
+        // only the soft foot is read, which says wider.
+        let sharp = measure_radius(&edge_mosaic(w, h, 0.8), w, h, &p, 0.015, 0.99).unwrap();
+        let clipped: Vec<f32> = edge_mosaic(w, h, 0.8)
+            .iter()
+            .map(|&v| if v > 0.3 { 1.0 } else { v })
+            .collect();
+        assert!(measure_radius(&clipped, w, h, &p, 0.015, 0.99).unwrap() > sharp * 1.5);
+        // All clipped: none.
+        assert_eq!(
+            measure_radius(&vec![1.0; w * h], w, h, &p, 0.015, 0.99),
+            None
+        );
+        // A hot green site on the flat side: ignored.
+        let mut spiked = edge_mosaic(w, h, 0.8);
+        let y = 10;
+        let x = (6..12)
+            .find(|&x| p.color_at(y, x) == CfaColor::Green)
+            .unwrap();
+        spiked[y * w + x] = 0.9;
+        assert_eq!(measure_radius(&spiked, w, h, &p, 0.015, 0.99), Some(sharp));
     }
 
     /// A picture with detail and grain in every tile, flat enough in
@@ -1814,7 +2286,9 @@ mod tests {
     /// under the floor, and more for a wider point spread.
     #[test]
     fn a_view_further_out_needs_fewer_iterations() {
-        let n = DEFAULT_ITERATIONS;
+        // Twenty, where the model was measured: at the default's ten a
+        // view needs all of them from about 0.4 in.
+        let n = 20;
         for zoom in [1.0, 2.0, 0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert_eq!(iterations_seen_at(zoom, 0.74, n), n, "{zoom}");
         }
@@ -1833,6 +2307,11 @@ mod tests {
         // Never more than the edit asks for.
         assert_eq!(iterations_seen_at(0.4, 0.74, 8), 8);
         assert_eq!(iterations_seen_at(0.2, 0.74, 3), 3);
+        let d = DEFAULT_ITERATIONS;
+        assert_eq!(
+            [0.1, 0.2, 0.3, 0.4, 0.5, 0.7].map(|z| iterations_seen_at(z, 0.74, d)),
+            [8, 8, 8, 10, 10, 10]
+        );
     }
     /// `scene` stored `stops` under itself, as a merge with that much
     /// headroom stores its samples.

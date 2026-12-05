@@ -66,7 +66,39 @@ use crate::{
 /// variant's is `variant`). One line each; its level is the one
 /// `levels.rs` hands it, never another. A section added whole takes one
 /// line, and its own fields none.
-pub(crate) const LATER: &[(&str, u32, &str)] = &[];
+pub(crate) const LATER: &[(&str, u32, &str)] = &[
+    ("grain.roughness", 11, "0.5"),
+    (
+        "adjustments[].mask.components[].shape{depth}.far",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.far_feather",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.kind",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.near",
+        12,
+        "(unread)",
+    ),
+    (
+        "adjustments[].mask.components[].shape{depth}.near_feather",
+        12,
+        "(unread)",
+    ),
+    ("enum Shape::Depth {..}", 12, "variant"),
+    ("lift", 13, "null"),
+    ("geometry.stretch", 15, "0.0"),
+    ("geometry.shear", 16, "0.0"),
+    ("own_render", 17, "null"),
+];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
 /// the census of a state at 10.
@@ -376,6 +408,7 @@ fn shape_enum() -> Enum<Shape> {
         Shape::Part { .. } => "Part {..}",
         Shape::Luminance { .. } => "Luminance {..}",
         Shape::Color { .. } => "Color {..}",
+        Shape::Depth { .. } => "Depth {..}",
         Shape::Unknown => "Unknown",
     })
 }
@@ -409,6 +442,8 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         camera => camera_tree,
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
+        lift,
+        own_render,
         placed_under,
     } never { unturned })
 }
@@ -630,6 +665,8 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         angle,
         vertical,
         horizontal,
+        stretch,
+        shear,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -672,6 +709,7 @@ fn grain_tree(g: &Grain) -> Value {
         enabled,
         amount,
         size,
+        roughness,
         kind => en_of(grain_kind_enum),
     })
 }
@@ -821,6 +859,20 @@ fn shape_tree(s: &Shape) -> Value {
                 ("chroma_feather", leaf(chroma_feather)),
             ],
         ),
+        Shape::Depth {
+            near,
+            far,
+            near_feather,
+            far_feather,
+        } => tagged(
+            s,
+            [
+                ("near", leaf(near)),
+                ("far", leaf(far)),
+                ("near_feather", leaf(near_feather)),
+                ("far_feather", leaf(far_feather)),
+            ],
+        ),
         // Left out of the mask before it is written (`known_components`).
         Shape::Unknown => unreachable!("an unknown shape is never written"),
     }
@@ -904,9 +956,14 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
+    e.grain.roughness = 0.8;
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
+    e.lift = Some(2.0);
+    e.own_render = Some(false);
+    e.geometry.stretch = 12.0;
+    e.geometry.shear = -3.0;
     e.camera = Camera {
         profile: ProfileChoice::Named("A profile".into()),
         look_table: true,
@@ -949,6 +1006,12 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     }));
     a.mask.components.push(shape(Shape::Landscape {
         group: LandscapeGroup::Other("a group".into()),
+    }));
+    a.mask.components.push(shape(Shape::Depth {
+        near: 0.1,
+        far: 0.4,
+        near_feather: 0.05,
+        far_feather: 0.2,
     }));
     let p = &mut e.retouch.patches[0];
     p.seed = 3;
@@ -1424,6 +1487,10 @@ fn every_field_is_schema_10_s_or_has_a_feature_level() {
             "{path}: a feature level runs from the schema's next"
         );
         assert!(levels.insert(path), "{path} is in LATER twice");
+        assert!(
+            *level <= crate::levels::KNOWN,
+            "{path}: level {level} past the levels this build knows (levels.rs)"
+        );
         assert!(!census.contains_key(*path), "{path} is schema 10's");
         assert_eq!(
             now.get(*path).map(|l| l.value.as_str()),
@@ -1443,4 +1510,24 @@ fn write_the_filled_defaults() {
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/filled-at-10.txt");
     std::fs::write(path, filled_text()).unwrap();
+}
+
+/// No edit without a frame's lift is held at the lift's level or writes
+/// it: the golden edits and the census's own, their lift taken out,
+/// write at the floor they wrote at before it, and say nothing of it.
+#[test]
+fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
+    for (name, mut e) in edits() {
+        e.lift = None;
+        // And nothing a later level holds.
+        e.geometry.stretch = 0.0;
+        e.geometry.shear = 0.0;
+        e.own_render = None;
+        assert!(crate::levels::write_floor([&e]) < 13, "{name}");
+        let json = serde_json::to_value(&e).unwrap();
+        assert!(json.get("lift").is_none(), "{name}");
+        let mut s = crate::Sidecar::default();
+        s.record(e);
+        assert!(!s.to_json().contains("\"lift\""), "{name}");
+    }
 }

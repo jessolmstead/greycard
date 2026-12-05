@@ -36,6 +36,7 @@ use greycard_edit::xmp::Adopted;
 use greycard_edit::{Edit, Placement, Sidecar};
 
 use super::crop::{self, Cropped, Turned};
+use super::transform::{self, Transformed};
 use super::{Scales, Settings};
 use crate::{on_disk, xmp};
 
@@ -45,13 +46,14 @@ pub struct Taken {
     /// The XMP the settings came from.
     pub xmp: PathBuf,
     /// What the mapper had no place for, by Lightroom's names; the crop
-    /// among them when it was not carried.
+    /// and the Transform among them when they were not carried.
     pub unmapped: Vec<String>,
     /// The body as the library names it, none when the raw would not
     /// probe; and the stops its offset added to the Exposure slider.
     pub camera: Option<String>,
     pub offset: f32,
     pub cropped: Cropped,
+    pub transformed: Transformed,
     pub turned: Turned,
     /// The meta moved: the packet's laid where the frame had none.
     pub meta: bool,
@@ -136,7 +138,7 @@ pub fn path_for(raw: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `sidecar` holds no edit of ours: no history, snapshot, or
-/// version, and the edit a raw's default (either of
+/// version, and the edit a raw's default (any of
 /// `Edit::raw_defaults`) but for the learned blend an open seeds from
 /// the ISO. Its meta is not an edit.
 pub fn no_edit_of_ours(sidecar: &Sidecar) -> bool {
@@ -187,6 +189,10 @@ const AS_IT_CAME: &[(&str, f32)] = &[
     ("PerspectiveVertical", 0.0),
     ("PerspectiveHorizontal", 0.0),
     ("PerspectiveRotate", 0.0),
+    ("PerspectiveAspect", 0.0),
+    ("PerspectiveScale", 100.0),
+    ("PerspectiveX", 0.0),
+    ("PerspectiveY", 0.0),
     ("RedHue", 0.0),
     ("RedSaturation", 0.0),
     ("GreenHue", 0.0),
@@ -271,8 +277,9 @@ pub fn take(raw: &Path, sidecar: &mut Sidecar) -> Option<Taken> {
 }
 
 /// [`take`], the packet's meta laid on each field `disk` (the meta the
-/// `.gcd` holds) leaves empty; `sidecar`'s own kept on the rest, as an
-/// open's adoption left it.
+/// `.gcd` holds) leaves empty; `sidecar`'s own kept on the rest, and on
+/// the rating when the packet says nothing of it, as an open's adoption
+/// left it (the camera's stars among them).
 fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     if !greycard_core::decode::is_raw_path(raw) || !no_edit_of_ours(sidecar) {
         return None;
@@ -309,12 +316,14 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         Some(o) => crop::turn_onto(&mut edit, stance, o, sidecar.turn),
         None => Turned::Same,
     };
-    let cropped = crop::crop_onto(
+    let (cropped, transformed) = crop::crop_and_transform_onto(
         &mut edit,
         stance,
         &settings.keys,
         None,
         lightroom,
+        // A raw's, as its packet says it.
+        transform::focal_for(&String::from_utf8_lossy(&bytes), true),
         sidecar.turn,
     );
     // Settings moved from Lightroom's start that carry nothing here (an
@@ -338,6 +347,15 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
     if let Cropped::Carried { .. } = cropped {
         unmapped.retain(|n| n != "crop");
     }
+    match &transformed {
+        Transformed::Carried => unmapped.retain(|n| !transform::is_transform_key(n)),
+        Transformed::Not(why) => log::debug!(
+            "{}: the Transform in {} not carried: {why}",
+            on_disk::file_name(raw),
+            on_disk::file_name(&path)
+        ),
+        Transformed::None => {}
+    }
     // A line nobody developed (`no_edit_of_ours`) holds no state
     // (§724): the import's start is its start, recorded as the root
     // under the import's step. One with its untouched start recorded
@@ -356,7 +374,10 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         }
         let mut out = sidecar.meta.clone();
         let empty = Meta::default();
-        if disk.rating == empty.rating && disk.flag == empty.flag {
+        // A packet silent on the rating leaves the stars the frame holds
+        // (the camera's, under an open's adoption); a 0 it writes is a
+        // rating, and stands over them.
+        if disk.rating == empty.rating && disk.flag == empty.flag && packet.rates() {
             // One field in an XMP: a -1 rating is a reject.
             out.rating = theirs.rating;
             out.flag = theirs.flag;
@@ -391,6 +412,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         camera,
         offset: imported.offset,
         cropped,
+        transformed,
         turned,
         meta,
         saved: false,
@@ -518,6 +540,7 @@ pub(crate) mod tests {
             sidecars,
             Fresh::default(),
             crate::on_disk::frame_shape,
+            crate::on_disk::Lift::Read,
         )
     }
 
@@ -644,10 +667,59 @@ pub(crate) mod tests {
         assert!(off.line.history.is_empty());
         assert!(Sidecar::find(&other).is_none());
         // A reader that does not know where sidecars go takes nothing.
-        let (read, _) = read_sidecar_said(&other);
+        let (read, _) = read_sidecar_said(&other, crate::on_disk::Lift::Read);
         assert!(read.line.history.is_empty());
         assert_eq!(read.meta.rating, 3, "the meta adopted as before");
         assert!(Sidecar::find(&other).is_none());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A Lightroom edit beside a phone's DNG was made over Adobe's render
+    /// of the same gain table map and curve, so its import starts with
+    /// the file's own render on, as a new edit of the frame does.
+    #[test]
+    fn an_import_beside_a_phones_dng_starts_with_its_own_render() {
+        use greycard_core::testing::own_render::{MapAt, own_render_dng};
+        let dir = folder("own-render");
+        let raw = dir.join("IMG_0001.DNG");
+        std::fs::write(&raw, own_render_dng(MapAt::RawImage)).unwrap();
+        std::fs::write(xmp::short_path(&raw), PACKET).unwrap();
+        let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
+        assert_eq!(label(&sidecar), Some("Imported from Lightroom"));
+        let edit = sidecar.line.current();
+        assert!((edit.light.exposure - 1.0).abs() < 1e-6);
+        assert!(edit.wants_own_render());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A take over a frame with no `.gcd` whose sidecar holds stars (the
+    /// camera's, as an open lays them) and a label: an XMP silent on the
+    /// rating leaves the stars; one that writes 0, as Lightroom writes a
+    /// rating cleared, is a rating of none and stands over them. The
+    /// label, silent in both, goes as it always went.
+    #[test]
+    fn a_take_keeps_the_stars_only_where_its_xmp_says_no_rating() {
+        let dir = folder("silent-rating");
+        let develop = |rating: &str| {
+            format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:crs="http://ns.adobe.com/camera-raw-settings/1.0/" {rating}crs:ProcessVersion="11.0" crs:Exposure2012="+1.00" crs:HasSettings="True"/></rdf:RDF></x:xmpmeta>"#
+            )
+        };
+        for (name, rating, stars) in [("silent", "", 3), ("cleared", r#"xmp:Rating="0" "#, 0)] {
+            let raw = raw_in(&dir, &format!("{name}.CR3"));
+            std::fs::write(xmp::short_path(&raw), develop(rating)).unwrap();
+            let mut sidecar = Sidecar::default();
+            sidecar.rating_as_read(3);
+            sidecar.meta.label = greycard_edit::meta::Label::Green;
+            assert!(take_and_save(&raw, &mut sidecar, Placement::Beside).is_some());
+            let saved = Sidecar::load_as_file(&raw).unwrap().unwrap();
+            assert_eq!(saved.meta.rating, stars, "{name}");
+            assert_eq!(
+                saved.meta.label,
+                greycard_edit::meta::Label::None,
+                "{name}: the label as before"
+            );
+        }
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
@@ -711,7 +783,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 11}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 18}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);
@@ -821,6 +893,34 @@ pub(crate) mod tests {
             assert!(Sidecar::find(f).is_none(), "{}", f.display());
         }
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    #[test]
+    fn a_transform_alone_is_a_frame_moved_from_lightrooms_start() {
+        let with = |attrs: &str| {
+            let xml = as_it_came(1).replace("crs:HasCrop=", &format!("{attrs} crs:HasCrop="));
+            let s = crate::lightroom::settings_in(&xml).unwrap();
+            untouched(&s.keys, &s.curves)
+        };
+        // The Transform panel at rest, as Lightroom writes it.
+        assert!(with(
+            r#"crs:PerspectiveUpright="0" crs:PerspectiveVertical="0" crs:PerspectiveAspect="0"
+               crs:PerspectiveScale="100" crs:PerspectiveX="0.00" crs:PerspectiveY="0.00"
+               crs:UprightTransformCount="6" crs:UprightFourSegmentsCount="0""#
+        ));
+        // An Upright, or any one slider off its rest.
+        assert!(!with(
+            r#"crs:PerspectiveUpright="5" crs:UprightTransform_5="1,0,0.01,0,1,0,0,0,1""#
+        ));
+        for attrs in [
+            r#"crs:PerspectiveVertical="16""#,
+            r#"crs:PerspectiveAspect="-3""#,
+            r#"crs:PerspectiveScale="114""#,
+            r#"crs:PerspectiveX="1.50""#,
+            r#"crs:PerspectiveY="-2.00""#,
+        ] {
+            assert!(!with(attrs), "{attrs}");
+        }
     }
 
     /// Settings moved from Lightroom's start that carry nothing here

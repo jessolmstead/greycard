@@ -11,16 +11,37 @@ use std::path::Path;
 use crate::error::Result;
 use crate::raw::{Orientation, RawFrame};
 
+mod buffers;
 mod focus;
 mod pef;
+mod rating;
 pub mod rawler_backend;
 mod sparse;
 pub mod style;
 
+pub(crate) use buffers::Filled;
+pub use buffers::{
+    aside, expire as expire_pooled, foreground, reads_aside, release_pooled, reserve,
+    set_physical_memory,
+};
+#[cfg(feature = "testing")]
+pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
+pub use rating::CameraRating;
+
+/// One line for the log on the buffers a file's length the readers
+/// hold ([`buffers`]): out, pooled, the peak, those the decoder kept,
+/// and the waits at the gate since the last line.
+pub fn file_buffers_said() -> String {
+    buffers::said()
+}
 pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
-pub use style::{Adaptive, AdaptiveKind, CameraStyle, Maker};
+pub use style::{
+    Adaptive, AdaptiveKind, CameraStyle, Maker, exposure_lift_path, exposure_lift_stream,
+};
+#[cfg(any(test, feature = "testing"))]
+pub use style::{LIFT_HEAD_READS, lift_heads_read_under};
 
 pub trait Decoder {
     /// Decode a whole file held in memory.
@@ -134,7 +155,7 @@ pub fn beating_reads<R>(beat: std::sync::Arc<dyn Fn()>, f: impl FnOnce() -> R) -
 }
 
 /// The beat [`beating_reads`] set on this thread, if any.
-fn read_beat() -> Option<std::sync::Arc<dyn Fn()>> {
+pub(crate) fn read_beat() -> Option<std::sync::Arc<dyn Fn()>> {
     READ_BEAT.with(|b| b.borrow().clone())
 }
 
@@ -149,6 +170,14 @@ pub(crate) fn read_rest(r: &mut dyn std::io::Read, buf: &mut Vec<u8>) -> std::io
 }
 
 /// The whole file at `path`, as [`read_rest`] reads.
+/// [`read_file`] once the gate lets a file of its size in
+/// ([`buffers`]), and its place there, to be kept while the bytes are.
+pub(crate) fn read_file_counted(path: &Path) -> std::io::Result<(Vec<u8>, buffers::Permit)> {
+    let size = std::fs::metadata(path)?.len();
+    let permit = buffers::global().permit(size);
+    Ok((read_file(path)?, permit))
+}
+
 pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
     #[cfg(any(test, feature = "testing"))]
     if let Some(step) = paced(path) {
@@ -281,11 +310,65 @@ pub fn index_read_path(path: impl AsRef<Path>) -> Result<rawler_backend::IndexRe
     rawler_backend::index_read_path(path.as_ref())
 }
 
+/// The rating a raw's camera wrote into it, as bytes ([`CameraRating`]),
+/// for a reader that has not the index's read of it: from the pieces a
+/// metadata read on this thread kept ([`crate::kept`]), and otherwise
+/// from the file, its head and the few pieces the rating is in. Nothing
+/// for a file that is not a raw, or will not open.
+pub fn camera_rating_path(path: impl AsRef<Path>) -> CameraRating {
+    camera_rating_read(path).unwrap_or_default()
+}
+
+/// [`camera_rating_path`], telling a raw that says nothing from one that
+/// could not be read at all (gone, a share away, no permission): the
+/// error, for a caller that must not take the one for the other.
+pub fn camera_rating_read(path: impl AsRef<Path>) -> std::io::Result<CameraRating> {
+    let path = path.as_ref();
+    if !is_raw_path(path) {
+        return Ok(CameraRating::default());
+    }
+    if let Some(pieces) = crate::kept::kept_raw(path) {
+        return Ok(camera_rating_bytes(&pieces));
+    }
+    crate::kept::note_read(path);
+    let file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
+        return Ok(CameraRating::default());
+    };
+    sparse.fetch(0, sparse::HEAD)?;
+    Ok(rating::read(&mut sparse))
+}
+
+/// [`camera_rating_path`] of a file held in memory, whole or as the
+/// pieces a metadata read brought in with zeros between them.
+pub fn camera_rating_bytes(bytes: &[u8]) -> CameraRating {
+    rating::read(&mut &bytes[..])
+}
+
 /// The tag a merge of ours carries, read from the file's first IFD
 /// with no decode; `None` for any other file. For a caller that must
 /// tell a merge from a camera's frame before it reads further.
 pub fn merge_tag_path(path: impl AsRef<Path>) -> Result<Option<crate::merge::Tag>> {
     style::merge_tag_stream(std::io::BufReader::new(std::fs::File::open(path.as_ref())?))
+}
+
+/// Whether the file at `path` carries its own render
+/// (`RawFrame::own_render`), read from its IFDs with no decode: a
+/// phone's DNG. False for any other file, which is not opened, and for
+/// one that will not read (said in the log).
+pub fn own_render_path(path: impl AsRef<Path>) -> bool {
+    let path = path.as_ref();
+    if !may_be_dng(path) {
+        return false;
+    }
+    let read = || -> Result<bool> {
+        style::own_render_stream(std::io::BufReader::new(std::fs::File::open(path)?))
+    };
+    read().unwrap_or_else(|e| {
+        log::debug!("{}: its own render not read: {e}", path.display());
+        false
+    })
 }
 
 /// The camera's frame of a raw: the rectangle of the sensor, in
@@ -429,6 +512,13 @@ pub fn focus_point_bytes(bytes: &[u8]) -> Result<Option<(crate::raw::FocusPoint,
     focus::focus_head(std::io::Cursor::new(bytes))
 }
 
+/// The lens a Panasonic's or an Olympus's maker note names, read from
+/// a raw's bytes in memory, unguarded: what a decode puts into the
+/// metadata as `LensModel` where the EXIF and rawler name none.
+pub fn maker_note_lens_bytes(bytes: &[u8]) -> Result<Option<String>> {
+    style::maker_note_lens_stream(std::io::Cursor::new(bytes))
+}
+
 /// The extensions of the raws [`focus_point_path`] can find a point
 /// in.
 const FOCUS_EXTENSIONS: [&str; 8] = ["cr3", "cr2", "nef", "arw", "raf", "rw2", "orf", "ori"];
@@ -451,14 +541,13 @@ pub fn mosaic_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Mosaic>>
 /// under another name: the single frame an Olympus or OM System body
 /// saves beside a High Res Shot's `.ORF`, which never takes its stem's
 /// short names or JPEG ([`always_yields`]). `pef` is Pentax's own
-/// raw, `3fr` Hasselblad's. Hasselblad's `fff`, which Phocus writes, is
-/// not taken: rawler's 3FR decoder reads it, but picks compressed or
-/// not by the body's table rather than by the file, and none has been
-/// seen. The order is the one a camera JPEG picks its raw by among raws
-/// of one stem
-/// (`greycard_library::pairs::raw_rank`).
-pub const RAW_EXTENSIONS: [&str; 11] = [
-    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "ori",
+/// raw, `3fr` Hasselblad's, `srw` Samsung's. Hasselblad's `fff`, which
+/// Phocus writes, is not taken: rawler's 3FR decoder reads it, but
+/// picks compressed or not by the body's table rather than by the file,
+/// and none has been seen. The order is the one a camera JPEG picks its
+/// raw by among raws of one stem (`greycard_library::pairs::raw_rank`).
+pub const RAW_EXTENSIONS: [&str; 12] = [
+    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "ori",
 ];
 
 /// Whether a file's name begins with a dot, as a hidden file's does:
@@ -650,8 +739,9 @@ pub fn stance_path(path: impl AsRef<Path>) -> Result<Stance> {
 }
 
 /// A raw's [`probe_path`] and its [`stance_path`] in one read of the
-/// file, from its ends where its format allows (a CR3's), and how many
-/// bytes that read; never through a memory map, so a volume that goes
+/// file, from the pieces its metadata is in where its format's are
+/// known (as the index reads them), else from its ends (a CR3's) or
+/// whole, and how many bytes that read; never through a memory map, so a volume that goes
 /// away under it is an error and not a SIGBUS. An error when the
 /// metadata will not read; a size
 /// or mosaic the image will not give is `None` in the stance. A raw's
@@ -660,6 +750,46 @@ pub fn stance_path(path: impl AsRef<Path>) -> Result<Stance> {
 pub fn probe_and_stance_counted(path: impl AsRef<Path>) -> Result<(Probe, Stance, u64)> {
     let (probe, (orientation, size, mosaic), read) =
         rawler_backend::probe_and_stance_counted(path.as_ref())?;
+    Ok((
+        probe,
+        Stance {
+            orientation,
+            size,
+            mosaic,
+        },
+        read,
+    ))
+}
+
+/// [`probe_and_stance_counted`], and the file's first bytes as the
+/// content hash reads them (64 KB, or all of a shorter file) with the
+/// file's length, when the read had them in hand; none when they would
+/// cost a read of their own. For a pass that reads each file's stance
+/// and then hashes it, as the catalog import does.
+pub fn probe_and_stance_head(
+    path: impl AsRef<Path>,
+) -> Result<(Probe, Stance, u64, Option<rawler_backend::Head>)> {
+    let (probe, (orientation, size, mosaic), read, head) =
+        rawler_backend::probe_and_stance_head(path.as_ref())?;
+    Ok((
+        probe,
+        Stance {
+            orientation,
+            size,
+            mosaic,
+        },
+        read,
+        head,
+    ))
+}
+
+/// [`probe_and_stance_counted`] as it read before it read the pieces
+/// the metadata is in: a CR3's ends, else the whole file. For a test
+/// that the answers are the same.
+#[cfg(any(test, feature = "testing"))]
+pub fn probe_and_stance_without_pieces(path: impl AsRef<Path>) -> Result<(Probe, Stance, u64)> {
+    let (probe, (orientation, size, mosaic), read) =
+        rawler_backend::probe_and_stance_without_pieces(path.as_ref())?;
     Ok((
         probe,
         Stance {

@@ -16,7 +16,7 @@ fn a_rename_writes_no_newer_build_s_sidecar() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("IMG_0001.CR3");
     let path = greycard_edit::Sidecar::path_for(&raw);
-    let newer = r#"{"floors": {"read": 10, "write": 11}, "current": {"version": 11, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 18}, "current": {"version": 18, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
     std::fs::write(&path, newer).unwrap();
     let frame = JobFrame {
         path: raw,
@@ -150,7 +150,7 @@ fn a_name_the_folder_has_already_is_refused() {
     // whose file a rename to Glow would need for its AgX table.
     table(&store, "Glow.agx.cube", &[]);
     let looks = list_in(Some(store.clone()));
-    let folder = Folder::read(&store, &looks);
+    let folder = Folder::read(&store, &looks, "Neon");
     let files = files_of(&looks, "Neon", &store);
     let why = |new: &str| refusal(&folder, "Neon", &files, new);
     assert_eq!(
@@ -171,6 +171,58 @@ fn a_name_the_folder_has_already_is_refused() {
     assert!(why("").unwrap().contains("needs a name"));
     assert_eq!(why("Neon"), None);
     assert_eq!(why("Neon Glow"), None);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// In a folder of the look directory: only that folder's names are in
+/// the way, the sheet's name is the file's, and the rename keeps the
+/// folder in the files and in every edit.
+#[test]
+fn a_look_in_a_folder_is_renamed_within_it() {
+    let dir = scratch("in-folder");
+    let store = store_of(&dir);
+    let film = store.join("Film");
+    std::fs::create_dir_all(&film).unwrap();
+    table(&film, "Neon.cube", &[]);
+    table(&film, "Neon.agx.cube", &["display_curve: agx"]);
+    table(&film, "Gold.cube", &[]);
+    let app = window(1);
+    let (state, _worker, files) = renaming(&app, &dir, &store, 1);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.develop.edit.look_lut = named("Film/Neon");
+        let open = st.develop.edit.clone();
+        st.sidecars[0].record(open);
+        st.sidecars[0].save(&files[0]).unwrap();
+        show_looks(&st, &st.develop.edit.look_lut, &app);
+        let looks = &st.develop.looks;
+        let folder = Folder::read(&store, looks, "Film/Neon");
+        let of = files_of(looks, "Film/Neon", &store);
+        let why = |new: &str| refusal(&folder, "Neon", &of, new);
+        assert!(why("gold").unwrap().contains("already"));
+        // Mono is at the top, not in this folder; a path is no name.
+        assert_eq!(why("Mono"), None);
+        assert!(why("Other/Mono").is_some());
+    }
+    assert!(app.get_look_renamable());
+    ask(&mut state.borrow_mut(), &app);
+    assert!(app.get_look_rename_open());
+    assert_eq!(app.get_look_rename_name(), "Neon");
+    app.set_look_rename_name("Mono".into());
+    let asked = state.borrow_mut().sheets.look_rename.take().unwrap();
+    start(&mut state.borrow_mut(), &app, &asked, "Mono").unwrap();
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.look_lut.lut.name(), "Film/Mono");
+        assert_eq!(st.sidecars[0].current().look_lut.lut.name(), "Film/Mono");
+        let pairs = &st.sheets.look_renaming.as_ref().unwrap().pairs;
+        let to: Vec<PathBuf> = pairs.iter().map(|(_, to)| to.clone()).collect();
+        assert_eq!(to, [film.join("Mono.cube"), film.join("Mono.agx.cube")]);
+        assert!(to.iter().all(|p| p.is_file()));
+    }
+    // The top's Mono is untouched.
+    assert!(store.join("Mono.cube").is_file());
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -1194,15 +1246,34 @@ fn sidecars_out_of_reach_keep_the_old_files() {
 }
 
 /// The landing on the window's thread at ten thousand frames: one
-/// pass over the list, not one a sidecar. Timed, and held to well
-/// under the second a scan per sidecar took.
+/// pass over the list, not one a sidecar. Timed at two sizes and held
+/// to the growth of a pass: four times the frames take about four times
+/// as long, where a scan per sidecar takes sixteen. A bound in growth,
+/// not in time, holds on a runner of any speed.
 #[test]
 fn landing_ten_thousand_sidecars_is_one_pass() {
-    let dir = scratch("ten-thousand");
+    // The best of a few runs, so a stall on a busy machine counts for
+    // none of them, and a floor under the small one, so a landing too
+    // quick to time cannot make the ratio.
+    let best = |n: usize, runs: usize| (0..runs).map(|run| land_sidecars(n, run)).min().unwrap();
+    let small = best(2_500, 5).max(std::time::Duration::from_millis(2));
+    let large = best(10_000, 3);
+    let ratio = large.as_secs_f64() / small.as_secs_f64();
+    eprintln!(
+        "landing 2,500 sidecars: {:.4} s, 10,000: {:.4} s, ratio {ratio:.1}",
+        small.as_secs_f64(),
+        large.as_secs_f64()
+    );
+    assert!(ratio < 9.0, "{small:?} then {large:?}: {ratio:.1}x");
+}
+
+/// One landing of `n` written sidecars, checked, and its time.
+fn land_sidecars(n: usize, run: usize) -> std::time::Duration {
+    let dir = scratch(&format!("landing-{n}-{run}"));
     let store = store_of(&dir);
     STORE.with(|s| *s.borrow_mut() = Some(store.clone()));
     let app = window(0);
-    let files: Vec<PathBuf> = (0..10_000)
+    let files: Vec<PathBuf> = (0..n)
         .map(|i| PathBuf::from("/nowhere").join(format!("IMG_{i:05}.CR3")))
         .collect();
     let (state, _worker) = state_for(&app, files.clone());
@@ -1242,15 +1313,13 @@ fn landing_ten_thousand_sidecars_is_one_pass() {
     let clock = std::time::Instant::now();
     heard(&mut state.borrow_mut(), &app, 7, true);
     let took = clock.elapsed();
-    eprintln!("landing 10,000 sidecars: {:.3} s", took.as_secs_f64());
+    let status = app.get_status().to_string();
     assert!(
-        app.get_status()
-            .starts_with("renamed Neon to Glow: 0 files, 10000 pictures"),
-        "{}",
-        app.get_status()
+        status.starts_with(&format!("renamed Neon to Glow: 0 files, {n} pictures")),
+        "{status}"
     );
-    assert!(state.borrow().sidecars[9_999].names_look("Glow"));
-    assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    assert!(state.borrow().sidecars[n - 1].names_look("Glow"));
     STORE.with(|s| *s.borrow_mut() = None);
     crate::testing::remove_scratch(state, &dir);
+    took
 }

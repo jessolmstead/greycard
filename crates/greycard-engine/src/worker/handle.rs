@@ -78,7 +78,7 @@ impl Worker {
             let edits = crate::thumbpool::EditHooks {
                 wants: {
                     let (reducer, edited) = (reducer.clone(), edited.clone());
-                    Arc::new(move |frame| reducer.wants(&edited, frame))
+                    Arc::new(move |frame| reducer.wanted(&edited, frame))
                 },
                 make: {
                     let (reducer, edited, queue) = (reducer.clone(), edited.clone(), queue.clone());
@@ -106,20 +106,35 @@ impl Worker {
                     })
                 },
                 at_once: {
-                    let (edited, threads) = (edited.clone(), crate::thumbpool::default_threads());
-                    // For a measurement: how many at once whatever the window
-                    // is doing.
+                    let (edited, reducer, threads) = (
+                        edited.clone(),
+                        reducer.clone(),
+                        crate::thumbpool::default_threads(),
+                    );
+                    // For a measurement: how many at once whatever else the
+                    // window is doing, still none while it is at work on
+                    // the open frame (a develop begun then gives way at
+                    // once, and its frame is asked for again).
                     let fixed = std::env::var("GREYCARD_REDUCED_AT_ONCE")
                         .ok()
                         .and_then(|v| v.parse::<usize>().ok())
                         .filter(|&n| n > 0);
-                    Arc::new(move || match fixed {
-                        Some(n) => (n, None),
-                        // Behind the worker's prefetch of a neighbor's base,
-                        // which wakes the pool when it ends.
-                        None => super::prefetch::behind_prefetch(edited.prefetching(), || {
-                            crate::reduced::begin(threads, edited.any_open(), edited.idle_for())
-                        }),
+                    Arc::new(move || {
+                        let begin = || {
+                            crate::reduced::begin(
+                                threads,
+                                edited.any_open(),
+                                edited.idle_for(),
+                                reducer.quiet(),
+                                fixed,
+                            )
+                        };
+                        match fixed {
+                            Some(_) => begin(),
+                            // Behind the worker's prefetch of a neighbor's
+                            // base, which wakes the pool when it ends.
+                            None => super::prefetch::behind_prefetch(edited.prefetching(), begin),
+                        }
                     })
                 },
                 alone: {
@@ -164,6 +179,16 @@ impl Worker {
     /// not got.
     pub(super) fn pool(&self) -> Option<&crate::thumbpool::Pool> {
         self.background.as_ref().map(|b| &*b.pool)
+    }
+
+    /// A control on the open frame moved: a slider's preview, drawn by
+    /// the window on the card the worker shares, which asks for no
+    /// develop until the slider rests. The background work (a
+    /// neighbor's prefetch, a save's pictures, the reduced develops of
+    /// other frames) waits for the editor to be quiet again, and one
+    /// under way stands aside at its next stage.
+    pub fn window_at_work(&self) {
+        self.edited.touch();
     }
 
     /// Which frames show their edit: the window says which it holds as
@@ -506,31 +531,30 @@ impl Worker {
                 // shows the last picture of its edit kept, its sidecar
                 // being out of reach with its file.
                 let hit = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    edited
-                        .lookup(&hash, size, edited.shows_offline(&frame))
-                        .or_else(|| {
-                            thumbs
-                                .lock()
-                                .expect("thumbnail cache")
-                                .as_mut()
-                                .and_then(|c| {
-                                    let at = |recipe| Tag { recipe, stamp };
-                                    c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
-                                        .or_else(|| {
-                                            let earlier =
-                                                super::thumbs::earlier_recipe(&frame.path)?;
-                                            c.get(&hash, size, at(earlier))
-                                        })
-                                })
-                                .map(|t| {
-                                    super::thumbs::cut_to_camera(
-                                        t,
-                                        &frame.path,
-                                        Some(&edited),
-                                        false,
-                                    )
-                                })
-                        })
+                    let edit = edited.lookup(&hash, size, edited.shows_offline(&frame));
+                    let picture = if edit.is_some() {
+                        crate::edited_pictures::Picture::Edit
+                    } else {
+                        crate::edited_pictures::Picture::Camera
+                    };
+                    edit.or_else(|| {
+                        thumbs
+                            .lock()
+                            .expect("thumbnail cache")
+                            .as_mut()
+                            .and_then(|c| {
+                                let at = |recipe| Tag { recipe, stamp };
+                                c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
+                                    .or_else(|| {
+                                        let earlier = super::thumbs::earlier_recipe(&frame.path)?;
+                                        c.get(&hash, size, at(earlier))
+                                    })
+                            })
+                            .map(|t| {
+                                super::thumbs::cut_to_camera(t, &frame.path, Some(&edited), false)
+                            })
+                    })
+                    .map(|thumb| (thumb, picture))
                 }))
                 .unwrap_or_else(|payload| {
                     tracing::warn!(
@@ -541,7 +565,7 @@ impl Worker {
                     None
                 });
                 deliver(match hit {
-                    Some(thumb) => Outcome::Thumbnail {
+                    Some((thumb, picture)) => Outcome::Thumbnail {
                         index,
                         frame,
                         size,
@@ -550,8 +574,14 @@ impl Worker {
                         rgb: thumb.rgb,
                         cached: true,
                         seconds: started.elapsed().as_secs_f64(),
+                        began: started,
+                        picture,
                     },
-                    None => Outcome::NoThumbnail { index, frame },
+                    None => Outcome::NoThumbnail {
+                        index,
+                        frame,
+                        began: started,
+                    },
                 });
             });
             return;
@@ -572,9 +602,12 @@ impl Worker {
                     });
                 }
             }
+            // Of the frame the window sent to open last: the ask
+            // follows that open.
             Job::Mask { key, shape, model } => {
-                q.masks.retain(|(k, _, _)| *k != key);
-                q.masks.push_back((key, shape, model));
+                q.masks.retain(|(k, ..)| *k != key);
+                let of = q.opening.clone();
+                q.masks.push_back((key, shape, model, of));
             }
             Job::People => q.people = true,
             Job::Landscape => q.landscape = true,
@@ -614,6 +647,10 @@ impl Worker {
                     }
                     (Job::Open { .. }, _) => q.folded = None,
                     _ => {}
+                }
+                // The masks the window asks for from here are of it.
+                if let Job::Open { path, .. } = &job {
+                    q.opening = Some(path.clone());
                 }
                 // The frame being opened is the open frame from here:
                 // the pool must not develop it for its pictures while
@@ -777,6 +814,16 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// The window's side of the card, which a removal of the open frame
+    /// still short once the engine has let go of what it can has the
+    /// window lend (`crate::ai::WindowCard`); an export never borrows
+    /// it. Without one nothing is lent.
+    pub fn set_window_card(&self, card: Arc<dyn crate::ai::WindowCard>) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").window_card = Some(card);
+        cv.notify_one();
+    }
+
     /// Run the engine's GPU ops on `ctx`, built by the caller on a
     /// device of its own (`Context::for_export`), whose lost callback
     /// is the context's: the command line's export, which has no window
@@ -833,6 +880,18 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// The Fill patch `id` that failed is asked for again: its failure,
+    /// or its refusal for the card's memory, is let go, and the next
+    /// develop makes it as it makes any fill still to come.
+    pub fn try_fill_again(&self, id: u64) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().expect("worker queue");
+        let of = q.opening.clone();
+        q.fills_again.push((id, of));
+        drop(q);
+        cv.notify_one();
+    }
+
     /// A model arrived in the store: a learned mask that could not be
     /// made again on the retouched picture is tried again.
     pub fn models_arrived(&self) {
@@ -848,6 +907,15 @@ impl Worker {
     pub fn want_thumbnails(&self, first: usize, last: usize) {
         if let Some(pool) = self.pool() {
             pool.want(first, last);
+        }
+    }
+
+    /// The window read its list again: the edit's pictures whose read or
+    /// develop failed are tried again on their frames' next ask
+    /// (`Reducer::retry_failed`).
+    pub fn retry_failed_pictures(&self) {
+        if let Some(b) = &self.background {
+            b.reducer.retry_failed();
         }
     }
 
@@ -879,6 +947,15 @@ impl Worker {
         let mut q = lock.lock().expect("worker queue");
         q.free_by_test = Some((free, freed));
         q.elsewhere_by_test = elsewhere;
+        cv.notify_one();
+    }
+
+    /// Bytes of the card held by the test's window, taken off the
+    /// test's free figure at every read.
+    #[cfg(test)]
+    pub(super) fn held_by_test(&self, held: Arc<std::sync::atomic::AtomicU64>) {
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").held_by_test = Some(held);
         cv.notify_one();
     }
 

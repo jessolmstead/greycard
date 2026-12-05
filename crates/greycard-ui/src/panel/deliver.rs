@@ -137,6 +137,34 @@ pub(crate) fn highlight_fill_takes(frame: Option<&greycard_core::raw::RawFrame>)
     why.is_none()
 }
 
+/// What the status line says while the fill model makes `name`, the
+/// `made`th of `of`, from the click on Generate until the fill is made
+/// or refused; `lesser` where LaMa makes a removal too large for the
+/// remove ([`Outcome::Filling`]).
+pub(crate) fn filling_words(name: &str, made: usize, of: usize, lesser: bool) -> String {
+    if lesser {
+        // Status line: a Best or Fast fill whose window is past the
+        // remove's largest, made by Patch's model instead.
+        // WORDING PENDING the user's approval.
+        tr!(
+            "developing... {name} is too large for the remove, so Patch is at work on it",
+            name = name
+        )
+    } else if of > 1 {
+        tr!(
+            "developing... the fill model is at work on {name}, {at} of {of}",
+            name = name,
+            at = made + 1,
+            of = of
+        )
+    } else {
+        tr!(
+            "developing... the fill model is at work on {name}",
+            name = name
+        )
+    }
+}
+
 /// The status line's words while the highlight fill is to come.
 pub(crate) fn fill_pending_words() -> String {
     // Status line: the highlight fill's picture to come
@@ -346,6 +374,22 @@ fn remember_exported(st: &State) {
     settings::Settings::change_at(path, |s| s.exported = true);
 }
 
+/// The worker's answer for `frame`, begun at `began`, is the answer to
+/// its latest ask again (`rows::ask_shown`) only when the worker began it
+/// after that ask: one begun before (in hand when a save came) is of
+/// what was there then, a picture or a failure, and the ask still waits
+/// on its own, which a renumber would drop.
+fn answered(st: &mut State, frame: &crate::versions::Key, began: std::time::Instant) {
+    if st
+        .views
+        .asked_again
+        .get(frame)
+        .is_some_and(|&asked| began >= asked)
+    {
+        st.views.asked_again.remove(frame);
+    }
+}
+
 /// One picture from the thumbnails' pool, or word that none could be
 /// made, put on its file's row.
 pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
@@ -359,12 +403,23 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             rgb,
             cached,
             seconds,
+            began,
+            picture,
         } => {
             // A thumbnail of a list since replaced by another folder's,
             // or renumbered under it, would land on a stranger's cell:
             // only its own frame's.
             if st.key_of(index) != Some(frame.clone()) {
                 return;
+            }
+            // What it is of, for the tile's marks: the picture that
+            // came is the frame's as it stands, behind it or not.
+            st.views.saved_since.remove(&frame);
+            answered(st, &frame, began);
+            if picture == crate::edited_pictures::Picture::Camera {
+                st.views.pictures.remove(&frame);
+            } else {
+                st.views.pictures.insert(frame.clone(), picture);
             }
             tracing::debug!(
                 "thumbnail {}: {} in {:.1} ms",
@@ -399,25 +454,36 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
                 && shown.is_some_and(|(f, l)| (f..=l).contains(&(index as i32)))
             {
                 st.views.thumb_asked[index] = st.views.thumb_want;
-                let job = crate::rows::thumb_job(st, index);
-                WORKER.with(|w| {
-                    if let Some(w) = &*w.borrow() {
-                        w.send(job);
-                    }
-                });
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    crate::rows::ask_shown(st, &worker, index);
+                }
             }
             // Shown as its edit turns it: the open file's as the panel
             // has it, another's as its sidecar does.
             let (turns, flip) = thumb_turns(st, app, index);
             show_thumb(st, app, index, turns, flip);
+            crate::panel::browser::show_picture_marks(st, app, index);
         }
-        Outcome::NoThumbnail { index, frame } if st.key_of(index).as_ref() == Some(&frame) => {
+        Outcome::NoThumbnail {
+            index,
+            frame,
+            began,
+        } if st.key_of(index).as_ref() == Some(&frame) => {
             count_thumb(st, index, None, 0.0);
             // Nothing larger came: what was asked is what is in hand,
             // so the next look at a larger cell asks again.
             st.views.thumb_asked[index] =
                 st.views.thumb_made[index].max(crate::worker::THUMB_WIDTH);
             show_no_thumb(st, app, index);
+            // Its answer came, a file that cannot be read: nothing of it
+            // is on its way. A failure begun before the latest ask (a read
+            // of a file half written by another app's save) is not that
+            // ask's answer: the tile keeps the picture it has, so only the
+            // note brings the ask back after a renumber.
+            st.views.saved_since.remove(&frame);
+            answered(st, &frame, began);
+            st.views.pictures.remove(&frame);
+            crate::panel::browser::show_picture_marks(st, app, index);
         }
         _ => {}
     }
@@ -516,6 +582,28 @@ pub(crate) fn show_learned_unavailable(app: &App) {
     app.set_learned_retry(off_card);
 }
 
+/// The Noise section's words for a develop whose edit asks for the
+/// learned denoiser and had none of it (`learned`, the develop's
+/// report): the runtime or the model not there, or a run that failed,
+/// the engine's own denoise in its place, or a mosaic it has no network
+/// for. Said for as long as it is so: every develop of the frame says
+/// it again, a kept one included (the engine reports a base that stood
+/// in as the stand-in it is). "" where it ran, its answer was kept, it
+/// was not asked for, or the card is the reason, which
+/// [`learned_unavailable`] says. Why is the log's.
+pub(crate) fn learned_missed(learned: &LearnedReport) -> String {
+    match learned {
+        LearnedReport::Missing(_) | LearnedReport::Failed(_) => {
+            // WORDING PENDING the user's approval.
+            tr!("learned: failed to run")
+        }
+        LearnedReport::Unavailable(why) if *why != greycard_engine::stages::OFF_CARD => {
+            tr!("learned: failed to run")
+        }
+        _ => String::new(),
+    }
+}
+
 /// Whether the raw open now is an X-Trans one, whose tiers are their
 /// X-Trans networks.
 fn open_xtrans(st: &State) -> bool {
@@ -571,6 +659,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // edit alone, its sidecar left as it is (`State::line_mut`
             // refuses it there).
             let frozen = crate::panel::queue_view::frozen(&st);
+            // The frame's capture lift is its line's from the line's read
+            // (`on_disk::lift_unrecorded`); the frame decoded only agrees.
+            if let (Some(f), Some(i)) = (frame.as_ref(), st.current)
+                && let Some(line) = st.line(i)
+                && !line.recorded()
+                && line.current().lift != greycard_edit::baseline::lift(f.shot.exposure_lift)
+            {
+                tracing::warn!(
+                    "{}: its line starts at a lift of {:?}, the frame decoded says {:?}",
+                    st.path_at(i).map(|p| file_name(p)).unwrap_or_default(),
+                    line.current().lift,
+                    f.shot.exposure_lift
+                );
+            }
             if let Some(b) = blend
                 && let Some(i) = st.current
                 && (frozen || crate::rows::seed_landed(&mut st, i, b))
@@ -662,12 +764,19 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::time_shift::seed(&mut st, file, taken);
             }
             crate::panel::time_shift::show_shot_time(&mut st, app);
+            // Another frame: its own develop says which of its fills did
+            // not run.
+            st.develop.fills_missed = Default::default();
+            crate::panel::retouch::show_missed(&st, &st.develop.edit, app);
             match &kind {
                 SourceKind::Raw => {
                     app.set_raw_input(true);
                     app.set_source_note("".into());
                     app.set_noise_unavailable("".into());
                     show_learned_unavailable(app);
+                    // Another frame: its own develop says whether its
+                    // learned denoiser ran.
+                    app.set_learned_missed("".into());
                     // The raw's mosaic, now known from its pixels: the
                     // menu, if the worker's read ahead had not said.
                     let mosaic = match st.develop.frame.as_ref().map(|(f, _)| &f.layout) {
@@ -686,6 +795,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     app.set_noise_unavailable(tr!("raw only").into());
                     app.set_learned_unavailable("".into());
                     app.set_learned_retry(false);
+                    app.set_learned_missed("".into());
                     app.set_source_note(
                         tr!(
                             "{bits}-bit {kind} read as {space}; already rendered",
@@ -805,7 +915,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.develop.stood_view = crate::panel::cull::stood_view(&st, generation);
             // The picture held from the last file gives way, fitted,
             // unless this frame was zoomed into since.
-            if st.develop.held.take().is_some() && st.develop.stood_view.is_none() {
+            let held = st.develop.held.is_some();
+            crate::panel::mask::held_let_go(&mut st);
+            if held && st.develop.stood_view.is_none() {
                 st.develop.zoom = 0.0;
             }
             // A new source, or a fit view, is centered on the next
@@ -858,6 +970,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // A run that lost the card in this develop put the denoiser
             // off it: its tiers rest from now.
             show_learned_unavailable(app);
+            // The Original's develop is not the edit's: the section
+            // keeps what the edit's last said.
+            let missed = learned_missed(&learned);
+            let newly = !missed.is_empty() && app.get_learned_missed().is_empty();
+            if !original {
+                app.set_learned_missed(missed.into());
+            }
             match learned {
                 LearnedReport::Off
                 | LearnedReport::Kept
@@ -873,11 +992,15 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     without.push(tr!("the engine's denoise until the model is fetched"));
                 }
                 LearnedReport::Failed(message) => {
-                    tracing::warn!("learned denoiser failed: {message}; the engine's denoise");
-                    without.push(tr!(
-                        "the engine's denoise: the learned one failed ({message})",
-                        message = message
-                    ));
+                    // Every develop of the frame reports it: the log
+                    // warns once, as the section starts to say it.
+                    if newly {
+                        tracing::warn!("learned denoiser failed: {message}; the engine's denoise");
+                    } else {
+                        tracing::debug!("learned denoiser failed: {message}; the engine's denoise");
+                    }
+                    // WORDING PENDING the user's approval.
+                    without.push(tr!("learned denoise failed"));
                 }
                 LearnedReport::Unavailable(why) => {
                     without.push(tr!("no denoise: {why}", why = why));
@@ -928,23 +1051,56 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     name = name
                 ));
             }
+            // Each Fill that did not run, signed at its row for as long
+            // as the develops say so; the Original's develop is not the
+            // edit's, and the rows keep what the edit's last said.
+            let was: Vec<u64> = (st.develop.edit.retouch.patches.iter())
+                .filter(|p| st.develop.fills_missed.get(&st, p.id).is_some())
+                .map(|p| p.id)
+                .collect();
+            if !original {
+                let missed = crate::panel::retouch::missed(&st, &st.develop.edit, &fills);
+                let of = crate::panel::edit::develop_of(&st);
+                st.develop.fills_missed = crate::panel::retouch::FillsMissed::of(of, missed);
+            }
+            crate::panel::retouch::show_missed(&st, &st.develop.edit, app);
             for (name, why) in &fills.failed {
-                tracing::warn!("fill {name} failed: {why}");
+                // Every develop of the frame reports it: the log warns
+                // once, as its row starts to say it.
+                let signed = st
+                    .develop
+                    .edit
+                    .retouch
+                    .patches
+                    .iter()
+                    .any(|p| p.name() == *name && was.contains(&p.id));
+                if signed {
+                    tracing::debug!("fill {name} failed: {why}");
+                } else {
+                    tracing::warn!("fill {name} failed: {why}");
+                }
                 // A removal the card was short of is said once, below.
                 if fills.short.iter().any(|(n, ..)| n == name) {
                     continue;
                 }
+                // WORDING PENDING the user's approval. Why is the log's.
                 without.push(tr!(
-                    "{name} left as it was: the fill model failed ({why})",
-                    name = name,
-                    why = why
+                    "{name} left as it was: the fill model failed",
+                    name = name
                 ));
             }
             // A sentence of its own, first on the line (below).
-            let card_short = fills
-                .short
-                .first()
-                .map(|&(_, need, free)| crate::panel::retouch::card_short(need, free));
+            // Short of what greycard itself holds, said so, not as a
+            // card too small or another program's.
+            let card_short = fills.short.first().map(|(name, need, free)| {
+                if fills.too_large.contains(name) {
+                    crate::panel::retouch::card_too_large()
+                } else if fills.short_ours.contains(name) {
+                    crate::panel::retouch::card_short_ours(*need, *free)
+                } else {
+                    crate::panel::retouch::card_short(*need, *free)
+                }
+            });
             // A preset or a sync's own words ("Muted Slide onto 3
             // frames"), left here for the develop this generation is,
             // so its "developing..." does not take them away for good.
@@ -989,6 +1145,17 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 // waits for the editor, and the words come back with it.
                 let left = app.get_grid_open() || st.culling.lightbox.is_some();
                 let filling = (st.develop.highlight_pending && !left).then(fill_pending_words);
+                // The Fills the worker makes after this picture, said
+                // from its landing on: the round's walk comes to the
+                // first of them before the model says it is at work
+                // (issue 310), and the line is not to stand empty
+                // while the bar waits.
+                let fills_next = fills
+                    .pending
+                    .first()
+                    .filter(|_| !left && !original)
+                    .and_then(|id| st.develop.edit.retouch.patches.iter().find(|p| p.id == *id))
+                    .map(|p| filling_words(&p.name(), 0, fills.pending.len(), false));
                 // A frame whose masks wait on a shape nothing has
                 // measured yet is read-only, and says so first (§724).
                 let read_only = st
@@ -1002,6 +1169,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .chain(said)
                     .chain(start)
                     .chain(without)
+                    .chain(fills_next)
                     .chain(filling)
                     .collect();
                 let status = status.join("; ");
@@ -1102,26 +1270,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             name,
             made,
             of,
+            lesser,
         } => {
             // The outline on the viewport says where; this says why
             // the picture has not moved yet, and how much of the wait
             // is left when more than one fill is ahead.
             if generation == state.borrow().develop.generation {
                 app.set_fill_fraction(0.0);
-                let status = if of > 1 {
-                    tr!(
-                        "developing... the fill model is at work on {name}, {at} of {of}",
-                        name = name,
-                        at = made + 1,
-                        of = of
-                    )
-                } else {
-                    tr!(
-                        "developing... the fill model is at work on {name}",
-                        name = name
-                    )
-                };
-                app.set_status(status.into());
+                app.set_status(filling_words(&name, made, of, lesser).into());
             }
         }
         // The bar under way with the fill: how many of its steps are
@@ -1164,7 +1320,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 // look, and a camera picture standing in for a develop
                 // that failed comes down with it.
                 let stood_in = develop_landed(&mut st, app, generation);
-                if st.develop.held.take().is_some() || stood_in {
+                let held = st.develop.held.is_some();
+                crate::panel::mask::held_let_go(&mut st);
+                if held || stood_in {
                     app.window().request_redraw();
                 }
                 // A snapshot, a screenshot or an export waits for a
@@ -1203,11 +1361,31 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 );
                 return;
             }
+            // Made for a shape the open frame's edit does not hold
+            // (changed since, or another frame's): nothing to draw it
+            // for, and no find to say.
+            if !crate::panel::mask::holds(&st, key, &shape) {
+                tracing::debug!(
+                    "mask: a {} raster at {key:?} is of no shape the open edit holds; let go",
+                    shape.name()
+                );
+                if st.develop.asked.get(&key) == Some(&shape) {
+                    st.develop.asked.remove(&key);
+                    st.develop.quiet.remove(&key);
+                }
+                return;
+            }
             // Not asked for (made again by the worker for a fill over
             // it), or asked again for a raster already drawn across a
             // reopen: the user is not to be shown the mask for either.
             let quiet = st.develop.quiet.remove(&key);
             let asked = st.develop.asked.remove(&key).is_some() && !quiet;
+            // Asked for by the user in this open (a shape added or
+            // changed, or asked again from its row), not made as the
+            // frame opened or again by the worker: only that one's
+            // find is said on the status line.
+            let sought = asked && crate::panel::mask::sought(&st, key, &shape);
+            st.develop.sought.remove(&key);
             st.develop.masks_failed.remove(&key);
             st.develop.mask_tries.remove(&key);
             // A try again of one that failed: the mask and the picture
@@ -1276,15 +1454,30 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             } else if let Some(note) = note {
                 app.set_status(note.into());
             } else if let Some(p) = provider {
-                app.set_status(
-                    tr!(
-                        "{name} found on {provider} in {seconds} s",
-                        name = name,
-                        provider = p,
-                        seconds = format!("{seconds:.2}")
-                    )
-                    .into(),
-                );
+                let of = file.as_deref().map(file_name).unwrap_or_default();
+                if sought {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p}, asked for by the user"
+                    );
+                    app.set_status(
+                        tr!(
+                            "{name} found on {provider} in {seconds} s",
+                            name = name,
+                            provider = p,
+                            seconds = format!("{seconds:.2}")
+                        )
+                        .into(),
+                    );
+                } else {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p} in {seconds:.2} s, {}",
+                        if asked {
+                            "made as the frame opened"
+                        } else {
+                            "made again by the worker"
+                        }
+                    );
+                }
             }
             app.window().request_redraw();
         }
@@ -1340,18 +1533,99 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.set_status(status.into());
             }
         }
+        Outcome::Depth {
+            key,
+            file,
+            map,
+            made_for,
+            provider,
+            seconds,
+        } => {
+            let mut st = state.borrow_mut();
+            if !masks_file(&st, file.as_deref()) {
+                tracing::debug!("mask: a depth map of another frame");
+                return;
+            }
+            // Another copy's (another version of the file, or another
+            // lens or turns), answered late: not this one's to draw. Its
+            // own ask is out, or the worker asks again once the develop
+            // of this copy settles.
+            let edit = st.develop.edit.clone();
+            if made_for != crate::panel::mask::depth_wanted(&st, &edit) {
+                tracing::debug!("mask: a depth map of another copy of the frame");
+                return;
+            }
+            let quiet = st.develop.quiet.remove(&key);
+            let asked = st.develop.asked.remove(&key).is_some() && !quiet;
+            // Said only when the user asked for it in this open, as a
+            // learned mask's find is.
+            let sought = asked && crate::panel::mask::sought(&st, key, &Shape::DEPTH);
+            st.develop.sought.remove(&key);
+            // Every Depth shape reads this map: none of them failed now.
+            let failed: Vec<crate::ai::Key> = st
+                .develop
+                .masks_failed
+                .iter()
+                .filter(|(k, (s, _))| **k == key || s.is_depth())
+                .map(|(k, _)| *k)
+                .collect();
+            for k in failed {
+                st.develop.masks_failed.remove(&k);
+                st.develop.mask_tries.remove(&k);
+            }
+            st.develop.mask_tries.remove(&key);
+            st.develop.retries.remove(&key);
+            st.develop.depth = Some(map);
+            if let Some(p) = provider {
+                let name = Shape::DEPTH.name().to_lowercase();
+                let of = file.as_deref().map(file_name).unwrap_or_default();
+                if sought {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p}, asked for by the user"
+                    );
+                    app.set_status(
+                        tr!(
+                            "{name} found on {provider} in {seconds} s",
+                            name = name,
+                            provider = p,
+                            seconds = format!("{seconds:.2}")
+                        )
+                        .into(),
+                    );
+                } else {
+                    tracing::info!(
+                        "mask: {name} at {key:?} of {of} found on {p} in {seconds:.2} s, {}",
+                        if asked {
+                            "made as the frame opened"
+                        } else {
+                            "made again by the worker"
+                        }
+                    );
+                }
+            }
+            app.window().request_redraw();
+        }
         Outcome::MaskFailed { key, message } => {
             let mut st = state.borrow_mut();
             st.develop.quiet.remove(&key);
-            st.develop.retries.remove(&key);
+            let retry = st.develop.retries.remove(&key).is_some();
             tracing::error!("mask: {message}");
             if let Some(shape) = st.develop.asked.get(&key).cloned() {
                 // Said once: a try again that fails too is the log's.
+                // An ask from the warning in its row is the user's own,
+                // so its failure is said.
                 let (tries, why) = st.develop.mask_tries.entry(key).or_default();
-                if *tries == 0 {
+                if !retry {
                     app.set_status(tr!("mask: {message}", message = message).into());
                 }
                 *why = message;
+                // The last try: its row says so from here on, and the
+                // log once.
+                if *tries >= crate::panel::mask::MASK_TRIES {
+                    tracing::info!(
+                        "mask: the mask at {key:?} failed on every try of this open; its row says so"
+                    );
+                }
                 let file = st.develop.learned_of.clone();
                 st.develop.masks_failed.insert(key, (shape, file));
                 // A capture waiting on this shape is waiting no more.
@@ -1379,6 +1653,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::Fetched { model } => {
             let mut st = state.borrow_mut();
             st.sheets.fetching = false;
+            crate::panel::mask::depth_offered_now(&mut st, app);
             st.develop.asked.clear();
             st.develop.masks_failed.clear();
             crate::panel::mask::tries_afresh(&mut st);
@@ -1569,7 +1844,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let mut st = state.borrow_mut();
             if exporting(&st, &set) {
                 let line = crate::panel::export_queue::progress_line(&st, &set, index, &name);
-                app.set_status(line.into());
+                let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                app.set_export_line(line.into());
+                app.set_export_fraction(share(at, total));
             }
             crate::panel::queue_view::began(&mut st, app, &set, index);
         }
@@ -1582,8 +1859,23 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             done,
         } => {
             let at = format!("{} of {}", index + 1, set.total);
+            // A frame a Stop passed over did not run: the bar stays.
+            if !matches!(done, queue::Done::Canceled) {
+                let st = state.borrow();
+                if exporting(&st, &set) {
+                    let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                    app.set_export_fraction(share(at + 1, total));
+                }
+            }
             let ran = !matches!(done, queue::Done::Canceled);
             let failed = matches!(done, queue::Done::Failed { .. });
+            // Its state no longer held for it: recorded below, or not
+            // to be.
+            state
+                .borrow_mut()
+                .work
+                .export_held
+                .retain(|(of, i, _)| !(Arc::ptr_eq(of, &set) && *i == index));
             crate::panel::edit_in::frame_done(&mut state.borrow_mut(), app, &set, &done);
             match done {
                 queue::Done::Exported {
@@ -1604,7 +1896,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     // what it went without.
                     if set.total == 1 {
                         let line = exported_line(&path, seconds, note.as_deref(), &left_out);
-                        state.borrow_mut().work.export_one_line = Some((set.clone(), line));
+                        let noted = note.is_some() || !left_out.is_empty();
+                        state.borrow_mut().work.export_one_line = Some((set.clone(), line, noted));
                     }
                     crate::panel::history::record_export(
                         &mut state.borrow_mut(),
@@ -1623,7 +1916,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                             "{name} is there already: nothing exported",
                             name = file_name(&path)
                         );
-                        state.borrow_mut().work.export_one_line = Some((set.clone(), line));
+                        // Nothing exported: the tally's skip holds the card.
+                        state.borrow_mut().work.export_one_line = Some((set.clone(), line, false));
                     }
                 }
                 // One line for the frame; the rest of the set goes on.
@@ -1643,13 +1937,18 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         }
         Outcome::SetDone { set, tally } => {
             let mut st = state.borrow_mut();
+            // Whatever of it was never said done holds nothing now.
+            st.work
+                .export_held
+                .retain(|(of, _, _)| !Arc::ptr_eq(of, &set));
             let one = st
                 .work
                 .export_one_line
                 .take()
-                .filter(|(of, _)| Arc::ptr_eq(of, &set) && set.total == 1)
-                .map(|(_, line)| line);
-            let line = one.unwrap_or_else(|| {
+                .filter(|(of, _, _)| Arc::ptr_eq(of, &set) && set.total == 1)
+                .map(|(_, line, noted)| (line, noted));
+            let noted = one.as_ref().is_some_and(|(_, noted)| *noted);
+            let line = one.map(|(line, _)| line).unwrap_or_else(|| {
                 queue::finished_line(
                     &tally,
                     set.total,
@@ -1667,12 +1966,76 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 st.work.exporting = None;
                 app.set_export_running(false);
                 app.set_export_stopping(false);
-                app.set_status(line.clone().into());
+                // The end is the card's alone. A queue's set: its run
+                // says the end, counting this set in it, or begins the
+                // next set, the card up between.
+                let queued = st
+                    .work
+                    .queue_run
+                    .as_ref()
+                    .is_some_and(|r| r.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, &set)));
+                if !queued {
+                    ended(&mut st, app, &line, noted || !plain(&tally));
+                }
             }
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
             crate::panel::export_queue::set_done(&mut st, app, &set, &tally, &line);
         }
+    }
+}
+
+/// Whether a set's end is a plain success, which the card may take
+/// away by itself: something exported, and nothing skipped, failed,
+/// stopped, or gone without a person's part.
+pub(crate) fn plain(tally: &queue::Tally) -> bool {
+    tally.exported > 0
+        && tally.skipped == 0
+        && tally.canceled == 0
+        && tally.failed.is_empty()
+        && tally.parts == (0, 0)
+}
+
+/// The export is over: the card stays up with `line`, what came of
+/// it, held until Close when `held` (anything beyond a plain success:
+/// a note, something left out or failed, nothing exported, or a stop),
+/// and going by itself after a few seconds otherwise. The card is up
+/// in every view, so the end is said there alone: the status line's
+/// step on the way, and a status line that says the same (a queue's
+/// why, taken from it), are taken off.
+pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool) {
+    way_done(st, app);
+    if app.get_status() == line {
+        app.set_status("".into());
+    }
+    app.set_export_line(line.into());
+    app.set_export_ended_held(held);
+    app.set_export_ended(true);
+}
+
+/// Says `line` on the status line as a step on the export's way to a
+/// set, to be taken off as the set begins if it is still there.
+pub(crate) fn say_on_the_way(st: &mut State, app: &App, line: String) {
+    app.set_status(line.as_str().into());
+    st.work.export_said = Some(line);
+}
+
+/// The set begins: the status line's step on the way, if nothing has
+/// said anything since, is done with. Anything else stays.
+pub(crate) fn way_done(st: &mut State, app: &App) {
+    if let Some(line) = st.work.export_said.take()
+        && app.get_status() == line.as_str()
+    {
+        app.set_status("".into());
+    }
+}
+
+/// The share of a set done, `done` of `total`, for the job card's bar.
+pub(crate) fn share(done: usize, total: usize) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (done.min(total) as f32) / (total as f32)
     }
 }
 
@@ -1847,6 +2210,24 @@ fn time_shift_of(st: &State, source: &Path) -> i64 {
             .ok()
             .flatten()
             .map_or(0, |s| s.meta.time_shift),
+    }
+}
+
+/// The title, caption, location, stars, and label of the file at
+/// `source`, as an export carries them (`export::said_of`): the meta
+/// the window holds for a file it lists and has read, and otherwise the
+/// sidecar beside it, since a row standing in for an unread sidecar
+/// carries no title, caption, or location. Taken as the set starts, as
+/// the shift is.
+fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
+    let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
+    match st.file_by_path(source) {
+        Some(f) if read(f) => greycard_render::export::said_of(&st.sidecars[f].meta),
+        _ => greycard_edit::Sidecar::load_as_file(source)
+            .ok()
+            .flatten()
+            .map(|s| greycard_render::export::said_of(&s.meta))
+            .unwrap_or_default(),
     }
 }
 
@@ -2072,6 +2453,7 @@ pub(crate) fn start_set(
         .map(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| queue::Frame {
                 time_shift: time_shift_of(st, &source),
+                said: Box::new(said_of(st, &source)),
                 source,
                 edit,
                 version,
@@ -2093,10 +2475,24 @@ pub(crate) fn start_set(
         set.place(),
         set.settings.describe()
     );
-    app.set_status(tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into());
+    // The set's progress is the job card's (`export-line`), the one
+    // place it is shown in every view; what the status line said on
+    // the way here ("exporting to FOLDER...") is done with.
+    way_done(st, app);
+    app.set_export_ended(false);
+    app.set_export_line(
+        tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into(),
+    );
+    app.set_export_fraction(0.0);
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
+    st.work.export_held.extend(
+        frames
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (set.clone(), i, f.edit.clone())),
+    );
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::ExportSet {
@@ -2153,7 +2549,7 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
             app.set_export_open(false);
             app.set_overwrite_open(true);
-            app.set_status(tr!("{title}: overwrite?", title = title).into());
+            say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
             // One question at a time: another Export waits for this.
             st.work.export_choosing = true;
             st.work.export_pending = Some(set);
@@ -2242,6 +2638,11 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
     };
     let sub = sheet.subfolder().ok().flatten();
     let folder = sub.is_none().then(|| sheet_folder(st, source));
+    let base = match (&folder, &sub) {
+        (Some(f), _) => f.clone(),
+        (None, Some(s)) => source.parent().unwrap_or(Path::new("")).join(s),
+        (None, None) => source.parent().unwrap_or(Path::new("")).to_path_buf(),
+    };
     let version = frame_version(st, c).map(|v| v.name);
     queue::named_as(
         &[(source.clone(), version)],
@@ -2252,7 +2653,13 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
         export::OnExists::Overwrite,
     )
     .first()
-    .map(|(path, _)| file_name(path))
+    .map(|(path, _)| {
+        path.strip_prefix(&base)
+            .ok()
+            .filter(|rel| !rel.as_os_str().is_empty())
+            .map(|rel| rel.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file_name(path))
+    })
     .unwrap_or_default()
 }
 
@@ -2404,7 +2811,11 @@ fn choose_export_folder(state: &Rc<Shared>, app: &App) {
         st.work.export_choosing = true;
         st.work.export_looking.take()
     };
-    app.set_status(tr!("choosing the folder exports go to...").into());
+    say_on_the_way(
+        &mut state.borrow_mut(),
+        app,
+        tr!("choosing the folder exports go to..."),
+    );
     ask_folder(app, start, move |app, chosen| {
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
             return;
@@ -2453,6 +2864,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            // A queue's run between its sets, looking for the next
+            // one's files: let go of, and the run ends there.
+            if state.borrow().work.exporting.is_none() {
+                crate::panel::export_queue::stop_look(&mut state.borrow_mut(), &app);
+                return;
+            }
             if let Some(set) = &state.borrow().work.exporting
                 && !set.is_canceled()
             {
@@ -2460,7 +2877,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // Escape is the window's again while the frame in
                 // hand finishes.
                 app.set_export_stopping(true);
-                app.set_status(tr!("stopping the export after the frame in hand...").into());
+                app.set_export_line(tr!("stopping the export after the frame in hand...").into());
             }
         });
     }
@@ -2531,6 +2948,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let st = state.borrow();
             if let Some(p) = sheet::find(&st.work.export_presets, &name) {
                 show_sheet(&app, &p.sheet);
+                // A profile file the preset names is on show with it.
+                crate::panel::export_profiles::show(&st, &app);
                 app.set_status(tr!("export preset {name}", name = p.name).into());
             }
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
@@ -2707,6 +3126,23 @@ pub(crate) fn pressed_frames(
     pressed: &crate::versions::Key,
     frames: &[usize],
 ) -> Option<(PathBuf, Edit, SetFrames, bool)> {
+    let refused =
+        // The frame on screen with a panel that is not its own (its
+        // root offline, its sidecar not read): nothing to export, and
+        // the worker's open picture is another frame's.
+        tr!("nothing is exported");
+    pressed_frames_as(state, app, pressed, frames, &refused)
+}
+
+/// [`pressed_frames`] for what is not an export (a raw handed to an
+/// app): a refusal ends in `refused`, what became of the frame.
+pub(crate) fn pressed_frames_as(
+    state: &Rc<Shared>,
+    app: &App,
+    pressed: &crate::versions::Key,
+    frames: &[usize],
+    refused: &str,
+) -> Option<(PathBuf, Edit, SetFrames, bool)> {
     {
         let mut st = state.borrow_mut();
         // The export queue's view exports by its own run: a frame of it
@@ -2725,7 +3161,7 @@ pub(crate) fn pressed_frames(
         // The frame on screen with a panel that is not its own (its
         // root offline, its sidecar not read): nothing to export, and
         // the worker's open picture is another frame's.
-        if on_screen && let Some(why) = crate::rows::refused(&st, p, &tr!("nothing is exported")) {
+        if on_screen && let Some(why) = crate::rows::refused(&st, p, refused) {
             app.set_status(why.into());
             return None;
         }
@@ -2784,6 +3220,14 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
         app.set_export_open(true);
         return;
     }
+    // A profile file the sheet names that is gone or no longer serves:
+    // the same, rather than write the picture in another space.
+    if let Err(e) = settings.space.check() {
+        tracing::warn!("{e:#}");
+        app.set_status(tr!("not exported: {why}", why = format!("{e:#}")).into());
+        app.set_export_open(true);
+        return;
+    }
     let on_exists = sheet.on_exists();
     let sub = match sheet.subfolder() {
         Err(e) => {
@@ -2817,14 +3261,31 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     // anywhere the row did not name. The look holds nothing up: a
     // later Export or a Choose overtakes it, and its answer is dropped.
     let folder = sheet_folder(&state.borrow(), &raw);
+    // The frames' edits held while the export waits, so a switch
+    // flipped back keeps the state its record will need
+    // (`Line::record_rested`): by a token the waiting closures own, so
+    // the hold goes however they end.
+    let hold = Arc::new(());
     let check = {
         let mut st = state.borrow_mut();
         st.work.export_checks += 1;
         st.work.export_looking = Some(folder.clone());
+        st.work
+            .export_gathered
+            .retain(|(w, _)| w.strong_count() > 0);
+        st.work
+            .export_gathered
+            .extend(frames.iter().map(|f| (Arc::downgrade(&hold), f.1.clone())));
         st.work.export_checks
     };
-    app.set_status(tr!("exporting to {folder}...", folder = folder.display()).into());
+    say_on_the_way(
+        &mut state.borrow_mut(),
+        app,
+        tr!("exporting to {folder}...", folder = folder.display()),
+    );
     let go = move |app: &App, folder: PathBuf| {
+        // Held until the set is begun, which holds them itself.
+        let _hold = hold;
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
             return;
         };

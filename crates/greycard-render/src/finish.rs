@@ -11,7 +11,7 @@ use std::sync::Arc;
 use greycard_core::color::Matrix3;
 use greycard_core::image::WorkingImage;
 use greycard_core::lut;
-use greycard_edit::brush::Raster;
+use greycard_edit::brush::{Raster, Raster16};
 use greycard_edit::curve::{CurveLut, color_shift, lookup};
 use greycard_edit::mask::Sample;
 use greycard_edit::mixer::{BANDS, MEAN_RADIUS, confidence};
@@ -115,11 +115,16 @@ impl Default for Source {
 /// merge's headroom ([`greycard_edit::baseline::headroom`]) beside it:
 /// an exposure the slider's zero stands for, which the display white
 /// does not follow; and a DNG's own `BaselineExposure`, which only a
-/// camera profile's tone curve reads (`profile_tone`).
+/// camera profile's tone curve reads (`profile_tone`); and the lift the
+/// edit drawn gives its frame (`Edit::lift`), which the display white
+/// follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Baseline {
     body: i16,
     headroom: i16,
+    /// The edit's lift, in hundredths of a stop: 0 but in a source made
+    /// for one edit ([`Source::lifted`]), never in a frame's own.
+    lift: i16,
     /// The file's `BaselineExposure`, in hundredths of a stop: a DNG's
     /// own tag, not one of ours (a merge, a linear DNG of a develop),
     /// whose tag is our headroom and not the maker's word.
@@ -131,6 +136,7 @@ impl Baseline {
     pub const DEFAULT: Baseline = Baseline {
         body: 80,
         headroom: 0,
+        lift: 0,
         dng: None,
     };
 
@@ -138,6 +144,7 @@ impl Baseline {
         Baseline {
             body: hundredths(stops),
             headroom: 0,
+            lift: 0,
             dng: None,
         }
     }
@@ -154,6 +161,7 @@ impl Baseline {
         Baseline {
             body: hundredths(greycard_edit::baseline::for_frame(frame)),
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
+            lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
         }
     }
@@ -192,6 +200,11 @@ impl Baseline {
     pub fn headroom(self) -> f32 {
         f32::from(self.headroom) / 100.0
     }
+
+    /// The edit's lift, in stops ([`Source::lifted`]).
+    pub fn lift(self) -> f32 {
+        f32::from(self.lift) / 100.0
+    }
 }
 
 fn hundredths(stops: f32) -> i16 {
@@ -213,6 +226,21 @@ impl Source {
         Source::Scene(Baseline::of_frame(frame))
     }
 
+    /// This source as `edit` draws it: a raw's with the lift the edit
+    /// gives its frame ([`greycard_edit::Edit::lift`]) on its zero,
+    /// which the display white follows; a picture's as it is. Every
+    /// place an edit meets its frame's source goes through here, so
+    /// the viewport, the export, the scopes, and Auto read one zero.
+    pub fn lifted(self, edit: &Edit) -> Source {
+        match self {
+            Source::Scene(b) => Source::Scene(Baseline {
+                lift: hundredths(edit.lift_stops()),
+                ..b
+            }),
+            Source::Display => Source::Display,
+        }
+    }
+
     /// Stops the exposure slider's zero stands for under `light` (the
     /// picture's): the zero an older edit was made against where it
     /// keeps one, else the body's, and a merge's headroom on top;
@@ -229,7 +257,7 @@ impl Source {
     /// frame did.
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
-            Source::Scene(b) => light.baseline.unwrap_or(b.stops()),
+            Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
             Source::Display => 0.0,
         }
     }
@@ -354,7 +382,7 @@ impl Baked {
         Self {
             bw: edit.bw,
             mixer: edit.acting_mixer(),
-            source,
+            source: source.lifted(edit),
             display_curve: edit.display_curve,
             output_sharpen: edit.output_sharpen,
             vignette_shown: edit.vignette.on_display(),
@@ -406,6 +434,54 @@ impl PartialEq for RasterRef {
     }
 }
 
+/// The frame's depth map, shared: the same one when it is the same
+/// allocation at the same version, as [`RasterRef`].
+#[derive(Debug, Clone)]
+pub struct DepthRef(pub Arc<Raster16>);
+
+impl PartialEq for DepthRef {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) && self.0.version == other.0.version
+    }
+}
+
+/// The learned masks a picture is finished with: their rasters by
+/// adjustment id and component, and the frame's depth map, which every
+/// Depth shape reads. Reads as its rasters' map.
+#[derive(Debug, Clone, Default)]
+pub struct Learned {
+    pub rasters: std::collections::HashMap<(u64, usize), Arc<Raster>>,
+    pub depth: Option<Arc<Raster16>>,
+}
+
+impl Learned {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl std::ops::Deref for Learned {
+    type Target = std::collections::HashMap<(u64, usize), Arc<Raster>>;
+    fn deref(&self) -> &Self::Target {
+        &self.rasters
+    }
+}
+
+impl std::ops::DerefMut for Learned {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rasters
+    }
+}
+
+impl From<std::collections::HashMap<(u64, usize), Arc<Raster>>> for Learned {
+    fn from(rasters: std::collections::HashMap<(u64, usize), Arc<Raster>>) -> Self {
+        Self {
+            rasters,
+            depth: None,
+        }
+    }
+}
+
 /// A local adjustment baked: its look, and where it acts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Local {
@@ -423,6 +499,10 @@ pub struct Local {
     /// Refine edge is on and the picture it is made against is there
     /// ([`crate::refine::refined`]).
     pub refined: Option<RasterRef>,
+    /// The frame's depth map, which its Depth shapes read: set for a
+    /// mask with one ([`Local::with_depth`]), none until the map is
+    /// made, when they are nothing.
+    pub depth: Option<DepthRef>,
 }
 
 impl Local {
@@ -450,7 +530,17 @@ impl Local {
             opacity: a.strength(),
             rasters,
             refined: None,
+            depth: None,
         }
+    }
+
+    /// This local with the frame's depth map, `depth`, when its mask
+    /// has a Depth shape switched on; without one it holds none.
+    pub fn with_depth(mut self, depth: Option<&Arc<Raster16>>) -> Self {
+        self.depth = depth
+            .filter(|_| self.mask.reads_depth())
+            .map(|d| DepthRef(d.clone()));
+        self
     }
 
     /// Its mask refined against `picture`, the picture `aspect` (height
@@ -465,8 +555,15 @@ impl Local {
         exposure: f32,
         stops: f32,
     ) {
-        self.refined =
-            crate::refine::refined(&self.mask, &self.rasters, picture, aspect, exposure, stops);
+        self.refined = crate::refine::refined(
+            &self.mask,
+            &self.rasters,
+            self.depth.as_ref().map(|d| &*d.0),
+            picture,
+            aspect,
+            exposure,
+            stops,
+        );
     }
     /// The mask's value at (u, v), its brushes from their rasters.
     #[cfg(test)]
@@ -482,10 +579,12 @@ impl Local {
             return r.0.at(u, v);
         }
         let raster = |i: usize| self.rasters.get(i).and_then(|r| r.as_ref());
+        let depth = self.depth.as_ref().map(|d| d.0.at(u, v));
         self.mask.at_cut(
             u,
             v,
             sample,
+            depth,
             |i, u, v| raster(i).map_or(0.0, |r| r.0.at(u, v)),
             |i, u, v| raster(i).map_or(0.0, |r| r.0.cut_at(u, v)),
         )
@@ -896,9 +995,9 @@ pub fn finish_pixel_look(
 /// vignette's (or as many on the picture as shown, after the look
 /// table, where the global look says [`Baked::vignette_shown`]), and
 /// `grain` laid on the encoded output, both places in the frame
-/// rather than a look; `reference`, the mean Oklab a and b of the
-/// source about this pixel (`local_ab`), which the mixer and the
-/// black and white read their hue and their confidence
+/// rather than a look; `reference`, the means of Oklab a and b of the
+/// source about this pixel ([`Reference`]), which the mixer and the
+/// black and white read their hue and their chroma
 /// from when it is given; and `guide`, the smoothed log luminance of
 /// the source there ([`Guide`]), which the three exposure shifts read
 /// their region from.
@@ -916,7 +1015,7 @@ pub fn finish_pixel_with(
     locals: &[(&Baked, f32)],
     stops: f32,
     grain: Option<[f32; 3]>,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     guide: Option<(f32, [f32; 2])>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
@@ -937,7 +1036,7 @@ pub fn finish_pixel_display(
     global: &Baked,
     locals: &[(&Baked, f32)],
     stops: f32,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     guide: Option<(f32, [f32; 2])>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
@@ -1012,7 +1111,7 @@ pub fn finish_pixel_display(
     if oklab_pass_acts(&mixer, &color, &bw, &tint) {
         // Oklab's a and b scale with the cube root of a gain, so the
         // source's mean is the exposed picture's mean, scaled.
-        let reference = reference.map(|ab| ab.map(|v| v * gain.cbrt()));
+        let reference = reference.map(|r| r.scaled(gain.cbrt()));
         c = mix_with(c, &mixer, &color, &bw, &tint, reference);
     }
     // The guide is the scene's, before any exposure: the exposure at
@@ -1147,24 +1246,28 @@ pub fn white_at(locals: &[(&Baked, f32)]) -> Option<Matrix3> {
     out
 }
 
-/// `px` through a local white balance `m`, and `reference`, the mean
-/// Oklab a and b about it that the mixer reads a hue from, taken with
-/// it: the mean is rebuilt as a color at the pixel's own lightness,
-/// put through the same matrix and read again, so a wall a mask turns
-/// from orange to grey is grey to the mixer too. The shader's
-/// `rebalanced` is the same arithmetic.
+/// `px` through a local white balance `m`, and `reference`, the means
+/// of Oklab a and b about it that the mixer and the black and white
+/// read a hue from, taken with it: each mean is rebuilt as a color at
+/// the pixel's own lightness, put through the same matrix and read
+/// again, so a wall a mask turns from orange to grey is grey to the
+/// mixer too. The shader's `rebalanced` is the same arithmetic.
 #[inline]
 pub fn rebalanced(
     px: [f32; 3],
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
     m: &Matrix3,
-) -> ([f32; 3], Option<[f32; 2]>) {
+) -> ([f32; 3], Option<Reference>) {
     let out = apply3(m, px);
-    let reference = reference.map(|[a, b]| {
+    let reference = reference.map(|r| {
         OKLAB.with(|ok| {
             let l = oklab(px)[0];
-            let lab = oklab(apply3(m, ok.to_rgb([l, a, b])));
-            [lab[1], lab[2]]
+            let through = |lab: [f32; 3]| oklab(apply3(m, ok.to_rgb(lab)));
+            let [_, a, b] = through([l, r.mean[0], r.mean[1]]);
+            Reference {
+                mean: [a, b],
+                wide: r.wide.map(through),
+            }
         })
     });
     (out, reference)
@@ -1353,8 +1456,10 @@ pub fn mix(c: [f32; 3], mixer: &Mixer, color: &Color) -> [f32; 3] {
 /// a and b. Vibrance and saturation scale the pixel's chroma as before.
 ///
 /// `bw`, on, throws the chroma away whatever the mixer and the
-/// sliders did with it, and the band's weight is one more gain on the
-/// lightness, read from the same hue and confidence the mixer used.
+/// sliders did with it, and its weight is one more gain on the
+/// lightness, read from the hue, chroma, and lightness of the
+/// reference's wide mean where it has one (`BlackWhite::light`), else
+/// from the mixer's mean and the pixel's own lightness.
 /// Nothing after this pass *scales* chroma, so the picture stays
 /// neutral until something adds color back.
 ///
@@ -1371,14 +1476,14 @@ pub fn mix_with(
     color: &Color,
     bw: &BlackWhite,
     tint: &Tint,
-    reference: Option<[f32; 2]>,
+    reference: Option<Reference>,
 ) -> [f32; 3] {
     OKLAB.with(|ok| {
         let lms = apply3(&ok.to_lms, c).map(|v| v.abs().cbrt().copysign(v));
         let lab = apply3(&LMS_TO_LAB, lms);
         let own = (lab[1] * lab[1] + lab[2] * lab[2]).sqrt();
         let hue = lab[2].atan2(lab[1]).to_degrees();
-        let [ra, rb] = reference.unwrap_or([lab[1], lab[2]]);
+        let [ra, rb] = reference.map_or([lab[1], lab[2]], |r| r.mean);
         let seen = rb.atan2(ra).to_degrees();
         let trust = confidence((ra * ra + rb * rb).sqrt());
         let (shift, chroma_scale, light_scale) = mixer.at_with(seen, trust);
@@ -1400,7 +1505,9 @@ pub fn mix_with(
             (a, b) = (a * cs - b * sn, a * sn + b * cs);
         }
         let mut lab = if bw.enabled {
-            [lab[0] * light_scale * bw.light(seen, trust), 0.0, 0.0]
+            let [wl, wa, wb] = reference.and_then(|r| r.wide).unwrap_or([lab[0], ra, rb]);
+            let filtered = bw.light(wrap360(wb.atan2(wa).to_degrees()), wa.hypot(wb), wl);
+            [lab[0] * light_scale * filtered, 0.0, 0.0]
         } else {
             [lab[0] * light_scale, a, b]
         };
@@ -1458,15 +1565,123 @@ pub fn local_ab(image: &WorkingImage) -> Vec<[f32; 2]> {
 /// the pixel itself, and a tap the box covers in part counts for that
 /// part. At a reach of one it is the plain 5x5.
 pub fn local_ab_at(image: &WorkingImage, reach: f32) -> Vec<[f32; 2]> {
-    let (w, h) = (image.width, image.height);
-    let ab: Vec<[f32; 2]> = image
+    box_ab(&pixel_lab(image), image.width, image.height, reach)
+}
+
+/// What the mixer and the black and white read a pixel's hue and chroma
+/// from, of the source about it: `mean`, the mixer's 5x5 of Oklab a and
+/// b ([`local_ab`]), and `wide`, the black and white's wider mean of
+/// Oklab L, a, and b ([`wide_lab_at`]), only where the black and white
+/// acts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reference {
+    pub mean: [f32; 2],
+    pub wide: Option<[f32; 3]>,
+}
+
+/// The mixer's mean alone: no wide one, so the black and white reads
+/// that too.
+impl From<[f32; 2]> for Reference {
+    fn from(mean: [f32; 2]) -> Self {
+        Self { mean, wide: None }
+    }
+}
+
+impl Reference {
+    /// The means of the picture at a gain whose cube root is `k`:
+    /// Oklab's L, a, and b scale with it.
+    pub fn scaled(self, k: f32) -> Self {
+        Self {
+            mean: self.mean.map(|v| v * k),
+            wide: self.wide.map(|lab| lab.map(|v| v * k)),
+        }
+    }
+}
+
+/// `v` brought into [0, 360) as the shader's `wrap360` brings it, to
+/// the same rounding.
+#[inline]
+fn wrap360(v: f32) -> f32 {
+    v - 360.0 * (v / 360.0).floor()
+}
+
+/// Every pixel's own Oklab L, a, and b.
+fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
+    image
         .data
         .par_chunks(3)
-        .map(|px| {
-            let lab = oklab([px[0], px[1], px[2]]);
-            [lab[1], lab[2]]
-        })
+        .map(|px| oklab([px[0], px[1], px[2]]))
+        .collect()
+}
+
+/// The black and white's mean of Oklab L, a, and b about every pixel:
+/// a cross-bilateral mean over a grid of taps
+/// ([`greycard_edit::bw::wide_step`] pixels apart, `WIDE_TAPS` a side),
+/// each pixel's own L, a, and b, weighed by how near its a and b are to
+/// `local`, the pixel's 5x5 mean ([`local_ab_at`]), over the pixel's own
+/// lightness ([`greycard_edit::bw::WIDE_SIGMA`]); the pixel's own
+/// lightness and that mean count as one tap more. A tap across a color
+/// edge counts for little, so the weight a pixel reads stays the color
+/// it sits in, and one within the noise counts whole, so the noise of a
+/// demosaiced picture's chroma, blotchy at ten pixels and more,
+/// averages out. Every tap scales alike with a gain, and so does the
+/// distance it is weighed by, so the mean's saturation is the same at
+/// any exposure. The edges clamped, and the mean rounded to half floats
+/// ([`half_of`]); the shader's `wide_lab` is the same arithmetic.
+pub fn wide_lab_at(image: &WorkingImage, local: &[[f32; 2]], reach: f32) -> Vec<[f32; 3]> {
+    wide_lab(&pixel_lab(image), local, image.width, image.height, reach)
+}
+
+fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32) -> Vec<[f32; 3]> {
+    use greycard_edit::bw::{WIDE_LIGHT_FLOOR, WIDE_SIGMA, WIDE_TAPS, wide_step};
+    let step = wide_step(reach) as isize;
+    let offsets: Vec<isize> = (-WIDE_TAPS..=WIDE_TAPS)
+        .map(|i| i as isize * step)
         .collect();
+    let mut out = vec![[0.0f32; 3]; w * h];
+    out.par_chunks_mut(w.max(1))
+        .enumerate()
+        .for_each(|(y, line)| {
+            for (x, o) in line.iter_mut().enumerate() {
+                let m = local[y * w + x];
+                let own = lab[y * w + x][0];
+                let sigma = WIDE_SIGMA * own.max(WIDE_LIGHT_FLOOR);
+                let k = -0.5 / (sigma * sigma);
+                let (mut acc, mut total) = ([own, m[0], m[1]], 1.0f32);
+                for dy in &offsets {
+                    let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+                    for dx in &offsets {
+                        let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+                        let t = lab[sy * w + sx];
+                        let (da, db) = (t[1] - m[0], t[2] - m[1]);
+                        let wt = (k * (da * da + db * db)).exp();
+                        for c in 0..3 {
+                            acc[c] += wt * t[c];
+                        }
+                        total += wt;
+                    }
+                }
+                *o = acc.map(|v| half_of(v / total));
+            }
+        });
+    out
+}
+
+/// `v` to the nearest half float, and to zero under the least normal
+/// one: the wide mean as the viewport holds it in a texture of half
+/// floats, so the picture is one wherever the mean is read from (the
+/// shader's `half_of`).
+fn half_of(v: f32) -> f32 {
+    let h = half::f16::from_f32(v).to_f32();
+    if h.abs() < half::f16::MIN_POSITIVE.to_f32() {
+        0.0
+    } else {
+        h
+    }
+}
+
+/// The box mean of [`local_ab_at`] over the pixels' own a and b.
+fn box_ab(ab: &[[f32; 3]], w: usize, h: usize, reach: f32) -> Vec<[f32; 2]> {
     let half = ((MEAN_RADIUS as f32 + 0.5) * reach).max(0.5);
     let r = (half - 0.5).ceil() as isize;
     let weights: Vec<f32> = (-r..=r)
@@ -1482,8 +1697,8 @@ pub fn local_ab_at(image: &WorkingImage, reach: f32) -> Vec<[f32; 2]> {
                 let mut acc = [0.0f32; 2];
                 for (d, k) in (-r..=r).zip(&weights) {
                     let sx = (x as isize + d).clamp(0, w as isize - 1) as usize;
-                    acc[0] += k * row[sx][0];
-                    acc[1] += k * row[sx][1];
+                    acc[0] += k * row[sx][1];
+                    acc[1] += k * row[sx][2];
                 }
                 *o = [acc[0] / n, acc[1] / n];
             }
@@ -2380,14 +2595,16 @@ pub fn finish_reaching<T: Copy + Default + Send>(
         detail,
         look,
         to_out,
-        |px| px.map(&quantize),
+        |px, _, _| px.map(&quantize),
     )
 }
 
 /// [`finish_reaching`] with each output pixel, three channels under
 /// the sRGB curve, encoded whole into `N` samples by `encode`: what a
 /// grey export reduces to one channel at once, so no more than its
-/// samples are ever held of the frame.
+/// samples are ever held of the frame. `encode` is handed the pixel's
+/// place, column and row, which an 8-bit export's dither is drawn by
+/// ([`crate::export::dithered`]).
 // The picture, the looks, the pixel maps, and the output: each its own.
 #[allow(clippy::too_many_arguments)]
 pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
@@ -2402,7 +2619,7 @@ pub fn finish_encoded<T: Copy + Default + Send, const N: usize>(
     detail: Option<(&crate::detail::BandImages, &DetailMeta)>,
     look: Option<&lut::Look>,
     to_out: &[[f32; 3]; 3],
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
     finish_in_bands(
         SHARPEN_BAND,
@@ -2442,14 +2659,28 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
     detail: Option<(&crate::detail::BandImages, &DetailMeta)>,
     look: Option<&lut::Look>,
     to_out: &[[f32; 3]; 3],
-    encode: impl Fn([f32; 3]) -> [T; N] + Sync,
+    encode: impl Fn([f32; 3], usize, usize) -> [T; N] + Sync,
 ) -> Vec<T> {
     // The mean the mixer and the black and white read a hue from,
-    // only when one of them acts.
+    // only when one of them acts, and the black and white's wider one
+    // only when it does.
     let reference = (global.mixer.enabled
         || global.bw.enabled
         || locals.iter().any(|l| l.enabled && l.baked.mixer.enabled))
-    .then(|| local_ab_at(image, reach));
+    .then(|| {
+        let (w, h) = (image.width, image.height);
+        let lab = pixel_lab(image);
+        let local = box_ab(&lab, w, h, reach);
+        let wide = global
+            .bw
+            .enabled
+            .then(|| wide_lab(&lab, &local, w, h, reach));
+        (local, wide)
+    });
+    let (reference, wide) = match reference {
+        Some((local, wide)) => (Some(local), wide),
+        None => (None, None),
+    };
     // The range masks' sample, at the global exposure alone, and the
     // same mean of their picture only when a color window reads it:
     // the mixer's when that is the same picture.
@@ -2494,14 +2725,17 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         on.clear();
         let mut g = None;
         let i = y * image.width + x;
-        let ab = reference.as_ref().map(|r| r[i]);
+        let ab = reference.as_ref().map(|r| Reference {
+            mean: r[i],
+            wide: wide.as_ref().map(|w| w[i]),
+        });
         if !locals.is_empty() || guide.is_some() {
             let (u, v) = position(x, y);
             let s = reads.then(|| {
                 let px = source.map_or(*px, |s| s.pixel(x, y));
                 let mean_ab = match &mean {
                     Some(Some(m)) => Some(m[i]),
-                    Some(None) => ab,
+                    Some(None) => ab.map(|r| r.mean),
                     None => None,
                 };
                 sample(px, mean_ab, exposure)
@@ -2557,7 +2791,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                     } else {
                         grain
                     };
-                    *o = encode(finish_pixel_output(c, global, grain, to_out));
+                    *o = encode(finish_pixel_output(c, global, grain, to_out), x, y);
                 }
             }),
         // A band of rows at a time to the look table, with the rows its
@@ -2661,7 +2895,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
                             if grain_shared {
                                 grain = grain_scaled(grain, shares[(y0 - lo + r) * w + x]);
                             }
-                            *o = encode(finish_pixel_output(*c, global, grain, to_out));
+                            *o = encode(finish_pixel_output(*c, global, grain, to_out), x, y0 + r);
                         }
                     });
             }
@@ -2750,6 +2984,8 @@ mod tests {
             amount: 0.5,
             ..Grain::default()
         };
+        // Each pixel with the place its encode was handed, which an
+        // export's dither is drawn by.
         let run = |band: usize| {
             finish_in_bands(
                 band,
@@ -2767,12 +3003,21 @@ mod tests {
                 None,
                 None,
                 &to_out,
-                |px: [f32; 3]| px,
+                |[r, g, b]: [f32; 3], x, y| [r, g, b, x as f32, y as f32],
             )
         };
-        let whole = run(h);
-        assert_eq!(run(7), whole);
-        assert_eq!(run(1), whole);
+        let placed = run(h);
+        for (i, px) in placed.as_chunks::<5>().0.iter().enumerate() {
+            assert_eq!([px[3], px[4]], [(i % w) as f32, (i / w) as f32]);
+        }
+        assert_eq!(run(7), placed);
+        assert_eq!(run(1), placed);
+        let whole: Vec<f32> = placed
+            .as_chunks::<5>()
+            .0
+            .iter()
+            .flat_map(|px| [px[0], px[1], px[2]])
+            .collect();
         // And the frame to the look table, sharpened whole.
         let p = crate::output_sharpen::Params::of(&edit.output_sharpen).unwrap();
         let mut colors: Vec<[f32; 3]> = (0..w * h)
@@ -2837,7 +3082,7 @@ mod tests {
                 None,
                 None,
                 &to_out,
-                |px: [f32; 3]| px,
+                |px: [f32; 3], _, _| px,
             )
         };
         let masked = run(h);
@@ -5853,7 +6098,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([0.0, 0.0]),
+            Some([0.0, 0.0].into()),
         );
         for k in 0..3 {
             assert!((held[k] - speck[k]).abs() < 1e-5, "{held:?}");
@@ -5876,7 +6121,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([ylab[1], ylab[2]]),
+            Some([ylab[1], ylab[2]].into()),
         );
         assert_eq!(same, full);
         // And a grey pixel in a yellow surround takes the band's gain,
@@ -5888,7 +6133,7 @@ mod tests {
             &no_color,
             &BlackWhite::OFF,
             &Tint::OFF,
-            Some([ylab[1], ylab[2]]),
+            Some([ylab[1], ylab[2]].into()),
         );
         let ratio = luma(lifted) / luma(grey);
         assert!((ratio - 2.0).abs() < 5e-3, "{ratio}");
@@ -5945,8 +6190,8 @@ mod tests {
         );
         // A stop of it either way, as the weights say: red's weight
         // is +0.8 under the red filter, -0.7 under the blue.
-        // And by exactly the stops the bands the hue lies between
-        // say, which is `bw.rs`'s arithmetic, reached through the
+        // And by exactly the stops the weights say at its hue and
+        // chroma, which is `bw.rs`'s arithmetic, reached through the
         // whole Oklab round trip.
         let hue = {
             let l = oklab(red);
@@ -5956,7 +6201,8 @@ mod tests {
             (Filter::Red, under_red / plain),
             (Filter::Blue, under_blue / plain),
         ] {
-            let want = 2f32.powf(BlackWhite::with_filter(f, true).stops(hue, 1.0) / 3.0);
+            let bw = BlackWhite::with_filter(f, true);
+            let want = 2f32.powf(bw.stops(hue, chroma(red), oklab(red)[0]) / 3.0);
             assert!((ratio - want).abs() < 2e-3, "{}: {ratio} {want}", f.name());
         }
         // A blue sky darkens under the red filter and lifts under the
@@ -6338,9 +6584,9 @@ mod tests {
         let white = warm_white();
         for px in [[0.4, 0.2, 0.05], [0.18; 3], [0.05, 0.1, 0.3]] {
             let lab = oklab(px);
-            let (out, reference) = rebalanced(px, Some([lab[1], lab[2]]), &white);
+            let (out, reference) = rebalanced(px, Some([lab[1], lab[2]].into()), &white);
             let want = oklab(apply3(&white, px));
-            let [a, b] = reference.unwrap();
+            let [a, b] = reference.unwrap().mean;
             assert!(
                 (a - want[1]).abs() < 1e-5 && (b - want[2]).abs() < 1e-5,
                 "{px:?}: {a} {b} against {want:?}"
@@ -6386,6 +6632,7 @@ mod tests {
             enabled: true,
             rasters: vec![None],
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let m = crate::export::Space::Srgb.matrix();
@@ -6660,6 +6907,7 @@ mod tests {
             mask,
             enabled: true,
             refined: None,
+            depth: None,
             opacity: 1.0,
         };
         let both = local(Mask {
@@ -6774,6 +7022,7 @@ mod tests {
                 enabled: true,
                 rasters: vec![None],
                 refined: None,
+                depth: None,
                 opacity: 1.0,
             }
         };
@@ -7992,3 +8241,102 @@ mod shipped_presets {
         assert!(mono < 0.05, "Red-Filter Mono: {mono:.3}");
     }
 }
+
+#[cfg(test)]
+mod depth_tests {
+    use super::*;
+    use greycard_edit::mask::{Component, Shape};
+
+    /// A map 4 texels wide, near on the left and far on the right, the
+    /// last column the sky at exactly the top of the scale.
+    fn map() -> Arc<Raster16> {
+        let row = [0u16, 20000, 45000, 65535];
+        Arc::new(Raster16::from_data(0.5, 4, [row, row].concat()))
+    }
+
+    fn local(shape: Shape) -> Local {
+        let mut a = greycard_edit::Adjustment::default();
+        a.mask.components = vec![Component {
+            shape,
+            ..Default::default()
+        }];
+        Local::of(&a, vec![None], None)
+    }
+
+    /// The CPU reference of the op: a Depth shape's weight is its
+    /// window over the frame's map at the point, read between texels;
+    /// the map's ends are whole in a window to them; without the map
+    /// the shape is nothing.
+    #[test]
+    fn a_depth_shape_weighs_its_window_over_the_map() {
+        let near = local(Shape::Depth {
+            near: 0.0,
+            far: 0.35,
+            near_feather: 0.0,
+            far_feather: 0.0,
+        });
+        assert_eq!(near.weight(0.125, 0.125), 0.0, "no map, nothing");
+        let near = near.with_depth(Some(&map()));
+        assert_eq!(near.weight(0.125, 0.125), 1.0);
+        assert_eq!(near.weight(0.375, 0.125), 1.0);
+        assert_eq!(near.weight(0.625, 0.125), 0.0);
+        let sky = local(Shape::Depth {
+            near: 0.9,
+            far: 1.0,
+            near_feather: 0.0,
+            far_feather: 0.0,
+        })
+        .with_depth(Some(&map()));
+        assert_eq!(sky.weight(0.875, 0.125), 1.0);
+        // Past the last texel's center, clamped: still the sky.
+        assert_eq!(sky.weight(0.999, 0.249), 1.0);
+        assert_eq!(sky.weight(0.625, 0.125), 0.0);
+        // Halfway between two texels: their mean, through the window.
+        let band = local(Shape::Depth {
+            near: 0.55,
+            far: 0.6,
+            near_feather: 0.2,
+            far_feather: 0.0,
+        })
+        .with_depth(Some(&map()));
+        let mid = (20000.0 + 45000.0) / 2.0 / 65535.0;
+        let want = window(mid, 0.55, 0.6, 0.2, 0.0);
+        assert!(want > 0.1 && want < 0.9, "{want}");
+        assert!((band.weight(0.5, 0.125) - want).abs() < 1e-5);
+    }
+
+    /// A sidecar an earlier build of the Depth mask wrote, at write
+    /// floor 11 before Grain's Roughness took that level, opens here and
+    /// its Depth shape draws over the map as one made now does.
+    #[test]
+    fn a_depth_mask_from_a_file_written_at_11_draws() {
+        let text = r#"{"floors": {"read": 10, "write": 11}, "current": {"version": 10, "id": "b", "adjustments": [{"id": 1, "name": "Far", "mask": {"components": [{"shape": {"kind": "depth", "near": 0.6, "far": 1.0, "near_feather": 0.0, "far_feather": 0.0}}]}}]}}"#;
+        let sidecar =
+            greycard_edit::Sidecar::from_json(text, &greycard_edit::Edit::default()).unwrap();
+        assert!(!sidecar.read_only());
+        let a = &sidecar.current().adjustments[0];
+        let far = Local::of(a, vec![None], None).with_depth(Some(&map()));
+        assert_eq!(far.weight(0.125, 0.125), 0.0, "near");
+        assert_eq!(far.weight(0.625, 0.125), 1.0);
+        assert_eq!(far.weight(0.875, 0.125), 1.0, "the sky");
+    }
+
+    /// Only a mask with a Depth shape switched on holds the map.
+    #[test]
+    fn only_a_depth_mask_holds_the_map() {
+        let map = map();
+        let other = local(Shape::LUMINANCE).with_depth(Some(&map));
+        assert!(other.depth.is_none());
+        let mut off = local(Shape::DEPTH);
+        off.mask.components[0].enabled = false;
+        assert!(off.with_depth(Some(&map)).depth.is_none());
+        assert!(local(Shape::DEPTH).with_depth(Some(&map)).depth.is_some());
+    }
+
+    fn window(x: f32, low: f32, high: f32, lf: f32, hf: f32) -> f32 {
+        greycard_edit::mask::open_window(x, low, high, lf, hf)
+    }
+}
+
+#[cfg(test)]
+mod bw_tests;

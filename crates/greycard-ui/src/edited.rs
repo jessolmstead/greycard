@@ -118,6 +118,8 @@ pub(crate) fn note_list(st: &crate::State, worker: &crate::worker::Worker) {
         })
         .collect();
     worker.edited().note_all(list);
+    // A read that failed may go now: the list read again tries it.
+    worker.retry_failed_pictures();
 }
 
 /// Cell `c`'s sidecar was written, or taken whole from its archive
@@ -158,11 +160,39 @@ pub(crate) fn saved(st: &mut crate::State, c: usize) {
     // thumbnail reads it: what the cell shows now, not before the save.
     let edited = is_edited(&frame.path, line.current(), iso);
     let key = edited.then(|| worker.edited().key_known(&frame.path, line.current()));
+    let before = worker.edited().key_held(&frame);
     if worker.edited().note(&frame, edited, iso, key) {
-        worker.send(crate::rows::thumb_job(st, c));
+        // A rating, a flag, a keyword, an undo back to the picture: its
+        // key is the one it had, and nothing is behind.
+        if picture_moved(before, key) {
+            behind(st, frame, c);
+        }
+        crate::rows::ask_shown(st, &worker, c);
     }
     // A neighbor of the open frame is made again under its new edit.
     crate::panel::browser::neighbors_moved(st);
+}
+
+/// Whether a frame held at `before` (`Edited::key_held`) and now at
+/// `now` (`None` for no edit) shows another picture: its key moved, or
+/// it was edited or reset. A key not known before is taken as moved.
+fn picture_moved(before: Option<Option<u64>>, now: Option<u64>) -> bool {
+    match (before, now) {
+        (None, None) => false,
+        (Some(Some(was)), Some(key)) => was != key,
+        _ => true,
+    }
+}
+
+/// Cell `c`'s edit moved under its picture (a save, a paste, a change on
+/// disk): the tile is marked as behind it from now until its next
+/// picture comes (`deliver::take_thumbnail`), which says whether that
+/// one is the edit's.
+fn behind(st: &mut crate::State, frame: Key, c: usize) {
+    st.views.saved_since.insert(frame);
+    if let Some(app) = st.window.app.upgrade() {
+        crate::panel::browser::show_picture_marks(st, &app, c);
+    }
 }
 
 /// The window's develop of the open frame landed at `turn`: when what it
@@ -247,6 +277,15 @@ pub(crate) fn changed(st: &mut crate::State, c: usize) {
     // nothing of what changed, and they all go.
     worker.edit_changed(frame.path.clone(), file_edits(st, c));
     let (edited, iso) = (held_edited(st, c), iso_of(st, c));
+    let before = worker.edited().key_held(&frame);
+    // Behind when the picture may have moved: the row's key against the
+    // one held; with no key in the row (another machine's save before
+    // the index gave one), whenever there is an edit before or after,
+    // since a late mark is worse than a brief one.
+    let picture = match key_of(st, c) {
+        Some(key) if edited => picture_moved(before, Some(key)),
+        _ => before.is_some() || edited,
+    };
     let moved = match key_of(st, c) {
         Some(key) => {
             worker.edited().hold(&frame, edited, iso, Some(key));
@@ -255,14 +294,17 @@ pub(crate) fn changed(st: &mut crate::State, c: usize) {
         None => worker.edited().note(&frame, edited, iso, None),
     };
     if moved {
+        if picture {
+            behind(st, frame.clone(), c);
+        }
         kept(st, &worker, &frame);
     }
     crate::panel::browser::neighbors_moved(st);
 }
 
 /// File `file` was written again in place under the window (a merge
-/// made again, an app's save): the pictures of each of its lines kept
-/// under its old content `hash` are taken out, since a file of the
+/// made again, an app's save): the pictures of an edit kept under its
+/// old content `hash` are taken out, every key's, since a file of the
 /// same head and length would take them for its own, and each cell
 /// holds its edit as before, its key read again, and asks for its
 /// picture again. The loupe's copies go whatever they show, the
@@ -276,11 +318,15 @@ pub(crate) fn rewritten(st: &mut crate::State, file: usize, hash: &str) {
         .into_iter()
         .filter_map(|c| Some((c, st.key_of(c)?)))
         .collect();
-    // Every line let go before any is held again: one still held at a
-    // key keeps the pictures of that key from going.
+    // Every line let go before any is held again.
     for (_, frame) in &cells {
         worker.edited().reset(frame, Some(hash));
     }
+    // And every picture of an edit kept under the old content, whatever
+    // its key: a line whose key is still to be read (any list taken in
+    // since its last lookup holds it so) was let go of none above, and
+    // with the hash unchanged its read would find the old pictures again.
+    worker.edited().content_rewritten(hash);
     for (c, frame) in &cells {
         for cull in [st.culling.cull.as_mut(), st.culling.hold.as_mut()]
             .into_iter()
@@ -387,7 +433,9 @@ pub(crate) fn kept(st: &mut crate::State, worker: &crate::worker::Worker, frame:
 /// compare's tile. Cull on the camera's JPEG keeps the camera's. The
 /// loupe's refresh is the caller's.
 fn ask_again(st: &mut crate::State, worker: &crate::worker::Worker, c: usize) {
-    worker.send(crate::rows::thumb_job(st, c));
+    // A list renumbered before it comes (the save of an Edit in file
+    // stacking it with its raw) would drop it: `ask_shown` notes it.
+    crate::rows::ask_shown(st, worker, c);
     crate::lightbox::forget(st, c);
     if let Some(cull) = st.culling.cull.as_mut()
         && cull.shows_edit(c)

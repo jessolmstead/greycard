@@ -27,7 +27,7 @@ pan and zoom straight away.
   or a right-click on it, offers Fit, 25%, 33%, 50%, 100%, 200%, and
   400%; under them, **Full screen** (**F11**). Past 100% the picture
   is magnified smoothly. To see each pixel as a crisp block, as an
-  export writes it, turn on **Settings > Editing > Show actual pixels
+  export writes it, turn on **Settings > Interface > Show actual pixels
   at 200% and above**: the blocks show at whole zooms (200%, 300%,
   400%, and so on), and zooms in between, such as 250%, stay smooth,
   since blocks there would come out uneven. While it is on, the mouse
@@ -136,8 +136,15 @@ curve, the section says so and offers a button such as **Refit under
 AgX…**.
 
 To add your own, put `.cube` files or HaldCLUT `.png` files in the
-`greycard/looks` folder in your data directory. If you have no looks
-yet, the section names the folder.
+`greycard/looks` folder in your data directory, at the top or in
+folders of your own, up to eight deep. The list shows the folders as a
+tree, folded until you open them; the folder of the chosen look is
+always open. If you have no looks yet, the section names the folder.
+
+A look is known by its place: moving its file to another folder makes
+edits that use it show it as missing until it is moved back. **Rename…**
+and **Remove this look…** work in a folder as they do at the top, but
+not in a folder that is a link to somewhere else.
 
 ## White balance
 
@@ -203,8 +210,12 @@ develop with.
 A DNG can carry more, and greycard applies some of it: the forward
 matrix made for the camera, and a phone's correction for its lens's
 dark corners. Not yet applied: a DNG's correction for lens
-distortion, and a phone's local tone mapping and exposure baseline,
-so a phone's DNG opens a little darker than the phone's own picture.
+distortion, and a phone's own color tables (a Pixel's look table),
+so the color is greycard's rather than the phone's. A phone's DNG
+that carries its own tone rendering (its local tone mapping and tone
+curve, at its own exposure) opens with it on, under the switch
+**Profile tone curve** below **Embedded**; off, or in an edit made
+before greycard read it, the frame develops as any raw.
 
 A DCP profile gives Adobe's rendering of your camera, or a profile
 made for your own copy of it. Put `.dcp` files in the folder the
@@ -599,7 +610,10 @@ high-contrast edges, such as branches against a bright sky. This is a
 different lens fault from the colored edges above.
 
 - **Radius** (0.5 to 5 px) and **Threshold** (0 to 100) set how wide
-  a fringe can be and how strong it must be before it is removed.
+  a fringe can be and how strong it must be before it is removed. The
+  radius is in the sensor's pixels, so it means the same on a High Res
+  Shot, whose merge has more pixels than the sensor, as on a single
+  frame.
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to
@@ -630,9 +644,11 @@ by default for raws and off for JPEG, PNG and TIFF files, which have
 already been sharpened once.
 
 - **Auto radius** measures the right radius from the picture. Turn it
-  off to set **Radius** (0.4 to 2) yourself. With it on, the reading
-  shows the measured value.
-- **Iterations** (5 to 50, default 20): more passes sharpen harder.
+  off to set **Radius** (0.4 to 2) yourself, in the sensor's pixels, so
+  it means the same on a High Res Shot as on a single frame. With it on,
+  the reading shows the measured value.
+- **Iterations** (5 to 50, default 10): more passes sharpen harder. A
+  photo developed before 0.14.0 keeps the 20 it was developed with.
 - **Auto threshold** keeps flat areas, like sky and skin, from being
   sharpened. Turn it off to set **Threshold** (0 to 200%) yourself:
   higher leaves more alone, and past about 100% only strong edges

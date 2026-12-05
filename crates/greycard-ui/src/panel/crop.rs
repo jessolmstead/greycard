@@ -1,10 +1,14 @@
 use std::rc::Rc;
 
 use crate::tr;
-use greycard_edit::geometry::{Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_TILT};
-use slint::ComponentHandle;
+use greycard_edit::geometry::{
+    self, Aspect, Crop, Geometry, Guide, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::panel::viewport::{effective_zoom, view_to_plane, view_to_source};
+use crate::panel::viewport::{
+    effective_zoom, source_known, source_to_view, view_to_plane, view_to_source,
+};
 use crate::worker::Worker;
 use crate::{App, Shared, State, placeholder, settings};
 
@@ -18,14 +22,144 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_angle(geometry.angle);
     app.set_geo_vertical(geometry.vertical);
     app.set_geo_horizontal(geometry.horizontal);
+    app.set_geo_stretch(geometry.stretch);
+    app.set_geo_shear(geometry.shear);
     set_crop(app, geometry.crop);
-    let (name, custom) = geometry.aspect.name();
-    app.set_aspect_name(name.into());
-    if let Some(custom) = custom {
-        app.set_aspect_custom(custom.into());
-    }
+    show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
+}
+
+/// The guide's kept stroke on the view: held in source pixels and
+/// mapped through the view in force, so a zoom or a pan between the two
+/// strokes moves the line with the picture. Each frame calls this, and
+/// so does the stroke that keeps or drops the line: a model changed
+/// only from the frame's own callback shows a frame late, and nothing
+/// asks for that frame on every platform.
+pub(crate) fn show_guide_kept(st: &State, app: &App) {
+    let kept: Vec<crate::Pt> = match st.develop.guiding.first {
+        Some(ends) if !app.get_guide_mode().is_empty() && source_known(st) => {
+            let sw = st.develop.source_size.0 as f32;
+            ends.iter()
+                .map(|&(x, y)| {
+                    let (vx, vy) = source_to_view(st, app, x / sw, y / sw);
+                    crate::Pt { x: vx, y: vy }
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    };
+    crate::panel::startup::sync_rows(&st.develop.guide_kept, kept);
+}
+
+/// How many ratios typed in the custom box the list keeps.
+const MAX_SAVED_CUSTOM_RATIOS: usize = 8;
+
+/// The built-in names of the aspect list before the saved ratios: Free,
+/// Original, and the presets.
+const fn count_builtin_ratios() -> usize {
+    2 + geometry::PRESETS.len()
+}
+
+/// The aspect list on the panel: Free, Original, the presets, the
+/// ratios kept from the custom box, then Custom. Each entry has its
+/// words and its name, which the edit knows it by; a kept ratio is
+/// named by its text.
+pub(crate) fn show_aspects(app: &App, saved: &[String]) {
+    let mut labels: Vec<slint::SharedString> =
+        vec![tr!("Free").into(), tr!("aspect" => "Original").into()];
+
+    let mut keys: Vec<slint::SharedString> = vec!["Free".into(), "Original".into()];
+
+    for (name, _) in geometry::PRESETS {
+        labels.push(name.into());
+        keys.push(name.into());
+    }
+
+    for text in saved_clean(saved) {
+        labels.push(text.as_str().into());
+        keys.push(text.into());
+    }
+    labels.push(tr!("Custom").into());
+    keys.push("Custom".into());
+
+    app.set_aspect_labels(ModelRc::new(VecModel::from(labels)));
+    app.set_aspect_keys(ModelRc::new(VecModel::from(keys)));
+}
+
+/// The kept ratios as the list shows them: each as the box reads it,
+/// none a preset or twice, as many as the list keeps. A file edited by
+/// hand may hold what the box would not.
+fn saved_clean(saved: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for text in saved {
+        if let (_, Some(canonical)) = Aspect::from_name("Custom", text).name()
+            && !out.contains(&canonical)
+        {
+            out.push(canonical);
+        }
+    }
+    out.truncate(MAX_SAVED_CUSTOM_RATIOS);
+    out
+}
+
+/// The ratios kept in the list now, as the panel shows them.
+fn saved_now(app: &App) -> Vec<String> {
+    let keys = app.get_aspect_keys();
+    let n = keys.row_count();
+    (count_builtin_ratios()..n.saturating_sub(1))
+        .filter_map(|i| keys.row_data(i))
+        .map(|k| k.to_string())
+        .collect()
+}
+
+/// An aspect on the panel: its name, and its ratio in the custom box.
+/// A ratio the list keeps shows under its own entry, the box away.
+fn show_aspect(app: &App, aspect: Aspect) {
+    let (name, custom) = aspect.name();
+    match custom {
+        Some(text) if saved_now(app).contains(&text) => app.set_aspect_name(text.into()),
+        Some(text) => {
+            app.set_aspect_name(name.into());
+            app.set_aspect_custom(text.into());
+        }
+        None => app.set_aspect_name(name.into()),
+    }
+}
+
+/// A custom ratio typed and accepted, or left: kept in the list, the
+/// latest first, and chosen from it. A ratio of a preset's shape (6:4,
+/// 1.5, or 2:3 for 3:2, as the crop lays any ratio down) is chosen as
+/// that preset, and one of a kept ratio's shape as that entry; one the
+/// box cannot read stays as it was.
+fn keep_typed(state: &Rc<Shared>, app: &App) {
+    if app.get_aspect_name() != "Custom" {
+        return;
+    }
+    let aspect = Aspect::from_name("Custom", app.get_aspect_custom().as_str());
+    let shape = |a: Aspect| a.ratio(1.0, 1.0, false);
+    let same = |a: Aspect| matches!((shape(a), shape(aspect)), (Some(x), Some(y)) if (x - y).abs() <= 1e-4 * y);
+    if let Some((preset, _)) = geometry::PRESETS.iter().find(|(_, a)| same(*a)) {
+        app.set_aspect_name((*preset).into());
+        return;
+    }
+    let kept = saved_now(app)
+        .into_iter()
+        .find(|t| same(Aspect::from_name("Custom", t)));
+    let (name, custom) = aspect.name();
+    match kept.or(custom) {
+        _ if aspect == Aspect::Free => {}
+        None => app.set_aspect_name(name.into()),
+        Some(text) => {
+            let mut saved = saved_now(app);
+            saved.retain(|t| *t != text);
+            saved.insert(0, text.clone());
+            saved.truncate(MAX_SAVED_CUSTOM_RATIOS);
+            keep_in_file(&state.borrow(), |s| s.crop_saved_aspects = saved.clone());
+            show_aspects(app, &saved);
+            app.set_aspect_name(text.into());
+        }
+    }
 }
 
 /// An aspect as one string, for the panel to hold what the crop was
@@ -153,11 +287,7 @@ pub(crate) fn open_under_start(st: &State, app: &App, arrived: bool) -> Laid {
     if aspect == Aspect::Free {
         return Laid::No;
     }
-    let (name, custom) = aspect.name();
-    app.set_aspect_name(name.into());
-    if let Some(custom) = custom {
-        app.set_aspect_custom(custom.into());
-    }
+    show_aspect(app, aspect);
     let (sw, sh) = (
         st.develop.source_size.0 as f32,
         st.develop.source_size.1 as f32,
@@ -660,7 +790,7 @@ pub(crate) fn fill_outline(
 }
 
 /// Whether a change of the geometry is still in hand: the Angle or a
-/// keystone slider held (or stepped by wheel or key within its
+/// perspective slider held (or stepped by wheel or key within its
 /// second), or the Custom aspect being typed. Its develop waits for
 /// `geometry-settled`, so a pause along it makes no Fill.
 pub(crate) fn geometry_held(app: &App) -> bool {
@@ -686,6 +816,8 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         angle: app.get_geo_angle().clamp(-MAX_ANGLE, MAX_ANGLE),
         vertical: app.get_geo_vertical().clamp(-MAX_TILT, MAX_TILT),
         horizontal: app.get_geo_horizontal().clamp(-MAX_TILT, MAX_TILT),
+        stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
+        shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -725,7 +857,7 @@ pub(crate) fn leave_crop_mode(st: &mut State, app: &App) {
     app.window().request_redraw();
 }
 
-pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
+pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Straighten and crop. Entering or leaving crop mode fits the
     // view to what it shows; handles move the crop as it was when
     // pressed; the angle, aspect and portrait re-fit the crop.
@@ -783,11 +915,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_dragged(move |handle, dx, dy| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let (Some(start), Some(handle)) = (st.develop.crop_drag, Handle::from_index(handle))
             else {
@@ -855,11 +988,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
         });
     }
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_crop_draw_dragged(move |x, y| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::edit::drawing(&worker);
             let st = state.borrow();
             let Some(anchor) = st.develop.crop_draw else {
                 return;
@@ -888,6 +1022,32 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             };
             if state.borrow_mut().develop.crop_draw.take().is_some() {
                 app.invoke_view_changed();
+            }
+        });
+    }
+    // Where a name stands in the aspect list; Custom's place when the
+    // list does not hold it (a ratio the edit has that was never typed
+    // here).
+    {
+        let app_weak = app.as_weak();
+        app.on_aspect_index_of(move |name| {
+            let Some(app) = app_weak.upgrade() else {
+                return -1;
+            };
+            let keys = app.get_aspect_keys();
+            let at = |want: &str| {
+                (0..keys.row_count()).find(|i| keys.row_data(*i).is_some_and(|k| k == want))
+            };
+            at(name.as_str())
+                .or_else(|| at("Custom"))
+                .map_or(-1, |i| i as i32)
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_custom_accepted(move || {
+            if let Some(app) = app_weak.upgrade() {
+                keep_typed(&state, &app);
             }
         });
     }
@@ -933,6 +1093,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             app.set_geo_angle(0.0);
             app.set_geo_vertical(0.0);
             app.set_geo_horizontal(0.0);
+            app.set_geo_stretch(0.0);
+            app.set_geo_shear(0.0);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);
@@ -1047,13 +1209,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
                 };
                 let ends = [at(&st, x0, y0), at(&st, x1, y1)];
                 let camera = crate::panel::viewport::camera_crop(&st);
-                (
-                    sw,
-                    sh,
-                    settled,
-                    camera,
-                    st.develop.guiding.stroke(axis, ends),
-                )
+                let pair = st.develop.guiding.stroke(axis, ends);
+                // The line kept, or let go, from this release on.
+                show_guide_kept(&st, &app);
+                (sw, sh, settled, camera, pair)
             };
             let Some((a, b)) = pair else {
                 // The first of the two: it is drawn from now on.

@@ -161,6 +161,10 @@ pub enum InputKind {
         /// camera profile's look table is read at under the profile's
         /// own tone curve; none for any other raw and for one of ours.
         makers: Option<f32>,
+        /// The file carries its own render (`RawFrame::own_render`): a
+        /// gain table map and a tone curve, which the edit's switch
+        /// takes on the file's own profile.
+        own_render: bool,
         /// A merge whose lens was corrected in the merge (a
         /// panorama): it is in no one frame's geometry, and the lens
         /// profile stands down on it.
@@ -205,6 +209,12 @@ impl Facts {
         }
     }
 
+    /// The picture's pixels a photosite (`Shot::pixels_per_site`): a
+    /// camera merge's scale, one for any other frame and a picture.
+    pub fn pixels_per_site(&self) -> f32 {
+        self.identity.shot.pixels_per_site()
+    }
+
     /// A raw's facts at `turn`.
     pub fn raw(frame: &RawFrame, turn: u8) -> Self {
         let crop = frame.effective_crop();
@@ -225,6 +235,7 @@ impl Facts {
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
+                own_render: frame.own_render(),
                 lens_corrected: frame.dng.merged.as_ref().is_some_and(|m| m.lens_corrected),
                 monochrome: frame.layout == SensorLayout::Monochrome,
             },
@@ -461,6 +472,7 @@ impl PartialEq for PrepareOptions {
             hot_pixels,
             orientation,
             clip_codes,
+            gain_table,
         } = &self.settings;
         let b = &other.settings;
         same_profile(profile, &b.profile)
@@ -476,6 +488,7 @@ impl PartialEq for PrepareOptions {
             && *hot_pixels == b.hot_pixels
             && *orientation == b.orientation
             && *clip_codes == b.clip_codes
+            && *gain_table == b.gain_table
             && self.measure_noise == other.measure_noise
             && self.clip == other.clip
             && self.ca_follows == other.ca_follows
@@ -560,6 +573,10 @@ pub enum Stage {
         /// The baseline it is read at
         /// ([`DevelopSettings::look_baseline`]).
         look_baseline: f32,
+        /// The file's gain table map, read at these stops
+        /// ([`DevelopSettings::gain_table`]): the file's own render,
+        /// asked for and offered ([`own_render_at`]).
+        gain_table: Option<f32>,
         orientation: Orientation,
     },
     /// The learned pair blended by strength: the luminance's, then
@@ -1094,6 +1111,27 @@ fn look_read_at(edit: &Edit, facts: &Facts, profile_curve: bool) -> f32 {
     }
 }
 
+/// The stops the file's own render reads its gain table map at, when
+/// the edit asks for that render (`Edit::wants_own_render`) and the
+/// frame offers one (`RawFrame::own_render`): its `BaselineExposure`,
+/// where its tone curve reads the picture too (`baseline::adobe_lift`
+/// over our baseline), and not the user's exposure, which the file's
+/// render puts after the map. `None` otherwise: no map.
+fn own_render_at(edit: &Edit, facts: &Facts) -> Option<f32> {
+    let InputKind::Raw {
+        own_render: true,
+        makers,
+        ..
+    } = facts.input
+    else {
+        return None;
+    };
+    edit.wants_own_render().then(|| {
+        let ours = edit.look_baseline(&facts.identity.make, &facts.identity.model, 0.0);
+        ours + greycard_edit::baseline::adobe_lift(ours, makers)
+    })
+}
+
 /// The profile and look directories a list reads its camera profile
 /// through, and an export its look: the user's, or in a test the ones it
 /// set (`TEST_STORES`).
@@ -1243,6 +1281,7 @@ pub fn stages(
                 profile: settings.profile.clone().map(ProfileRef),
                 profile_look: settings.profile_look,
                 look_baseline: settings.look_baseline,
+                gain_table: own_render_at(edit, facts),
                 orientation: facts.orientation().expect("a raw's orientation"),
             });
             if learned.is_some() {
@@ -1298,13 +1337,16 @@ pub fn stages(
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
     }
     s.op_if(edit.lens.defringe().map(|mut o| {
-        // The radius is in pixels, and the binned picture's are larger.
+        // The radius is in the sensor's pixels: a camera merge's are
+        // more than one of the picture's, and the binned picture's
+        // fewer.
         if bin > 1 {
             o.radius /= bin as f32;
         }
-        Stage::Defringe(o)
+        Stage::Defringe(o.at_pixels_per_site(facts.pixels_per_site()))
     }));
-    if !learned_shapes(edit).is_empty() {
+    // The depth map is the masks' too: made on the same base.
+    if !learned_shapes(edit).is_empty() || crate::reduced::draws_depth(edit) {
         s.tap(Tap::Masks(match purpose {
             Purpose::Viewport | Purpose::Prefetch => Masks::OnAsk,
             Purpose::Export(_) => Masks::Make,
@@ -1385,7 +1427,13 @@ pub fn stages(
     // settings whether or not the global sharpens the picture.
     // At the levels the scene was exposed at: a merge's shadows are
     // its reference frame's, not as dark as its samples.
-    let at = |o: SharpenOptions| o.at_headroom(greycard_edit::baseline::shown(facts.headroom()));
+    // A fixed radius is in the sensor's pixels, which a camera merge
+    // has more of to a photosite. No bin: a reduced develop does not
+    // sharpen.
+    let at = |o: SharpenOptions| {
+        o.at_headroom(greycard_edit::baseline::shown(facts.headroom()))
+            .at_pixels_per_site(facts.pixels_per_site())
+    };
     match (edit.sharpen.options(), wants.sharpen) {
         (Some(_), _) | (None, true) if reduced => s.skip("the capture sharpen", Skip::Reduced),
         (Some(options), masks) => s.op(Stage::Sharpen(
@@ -1694,12 +1742,57 @@ mod tests {
                 merged: false,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
             identity: identity(),
             turn,
         }
+    }
+
+    /// The file's own render goes into the move into the working space
+    /// only where the edit asks for it and the frame offers it, read at
+    /// the file's `BaselineExposure`; an edit made before (the switch
+    /// off) and a frame with nothing to offer list what they did, the
+    /// prepare the same either way.
+    #[test]
+    fn the_files_own_render_is_the_moves_alone() {
+        let gain_table = |edit: &Edit, facts: &Facts| {
+            let list = stages(edit, &Purpose::Viewport, facts, None);
+            let into = list.ops().find_map(|o| match o {
+                Stage::IntoWorking { gain_table, .. } => Some(*gain_table),
+                _ => None,
+            });
+            let prepare = list.ops().find_map(|o| match o {
+                Stage::Prepare(p) => Some(p.clone()),
+                _ => None,
+            });
+            (
+                into.expect("a raw's move"),
+                prepare.expect("a raw's prepare"),
+            )
+        };
+        let mut phone = raw(0);
+        if let InputKind::Raw {
+            makers, own_render, ..
+        } = &mut phone.input
+        {
+            *makers = Some(3.34);
+            *own_render = true;
+        }
+        let before = Edit::default();
+        let new = Edit {
+            own_render: Some(true),
+            ..Edit::default()
+        };
+        assert!(new.wants_own_render());
+        let (off, prepare_off) = gain_table(&before, &phone);
+        let (on, prepare_on) = gain_table(&new, &phone);
+        assert_eq!(off, None);
+        assert!((on.unwrap() - 3.34).abs() < 1e-5, "{on:?}");
+        assert_eq!(prepare_off, prepare_on);
+        assert_eq!(gain_table(&new, &raw(0)).0, None);
     }
 
     fn xtrans() -> Facts {
@@ -1712,6 +1805,7 @@ mod tests {
                 merged: false,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -1793,6 +1887,7 @@ mod tests {
                 merged: true,
                 headroom: 2.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -1828,6 +1923,7 @@ mod tests {
                 merged: true,
                 headroom,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },
@@ -1845,6 +1941,63 @@ mod tests {
             .headroom();
         assert_eq!(shown, 1.55);
         assert_eq!(scale_of(&edit, &merge(tag)).level_scale, shown.exp2());
+    }
+
+    /// The defringe's radius and a fixed sharpen radius are in the
+    /// sensor's pixels: on a camera merge each takes its pixels a
+    /// photosite, the same in the viewport and the export, and the
+    /// reduced develop's bin divides the defringe's as it divides any
+    /// frame's. Any other raw's options are the edit's, untouched.
+    #[test]
+    fn the_radii_take_a_camera_merges_pixels_a_photosite() {
+        let mut edit = everything();
+        edit.sharpen.radius = 1.2;
+        edit.sharpen.auto_radius = false;
+        let ops = |purpose: &Purpose, facts: &Facts| {
+            let s = stages(&edit, purpose, facts, None);
+            let defringe = s.ops().find_map(|o| match o {
+                Stage::Defringe(d) => Some(*d),
+                _ => None,
+            });
+            let sharpen = s.ops().find_map(|o| match o {
+                Stage::Sharpen(o, _) => Some(*o),
+                _ => None,
+            });
+            (defringe.expect("a defringe"), sharpen)
+        };
+        let single = raw(0);
+        let merge = Facts {
+            identity: Identity {
+                shot: Shot {
+                    pixels_per_site: Some(1.574),
+                    ..Shot::default()
+                },
+                ..identity()
+            },
+            ..raw(0)
+        };
+        let asked = edit.lens.defringe().unwrap();
+        let sharpen = edit.sharpen.options().unwrap();
+        for purpose in [Purpose::Viewport, export()] {
+            let (d, s) = ops(&purpose, &single);
+            assert_eq!(d, asked);
+            assert_eq!(s, Some(sharpen));
+            let (d, s) = ops(&purpose, &merge);
+            assert_eq!(d, asked.at_pixels_per_site(1.574));
+            assert_eq!(d.sigma(), asked.radius * 1.574);
+            let s = s.expect("a sharpen");
+            assert_eq!(s, sharpen.at_pixels_per_site(1.574));
+            assert_eq!(s.sigma(Some(0.7)), 1.2 * 1.574);
+        }
+        // A bin of 2: the radius times the scale, over the bin.
+        let (d, s) = ops(&Purpose::Reduced, &merge);
+        assert_eq!(s, None);
+        assert_eq!(d.radius, asked.radius / 2.0);
+        assert_eq!(d.sigma(), asked.radius / 2.0 * 1.574);
+        assert_eq!(
+            ops(&Purpose::Reduced, &single).0.sigma(),
+            asked.radius / 2.0
+        );
     }
 
     /// Under a camera profile's own tone curve its look table is read
@@ -3152,6 +3305,7 @@ mod tests {
                 merged,
                 headroom: 0.0,
                 makers: None,
+                own_render: false,
                 lens_corrected: false,
                 monochrome: false,
             },

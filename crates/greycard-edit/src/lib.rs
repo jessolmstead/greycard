@@ -27,6 +27,7 @@ pub mod history;
 pub mod kept;
 pub mod key;
 pub mod lens;
+pub mod levels;
 pub mod look;
 pub mod mask;
 pub mod meta;
@@ -36,6 +37,7 @@ pub mod preset;
 pub mod retouch;
 pub mod sync;
 pub mod tint;
+pub mod tool_result;
 pub mod versions;
 pub mod vignette;
 pub mod white;
@@ -80,9 +82,10 @@ pub use frames::{
     apply_preset_into, apply_preset_to_line, meta_into, sync_into, sync_learned, turn_into,
 };
 pub use line::{
-    Exported, HISTORY, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES, Written,
+    Exported, HISTORY, HandedOver, HeadAt, Line, Measured, Order, Row, Snapshot, Step, TOMBSTONES,
+    Written,
 };
-pub use loader::{Loader, NoStores};
+pub use loader::{ForFrame, Loader, NoStores};
 pub use migration::migrate;
 pub use sections::{
     Demosaic, Detail, DisplayCurve, LEARNED_CHROMA, Learned, Light, Noise, STRUCTURE, Sharpen,
@@ -124,7 +127,17 @@ pub const VERSION: u32 = 10;
 /// 4: a monochrome DNG's `FixBadPixelsConstant` and `FixBadPixelsList`
 /// repaired, as a mosaic's are, 2026-11-24. Any other file renders as
 /// at 3.
-pub const PROCESS: u32 = 4;
+///
+/// 5: the capture sharpen measures its radius on an X-Trans mosaic, as
+/// on a Bayer one, where it took 0.75, 2026-11-30. A Bayer or
+/// monochrome file renders as at 4.
+///
+/// 6: the black and white reads its weights over a stretch of hue that
+/// widens as a color's saturation falls, from a wide, edge-kept mean of
+/// the picture's L, a, and b, so a weight on skin darkens it evenly
+/// (issue 369), 2026-12-03. An edit with the black and white off
+/// renders as at 5.
+pub const PROCESS: u32 = 6;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.
