@@ -389,7 +389,7 @@ fn the_command_line_filter_splits_into_chips_and_text() {
     assert!(
         typed.errors[0]
             .to_string()
-            .contains("raw, jpeg, png or tiff")
+            .contains(&greycard_library::filter::kinds_said())
     );
 }
 

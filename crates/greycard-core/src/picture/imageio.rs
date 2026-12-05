@@ -281,9 +281,9 @@ fn value_of(value: &CFType, depth: usize) -> Option<Value> {
 /// The image drawn whole into a bitmap of ours: four `T` a pixel, in
 /// `space`, laid out as `info` says, the fourth skipped or, for an
 /// image with alpha, its alpha, which then leaves the colors straight
-/// ([`unpremultiply`]). A bitmap past the image crate's own allocation
-/// limit (512 MiB, what every other picture's read is held to) is
-/// refused before a byte of it is allocated.
+/// ([`unpremultiply`]). A picture past [`super::MAX_PICTURE_PIXELS`],
+/// the cap every other picture's read is held to, is refused before a
+/// byte of it is allocated.
 fn draw<T: Sample + Default>(
     image: &CGImage,
     (w, h): (usize, usize),
@@ -294,11 +294,10 @@ fn draw<T: Sample + Default>(
     let row = w.checked_mul(4).ok_or_else(too_large)?;
     let len = row.checked_mul(h).ok_or_else(too_large)?;
     let bytes_per_row = row.checked_mul(size_of::<T>()).ok_or_else(too_large)?;
-    let bytes = bytes_per_row.checked_mul(h).ok_or_else(too_large)?;
-    if let Some(limit) = image::Limits::default().max_alloc
-        && bytes as u64 > limit
-    {
-        return Err(too_large());
+    bytes_per_row.checked_mul(h).ok_or_else(too_large)?;
+    match (u32::try_from(w), u32::try_from(h)) {
+        (Ok(w), Ok(h)) => super::within_cap(w, h)?,
+        _ => return Err(too_large()),
     }
     let mut samples: Vec<T> = Vec::new();
     samples.try_reserve_exact(len).map_err(|_| too_large())?;

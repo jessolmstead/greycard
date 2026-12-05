@@ -374,6 +374,12 @@ pub fn kinds() -> Vec<&'static str> {
     out
 }
 
+/// The kinds as a refused `kind:` term lists them: "raw, jpeg, png or
+/// tiff", and "heif" after them where a HEIF is read.
+pub fn kinds_said() -> String {
+    or_list(&kinds())
+}
+
 /// A kind as a filter may spell it: the kind's name, a picture's
 /// extension (`jpg`, `tif`), either with an `s` on the end (`raws`),
 /// case aside. A raw's own extension is not one: `kind:nef` would
@@ -668,7 +674,7 @@ fn parse_term(token: &str) -> Result<Term, ParseError> {
         "kind" => {
             let is = yes_or_not(op, name, &err)?;
             let kind = kind_named(&value)
-                .ok_or_else(|| err(format!("a kind is {}, not {value:?}", or_list(&kinds()))))?;
+                .ok_or_else(|| err(format!("a kind is {}, not {value:?}", kinds_said())))?;
             Ok(Term::Kind { is, kind })
         }
         _ => Err(err(format!(
@@ -1640,7 +1646,7 @@ mod tests {
         // editor does not open is no kind.
         for text in ["kind:nef", "kind:gif", "kind:rawss", "kind:s"] {
             let said = refused(text);
-            assert!(said.contains("raw, jpeg, png or tiff"), "{said}");
+            assert!(said.contains(&kinds_said()), "{said}");
         }
         assert!(refused("kind>raw").contains("takes"));
         assert!(is_term("kind:raw") && is_term("KIND!=jpg"));

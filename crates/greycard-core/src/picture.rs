@@ -709,8 +709,8 @@ pub fn decode_picture(bytes: &[u8]) -> Result<Picture> {
 /// develop (a thumbnail, the loupe's, a burst's look), made with
 /// [`ToSrgb`]. The file is opened and read once; the image crate's
 /// readers of the other pictures stream theirs. A file named so that
-/// is not a HEIF within is read as [`decode_picture`] reads it, held to
-/// the image crate's own allocation limit as a HEIF's bitmap is.
+/// is not a HEIF within is read as [`decode_picture`] reads it, through
+/// [`picture_decoder`].
 #[cfg(target_os = "macos")]
 pub fn heif_samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>, Orientation)> {
     let bytes = std::fs::read(path)?;
@@ -721,13 +721,9 @@ pub fn heif_samples_path(path: &Path) -> Result<(DynamicImage, Option<Vec<u8>>, 
         return Ok((heif.samples, heif.icc, orientation));
     }
     let orientation = stance_of(&bytes)?.0;
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(&bytes))
-        .with_guessed_format()?
-        .into_decoder()
-        .map_err(decode_error)?;
-    image::Limits::default()
-        .reserve(decoder.total_bytes())
-        .map_err(decode_error)?;
+    let mut decoder = picture_decoder(
+        image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?,
+    )?;
     let icc = decoder.icc_profile().ok().flatten();
     let decoded = DynamicImage::from_decoder(decoder).map_err(decode_error)?;
     Ok((decoded, icc, orientation))

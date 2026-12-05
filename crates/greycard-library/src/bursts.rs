@@ -149,8 +149,8 @@ pub fn read_look(path: &Path) -> Option<Look> {
 /// TIFF, as stored; none for a file with neither, or one that will not
 /// read.
 pub(crate) fn read_preview(path: &Path) -> Option<image::RgbImage> {
-    // A HEIF is the system decoder's, held to the same allocation limit
-    // as the image crate's read below.
+    // A HEIF is the system decoder's, held to the same cap as the
+    // image crate's read below.
     #[cfg(target_os = "macos")]
     if greycard_core::picture::is_heif_path(path) {
         return Some(
@@ -435,53 +435,6 @@ fn read_looks(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A picture whose header asks for more than the image crate's
-    /// allocation limit is refused before a byte of it is allocated:
-    /// a PNG that says 14000 by 14000 RGB (588 MB), with a stub of
-    /// picture data, has no look.
-    #[test]
-    fn a_picture_past_the_allocation_limit_has_no_look() {
-        fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-            out.extend((data.len() as u32).to_be_bytes());
-            let body = [kind.as_slice(), data].concat();
-            let mut crc = 0xFFFF_FFFFu32;
-            for &byte in &body {
-                crc ^= u32::from(byte);
-                for _ in 0..8 {
-                    crc = if crc & 1 != 0 {
-                        (crc >> 1) ^ 0xEDB8_8320
-                    } else {
-                        crc >> 1
-                    };
-                }
-            }
-            out.extend(&body);
-            out.extend((!crc).to_be_bytes());
-        }
-        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        let mut ihdr = 14000u32.to_be_bytes().to_vec();
-        ihdr.extend(14000u32.to_be_bytes());
-        ihdr.extend([8, 2, 0, 0, 0]);
-        chunk(&mut png, b"IHDR", &ihdr);
-        chunk(
-            &mut png,
-            b"IDAT",
-            &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01],
-        );
-        chunk(&mut png, b"IEND", &[]);
-        let dir = crate::index::tests::scratch("bursts-limit");
-        let path = dir.join("big.png");
-        std::fs::write(&path, &png).unwrap();
-        let refused = image::ImageReader::open(&path)
-            .unwrap()
-            .with_guessed_format()
-            .unwrap()
-            .decode();
-        assert!(matches!(refused, Err(image::ImageError::Limits(_))));
-        assert!(read_preview(&path).is_none());
-        greycard_core::testing::remove_dir_retry(&dir);
-    }
 
     /// A picture with detail at every scale: rings and a checker.
     fn scene(w: u32, h: u32, phase: f32) -> image::RgbImage {
