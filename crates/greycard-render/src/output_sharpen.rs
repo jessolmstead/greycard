@@ -197,8 +197,12 @@ impl Plan {
         // The masks whose own setting the cap sent to the picture's, by
         // their place, with the setting.
         let mut dropped: Vec<(usize, u32, u32)> = Vec::new();
+        // The shader reads MAX_LOCALS masks at most: the plan is made
+        // of the same, or the CPU's and the GPU's would diverge past
+        // sixteen.
         for (i, l) in locals
             .iter()
+            .take(crate::finish::MAX_LOCALS)
             .enumerate()
             .filter(|(_, l)| l.enabled && l.opacity > 0.0)
         {
