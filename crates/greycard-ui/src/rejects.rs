@@ -277,6 +277,9 @@ fn move_into(
             let names = gcd.parent().map_or(&[][..], |d| folders.names(d));
             asides.extend(greycard_edit::asides_among(&gcd, names));
         }
+        let shared = (!companions.is_empty())
+            .then(|| delete::shared_xmp(raw, &companions, &mut folders))
+            .flatten();
         let theirs: Vec<PathBuf> = companions
             .iter()
             .flat_map(|c| {
@@ -284,11 +287,7 @@ fn move_into(
                     .into_iter()
                     .chain(greycard_edit_io::xmp::paths_of(c))
             })
-            .chain(
-                (!companions.is_empty())
-                    .then(|| delete::shared_xmp(raw, &companions, &mut folders))
-                    .flatten(),
-            )
+            .chain(shared.clone())
             .collect();
         let beside: Vec<(PathBuf, PathBuf)> = sidecar
             .iter()
@@ -393,6 +392,8 @@ fn move_into(
         moved.files.push(i);
         moved.to.push(dest.clone());
         arrived.push(dest.clone());
+        // The companions that stayed, their rename having failed.
+        let mut left: Vec<PathBuf> = Vec::new();
         for c in &companions {
             let Some(n) = c.file_name() else {
                 continue;
@@ -406,7 +407,26 @@ fn move_into(
                 Err(e) => {
                     tracing::warn!("{}: not moved with its raw: {e}", c.display());
                     moved.companions_left.push((c.clone(), e.to_string()));
+                    left.push(c.clone());
                 }
+            }
+        }
+        // A companion that stayed takes its sidecars with it, or it is
+        // left an orphan without its metadata: what answers to it —
+        // its `.gcd`, its XMPs, the asides beside them, and the short
+        // XMP the pair shares — is not moved. The raw keeps its own.
+        let mut stays: Vec<PathBuf> = Vec::new();
+        if !left.is_empty() {
+            if let Some(shared) = &shared {
+                stays.push(shared.clone());
+            }
+            for c in &left {
+                if let Some(gcd) = greycard_edit::Sidecar::find(c) {
+                    stays.push(gcd.clone());
+                    let names = gcd.parent().map_or(&[][..], |d| folders.names(d));
+                    stays.extend(greycard_edit::asides_among(&gcd, names));
+                }
+                stays.extend(greycard_edit_io::xmp::paths_of(c));
             }
         }
         // An orphan under the placement the frame's own sidecar does
@@ -430,6 +450,10 @@ fn move_into(
             }
         }
         for (from, to) in &beside {
+            if stays.contains(from) {
+                tracing::warn!("{}: left with its companion, not moved", from.display());
+                continue;
+            }
             if to.parent().is_some_and(|p| !p.exists())
                 && let Err(e) = greycard_edit::Sidecar::folder_under(dir)
             {
