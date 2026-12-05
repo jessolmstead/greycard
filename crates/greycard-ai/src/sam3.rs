@@ -428,8 +428,11 @@ fn run_decoder(session: &mut Session, encoding: &Encoding, phrase: &Phrase) -> R
     if !presence[0].is_finite()
         || scores.iter().any(|s| !s.is_finite())
         || boxes.iter().any(|b| !b.is_finite())
+        || masks.iter().any(|m| !m.is_finite())
     {
-        return Err(runtime::Error::Implausible("the scores are not finite".into()).into());
+        return Err(
+            runtime::Error::Implausible("the decoder's answer is not finite".into()).into(),
+        );
     }
     let side = MASK * MASK;
     let instances = (0..n)

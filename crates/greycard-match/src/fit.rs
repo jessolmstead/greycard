@@ -878,7 +878,9 @@ where
     let mut rr: f64 = r.iter().map(|v| (*v as f64) * (*v as f64)).sum();
     let tol = rr * 1e-12;
     for _ in 0..iterations {
-        if rr <= tol {
+        // A NaN residual fails every comparison, so it is stopped on
+        // here rather than run on in the iteration.
+        if rr.is_nan() || rr <= tol {
             break;
         }
         apply(&p, &mut ap);
@@ -887,7 +889,7 @@ where
             .zip(&ap)
             .map(|(a, b)| (*a as f64) * (*b as f64))
             .sum();
-        if pap <= 0.0 {
+        if pap.is_nan() || pap <= 0.0 {
             break;
         }
         let alpha = (rr / pap) as f32;
@@ -919,7 +921,9 @@ fn invert3(m: &[[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
         + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    if det.abs() < 1e-18 {
+    // A NaN determinant fails `<`, so it is refused on its own: an
+    // inverse of NaNs would pass for a fit.
+    if !det.is_finite() || det.abs() < 1e-18 {
         return None;
     }
     let inv = [

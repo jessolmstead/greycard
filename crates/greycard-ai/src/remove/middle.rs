@@ -277,8 +277,14 @@ pub fn evened(image: &Rgbf, hole: &[f32], fill: &Rgbf) -> (Rgbf, Option<Middle>)
             grain = std::array::from_fn(|k| {
                 let mut d = Vec::with_capacity(2 * points.len());
                 for (j, &i) in points.iter().enumerate() {
-                    for o in [i + LAG, i + LAG * cw] {
-                        if o < n && at[o] != usize::MAX {
+                    // `i + LAG` at a row's end is the next row's start,
+                    // not a neighbour to the right: it counts only where
+                    // it is on the same row. The one below is always a
+                    // neighbour, while it is in the picture.
+                    let right = (i + LAG < n && (i + LAG) / cw == i / cw).then_some(i + LAG);
+                    let below = (i + LAG * cw < n).then_some(i + LAG * cw);
+                    for o in [right, below].into_iter().flatten() {
+                        if at[o] != usize::MAX {
                             d.push((residuals[j][k] - residuals[at[o]][k]).abs());
                         }
                     }
