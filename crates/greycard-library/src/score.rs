@@ -331,7 +331,7 @@ fn read_far(
         .ok()?;
     match rx.recv_timeout(limit) {
         Ok(focus) => Some(focus),
-        Err(_) => {
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
             // Counted before it is given up on, so the thread's return
             // always finds the count to take back.
             out.fetch_add(1, Ordering::SeqCst);
@@ -345,5 +345,9 @@ fn read_far(
             }
             None
         }
+        // The thread ended without an answer: it panicked. That is not
+        // a share that does not answer, so the share is not held, and
+        // the count is not owed: the thread never reached its take-back.
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Some(None),
     }
 }
