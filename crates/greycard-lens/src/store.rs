@@ -154,8 +154,16 @@ impl Store {
             if !name.ends_with(".xml") || !entry.header().entry_type().is_file() {
                 continue;
             }
+            // The entry is read to a limit: the tarball's cap bounds
+            // what is downloaded, not what a bomb of compressed bytes
+            // unpacks to. Only the name is joined, so a `..` in an
+            // entry's path cannot leave `part`.
             let mut text = Vec::new();
-            entry.read_to_end(&mut text)?;
+            let read = (&mut entry).take(MAX_XML_ENTRY).read_to_end(&mut text)?;
+            if read as u64 >= MAX_XML_ENTRY {
+                log::warn!("{name}: larger than the most an entry is read as, skipped");
+                continue;
+            }
             std::fs::write(part.join(name), text)?;
             files += 1;
         }
@@ -174,9 +182,26 @@ impl Store {
             ),
         )?;
         std::fs::write(part.join("LICENSE.txt"), license_note(url))?;
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::rename(&part, &dir)?;
-        Ok(())
+        // The old database is moved aside, not removed: a rename that
+        // fails leaves it to put back, so a failed fetch costs the
+        // database nothing.
+        let backup = self.root.join(format!("version_{VERSION}.old"));
+        let _ = std::fs::remove_dir_all(&backup);
+        if dir.exists() {
+            std::fs::rename(&dir, &backup)?;
+        }
+        match std::fs::rename(&part, &dir) {
+            Ok(()) => {
+                let _ = std::fs::remove_dir_all(&backup);
+                Ok(())
+            }
+            Err(e) => {
+                if backup.exists() {
+                    let _ = std::fs::rename(&backup, &dir);
+                }
+                Err(e.into())
+            }
+        }
     }
 }
 
@@ -188,21 +213,52 @@ pub fn license_note(url: &str) -> String {
     )
 }
 
+/// The most the tarball is read as, whatever a server says: a
+/// Content-Length is a claim, not a fact. The tarball is about 450
+/// KiB; this leaves a hundredfold of room.
+const MAX_TARBALL: u64 = 64 << 20;
+
+/// The most one XML entry of the tarball is unpacked as, so a bomb of
+/// compressed bytes cannot fill the memory. The database's largest
+/// file is far under this.
+const MAX_XML_ENTRY: u64 = 16 << 20;
+
+/// The agent every fetch here goes through. ureq sets no timeout of
+/// its own, so a connection that went silent would hang the fetch
+/// forever; a stall is bounded per read instead, never as a whole,
+/// since a slow line is fine as long as it moves. HTTPS only, as the
+/// model store's fetches are: a redirect off https is refused, so a
+/// machine in the middle cannot serve the tarball over plain HTTP.
+fn agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::LazyLock<ureq::Agent> = std::sync::LazyLock::new(|| {
+        ureq::Agent::config_builder()
+            .https_only(true)
+            .timeout_connect(Some(std::time::Duration::from_secs(30)))
+            .timeout_per_read(Some(std::time::Duration::from_secs(60)))
+            .build()
+            .into()
+    });
+    &AGENT
+}
+
 fn fetch_bytes(url: &str, progress: &mut impl FnMut(Progress)) -> Result<Vec<u8>, Error> {
     let http = |e: String| Error::Http {
         url: url.to_string(),
         message: e,
     };
-    let mut response = ureq::get(url).call().map_err(|e| http(e.to_string()))?;
+    let mut response = agent().get(url).call().map_err(|e| http(e.to_string()))?;
     let total = response.body().content_length().unwrap_or(0);
     let mut reader = response.body_mut().as_reader();
-    let mut out = Vec::with_capacity(total as usize);
+    let mut out = Vec::with_capacity(total.min(MAX_TARBALL) as usize);
     let mut buf = vec![0u8; 1 << 16];
     progress(Progress { done: 0, total });
     loop {
         let n = reader.read(&mut buf).map_err(|e| http(e.to_string()))?;
         if n == 0 {
             break;
+        }
+        if out.len() as u64 + n as u64 > MAX_TARBALL {
+            return Err(http("the tarball came to more than the most read".into()));
         }
         out.extend_from_slice(&buf[..n]);
         progress(Progress {
