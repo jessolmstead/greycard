@@ -445,19 +445,23 @@ pub fn system_font() -> Result<Arc<Face>> {
 
 /// The system's fallback for `c`'s script, when it draws `c`: the
 /// family fontique's fallback chain (fontconfig, Core Text,
-/// DirectWrite) names for the script. Remembered by script.
+/// DirectWrite) names for the script. Remembered by script and
+/// character.
 fn fallback_font(c: char) -> Option<Arc<Face>> {
     use unicode_script::UnicodeScript;
-    type ByScript = HashMap<&'static str, Option<Arc<Face>>>;
-    static CACHE: OnceLock<Mutex<ByScript>> = OnceLock::new();
+    // Remembered by script and character: `©`, `★` and `→` are common
+    // script, and the chain's first family often does not draw them
+    // while a later one does.
+    type ByChar = HashMap<(&'static str, char), Option<Arc<Face>>>;
+    static CACHE: OnceLock<Mutex<ByChar>> = OnceLock::new();
     let script = c.script().short_name();
     let cache = CACHE.get_or_init(Default::default);
     let known = cache
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .get(script)
+        .get(&(script, c))
         .cloned();
-    let face = match known {
+    match known {
         Some(face) => face,
         None => {
             let face = {
@@ -466,18 +470,19 @@ fn fallback_font(c: char) -> Option<Arc<Face>> {
                 let raw: [u8; 4] = script.as_bytes().try_into().expect("a four-letter script");
                 let key = fontique::Script::from_bytes(raw);
                 let ids: Vec<_> = col.fallback_families(key).collect();
+                // The first family that both loads and draws `c`.
                 ids.into_iter()
-                    .find_map(|id| load_family(&mut col, id))
+                    .filter_map(|id| load_family(&mut col, id))
+                    .find(|f| f.draws(c))
                     .map(Arc::new)
             };
             cache
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(script, face.clone());
+                .insert((script, c), face.clone());
             face
         }
-    };
-    face.filter(|f| f.draws(c))
+    }
 }
 
 /// The faces a line of text needs and, for each of its characters,
