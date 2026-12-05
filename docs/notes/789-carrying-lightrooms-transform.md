@@ -339,6 +339,10 @@ same as the level one.
 
 ## Left open
 
+The stretch and the bound are settled since: with a stretch and a shear
+in the geometry the transform is read off whole
+([Lightroom's Transform read off whole](lightrooms-transform-read-off-whole.md)).
+
 - A crop that runs past the picture is drawn in, as every such crop
   is (the roadmap's crop past the edge).
 - The stretch. A fit at the bound has the picture about a tenth
