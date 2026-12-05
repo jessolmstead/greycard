@@ -19,13 +19,13 @@ use greycard_core::develop::nlm::{DEFAULT_CENTER_WEIGHT, DEFAULT_SEARCH, NlmOpti
 use greycard_core::develop::noise::MID_GREY;
 use greycard_core::develop::segments::SegmentOptions;
 use greycard_core::develop::sharpen;
-use greycard_core::develop::{finish, prepare};
+use greycard_core::develop::{apply_dng_warps, apply_gains_rgb, finish, prepare};
 use greycard_core::dng::{Compression, LinearDngOptions, write_linear_dng};
 use greycard_core::output::{OnExists, Resolved};
 use greycard_core::raw::{Orientation, SensorLayout};
 use greycard_core::{
-    DemosaicMethod, DevelopSettings, HighlightMode, RawFrame, TempTint, WhitePoint, WorkingImage,
-    demosaic, develop,
+    CameraImage, DemosaicMethod, DevelopSettings, HighlightMode, RawFrame, TempTint, WhitePoint,
+    WorkingImage, demosaic, develop,
 };
 
 use crate::common::{
@@ -529,12 +529,16 @@ fn load_learned(
 
 /// The engine's develop with the learned denoiser in place of the
 /// demosaic and the profiled denoise: a tier's network for the frame's
-/// mosaic, Bayer or X-Trans, or the file named.
+/// mosaic, Bayer or X-Trans, or the file named. With `want_camera`, the
+/// denoiser's answer is also handed back in camera space — the file's
+/// warps in, the white balance's gains divided out, clipped — as
+/// [`demosaic`] ends, for the linear DNG to write.
 fn develop_learned(
     frame: &RawFrame,
     settings: &DevelopSettings,
     (path, model): &(PathBuf, Option<&'static greycard_ai::Model>),
-) -> Result<greycard_core::develop::Developed> {
+    want_camera: bool,
+) -> Result<(greycard_core::develop::Developed, Option<CameraImage>)> {
     // Before the model is loaded or the frame prepared: a tier has a
     // network for a 2x2 Bayer mosaic and one for X-Trans, and nothing
     // else.
@@ -626,7 +630,23 @@ fn develop_learned(
             rgb
         }
     };
-    Ok(finish(prepared, rgb, None, None, settings)?)
+    // The camera-space picture of the same answer, when a linear DNG
+    // is written: warps in, gains back out, clipped, as `demosaic`
+    // ends — so the DNG is the picture the develop made, not another.
+    let camera = if want_camera {
+        let (w, h) = (prepared.width, prepared.height);
+        let gains = prepared.gains;
+        let mut rgb = rgb.clone();
+        apply_dng_warps(frame, &mut rgb, w, h, 1);
+        apply_gains_rgb(&mut rgb, gains.map(|g| 1.0 / g));
+        for s in &mut rgb {
+            *s = s.clamp(0.0, 1.0);
+        }
+        Some(CameraImage::from_data(w, h, rgb)?)
+    } else {
+        None
+    };
+    Ok((finish(prepared, rgb, None, None, settings)?, camera))
 }
 
 /// The camera profile a run asks for: nothing for the file's own, a
@@ -1162,9 +1182,11 @@ fn run_develop(
         ),
         ..settings.clone()
     };
-    let mut developed = match ai_denoise {
-        Some(model) => develop_learned(&frame, settings, model),
-        None => develop(&frame, settings).map_err(anyhow::Error::from),
+    let (mut developed, camera) = match ai_denoise {
+        Some(model) => develop_learned(&frame, settings, model, targets.dng.is_some()),
+        None => develop(&frame, settings)
+            .map(|d| (d, None))
+            .map_err(anyhow::Error::from),
     }
     .with_context(|| format!("developing {}", file.display()))?;
     // A DNG that corrects its own lens has the last word on it, and
@@ -1309,8 +1331,18 @@ fn run_develop(
     }
 
     if let Some(path) = &targets.dng {
-        let demosaiced = demosaic(&frame, settings)
-            .with_context(|| format!("demosaicing {}", file.display()))?;
+        // The camera-space picture the develop itself made: the learned
+        // denoiser's answer when there is one, else the demosaic's — not
+        // a second demosaic, which would leave --ai-denoise out of the
+        // DNG the preview and the TIFF carry.
+        let image = match camera {
+            Some(image) => image,
+            None => {
+                demosaic(&frame, settings)
+                    .with_context(|| format!("demosaicing {}", file.display()))?
+                    .image
+            }
+        };
         // The embedded preview is what a browser or a culling tool shows
         // before it decodes anything, so it gets the same rendering as
         // --preview, at as-shot exposure, and at reduced size since it is
@@ -1338,8 +1370,8 @@ fn run_develop(
         write_linear_dng(
             &mut writer,
             &frame,
-            &demosaiced.image,
-            demosaiced.white_balance.coefficients_f32(),
+            &image,
+            developed.white_balance.coefficients_f32(),
             &options,
         )
         .with_context(|| format!("writing {}", path.display()))?;
