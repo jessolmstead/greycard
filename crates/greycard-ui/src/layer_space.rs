@@ -28,28 +28,33 @@
 //! set_interface_colors`, our vendored copy): every color, gradient
 //! stop, and shadow, the text, and every pixel buffer (icons, the
 //! thumbnails, the scopes, the wheels), relative colorimetric from sRGB
-//! (`SrgbTo`), and the window server shows them as an sRGB window does,
-//! within the rounding to the monitor's 8-bit levels. The picture
-//! comes as a texture, already the monitor's, and is drawn as it is;
-//! so is the navigator's, by the same road (`navigator`). The two
+//! (`Reencode`, a matrix and tables, in place and in one pass), and the
+//! window server shows them as an sRGB window does, within the rounding
+//! to the monitor's 8-bit levels. A profile that changes no value, as
+//! System's on an sRGB display, sets nothing. The picture comes as a
+//! texture, already the monitor's, and is drawn as it is; so is the
+//! navigator's, by the same road (`navigator`). The two
 //! interface colors the viewport's shader writes itself, the canvas
 //! past the frame and focus peaking's paint, are re-encoded here
 //! (`interface_rgb`). Blending and gradients are worked in the tag's
 //! encoding rather than sRGB's, which moves an edge's or a midpoint's
 //! value by a little.
 //!
-//! The re-encoding is set before a frame is drawn, from the first one
-//! and at any change of the choice; wgpu tags the layer again at every
+//! The re-encoding is set as the renderer is set up, before the first
+//! frame's clear is worked out, at any change of the choice
+//! (`display-changed`), and checked before each frame; once a second,
+//! while one is set, the log says what the buffers cost. wgpu tags the layer again at every
 //! `configure` (a resize, an outdated surface), so the tag is checked
 //! after each frame is drawn and before it is presented, when every
 //! `configure` for that frame is done. Both follow the choice from the
 //! first frame, whether or not a picture is open.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Instant;
 
 use greycard_gpu::wgpu;
-use greycard_viewport::display::SrgbTo;
+use greycard_viewport::display::Reencode;
 use objc2::rc::Retained;
 use objc2_core_foundation::{CFData, CFRetained, CFString};
 use objc2_core_graphics::{
@@ -63,6 +68,7 @@ use slint::winit_030::winit::raw_window_handle::{HasWindowHandle, RawWindowHandl
 
 use crate::display::{Lut3d, Monitor, MonitorProfile};
 use crate::{App, export};
+use anyhow::Result;
 
 /// The MONITOR section's choice as the panel has it: the choice, the
 /// monitor named for System, and the file.
@@ -75,14 +81,19 @@ struct Made {
     monitor: MonitorProfile,
     space: Option<CFRetained<CGColorSpace>>,
     /// The interface's re-encoding for what `space` stands for; `None`
-    /// where that is sRGB, or the layer was not found to tag.
-    colors: Option<Rc<SrgbTo>>,
+    /// where that changes nothing, or the layer was not found to tag.
+    colors: Option<Rc<Reencode>>,
+    /// Its way back to sRGB, for a picture already in the tag's space
+    /// that has to go as a buffer.
+    back: Option<Reencode>,
     /// Whether the log has said the layer took it.
     said: bool,
 }
 
 thread_local! {
     static MADE: RefCell<Option<Made>> = const { RefCell::new(None) };
+    /// When the log last said what re-encoding the buffers cost.
+    static SPENT_SAID: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 fn choice_of(app: &App) -> Choice {
@@ -93,11 +104,13 @@ fn choice_of(app: &App) -> Choice {
     )
 }
 
-/// Before a frame is drawn, on the main thread: the tag and the
-/// interface's re-encoding for the MONITOR section's choice, made anew
-/// when it moved, and the re-encoding handed to the renderer.
+/// On the main thread, as the renderer is set up, at a change of the
+/// MONITOR section's choice, and before each frame: the tag and the
+/// interface's re-encoding for the choice, made anew when it moved, and
+/// the re-encoding handed to the renderer.
 pub(crate) fn prepare(app: &App, monitors: &[Monitor]) {
     let choice = choice_of(app);
+    say_spent();
     MADE.with(|made| {
         let mut made = made.borrow_mut();
         if made.as_ref().is_some_and(|m| m.choice == choice) {
@@ -105,17 +118,29 @@ pub(crate) fn prepare(app: &App, monitors: &[Monitor]) {
         }
         let (monitor, _) = crate::panel::startup::monitor_settings(app, monitors);
         let (space, shown) = space_for(&monitor);
-        let colors = SrgbTo::new(&shown)
-            .unwrap_or_else(|e| {
+        let made_for = |r: Result<Option<Reencode>>| {
+            r.unwrap_or_else(|e| {
                 tracing::warn!(
                     "the interface drawn as sRGB values in a window tagged {}: {e:#}",
                     shown.key()
                 );
                 None
             })
-            .map(Rc::new);
+        };
+        let colors = made_for(Reencode::srgb_to(&shown)).map(Rc::new);
+        let back = colors
+            .as_ref()
+            .and_then(|_| made_for(Reencode::to_srgb(&shown)));
         match &colors {
-            Some(_) => tracing::info!("the interface re-encoded for {}", shown.key()),
+            Some(c) => tracing::info!(
+                "the interface re-encoded for {}{}",
+                shown.key(),
+                if c.by_tables() {
+                    ""
+                } else {
+                    " (by Little CMS: not a matrix profile)"
+                }
+            ),
             None => tracing::info!("the interface drawn as sRGB values"),
         }
         hand_over(colors.clone());
@@ -124,6 +149,7 @@ pub(crate) fn prepare(app: &App, monitors: &[Monitor]) {
             monitor,
             space,
             colors,
+            back,
             said: false,
         });
         // The renderer empties its caches at the next frame: one drawn
@@ -133,12 +159,52 @@ pub(crate) fn prepare(app: &App, monitors: &[Monitor]) {
     });
 }
 
-fn hand_over(colors: Option<Rc<SrgbTo>>) {
+/// The re-encoding as the renderer takes it.
+struct Interface(Rc<Reencode>);
+
+impl i_slint_renderer_femtovg::Reencoder for Interface {
+    fn straight(&self, px: &mut [u8], bytes_per_pixel: usize) {
+        self.0.straight(px, bytes_per_pixel);
+    }
+
+    fn premultiplied(&self, px: &mut [u8]) {
+        self.0.premultiplied(px);
+    }
+}
+
+fn hand_over(colors: Option<Rc<Reencode>>) {
     i_slint_renderer_femtovg::set_interface_colors(colors.map(|c| {
-        let reencode: i_slint_renderer_femtovg::Reencode =
-            Rc::new(move |px: &mut [[u8; 4]]| c.apply(px));
+        let reencode: i_slint_renderer_femtovg::Reencode = Rc::new(Interface(c));
         reencode
     }));
+}
+
+/// Once a second at most, while the interface is re-encoded: what the
+/// renderer spent on pixel buffers since the last line, to the log.
+fn say_spent() {
+    let active = MADE.with(|m| m.borrow().as_ref().is_some_and(|m| m.colors.is_some()));
+    let now = Instant::now();
+    if !active {
+        SPENT_SAID.set(None);
+        return;
+    }
+    let Some(last) = SPENT_SAID.get() else {
+        i_slint_renderer_femtovg::take_spent();
+        SPENT_SAID.set(Some(now));
+        return;
+    };
+    if now.duration_since(last).as_secs_f64() < 1.0 {
+        return;
+    }
+    SPENT_SAID.set(Some(now));
+    let (spent, pixels) = i_slint_renderer_femtovg::take_spent();
+    if pixels > 0 {
+        tracing::info!(
+            "interface re-encoding: {pixels} px of buffers in {:.2} ms over the last {:.1} s",
+            spent.as_secs_f64() * 1e3,
+            now.duration_since(last).as_secs_f64()
+        );
+    }
 }
 
 /// Tags the window's Metal layer for the MONITOR section's choice
@@ -217,16 +283,18 @@ pub(crate) fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
             return rgb;
         };
         let level = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-        let mut px = [[level(rgb[0]), level(rgb[1]), level(rgb[2]), 255]];
-        colors.apply(&mut px);
-        [0, 1, 2].map(|k| f32::from(px[0][k]) / 255.0)
+        let mut px = [level(rgb[0]), level(rgb[1]), level(rgb[2]), 255];
+        colors.straight(&mut px, 4);
+        [0, 1, 2].map(|k| f32::from(px[k]) / 255.0)
     })
 }
 
 /// The navigator's picture, the viewport's values and so the
-/// monitor's already, as a texture the renderer draws as it is, where
-/// the interface is re-encoded; `None` where it is not, and a buffer
-/// does as well.
+/// monitor's already, where the interface is re-encoded: as a texture,
+/// which the renderer draws as it is, or without the device as a buffer
+/// taken back to sRGB, which the renderer then re-encodes (two
+/// roundings, and the monitor's colors past sRGB clipped). `None` where
+/// the interface is not re-encoded, and the buffer is drawn as it is.
 pub(crate) fn navigator(
     api: &slint::GraphicsAPI<'_>,
     rgba: &[u8],
@@ -237,7 +305,14 @@ pub(crate) fn navigator(
         return None;
     }
     let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api else {
-        return None;
+        let mut buffer =
+            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(rgba, width, height);
+        MADE.with(|m| {
+            if let Some(back) = m.borrow().as_ref().and_then(|m| m.back.as_ref()) {
+                back.straight(buffer.make_mut_bytes(), 4);
+            }
+        });
+        return Some(slint::Image::from_rgba8(buffer));
     };
     use wgpu::util::DeviceExt;
     let texture = device.create_texture_with_data(

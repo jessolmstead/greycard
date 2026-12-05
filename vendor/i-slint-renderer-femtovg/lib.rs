@@ -38,7 +38,7 @@ use self::itemrenderer::CanvasRc;
 mod font_cache;
 mod images;
 mod interface_colors;
-pub use interface_colors::{Reencode, set_interface_colors};
+pub use interface_colors::{Reencode, Reencoder, set_interface_colors, take_spent};
 mod itemrenderer;
 #[cfg(feature = "opengl")]
 pub mod opengl;

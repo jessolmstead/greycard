@@ -1150,6 +1150,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // fails is a driver refusing the device
                     // (`software_start`).
                     crate::software_start::setup_begun();
+                    // The interface's re-encoding, before the first
+                    // frame's clear is worked out (the renderer does
+                    // that before BeforeRendering).
+                    #[cfg(target_os = "macos")]
+                    if let Some(app) = app_weak.upgrade() {
+                        crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
+                    }
                     if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api {
                         // Once per renderer, on its first frame drawn
                         // (a surface texture acquired): the line a "black
@@ -1293,9 +1300,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 }
                 slint::RenderingState::BeforeRendering => {
                     crate::panel::stall::frame_drawn(std::time::Instant::now());
-                    // The interface re-encoded for the space the window
-                    // is tagged with, before anything of the frame is
-                    // drawn, the first one too.
+                    // Checked again here, for a choice moved another way
+                    // than `display-changed`; that frame's clear is the
+                    // old one, the next frame's the new.
                     #[cfg(target_os = "macos")]
                     if let Some(app) = app_weak.upgrade() {
                         crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
@@ -1760,8 +1767,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                                 ),
                             )
                         };
-                        // On a Mac a texture, drawn as it is, where the
-                        // interface is re-encoded for the window's tag.
+                        // On a Mac, where the interface is re-encoded for
+                        // the window's tag, its own (`navigator`); the
+                        // plain buffer where it is not.
                         #[cfg(target_os = "macos")]
                         let image = crate::layer_space::navigator(
                             api,
