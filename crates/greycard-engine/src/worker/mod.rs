@@ -50,6 +50,7 @@ mod supersede;
 #[cfg(test)]
 mod tests;
 mod thumbs;
+mod unified;
 mod writer;
 
 #[cfg(test)]
@@ -979,6 +980,17 @@ struct Queue {
     /// How many times the worker gave the card back, for a test.
     #[cfg(test)]
     gave_back_by_test: usize,
+    /// A unified machine of so many bytes, as a test has it, in place of
+    /// the adapter's word and the machine's memory.
+    #[cfg(test)]
+    unified_by_test: Option<u64>,
+    /// What the system could give without swapping, as a test has it.
+    #[cfg(test)]
+    available_by_test: Option<u64>,
+    /// How many fills had begun at each give-back on unified memory
+    /// that let anything go, for a test.
+    #[cfg(test)]
+    unified_gave_by_test: Vec<usize>,
     /// A UNet held for a queue of fills, as a test has it
     /// (`Ai::unet_by_test`).
     #[cfg(test)]
@@ -987,6 +999,10 @@ struct Queue {
     /// ran at, for a test.
     #[cfg(test)]
     ran_at_by_test: Vec<(String, usize)>,
+    /// The room each of the open frame's removals was fitted to, for a
+    /// test.
+    #[cfg(test)]
+    rooms_by_test: Vec<Option<u64>>,
     /// What the open frame's fills let go of the card, as a test has
     /// it for a worker with no device.
     #[cfg(test)]

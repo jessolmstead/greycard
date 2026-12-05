@@ -7118,6 +7118,152 @@ fn the_worker_gives_the_card_back_when_its_fills_are_done() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// On unified memory the worker keeps what a queue of removals left
+/// once it is over, unless the system is short; and on leaving the
+/// editor lets it go where it leaves the frame's work short, once. Never
+/// between a queue's fills. Off unified memory (a card with room) no
+/// removal is fitted and none is let go.
+#[test]
+fn on_unified_memory_the_removals_are_let_go_only_when_needed() {
+    const GIB: u64 = 1 << 30;
+    let removes = |path: &std::path::Path| {
+        let mut job = open_with_fills(path);
+        if let Job::Open { edit, .. } = &mut job {
+            for p in &mut edit.retouch.patches {
+                p.remove = true;
+            }
+        }
+        job
+    };
+    let mask = || Job::Mask {
+        key: (1, 0),
+        shape: Shape::Linear {
+            from: [0.2, 0.5],
+            to: [0.8, 0.5],
+        },
+        model: None,
+    };
+    // The machine, what its system could give, what was let go once the
+    // queue was over, and after the editor was left.
+    type Case = (Option<u64>, u64, Vec<usize>, Vec<usize>);
+    let cases: [Case; 4] = [
+        (Some(4 * GIB), 64 * GIB, vec![], vec![3]),
+        (Some(4 * GIB), 0, vec![3], vec![3]),
+        (Some(64 * GIB), 64 * GIB, vec![], vec![]),
+        (None, 0, vec![], vec![]),
+    ];
+    for (ram, available, over, left) in cases {
+        let (worker, dir, path, rx, go) = fill_worker("unified-give-back", 0.9);
+        match ram {
+            Some(ram) => worker.unified_by_test(ram),
+            None => worker.free_by_test(64 * GIB, 0, 0),
+        }
+        worker.available_by_test(available);
+        worker.unet_by_test(1024, 5 * GIB);
+        go.send(()).unwrap();
+        worker.send(removes(&path));
+        let wait = std::time::Duration::from_secs(60);
+        let next = || rx.recv_timeout(wait).expect("the worker says");
+        while next() != "developed 1: []" {}
+        // A job behind the queue's end is answered after its look.
+        worker.send(mask());
+        assert_eq!(next(), "mask");
+        assert_eq!(worker.ran_at_by_test().len(), 3);
+        let rooms = worker.rooms_by_test();
+        assert_eq!(rooms.len(), 3);
+        assert!(
+            rooms.iter().all(|r| r.is_some() == ram.is_some()),
+            "{rooms:?}"
+        );
+        assert_eq!(worker.unified_gave_by_test(), over, "{ram:?} {available}");
+        // The editor left: looked at once, before the next job.
+        worker.edited().set_open(None);
+        worker.send(mask());
+        assert_eq!(next(), "mask");
+        worker.send(mask());
+        assert_eq!(next(), "mask");
+        assert_eq!(worker.unified_gave_by_test(), left, "{ram:?} {available}");
+        // Not the card's give-back: there is no card's figure.
+        assert_eq!(worker.gave_back_by_test(), 0);
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// On unified memory another frame opened after a queue of removals
+/// lets the remove's sessions go only on the system's real pressure, or
+/// where what they hold leaves its work short with the whole shelf let
+/// go; and only once its picture is delivered. With room, a series of
+/// frames keeps them, as the machine's way does.
+#[test]
+fn on_unified_memory_a_frame_switch_lets_go_only_when_needed() {
+    const GIB: u64 = 1 << 30;
+    let (_other_dir, others) = dngs("unified-switch-other", &["other.dng"], 128, 96);
+    let removes = |path: &std::path::Path| {
+        let mut job = open_with_fills(path);
+        if let Job::Open { edit, .. } = &mut job {
+            for p in &mut edit.retouch.patches {
+                p.remove = true;
+            }
+        }
+        job
+    };
+    // The machine, what its system could give at the switch, and what
+    // was let go once the other frame was shown.
+    let cases = [
+        (4 * GIB, 64 * GIB, vec![3]),
+        (24 * GIB, 64 * GIB, vec![]),
+        (64 * GIB, 0, vec![3]),
+    ];
+    for (ram, available, gave) in cases {
+        let (worker, dir, path, rx, go) = fill_worker("unified-switch", 0.9);
+        worker.unified_by_test(ram);
+        worker.available_by_test(64 * GIB);
+        worker.unet_by_test(1024, 5 * GIB);
+        go.send(()).unwrap();
+        worker.send(removes(&path));
+        let wait = std::time::Duration::from_secs(60);
+        let next = || rx.recv_timeout(wait).expect("the worker says");
+        while next() != "developed 1: []" {}
+        // Over a round without pressure the sessions stay.
+        worker.send(Job::Mask {
+            key: (1, 0),
+            shape: Shape::Linear {
+                from: [0.2, 0.5],
+                to: [0.8, 0.5],
+            },
+            model: None,
+        });
+        assert_eq!(next(), "mask");
+        assert_eq!(worker.unified_gave_by_test(), Vec::<usize>::new());
+        worker.available_by_test(available);
+        worker.send(Job::Open {
+            path: others[0].clone(),
+            version: None,
+            edit: Edit::default(),
+            generation: 2,
+            seed_blend: false,
+            turn: 0,
+            stance_known: false,
+            learned: Vec::new(),
+        });
+        while !next().starts_with("developed 2") {}
+        worker.send(Job::Mask {
+            key: (1, 0),
+            shape: Shape::Linear {
+                from: [0.2, 0.5],
+                to: [0.8, 0.5],
+            },
+            model: None,
+        });
+        assert_eq!(next(), "mask");
+        assert_eq!(worker.unified_gave_by_test(), gave, "{} GiB", ram / GIB);
+        worker.stop();
+        crate::testing::remove_dir_retry(&dir);
+    }
+    crate::testing::remove_dir_retry(&_other_dir);
+}
+
 /// An export whose fill the card stays short of fails its item, the
 /// card asked its tries; with room it is written. The rest of the walk
 /// does not wait again.
