@@ -332,6 +332,50 @@ impl Lut3d {
     }
 }
 
+/// The interface's sRGB values, 8 bits a channel, re-encoded for a
+/// window tagged with the monitor's profile (a Mac's, the editor's
+/// `layer_space`), relative colorimetric: the window server reads them
+/// through that profile and shows the light they had as sRGB. sRGB lies
+/// inside both standards' gamuts, so only the 8-bit rounding is lost
+/// there; a file's smaller gamut clips. Alpha is kept as it is.
+pub struct SrgbTo {
+    // Before the context, held for the transform's life: a transform
+    // is deleted through its context.
+    transform: Transform<[u8; 4], [u8; 4], ThreadContext>,
+    _ctx: ThreadContext,
+}
+
+impl SrgbTo {
+    /// `None` for sRGB, where nothing changes.
+    pub fn new(monitor: &MonitorProfile) -> Result<Option<Self>> {
+        if *monitor == MonitorProfile::Srgb {
+            return Ok(None);
+        }
+        let ctx = ThreadContext::new();
+        let from = Profile::new_srgb_context(&ctx);
+        let to = monitor.profile(&ctx)?;
+        let transform = Transform::new_flags_context(
+            &ctx,
+            &from,
+            PixelFormat::RGBA_8,
+            &to,
+            PixelFormat::RGBA_8,
+            Lcms::RelativeColorimetric,
+            Flags::COPY_ALPHA,
+        )
+        .context("building the interface's transform")?;
+        Ok(Some(Self {
+            transform,
+            _ctx: ctx,
+        }))
+    }
+
+    /// Straight (not premultiplied) RGBA, re-encoded in place.
+    pub fn apply(&self, px: &mut [[u8; 4]]) {
+        self.transform.transform_in_place(px);
+    }
+}
+
 fn grid() -> impl Iterator<Item = [f32; 3]> {
     let n = LUT_SIZE;
     (0..n * n * n).map(move |i| {
@@ -649,6 +693,209 @@ mod tests {
         };
         let lut = Lut3d::build(Space::Srgb, &MonitorProfile::Srgb, Some(&quiet)).unwrap();
         assert!(lut.warn.is_empty());
+    }
+
+    /// Plain colorimetry, apart from Little CMS: a D65 space's matrix
+    /// from linear RGB to XYZ, from its primaries.
+    fn to_xyz(primaries: [(f64, f64); 3]) -> [[f64; 3]; 3] {
+        let xyz = |(x, y): (f64, f64)| [x / y, 1.0, (1.0 - x - y) / y];
+        let p = primaries.map(xyz);
+        let m = [0, 1, 2].map(|r| [p[0][r], p[1][r], p[2][r]]);
+        let s = apply(invert(m), xyz((0.3127, 0.3290)));
+        m.map(|row| [row[0] * s[0], row[1] * s[1], row[2] * s[2]])
+    }
+
+    fn apply(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {
+        m.map(|row| row[0] * v[0] + row[1] * v[1] + row[2] * v[2])
+    }
+
+    fn invert(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+        let c = |r: usize, k: usize| {
+            let (r1, r2, k1, k2) = ((r + 1) % 3, (r + 2) % 3, (k + 1) % 3, (k + 2) % 3);
+            m[r1][k1] * m[r2][k2] - m[r1][k2] * m[r2][k1]
+        };
+        let det = m[0][0] * c(0, 0) + m[0][1] * c(0, 1) + m[0][2] * c(0, 2);
+        [0, 1, 2].map(|r| [0, 1, 2].map(|k| c(k, r) / det))
+    }
+
+    fn srgb_decode(v: f64) -> f64 {
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    fn srgb_encode(l: f64) -> f64 {
+        if l <= 0.0031308 {
+            l * 12.92
+        } else {
+            1.055 * l.powf(1.0 / 2.4) - 0.055
+        }
+    }
+
+    const SRGB: [(f64, f64); 3] = [(0.64, 0.33), (0.30, 0.60), (0.15, 0.06)];
+
+    /// The light, as XYZ, of 8-bit sRGB values.
+    fn srgb_light(c: [u8; 4]) -> [f64; 3] {
+        apply(
+            to_xyz(SRGB),
+            [0, 1, 2].map(|k| srgb_decode(f64::from(c[k]) / 255.0)),
+        )
+    }
+
+    /// CIELAB's distance between two lights (1976's), D65 white: under
+    /// 1 cannot be told apart.
+    fn delta_e(a: [f64; 3], b: [f64; 3]) -> f64 {
+        let white = apply(to_xyz(SRGB), [1.0; 3]);
+        let lab = |x: [f64; 3]| {
+            let f = |t: f64| {
+                let d: f64 = 6.0 / 29.0;
+                if t > d.powi(3) {
+                    t.cbrt()
+                } else {
+                    t / (3.0 * d * d) + 4.0 / 29.0
+                }
+            };
+            let [fx, fy, fz] = [0, 1, 2].map(|k| f(x[k] / white[k]));
+            [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
+        };
+        let (a, b) = (lab(a), lab(b));
+        (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f64>().sqrt()
+    }
+
+    /// The light a window tagged `monitor` shows for `encoded`, as XYZ:
+    /// decoded through the monitor's curve and primaries.
+    fn seen_light(monitor: &MonitorProfile, encoded: [u8; 4]) -> [f64; 3] {
+        type Primaries = [(f64, f64); 3];
+        let (primaries, decode): (Primaries, fn(f64) -> f64) = match monitor {
+            MonitorProfile::AdobeRgb => ([(0.64, 0.33), (0.21, 0.71), (0.15, 0.06)], |v| {
+                v.powf(greycard_render::export::ADOBE_RGB_GAMMA)
+            }),
+            MonitorProfile::DisplayP3 => (
+                [(0.680, 0.320), (0.265, 0.690), (0.150, 0.060)],
+                srgb_decode,
+            ),
+            other => panic!("no plain decoding for {other:?}"),
+        };
+        let linear = [0, 1, 2].map(|c| decode(f64::from(encoded[c]) / 255.0));
+        apply(to_xyz(primaries), linear)
+    }
+
+    /// What a window tagged `monitor` shows for `encoded`, as sRGB
+    /// levels (0 to 255, unrounded).
+    fn seen_as_srgb(monitor: &MonitorProfile, encoded: [u8; 4]) -> [f64; 3] {
+        apply(invert(to_xyz(SRGB)), seen_light(monitor, encoded)).map(|l| srgb_encode(l) * 255.0)
+    }
+
+    fn reencoded(monitor: &MonitorProfile, c: [u8; 4]) -> [u8; 4] {
+        let to = SrgbTo::new(monitor).unwrap().expect("a wide monitor");
+        let mut px = [c];
+        to.apply(&mut px);
+        assert_eq!(px[0][3], c[3], "alpha kept");
+        px[0]
+    }
+
+    /// The worst channel's distance, in sRGB levels, between what `c`
+    /// is as sRGB and what it is seen as, re-encoded for `monitor`.
+    fn reencoded_off(monitor: &MonitorProfile, c: [u8; 4]) -> f64 {
+        let seen = seen_as_srgb(monitor, reencoded(monitor, c));
+        (0..3)
+            .map(|k| (seen[k] - f64::from(c[k])).abs())
+            .fold(0.0, f64::max)
+    }
+
+    fn hex(v: u32) -> [u8; 4] {
+        [(v >> 16) as u8, (v >> 8) as u8, v as u8, 0xff]
+    }
+
+    #[test]
+    fn srgb_is_left_as_it_is() {
+        assert!(SrgbTo::new(&MonitorProfile::Srgb).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_interface_s_greys_are_seen_as_on_srgb_through_either_wide_profile() {
+        // The surfaces and words of every theme, among them Charcoal's
+        // #1a1a1a-ish darks, which Adobe RGB's 2.2 curve read as sRGB
+        // put 0.65 stop down.
+        let theme = [
+            0x0f0f0f, 0x171717, 0x1a1a1a, 0x1e1e1e, 0x262626, 0x2e2e2e, 0x353535, 0x3d3d3d,
+            0x737373, 0xa9a9a9, 0xc4c4c4, 0xececec, 0xffffff,
+        ];
+        for monitor in [MonitorProfile::AdobeRgb, MonitorProfile::DisplayP3] {
+            // Read as they are, Adobe RGB's darks are what was wrong.
+            if monitor == MonitorProfile::AdobeRgb {
+                let unmoved = seen_as_srgb(&monitor, hex(0x1a1a1a))[0];
+                assert!(unmoved < 26.0 - 4.0, "{unmoved}");
+            }
+            // Within the rounding to the monitor's own 8-bit levels,
+            // as near as any re-encoding comes: half of one of Adobe
+            // RGB's is up to 0.57 of sRGB's (at #1d1d1d; #0f0f0f's
+            // 0.535), where its curve is the flatter. P3's curve is
+            // sRGB's, and a grey keeps its level.
+            let most = if monitor == MonitorProfile::AdobeRgb {
+                0.57
+            } else {
+                1e-9
+            };
+            for v in theme {
+                let off = reencoded_off(&monitor, hex(v));
+                assert!(off <= most, "{monitor:?} #{v:06x}: {off:.3} of a level");
+            }
+            let worst = (0..=255u32)
+                .map(|v| reencoded_off(&monitor, hex(v * 0x010101)))
+                .fold(0.0, f64::max);
+            eprintln!("{monitor:?}: greys within {worst:.3} of a level");
+            assert!(worst <= most, "{monitor:?}: {worst:.3}");
+            assert!(reencoded_off(&monitor, hex(0x1a1a1a)) <= 0.5);
+        }
+    }
+
+    #[test]
+    fn the_interface_s_colors_are_seen_as_on_srgb_through_either_wide_profile() {
+        // Every theme's accents, its words' red, yellow, and green, the
+        // labels, the viewport's marks, peaking's lime, and sRGB's own
+        // primaries. The rounding to the monitor's 8-bit levels leaves
+        // them under 0.75 apart at best (Adobe RGB's #55b46e, P3's
+        // #5b95ec); counted in a channel's sRGB levels a saturated
+        // color's darkest channel is moved by 2 or 3, which the eye
+        // does not see.
+        let colors = [
+            0x6ea8ff, 0x8dbbff, 0x5b95ec, 0x174a96, 0x1f5fbf, 0xfb7e14, 0xfc9a48, 0xe86b01,
+            0x853800, 0xe0645c, 0xdcb63c, 0x55b46e, 0xa12a22, 0x6e5600, 0x1f6531, 0xeac94a,
+            0x5b9ce6, 0xa179dd, 0x3cff28, 0x7fd0ff, 0xff0000, 0x00ff00, 0x0000ff,
+        ];
+        for monitor in [MonitorProfile::AdobeRgb, MonitorProfile::DisplayP3] {
+            let mut worst = (0.0, 0);
+            for v in colors {
+                let de = delta_e(
+                    srgb_light(hex(v)),
+                    seen_light(&monitor, reencoded(&monitor, hex(v))),
+                );
+                if de > worst.0 {
+                    worst = (de, v);
+                }
+            }
+            eprintln!(
+                "{monitor:?}: colors within {:.3} (#{:06x})",
+                worst.0, worst.1
+            );
+            assert!(
+                worst.0 < 1.0,
+                "{monitor:?} #{:06x}: {:.3}",
+                worst.1,
+                worst.0
+            );
+        }
+        // Read as they are, P3's primaries made the accent stronger.
+        let accent = hex(0x6ea8ff);
+        let unmoved = delta_e(
+            srgb_light(accent),
+            seen_light(&MonitorProfile::DisplayP3, accent),
+        );
+        eprintln!("the accent read as P3: {unmoved:.3}");
+        assert!(unmoved > 3.0, "{unmoved}");
     }
 
     #[test]

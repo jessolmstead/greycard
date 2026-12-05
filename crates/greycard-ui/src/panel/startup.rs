@@ -1293,6 +1293,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 }
                 slint::RenderingState::BeforeRendering => {
                     crate::panel::stall::frame_drawn(std::time::Instant::now());
+                    // The interface re-encoded for the space the window
+                    // is tagged with, before anything of the frame is
+                    // drawn, the first one too.
+                    #[cfg(target_os = "macos")]
+                    if let Some(app) = app_weak.upgrade() {
+                        crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
+                    }
                     // On a lost device the viewport draws nothing until
                     // the quit the loss asked for.
                     if crate::gpu_lost::lost() {
@@ -1744,12 +1751,28 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // scopes have it: the navigator keeps one
                         // height whatever its picture's shape, so
                         // nothing under the pointer moves.
-                        let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                        let buffer = || {
+                            slint::Image::from_rgba8(
+                                slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                    picture.as_bytes(),
+                                    picture.width,
+                                    picture.height,
+                                ),
+                            )
+                        };
+                        // On a Mac a texture, drawn as it is, where the
+                        // interface is re-encoded for the window's tag.
+                        #[cfg(target_os = "macos")]
+                        let image = crate::layer_space::navigator(
+                            api,
                             picture.as_bytes(),
                             picture.width,
                             picture.height,
-                        );
-                        app.set_navigator(slint::Image::from_rgba8(buf));
+                        )
+                        .unwrap_or_else(buffer);
+                        #[cfg(not(target_os = "macos"))]
+                        let image = buffer();
+                        app.set_navigator(image);
                     }
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
@@ -2948,7 +2971,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
         mask_alone: false,
         weigh_by: None,
-        canvas: render::canvas_rgb(app.get_canvas_choice()),
+        canvas: canvas_of(app),
         source: d.kind.lifted(edit),
         display_curve,
         profile_tone: d.tone,
@@ -2960,8 +2983,24 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
 pub(crate) fn peaking_of(app: &App) -> Option<[f32; 3]> {
     app.get_peaking().then(|| {
         let c = app.global::<crate::Theme>().get_peaking();
-        [c.red(), c.green(), c.blue()].map(|v| v as f32 / 255.0)
+        interface_rgb([c.red(), c.green(), c.blue()].map(|v| v as f32 / 255.0))
     })
+}
+
+/// The canvas past the frame, the grey of the panel behind the
+/// viewport.
+pub(crate) fn canvas_of(app: &App) -> [f32; 3] {
+    interface_rgb(render::canvas_rgb(app.get_canvas_choice()))
+}
+
+// An interface color the viewport's shader writes, as the window draws
+// the interface: re-encoded on a Mac whose window is tagged with the
+// monitor's space, as it is elsewhere.
+#[cfg(target_os = "macos")]
+use crate::layer_space::interface_rgb;
+#[cfg(not(target_os = "macos"))]
+fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
+    rgb
 }
 
 /// The panel's choices, to keep for the next run. What the panel

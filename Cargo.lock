@@ -2241,6 +2241,7 @@ dependencies = [
  "i-slint-backend-testing",
  "i-slint-common",
  "i-slint-core",
+ "i-slint-renderer-femtovg",
  "image",
  "lcms2",
  "libc",
