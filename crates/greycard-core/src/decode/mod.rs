@@ -433,11 +433,12 @@ pub const HEADROOM: &str = "headroom-3";
 
 /// Whether the file at `path` is a DNG, by its name alone: what the
 /// keys of the pictures kept of a frame take [`DNG_DECODE`] in by,
-/// since they are made without a decode.
+/// since they are made without a decode. A GoPro `.GPR` is a DNG under
+/// another name, read by the same decoder.
 pub fn may_be_dng(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("dng"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("dng") || e.eq_ignore_ascii_case("gpr"))
 }
 
 /// How a DNG's samples are read that no other file's are (its
@@ -541,13 +542,14 @@ pub fn mosaic_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Mosaic>>
 /// under another name: the single frame an Olympus or OM System body
 /// saves beside a High Res Shot's `.ORF`, which never takes its stem's
 /// short names or JPEG ([`always_yields`]). `pef` is Pentax's own
-/// raw, `3fr` Hasselblad's, `srw` Samsung's. Hasselblad's `fff`, which
+/// raw, `3fr` Hasselblad's, `srw` Samsung's, `gpr` GoPro's (a DNG whose
+/// samples are VC-5 coded, [`may_be_dng`]). Hasselblad's `fff`, which
 /// Phocus writes, is not taken: rawler's 3FR decoder reads it, but
 /// picks compressed or not by the body's table rather than by the file,
 /// and none has been seen. The order is the one a camera JPEG picks its
 /// raw by among raws of one stem (`greycard_library::pairs::raw_rank`).
-pub const RAW_EXTENSIONS: [&str; 12] = [
-    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "ori",
+pub const RAW_EXTENSIONS: [&str; 13] = [
+    "cr3", "cr2", "dng", "nef", "arw", "raf", "orf", "rw2", "pef", "3fr", "srw", "gpr", "ori",
 ];
 
 /// Whether a file's name begins with a dot, as a hidden file's does:
@@ -962,6 +964,22 @@ mod tests {
         assert!(!super::is_raw_path(Path::new("/shoot/B1.3FR.xmp")));
         // Hasselblad's other extension is not taken: see the list.
         assert!(!super::is_raw_path(Path::new("/shoot/B1.FFF")));
+    }
+
+    /// GoPro's `.GPR` is a raw in any case, and a DNG by its name: its
+    /// pictures' keys follow the DNG decode as a `.DNG`'s do.
+    #[test]
+    fn a_gpr_is_a_raw_and_a_dng() {
+        for name in ["GOPR0001.GPR", "gopr0001.gpr", "GOPR0001.Gpr"] {
+            let p = Path::new("/shoot").join(name);
+            assert!(super::is_raw_path(&p), "{name}");
+            assert!(super::may_be_dng(&p), "{name}");
+            assert!(!super::always_yields(&p), "{name}");
+            assert!(!super::may_have_focus_point(&p), "{name}");
+            assert!(!super::may_have_camera_frame(&p), "{name}");
+            assert!(!super::may_have_headroom(&p), "{name}");
+        }
+        assert!(!super::is_raw_path(Path::new("/shoot/GOPR0001.GPR.xmp")));
     }
 
     /// A merge of ours is told by its tag with no decode; a camera's

@@ -75,7 +75,7 @@ editor:
 
 - **Raw files.** Tested with Canon, Fujifilm GFX and X-Trans, Sony,
   Panasonic, Nikon, Olympus and OM System, Pentax, Leica, Ricoh,
-  Samsung, and Hasselblad X2D 100C raws.
+  Samsung, Hasselblad X2D 100C, and GoPro HERO9 Black raws.
   Nikon's High Efficiency raws (TicoRAW) don't open yet; only a build
   from source with the `nikon-he` feature reads them
   ([building.md](building.md)).
