@@ -46,6 +46,86 @@ pub fn apply_gain_maps(
         .sum()
 }
 
+/// Multiply `OpcodeList3`'s gain maps into demosaiced camera RGB
+/// (`rgb`, 3 interleaved channels a pixel, `width` pixels a row),
+/// binned by `bin` from the full-size crop `at` places in the active
+/// area. Unlike [`apply_gain_maps`] on the mosaic, samples are not
+/// clamped at 1: white balance gains and highlight reconstruction have
+/// already run, so values past 1 are scene-referred highlights.
+pub fn apply_gain_maps_rgb(
+    rgb: &mut [f32],
+    width: usize,
+    at: MapPlacement,
+    bin: usize,
+    maps: &[GainMap],
+) {
+    if width == 0 || at.image_width == 0 || at.image_height == 0 || maps.is_empty() {
+        return;
+    }
+    let bin = bin.max(1);
+    for map in maps {
+        apply_one_rgb(rgb, width, at, bin, map);
+    }
+}
+
+fn apply_one_rgb(rgb: &mut [f32], width: usize, at: MapPlacement, bin: usize, map: &GainMap) {
+    const CPP: usize = 3;
+    let (top, left) = (map.top as usize, map.left as usize);
+    let (bottom, right) = (map.bottom as usize, map.right as usize);
+    let (row_pitch, col_pitch) = (map.row_pitch as usize, map.col_pitch as usize);
+    let planes = (map.plane as usize)..(map.plane as usize + map.planes as usize).min(CPP);
+    if planes.is_empty() || row_pitch == 0 || col_pitch == 0 {
+        return;
+    }
+    let half_bin = 0.5 * bin as f64;
+    let columns: Vec<(usize, Axis)> = (0..width)
+        .filter_map(|x| {
+            let on = if bin == 1 {
+                let c = x + at.x;
+                c >= left && c < right && (c - left).is_multiple_of(col_pitch)
+            } else {
+                let c = at.x as f64 + (x * bin) as f64 + half_bin;
+                c >= left as f64 && c < right as f64
+            };
+            on.then(|| {
+                let rel = (at.x as f64 + (x * bin) as f64 + half_bin) / at.image_width as f64;
+                (x, Axis::at(rel, map.origin_h, map.spacing_h, map.points_h))
+            })
+        })
+        .collect();
+    if columns.is_empty() {
+        return;
+    }
+    rgb.par_chunks_mut(width * CPP)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let on = if bin == 1 {
+                let r = y + at.y;
+                r >= top && r < bottom && (r - top).is_multiple_of(row_pitch)
+            } else {
+                let r = at.y as f64 + (y * bin) as f64 + half_bin;
+                r >= top as f64 && r < bottom as f64
+            };
+            if !on {
+                return;
+            }
+            let rel = (at.y as f64 + (y * bin) as f64 + half_bin) / at.image_height as f64;
+            let v = Axis::at(rel, map.origin_v, map.spacing_v, map.points_v);
+            for plane in planes.clone() {
+                let mp = (plane - map.plane as usize).min(map.map_planes as usize - 1);
+                for &(x, h) in &columns {
+                    let gain = lerp(
+                        lerp(map.point(v.i0, h.i0, mp), map.point(v.i0, h.i1, mp), h.t),
+                        lerp(map.point(v.i1, h.i0, mp), map.point(v.i1, h.i1, mp), h.t),
+                        v.t,
+                    )
+                    .max(0.0);
+                    row[x * CPP + plane] *= gain;
+                }
+            }
+        });
+}
+
 fn apply_one(
     samples: &mut [f32],
     width: usize,
@@ -87,7 +167,7 @@ fn apply_one(
             let v = Axis::at(rel, map.origin_v, map.spacing_v, map.points_v);
             for plane in planes.clone() {
                 // Our choice: a plane past the map's takes its last.
-                let mp = plane.min(map.map_planes as usize - 1);
+                let mp = (plane - map.plane as usize).min(map.map_planes as usize - 1);
                 for &(x, h) in &columns {
                     let gain = lerp(
                         lerp(map.point(v.i0, h.i0, mp), map.point(v.i0, h.i1, mp), h.t),
@@ -257,5 +337,33 @@ mod tests {
                 assert_eq!(crop[y * 4 + x], full[(y + 2) * w + x + 5]);
             }
         }
+    }
+
+    /// `OpcodeList3`'s gain maps run on demosaiced RGB without clamping
+    /// highlights at 1, index each target plane from `map.plane`, and
+    /// sample binned buffers at each block's center.
+    #[test]
+    fn post_demosaic_gain_maps_keep_highlights_and_respect_plane_and_bin() {
+        let mut map = even_map(8, 8, 2, 2, |_, h| if h == 1 { 2.0 } else { 1.0 });
+        map.plane = 1;
+        map.planes = 2;
+        map.map_planes = 2;
+        // Plane 0 of the map (image G): 1.0..2.0 across x; plane 1 (image B): 3.0 everywhere.
+        map.gains = vec![1.0, 3.0, 2.0, 3.0, 1.0, 3.0, 2.0, 3.0];
+
+        let mut rgb = vec![0.8f32; 8 * 8 * 3];
+        apply_gain_maps_rgb(&mut rgb, 8, whole(8, 8), 1, std::slice::from_ref(&map));
+        // R untouched, G scaled by gradient (past 1.0 on the right), B tripled to 2.4.
+        assert!((rgb[0] - 0.8).abs() < 1e-6);
+        assert!((rgb[7 * 3 + 1] - 0.8 * (1.0 + 7.5 / 8.0)).abs() < 1e-5);
+        assert!((rgb[2] - 2.4).abs() < 1e-5);
+
+        // Binned by 2 (4x4): each binned pixel sits at the center of its 2x2 block.
+        let mut binned = vec![1.0f32; 4 * 4 * 3];
+        apply_gain_maps_rgb(&mut binned, 4, whole(8, 8), 2, &[map]);
+        let g_right = binned[3 * 3 + 1];
+        // Center of block x=3 (columns 6..8) is 7.0 / 8.0 = 0.875 -> gain 1.875.
+        assert!((g_right - 1.875).abs() < 1e-5, "{g_right}");
+        assert!((binned[3 * 3 + 2] - 3.0).abs() < 1e-5);
     }
 }

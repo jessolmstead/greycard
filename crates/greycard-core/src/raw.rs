@@ -770,6 +770,10 @@ pub struct DngTags {
     /// area's) and the second's gain maps, on the linear mosaic before
     /// the demosaic.
     pub mosaic: Vec<crate::opcodes::MosaicOp>,
+    /// `OpcodeList3`'s gain maps, in file order: a lens's shading
+    /// correction, run on the demosaiced camera RGB of the active area
+    /// before the warps.
+    pub post_gain_maps: Vec<crate::opcodes::GainMap>,
     /// The rectilinear warps of `OpcodeList3`, in order: a lens's
     /// distortion, run on the demosaiced picture of the active area.
     pub warps: Vec<crate::opcodes::Warp>,
@@ -1019,6 +1023,17 @@ fn number(v: f32) -> String {
 }
 
 impl RawFrame {
+    /// The file's own `ProfileToneCurve` (IFD 0), when the file is not
+    /// one of ours (a merge, a linear DNG of a develop). Offered on the
+    /// Embedded profile behind the **Profile tone curve** switch, and
+    /// part of [`RawFrame::own_render`] when the file also carries a
+    /// `ProfileGainTableMap`.
+    pub fn own_tone_curve(&self) -> Option<std::sync::Arc<crate::tone_curve::ToneCurve>> {
+        (!self.dng.ours && self.dng.merged.is_none())
+            .then(|| self.dng.tone_curve.clone())
+            .flatten()
+    }
+
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap` and the `ProfileToneCurve` its maker
     /// renders it with, as a phone's DNG does. Its tone alone: a

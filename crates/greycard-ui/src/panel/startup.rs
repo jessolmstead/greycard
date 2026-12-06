@@ -2185,15 +2185,14 @@ pub(crate) fn profile_tone(
     // render, whose curve is the open frame's; on a DCP, for its curve.
     let key = (
         edit.camera.profile.clone(),
-        edit.camera.wants_tone_curve() || edit.wants_own_render(),
+        edit.camera.wants_tone_curve() || edit.wants_own_render() || edit.wants_own_tone_curve(),
     );
     if st.develop.profile_tone_for.as_ref() != Some(&key) {
         let own_curve = st
             .develop
             .frame
             .as_ref()
-            .filter(|(f, _)| f.own_render())
-            .and_then(|(f, _)| f.dng.tone_curve.clone());
+            .and_then(|(f, _)| f.own_tone_curve());
         st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
             edit,
             &greycard_edit::ForFrame {

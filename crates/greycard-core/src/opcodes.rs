@@ -304,6 +304,9 @@ pub struct Corrections {
     /// in its file order: a constant bad-pixel test sees the values the
     /// opcodes before it made.
     pub mosaic: Vec<MosaicOp>,
+    /// `OpcodeList3`'s gain maps, in file order, run on demosaiced
+    /// camera RGB before the warps.
+    pub post_gain_maps: Vec<GainMap>,
     /// `OpcodeList3`'s rectilinear warps, a superseded one left out, at
     /// most [`MAX_WARPS`].
     pub warps: Vec<Warp>,
@@ -432,6 +435,9 @@ pub fn corrections(
             let read = match (which, op.id) {
                 (OpcodeList::Two, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
                     out.mosaic.push(MosaicOp::GainMap(map));
+                }),
+                (OpcodeList::Three, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
+                    out.post_gain_maps.push(map);
                 }),
                 (OpcodeList::Two, MAP_TABLE | MAP_POLYNOMIAL) => {
                     parse_remap(op.id, op.params).map(|map| {
@@ -1238,5 +1244,19 @@ mod tests {
         };
         crate::develop::gain_map::apply_gain_maps(&mut s, 4, 1, at, &[read]);
         assert!(s.iter().all(|&v| v == 0.5), "{s:?}");
+    }
+
+    /// `OpcodeList3` carries `GainMap` alongside `WarpRectilinear`.
+    #[test]
+    fn opcode_list_three_reads_gain_maps_with_warps() {
+        let map = even_map(8, 6, 2, 2, |_, _| 1.5);
+        let lens = radial_warp(&[(0, 0.99), (2, 0.02)]);
+        let list = list_bytes(&[
+            (GAIN_MAP, 1, gain_map_bytes(&map)),
+            (WARP_RECTILINEAR, 1, warp_bytes(&lens, false)),
+        ]);
+        let read = corrections(None, None, Some(&list));
+        assert_eq!(read.post_gain_maps, vec![map]);
+        assert_eq!(read.warps, vec![lens]);
     }
 }

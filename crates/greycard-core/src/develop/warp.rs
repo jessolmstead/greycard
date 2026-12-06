@@ -45,11 +45,11 @@ impl WarpPlacement {
     }
 }
 
-/// Where the frame's crop sits in the area its warps are measured in,
-/// or `None` when it has no warps, or (which no camera writes) a crop
-/// reaching outside that area, said in the log.
+/// Where the frame's crop sits in the area its `OpcodeList3` opcodes
+/// are measured in, or `None` when it has none, or (which no camera
+/// writes) a crop reaching outside that area, said in the log.
 pub fn area_of(frame: &RawFrame) -> Option<MapPlacement> {
-    if frame.dng.warps.is_empty() {
+    if frame.dng.warps.is_empty() && frame.dng.post_gain_maps.is_empty() {
         return None;
     }
     let crop = frame.effective_crop();

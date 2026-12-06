@@ -1093,7 +1093,10 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     let mut frame = frame_from_rawler(image)?;
     judge_rows(&frame, up_front)?;
     frame.dng = dng;
-    if !frame.dng.mosaic.is_empty() || !frame.dng.warps.is_empty() || frame.dng.gain_table.is_some()
+    if !frame.dng.mosaic.is_empty()
+        || !frame.dng.post_gain_maps.is_empty()
+        || !frame.dng.warps.is_empty()
+        || frame.dng.gain_table.is_some()
     {
         frame.dng.opcode_area = active_area;
     }
@@ -1127,7 +1130,8 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         log::info!(
             "DNG tags: forward matrices for illuminant(s) {:?}, {} gain map(s), {} sample map(s), {} bad-pixel list(s), {} warp(s)",
             forward.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
-            crate::opcodes::gain_maps_of(&frame.dng.mosaic).count(),
+            crate::opcodes::gain_maps_of(&frame.dng.mosaic).count()
+                + frame.dng.post_gain_maps.len(),
             frame
                 .dng
                 .mosaic
@@ -1354,6 +1358,7 @@ fn dng_tags(decoder: &dyn ::rawler::decoders::Decoder, source: &RawSource) -> Dn
         baseline_exposure,
         ours,
         mosaic: read.mosaic,
+        post_gain_maps: read.post_gain_maps,
         warps: read.warps,
         opcode_area: None,
         noise_profile,

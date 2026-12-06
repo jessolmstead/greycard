@@ -98,6 +98,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("geometry.stretch", 15, "0.0"),
     ("geometry.shear", 16, "0.0"),
     ("own_render", 17, "null"),
+    ("own_tone_curve", 18, "false"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -444,6 +445,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         retouch => retouch_tree,
         lift,
         own_render,
+        own_tone_curve,
         placed_under,
     } never { unturned })
 }
@@ -962,6 +964,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.highlight_fill = Some("hl-1".into());
     e.lift = Some(2.0);
     e.own_render = Some(false);
+    e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.camera = Camera {
@@ -1523,6 +1526,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.own_render = None;
+        e.own_tone_curve = false;
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

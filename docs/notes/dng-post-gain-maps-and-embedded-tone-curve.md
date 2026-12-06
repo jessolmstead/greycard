@@ -1,0 +1,50 @@
+# DNG OpcodeList3 gain maps and embedded ProfileToneCurve without a gain table
+
+*2026-12-06*
+
+A DJI Mini 4 Pro DNG (`DJI FC8482`) — both straight from the camera and
+after Adobe DNG Converter — carries a `GainMap` in `OpcodeList3`
+alongside `WarpRectilinear`, and an embedded `ProfileToneCurve` on IFD 0
+with no `ProfileGainTableMap`. Both were skipped: `opcodes::corrections`
+read `GainMap` only from `OpcodeList2`, and `RawFrame::own_render()`
+required both a `ProfileGainTableMap` and a `ProfileToneCurve` (§808),
+so a non-phone DNG carrying only a curve got no **Profile tone curve**
+switch on the Embedded profile.
+
+## OpcodeList3 gain maps
+
+- `opcodes::corrections` now parses `GainMap` (opcode 9) in
+  `OpcodeList3` into `Corrections::post_gain_maps` (carried on
+  `DngTags::post_gain_maps` and `WarpOptions::gain_maps`).
+- `develop::gain_map::apply_gain_maps_rgb` multiplies them into
+  demosaiced camera RGB before the warps, in `apply_dng_warps` (covering
+  full develop, reduced develop, and linear DNG demosaic) and in
+  `Stage::Warp` (covering the engine's walk, including the learned
+  denoiser's pair). Unlike `OpcodeList2`'s mosaic pass, samples are not
+  clamped at 1 because white balance gains and highlight reconstruction
+  have already run; negative gains are held at 0. Binned buffers sample
+  at each block's center, matching `WarpPlacement::binned`.
+- `develop::gain_map::apply_one` now indexes a map's planes relative to
+  `map.plane` (`plane - map.plane as usize`) rather than by the absolute
+  image plane index.
+
+## Embedded ProfileToneCurve without ProfileGainTableMap
+
+- `RawFrame::own_tone_curve` returns IFD 0's `ProfileToneCurve` for any
+  non-greycard, non-merged DNG, whether or not it carries a
+  `ProfileGainTableMap`. `RawFrame::own_render()` is unchanged, so only
+  phone DNGs carrying a gain table map open with their own render on by
+  default.
+- `Edit::own_tone_curve` (default `false`, outside every section,
+  sidecar level 18) records the **Profile tone curve** switch on the
+  Embedded profile for DNGs that carry a curve without a gain table map.
+  Keeping it separate from `Edit::own_render` preserves schema 10's
+  `camera.profile = "embedded"` contract and `Edit::develops_as` (so
+  turning the switch on counts as a develop and Reset turns it back
+  off).
+- `ProfileTone::of` renders `own_tone_curve` with `ProfileTone::new` at
+  Adobe's `BaselineExposure` (same as a DCP's curve, with no negative
+  exposure ramp). The panel shows the existing **Profile tone curve**
+  switch whenever `own_tone_curve` is present, routing it to
+  `edit.own_render` for full own-render frames and `edit.own_tone_curve`
+  otherwise.

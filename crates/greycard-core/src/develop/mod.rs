@@ -1040,9 +1040,10 @@ pub fn develop_with(
     finish(prepared, rgb, dual, denoise, settings)
 }
 
-/// The frame's DNG warps on its demosaiced camera RGB, binned by `bin`:
-/// the lens's distortion as the file corrects it, on the camera's own
-/// geometry, before the move into the working space turns it.
+/// The frame's `OpcodeList3` corrections (gain maps and warps) on its
+/// demosaiced camera RGB, binned by `bin`: the lens's shading and
+/// distortion as the file corrects them, on the camera's own geometry,
+/// before the move into the working space turns it.
 pub fn apply_dng_warps(
     frame: &RawFrame,
     rgb: &mut Vec<f32>,
@@ -1051,9 +1052,18 @@ pub fn apply_dng_warps(
     bin: usize,
 ) {
     if let Some(area) = warp::area_of(frame) {
-        let at = warp::WarpPlacement::binned(area, bin);
-        warp::apply_warps(rgb, width, height, at, &frame.dng.warps);
-        log::debug!("DNG warps: {} applied", frame.dng.warps.len());
+        if !frame.dng.post_gain_maps.is_empty() {
+            gain_map::apply_gain_maps_rgb(rgb, width, area, bin, &frame.dng.post_gain_maps);
+            log::debug!(
+                "DNG OpcodeList3 gain maps: {} applied",
+                frame.dng.post_gain_maps.len()
+            );
+        }
+        if !frame.dng.warps.is_empty() {
+            let at = warp::WarpPlacement::binned(area, bin);
+            warp::apply_warps(rgb, width, height, at, &frame.dng.warps);
+            log::debug!("DNG warps: {} applied", frame.dng.warps.len());
+        }
     }
 }
 

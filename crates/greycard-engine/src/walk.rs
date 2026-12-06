@@ -16,6 +16,7 @@ use std::time::Instant;
 use greycard_core::develop::ca::{self, CaFit, CaStats};
 use greycard_core::develop::dehaze::{self, DehazeStats};
 use greycard_core::develop::denoise;
+use greycard_core::develop::gain_map::apply_gain_maps_rgb;
 use greycard_core::develop::local_contrast::{LocalContrastStats, local_contrast};
 use greycard_core::develop::retouch::Region;
 use greycard_core::develop::sharpen::{
@@ -1943,10 +1944,7 @@ fn start(
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
                 eight_bit: false,
-                own_curve: frame
-                    .own_render()
-                    .then(|| frame.dng.tone_curve.clone())
-                    .flatten(),
+                own_curve: frame.own_tone_curve(),
                 stepped_down: false,
             },
         ),
@@ -2636,6 +2634,13 @@ fn cpu_op(
             let at = WarpPlacement::binned(options.area, st.meta.bin);
             match &mut st.buf {
                 Buf::Camera { prepared, rgb } => {
+                    apply_gain_maps_rgb(
+                        rgb,
+                        prepared.width,
+                        options.area,
+                        st.meta.bin,
+                        &options.gain_maps,
+                    );
                     apply_warps(rgb, prepared.width, prepared.height, at, &options.warps);
                 }
                 Buf::CameraPair {
@@ -2643,6 +2648,20 @@ fn cpu_op(
                     network,
                     plain,
                 } => {
+                    apply_gain_maps_rgb(
+                        network,
+                        prepared.width,
+                        options.area,
+                        st.meta.bin,
+                        &options.gain_maps,
+                    );
+                    apply_gain_maps_rgb(
+                        plain,
+                        prepared.width,
+                        options.area,
+                        st.meta.bin,
+                        &options.gain_maps,
+                    );
                     apply_warps(network, prepared.width, prepared.height, at, &options.warps);
                     apply_warps(plain, prepared.width, prepared.height, at, &options.warps);
                 }
