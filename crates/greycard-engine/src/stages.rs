@@ -228,6 +228,7 @@ impl Facts {
                 tag: frame.orientation,
                 warp: greycard_core::develop::warp::area_of(frame).map(|area| {
                     Box::new(WarpOptions {
+                        gain_maps: frame.dng.post_gain_maps.clone(),
                         warps: frame.dng.warps.clone(),
                         area,
                     })
@@ -518,10 +519,12 @@ fn one_profile(a: &Arc<Profile>, b: &Arc<Profile>) -> bool {
     Arc::ptr_eq(a, b) || **a == **b
 }
 
-/// A DNG's rectilinear warps and where the develop's crop sits in the
-/// image they are defined over, at the full develop's scale.
+/// A DNG's `OpcodeList3` gain maps and rectilinear warps, and where
+/// the develop's crop sits in the image they are defined over, at the
+/// full develop's scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarpOptions {
+    pub gain_maps: Vec<greycard_core::opcodes::GainMap>,
     pub warps: Vec<Warp>,
     pub area: MapPlacement,
 }
@@ -2726,6 +2729,7 @@ mod tests {
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         lens.radial[2] = 0.03;
         *warp = Some(Box::new(WarpOptions {
+            gain_maps: Vec::new(),
             warps: vec![Warp {
                 planes: vec![lens],
                 center_x: 0.5,
@@ -2782,6 +2786,7 @@ mod tests {
         assert!(at(&stages(&edit, &Purpose::Viewport, &raw(0), None)).is_none());
         assert!(
             !Stage::Warp(Box::new(WarpOptions {
+                gain_maps: vec![],
                 warps: vec![],
                 area: MapPlacement {
                     x: 0,
