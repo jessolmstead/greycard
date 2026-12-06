@@ -101,12 +101,13 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # The pinned branch, pin-next, is upstream main at e3f7cded (which has
 # dnglab/dnglab#896, Deflate compressed floating point DNGs, and
 # dnglab/dnglab#925, a Panasonic v4 window read within its block) and
-# five things on top:
+# six things on top:
 # dnglab/dnglab#929, lenses sharing an id told apart by the EXIF
 # LensSpecification;
 # dnglab/dnglab#937, the Canon EOS R8 Mark II;
 # the Sony ILX-LR1;
-# an SRW's embedded preview and thumbnail; and
+# an SRW's embedded preview and thumbnail;
+# dnglab/dnglab#621, GoPro GPR's VC-5 compression; and
 # dnglab/dnglab#835, Nikon High Efficiency decoding, behind a `jpegxs`
 # feature that is off unless greycard's `nikon-he` turns it on, with our
 # refit of #835's curve, which continues it below black instead of
@@ -116,7 +117,7 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # patch comes out when a release has both. fuzz/Cargo.toml carries a
 # copy of this line, its workspace being its own; change both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "2d76ad5664d628bb3af8249aad90ae406360a0da" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "473ee9fb34642935911082c23601bc32f15855a5" }
 # Slint's femtovg renderer, drawing glyph runs from whole pixels (271).
 # slint pins it =1.19.0: past that this stops applying; text_pixel_grid fails.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
