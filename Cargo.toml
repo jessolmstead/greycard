@@ -117,7 +117,7 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # patch comes out when a release has both. fuzz/Cargo.toml carries a
 # copy of this line, its workspace being its own; change both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "473ee9fb34642935911082c23601bc32f15855a5" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "c4621f2aadcfff6762b89ac381a61d1f188477c0" }
 # Slint's femtovg renderer, drawing glyph runs from whole pixels (271).
 # slint pins it =1.19.0: past that this stops applying; text_pixel_grid fails.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
