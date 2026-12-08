@@ -10,7 +10,7 @@
 use greycard_core::develop::bad_pixels::{mark_listed, repair};
 use greycard_core::develop::gain_map::{MapPlacement, apply_gain_maps};
 use greycard_core::develop::remap::apply_remap;
-use greycard_core::develop::warp::{WarpPlacement, apply_warps};
+use greycard_core::develop::warp::apply_post_ops;
 use greycard_core::opcodes::{MosaicOp, corrections};
 use greycard_core::raw::CfaPattern;
 use libfuzzer_sys::fuzz_target;
@@ -60,12 +60,10 @@ fuzz_target!(|data: &[u8]| {
     }
 
     let mut rgb = start(width * height * 3);
-    apply_warps(
-        &mut rgb,
-        width,
-        height,
-        WarpPlacement::binned(at, 1),
-        &read.warps,
-    );
+    apply_post_ops(&mut rgb, width, height, at, 1, [1.5; 3], &read.post);
     assert!(rgb.iter().all(|s| s.is_finite()), "{rgb:?}");
+
+    let mut binned = start(4 * 3 * 3);
+    apply_post_ops(&mut binned, 4, 3, at, 2, [1.5; 3], &read.post);
+    assert!(binned.iter().all(|s| s.is_finite()), "{binned:?}");
 });

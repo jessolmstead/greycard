@@ -91,6 +91,14 @@ pub const LEVELS: &[Level] = &[
         name: "own_render",
         holds: |e| e.own_render.is_some(),
     },
+    // 2026-12-06: the file's own `ProfileToneCurve` without a gain
+    // table map (`Edit::own_tone_curve`). A build at 17 draws the frame
+    // without it and would drop it.
+    Level {
+        level: 18,
+        name: "own_tone_curve",
+        holds: |e| e.own_tone_curve,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -290,6 +298,20 @@ mod tests {
         edit.camera.tone_curve = true;
         edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
         assert!(write_floor([&edit]) < 17);
+    }
+
+    /// An embedded DNG's own tone curve (without a gain table map) holds
+    /// level 18 and counts as a develop.
+    #[test]
+    fn the_files_own_tone_curve_holds_level_18() {
+        let mut edit = Edit {
+            own_tone_curve: true,
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 18);
+        assert!(!edit.develops_as(&Edit::default()));
+        edit.own_tone_curve = false;
+        assert!(write_floor([&edit]) < 18);
     }
 
     #[test]

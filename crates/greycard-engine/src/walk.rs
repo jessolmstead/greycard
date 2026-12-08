@@ -21,7 +21,7 @@ use greycard_core::develop::retouch::Region;
 use greycard_core::develop::sharpen::{
     SharpenOptions, SharpenStats, sharpen_delta, sharpen_with_delta, sharpen_with_mask,
 };
-use greycard_core::develop::warp::{WarpPlacement, apply_warps};
+use greycard_core::develop::warp::apply_post_ops;
 use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared,
     prepare_with,
@@ -1943,10 +1943,7 @@ fn start(
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
                 eight_bit: false,
-                own_curve: frame
-                    .own_render()
-                    .then(|| frame.dng.tone_curve.clone())
-                    .flatten(),
+                own_curve: frame.own_tone_curve(),
                 stepped_down: false,
             },
         ),
@@ -2632,23 +2629,46 @@ fn cpu_op(
         Stage::HighlightFill(_) | Stage::HighlightStandIn(_) => {
             unreachable!("the walk runs the highlight fill itself (`fill_op`)")
         }
-        Stage::Warp(options) => {
-            let at = WarpPlacement::binned(options.area, st.meta.bin);
-            match &mut st.buf {
-                Buf::Camera { prepared, rgb } => {
-                    apply_warps(rgb, prepared.width, prepared.height, at, &options.warps);
-                }
-                Buf::CameraPair {
-                    prepared,
-                    network,
-                    plain,
-                } => {
-                    apply_warps(network, prepared.width, prepared.height, at, &options.warps);
-                    apply_warps(plain, prepared.width, prepared.height, at, &options.warps);
-                }
-                _ => unreachable!("the file's warp is camera RGB's"),
+        Stage::Warp(options) => match &mut st.buf {
+            Buf::Camera { prepared, rgb } => {
+                let limit = [prepared.ceiling * prepared.headroom; 3];
+                apply_post_ops(
+                    rgb,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
             }
-        }
+            Buf::CameraPair {
+                prepared,
+                network,
+                plain,
+            } => {
+                let limit = [prepared.ceiling * prepared.headroom; 3];
+                apply_post_ops(
+                    network,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
+                apply_post_ops(
+                    plain,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
+            }
+            _ => unreachable!("the file's warp is camera RGB's"),
+        },
         Stage::IntoWorking {
             orientation,
             gain_table,
@@ -4082,14 +4102,16 @@ mod tests {
         let mut frame = (*frame_of(96, 64, [1.0, 1.0])).clone();
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
-        frame.dng.warps = vec![greycard_core::opcodes::Warp {
-            planes: vec![lens],
-            center_x: 0.48,
-            center_y: 0.53,
-            reciprocal: false,
-        }];
+        frame.dng.post = vec![greycard_core::opcodes::PostOp::Warp(
+            greycard_core::opcodes::Warp {
+                planes: vec![lens],
+                center_x: 0.48,
+                center_y: 0.53,
+                reciprocal: false,
+            },
+        )];
         let warped = Arc::new(frame.clone());
-        frame.dng.warps.clear();
+        frame.dng.post.clear();
         let plain = Arc::new(frame);
         let mut edit = Edit::default();
         edit.sharpen.enabled = false;

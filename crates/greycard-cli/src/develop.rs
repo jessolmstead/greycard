@@ -1171,7 +1171,10 @@ fn run_develop(
     // the aberration measured on the mosaic over the profile's, as in
     // the editor.
     let lens = &lens
-        .over_file(greycard_edit::lens::FileCorrects::of(&frame.dng.warps))
+        .over_file(greycard_edit::lens::FileCorrects::of(
+            &frame.dng.post,
+            frame.dng.has_gain_maps(),
+        ))
         .over_measured_ca(developed.chromatic_aberration.is_some());
     let sharpened = correct_and_sharpen(
         &mut developed.image,

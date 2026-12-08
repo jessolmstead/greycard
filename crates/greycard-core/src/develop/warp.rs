@@ -14,8 +14,8 @@
 
 use rayon::prelude::*;
 
-use crate::develop::gain_map::MapPlacement;
-use crate::opcodes::{Warp, WarpPlane};
+use crate::develop::gain_map::{MapPlacement, apply_gain_maps_rgb};
+use crate::opcodes::{PostOp, Warp, WarpPlane};
 use crate::raw::{RawFrame, Rect};
 
 /// Where a buffer sits in the image the warps are defined over, in the
@@ -45,11 +45,11 @@ impl WarpPlacement {
     }
 }
 
-/// Where the frame's crop sits in the area its warps are measured in,
-/// or `None` when it has no warps, or (which no camera writes) a crop
-/// reaching outside that area, said in the log.
+/// Where the frame's crop sits in the area its `OpcodeList3` opcodes
+/// are measured in, or `None` when it has none, or (which no camera
+/// writes) a crop reaching outside that area, said in the log.
 pub fn area_of(frame: &RawFrame) -> Option<MapPlacement> {
-    if frame.dng.warps.is_empty() {
+    if frame.dng.post.is_empty() {
         return None;
     }
     let crop = frame.effective_crop();
@@ -83,6 +83,38 @@ pub fn apply_warps(
 ) {
     if !warps.is_empty() {
         *rgb = warp_rgb(rgb, width, height, at, warps);
+    }
+}
+
+/// Apply `OpcodeList3`'s gain maps and warps in file order on
+/// interleaved camera RGB (`rgb` of `width` by `height`), binned by
+/// `bin` from the full-size crop `area` places in the active area.
+/// Consecutive warps are traced together in one resample.
+pub fn apply_post_ops(
+    rgb: &mut Vec<f32>,
+    width: usize,
+    height: usize,
+    area: MapPlacement,
+    bin: usize,
+    limit: [f32; 3],
+    ops: &[PostOp],
+) {
+    let at = WarpPlacement::binned(area, bin);
+    let mut warps: Vec<Warp> = Vec::new();
+    for op in ops {
+        match op {
+            PostOp::Warp(w) => warps.push(w.clone()),
+            PostOp::GainMap(map) => {
+                if !warps.is_empty() {
+                    apply_warps(rgb, width, height, at, &warps);
+                    warps.clear();
+                }
+                apply_gain_maps_rgb(rgb, width, area, bin, limit, std::slice::from_ref(map));
+            }
+        }
+    }
+    if !warps.is_empty() {
+        apply_warps(rgb, width, height, at, &warps);
     }
 }
 
@@ -414,5 +446,60 @@ mod tests {
         lens.reciprocal = true;
         let out = warp_rgb(&rgb, w, h, whole(w, h), &[lens]);
         assert!(out.iter().all(|v| v.is_finite()));
+    }
+
+    /// `apply_post_ops` runs `OpcodeList3` gain maps and warps in list
+    /// order, so a warp-then-map list applies the gain map in warped
+    /// coordinates rather than before the warp.
+    #[test]
+    fn post_ops_run_in_list_order() {
+        let (w, h) = (16, 16);
+        let rgb = vec![0.4f32; w * h * 3];
+        let map =
+            crate::opcodes::even_map(
+                w as u32,
+                h as u32,
+                2,
+                2,
+                |v, _| {
+                    if v == 1 { 2.0 } else { 1.0 }
+                },
+            );
+        let lens = warp(vec![radial(&[(0, 0.8), (2, 0.15)])]);
+        let area = MapPlacement {
+            x: 0,
+            y: 0,
+            image_width: w,
+            image_height: h,
+        };
+
+        let mut map_then_warp = rgb.clone();
+        apply_post_ops(
+            &mut map_then_warp,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::GainMap(map.clone()), PostOp::Warp(lens.clone())],
+        );
+
+        let mut warp_then_map = rgb;
+        apply_post_ops(
+            &mut warp_then_map,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::Warp(lens), PostOp::GainMap(map)],
+        );
+
+        let max_diff = map_then_warp
+            .iter()
+            .zip(&warp_then_map)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff > 0.02, "expected order to matter: {max_diff}");
     }
 }
