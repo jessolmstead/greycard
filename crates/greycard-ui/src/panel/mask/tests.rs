@@ -5148,3 +5148,36 @@ fn a_failed_depth_ask_is_sent_again_only_while_its_tries_last() {
     }
     crate::testing::remove_scratch(state, &dir);
 }
+
+/// A shape's Invert button says its words while the pointer is on it,
+/// and no longer once the pointer has left after a click: the click
+/// gives the button the keys, and the tip stayed up for them.
+#[test]
+fn the_invert_tip_goes_with_the_pointer_after_a_click() {
+    use i_slint_backend_testing::ElementHandle;
+    use slint::platform::WindowEvent;
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    crate::testing::settle(&app);
+    let tips = || ElementHandle::find_by_element_id(&app, "AdjustmentsSection::tip-text").count();
+    assert_eq!(tips(), 0, "no tip before the pointer comes");
+
+    let (at, size) = crate::testing::by_id(&app, "AdjustmentsSection::invert-button");
+    let on = slint::LogicalPosition::new(at.x + size.width / 2.0, at.y + size.height / 2.0);
+    click(&app, on.x, on.y);
+    assert!(state.borrow().develop.edit.adjustments[0].mask.components[0].invert);
+    assert_eq!(tips(), 1, "the tip under the pointer");
+
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(on.x - 200.0, on.y),
+    });
+    crate::testing::settle(&app);
+    assert_eq!(
+        tips(),
+        0,
+        "gone with the pointer, the keys still on the button"
+    );
+}
