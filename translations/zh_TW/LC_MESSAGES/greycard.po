@@ -2838,6 +2838,11 @@ msgstr "+ 加入此資料夾"
 msgid "+ Add a root..."
 msgstr "+ 加入根資料夾..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "復原"
@@ -4043,6 +4048,11 @@ msgstr "符合視窗時在影像周圍加一圈畫布襯邊，或不加"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "在放大檢視中，陰影和亮部剪裁警告"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "顯示相片原來的樣子，再按一次返回"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

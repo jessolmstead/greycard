@@ -2871,6 +2871,11 @@ msgstr "+ Esta pasta"
 msgid "+ Add a root..."
 msgstr "+ Nova raiz..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Desfazer"
@@ -4112,6 +4117,11 @@ msgstr "Uma moldura da tela de fundo em volta da foto em Ajustar, ou nenhuma"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "Na Lupa, avisos de corte de sombras e realces"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Mostrar a foto como era, e de volta"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

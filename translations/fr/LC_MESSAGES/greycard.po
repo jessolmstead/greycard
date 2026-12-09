@@ -2878,6 +2878,11 @@ msgstr "+ Ajouter ce dossier"
 msgid "+ Add a root..."
 msgstr "+ Ajouter un dossier racine..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Annuler"
@@ -4138,6 +4143,11 @@ msgstr "Afficher ou masquer le fond autour de la photo ajustée à l'écran"
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr ""
 "Dans la Loupe, avertissements d'écrêtage des ombres et des hautes lumières"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Afficher la photo avant modifications, puis revenir"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

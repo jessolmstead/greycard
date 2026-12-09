@@ -601,6 +601,15 @@ export component App inherits Window {
     /// draws them: J, off at each start and never saved, since the
     /// lightbox is the pictures alone unless asked.
     in-out property <bool> lightbox-badges: false;
+    /// The panel's head folded: the frame's details and the scopes
+    /// away, by its arrow or by I.
+    in-out property <bool> head-folded: false;
+    /// The head came back: the scopes, not drawn while it was folded,
+    /// are wanted again.
+    callback head-unfolded();
+    changed head-folded => {
+        if (!self.head-folded) { root.head-unfolded(); }
+    }
     /// The panes as they were before the lightbox put them away.
     in-out property <bool> lightbox-left-was;
     in-out property <bool> lightbox-right-was;
@@ -4285,6 +4294,11 @@ export component App inherits Window {
                 if (!e.repeat) { root.lightbox-badges = !root.lightbox-badges; }
                 return accept;
             }
+            // The panel's head, folded and back, as its arrow does.
+            if (chord == "I" && !root.grid-open) {
+                if (!e.repeat) { root.head-folded = !root.head-folded; }
+                return accept;
+            }
             if (chord == "J" && !root.grid-open) {
                 // Both on, unless either is: then both off.
                 let on = !(root.warn-shadows || root.warn-highlights);
@@ -4454,6 +4468,7 @@ export component App inherits Window {
                 // the histogram is in sight of whatever slider moves it.
                 head := PanelHead {
                     culling <=> root.culling;
+                    folded <=> root.head-folded;
                     file-name: root.file-name;
                     file-companion: root.file-companion;
                     shot-camera: root.shot-camera;

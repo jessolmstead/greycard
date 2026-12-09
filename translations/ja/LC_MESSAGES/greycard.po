@@ -2849,6 +2849,11 @@ msgstr "+ このフォルダー"
 msgid "+ Add a root..."
 msgstr "+ 追加..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "取り消し"
@@ -4068,6 +4073,11 @@ msgstr "全体表示で画像の周囲にキャンバスの余白を付ける・
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "ルーペで、シャドウとハイライトのクリッピング警告"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "編集前の写真を表示、および元に戻る"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

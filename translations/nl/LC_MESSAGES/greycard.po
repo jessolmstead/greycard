@@ -2883,6 +2883,11 @@ msgstr "+ Voeg deze map toe"
 msgid "+ Add a root..."
 msgstr "+ Voeg bronmap toe..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Ongedaan maken"
@@ -4138,6 +4143,11 @@ msgstr "Een rand van de achtergrond rond het beeld bij Passend, of geen"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "In de Loep waarschuwingen voor schaduw- en hooglichtclipping"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "De foto tonen zoals hij was, en terug"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

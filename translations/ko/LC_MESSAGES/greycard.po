@@ -2846,6 +2846,11 @@ msgstr "+ 이 폴더 추가"
 msgid "+ Add a root..."
 msgstr "+ 루트 폴더 추가..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "실행 취소"
@@ -4060,6 +4065,11 @@ msgstr "맞춤에서 이미지 둘레의 캔버스 여백 표시 전환"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "확대경에서 어두운 영역 및 밝은 영역 클리핑 경고"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "편집 전 사진 표시, 다시 누르면 돌아가기"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

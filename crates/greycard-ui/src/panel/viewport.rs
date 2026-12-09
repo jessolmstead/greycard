@@ -1899,6 +1899,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    // The head unfolded: the scopes it did not draw while folded, from
+    // the bins last read.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_head_unfolded(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if let Some(renderer) = state.borrow_mut().develop.renderer.as_mut() {
+                renderer.show_scopes_again();
+            }
+            app.window().request_redraw();
+        });
+    }
     // The pointer over the view: the color under it, on the scope.
     // Slint reports it as a change, after the event that made it; a
     // borrow held then (a test dispatching events with the state in

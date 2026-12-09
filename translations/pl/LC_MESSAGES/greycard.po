@@ -2898,6 +2898,11 @@ msgstr "+ Ten folder"
 msgid "+ Add a root..."
 msgstr "+ Folder główny..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Cofnij"
@@ -4162,6 +4167,11 @@ msgstr "Margines tła wokół obrazu przy dopasowaniu lub jego brak"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "W lupie ostrzeżenia o przycinaniu cieni i świateł"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Pokaż zdjęcie sprzed edycji i wróć"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

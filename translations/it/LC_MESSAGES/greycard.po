@@ -2873,6 +2873,11 @@ msgstr "+ Questa cartella"
 msgid "+ Add a root..."
 msgstr "+ Nuova radice..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Annulla"
@@ -4126,6 +4131,11 @@ msgstr ""
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "Nella Lente, avvisi di clipping di ombre e luci"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Mostra la foto com'era, e ritorno"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

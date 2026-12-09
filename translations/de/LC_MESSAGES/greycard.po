@@ -2873,6 +2873,11 @@ msgstr "+ Dieser Ordner"
 msgid "+ Add a root..."
 msgstr "+ Stammordner..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Rückgängig"
@@ -4131,6 +4136,11 @@ msgstr ""
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "In der Lupe Warnungen für beschnittene Tiefen und Lichter"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Das Bild zeigen, wie es war, und zurück"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

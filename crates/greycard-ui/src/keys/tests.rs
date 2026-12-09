@@ -2829,3 +2829,24 @@ fn a_sheet_with_no_control_leaves_the_keys_to_the_window() {
         }
     }
 }
+
+/// I folds the panel's head in the Loupe, and the fold is still there
+/// after a restart.
+#[test]
+fn the_heads_fold_is_kept_across_a_restart() {
+    use crate::panel::startup::{remember, show_head};
+    let app = window(3);
+    app.set_grid_open(false);
+    assert!(!remember(&app).head_folded);
+    press(&app, "i");
+    assert!(app.get_head_folded(), "I folds the head");
+
+    let kept = serde_json::to_string(&remember(&app)).unwrap();
+    let restarted = window(3);
+    show_head(&restarted, &serde_json::from_str(&kept).unwrap());
+    assert!(restarted.get_head_folded(), "kept across a restart");
+
+    press(&app, "i");
+    assert!(!app.get_head_folded(), "and I brings it back");
+    assert!(!remember(&app).head_folded);
+}

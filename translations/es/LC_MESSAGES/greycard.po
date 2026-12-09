@@ -2874,6 +2874,11 @@ msgstr "+ Esta carpeta"
 msgid "+ Add a root..."
 msgstr "+ Raíz..."
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr "Deshacer"
@@ -4124,6 +4129,11 @@ msgstr "Un paspartú del lienzo alrededor de la imagen al encajar, o ninguno"
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "En la Lupa, avisos de recorte de sombras y luces"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "Mostrar la foto como estaba, y volver"
 
 #: crates/greycard-ui/src/keys.rs
 msgid ""

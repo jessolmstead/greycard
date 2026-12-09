@@ -2834,6 +2834,11 @@ msgstr ""
 msgid "+ Add a root..."
 msgstr ""
 
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
 msgstr ""
@@ -4038,6 +4043,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "In the Loupe, shadow and highlight clipping warnings"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Fold or show the frame details and scopes"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs

@@ -558,6 +558,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_scope_selection(cli.scope_selection);
     app.set_show_sharpen_mask(cli.sharpen_mask);
     show_overlays(&app, cli.clipping, &remembered);
+    show_head(&app, &remembered);
     app.set_sync_shift_temperature(remembered.sync_shift.temperature);
     app.set_sync_shift_tint(remembered.sync_shift.tint);
     app.set_sync_shift_exposure(remembered.sync_shift.exposure);
@@ -1722,7 +1723,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     app.set_scope_mask_active(selection.is_some());
                     let weigh_by = selection.filter(|_| app.get_scope_selection());
                     let (bins, mut in_flight) = renderer.analyze(&view, st.develop.scope, weigh_by);
-                    if let Some((taken, bins)) = bins {
+                    // Folded away, the head shows no scope and no
+                    // lamp: the bins are not drawn, and are asked for
+                    // again as it unfolds (`head_unfolded`).
+                    if let Some((taken, bins)) = bins
+                        && !app.get_head_folded()
+                    {
                         app.set_scope_picture(scope::draw(taken, bins));
                         clipping_read(&app, bins);
                     }
@@ -2746,6 +2752,7 @@ fn merged(
         warn_shadows: _,
         warn_highlights: _,
         peaking: _,
+        head_folded: _,
         proof_profile: _,
         proof_intent: _,
         gamut_warning: _,
@@ -2915,6 +2922,11 @@ pub(crate) fn show_unopened(app: &App) {
     );
 }
 
+/// The panel's head as the last run left it, folded away or not.
+pub(crate) fn show_head(app: &App, remembered: &settings::Settings) {
+    app.set_head_folded(remembered.head_folded);
+}
+
 /// What the last run painted over the picture, the clipping warnings
 /// and focus peaking; `clipping` (the command line's) turns both
 /// warnings on whatever it left.
@@ -3071,6 +3083,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         warn_shadows: app.get_warn_shadows(),
         warn_highlights: app.get_warn_highlights(),
         peaking: app.get_peaking(),
+        head_folded: app.get_head_folded(),
         proof_profile: proof_settings(app)
             .map(|p| p.profile.key())
             .unwrap_or_default(),
