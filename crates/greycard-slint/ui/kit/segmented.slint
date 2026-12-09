@@ -157,8 +157,18 @@ export component Segmented inherits Rectangle {
             accessible-action-default => {
                 if (root.enabled && usable) { root.pick(i); }
             }
-            min-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
-            preferred-width: root.equal-width ? 0px : label.preferred-width + 2 * root.label-margin;
+            // As wide as its words at their heavier weight, chosen or
+            // not: choosing an option moves none of the others.
+            property <length> words-width: max(label.preferred-width, heavy.preferred-width);
+            min-width: root.equal-width ? 0px : words-width + 2 * root.label-margin;
+            preferred-width: root.equal-width ? 0px : words-width + 2 * root.label-margin;
+            heavy := Text {
+                visible: false;
+                accessible-role: none;
+                text: label.text;
+                font-size: Theme.font-xs;
+                font-weight: Theme.weight-medium;
+            }
             label := Text {
                 // Said once, by its radio button.
                 accessible-role: none;

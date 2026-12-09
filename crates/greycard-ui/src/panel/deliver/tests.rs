@@ -5286,3 +5286,30 @@ fn a_depth_map_that_failed_flags_its_rows_and_its_find_is_said_only_when_asked()
     deliver(&app, made(&state));
     assert_eq!(app.get_status().as_str(), "developed", "made on open");
 }
+
+/// Choosing an option of a segmented row moves none of the others:
+/// the chosen one's words are set heavier, so wider, and each option
+/// is as wide as its heavier words whichever is chosen.
+#[test]
+fn choosing_a_format_moves_no_other_option_of_the_row() {
+    let app = crate::testing::window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    app.set_export_open(true);
+    let formats = ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
+    let places = || {
+        crate::testing::settle(&app);
+        formats.map(|f| {
+            let (at, size) = crate::testing::segment(&app, "ExportSheet::format-row", f);
+            (at.x, size.width)
+        })
+    };
+    app.set_export_format("JPEG".into());
+    let first = places();
+    for chosen in formats {
+        app.set_export_format(chosen.into());
+        assert_eq!(places(), first, "with {chosen} chosen");
+    }
+}
