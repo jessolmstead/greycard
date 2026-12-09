@@ -474,6 +474,94 @@ fn the_weighted_scopes_are_the_cpus() {
     }
 }
 
+/// A mask's Opacity scales what is seen of it, not only its look: the
+/// red of the mask on show is mixed in by the weight times the Opacity,
+/// and the scopes weighed by the mask take that same product as its
+/// coverage. At an Opacity of none there is no red and nothing
+/// selected; the mask drawn alone, which the weights are measured by,
+/// stays the mask.
+#[test]
+fn the_overlay_and_the_selection_follow_a_masks_opacity() {
+    let Some((device, queue)) = device("the overlay's Opacity GPU check") else {
+        return;
+    };
+    let image = field();
+    let (w, h) = (image.width as u32, image.height as u32);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    // A gradient across the picture and nothing to its look, so the
+    // picture under the red is the same at every Opacity.
+    let at = |opacity: f32, show: Option<usize>, weigh_by: Option<usize>, alone: bool| {
+        let mut local = local_of(vec![(
+            Shape::Linear {
+                from: [0.2, 0.0],
+                to: [0.8, 0.0],
+            },
+            Mode::Add,
+        )]);
+        local.opacity = opacity;
+        View {
+            locals: vec![local],
+            show_mask: show,
+            mask_alone: alone,
+            weigh_by,
+            ..view.clone()
+        }
+    };
+    let mut shot = |v: &View| analysis_shot(&mut renderer, w, h, v);
+    let plain = shot(&at(1.0, None, None, false));
+    let whole = shot(&at(1.0, Some(0), None, false));
+    let part = shot(&at(0.4, Some(0), None, false));
+    let none = shot(&at(0.0, Some(0), None, false));
+    let weight = shot(&at(0.4, Some(0), None, true));
+    let weight_whole = shot(&at(1.0, Some(0), None, true));
+    // The most two pictures differ by, in levels, over the three colors.
+    let apart = |a: &image::RgbaImage, b: &image::RgbaImage| {
+        a.pixels()
+            .zip(b.pixels())
+            .flat_map(|(p, q)| (0..3).map(move |c| p[c].abs_diff(q[c])))
+            .max()
+            .unwrap_or(0)
+    };
+    assert_eq!(
+        apart(&weight, &weight_whole),
+        0,
+        "the mask alone is the mask"
+    );
+    // To a level: a look that is nothing still rounds apart at none of it.
+    assert!(apart(&none, &plain) <= 1, "no Opacity, no red");
+    // The red at 0.4 is four tenths of the way from the picture to the
+    // red at a whole Opacity, to the eight bits' rounding.
+    let mut most = 0;
+    for ((p, f), q) in plain.pixels().zip(whole.pixels()).zip(part.pixels()) {
+        for c in 0..3 {
+            let (p, f, q) = (f32::from(p[c]), f32::from(f[c]), f32::from(q[c]));
+            most = most.max((f - p).abs() as u32);
+            let want = p + 0.4 * (f - p);
+            assert!((q - want).abs() <= 1.5, "{q} for {want} ({p} to {f})");
+        }
+    }
+    assert!(most > 40, "the red is there to measure: {most} levels");
+    // The scopes' coverage: the weight times the Opacity, in the alpha.
+    let covered = shot(&at(1.0, None, Some(0), false));
+    let partly = shot(&at(0.4, None, Some(0), false));
+    let not = shot(&at(0.0, None, Some(0), false));
+    for ((m, a), b) in weight.pixels().zip(covered.pixels()).zip(partly.pixels()) {
+        assert!(a[3].abs_diff(m[0]) <= 1, "whole: the weight");
+        let want = 0.4 * f32::from(m[0]);
+        assert!((f32::from(b[3]) - want).abs() <= 1.0, "{} for {want}", b[3]);
+    }
+    assert!(not.pixels().all(|p| p[3] == 0), "nothing selected");
+    assert!(
+        covered.pixels().any(|p| p[3] == 0xff),
+        "and all of it, whole"
+    );
+}
+
 /// The scopes, the clipping lamps, and the readout are taken again
 /// when the curve the picture is finished with changes: the display
 /// curve, the source (where its white is), and a camera profile's own

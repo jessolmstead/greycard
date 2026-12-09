@@ -1429,11 +1429,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             crate::panel::viewport::tell_seen(st, &app, zoom, w);
                         }
                     });
-                    if st.develop.placing.is_none()
-                        && let Some(was) = st.develop.show_mask_kept.take()
-                    {
-                        app.set_show_mask(was);
-                    }
+                    crate::panel::mask::tool_down(st, &app);
                     // The readout, from the one place the zoom is settled
                     // per frame, so it cannot go stale.
                     let label = zoom_label(st.develop.zoom);
@@ -1665,7 +1661,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         renderer,
                     );
                     renderer.set_look(look.as_ref());
-                    let view = develop_view(
+                    // A shape's row under the pointer: that shape alone.
+                    let lit_shape =
+                        crate::panel::mask::lit_shape(&app, st.develop.target, &mut locals);
+                    let mut view = develop_view(
                         &app,
                         &edit,
                         Drawn {
@@ -1681,6 +1680,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             lag,
                         },
                     );
+                    if lit_shape.is_some() {
+                        view.show_mask = lit_shape;
+                    }
                     // The navigator's rectangle: what the view shows of
                     // the frame, as fractions of it.
                     {

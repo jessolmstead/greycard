@@ -2788,6 +2788,9 @@ export component App inherits Window {
     // none, lit over the picture while they are; and their change,
     // for a redraw.
     in-out property <int> mask-lit: -1;
+    // The shape whose row is under the pointer in the chosen mask's
+    // list, or -1: shown alone in red, whatever Show mask says.
+    in-out property <int> shape-lit: -1;
     in-out property <int> patch-lit: -1;
     callback lit-changed();
     // Whether the chosen patch is a Fill the generative remove made,
@@ -4850,6 +4853,8 @@ export component App inherits Window {
                                     }
                                 }
                                 if section == "mask" && root.shown-tab == "Masks" && root.target > 0: mask-section := AdjustmentsSection {
+                                    shape-lit <=> root.shape-lit;
+                                    shape-lit-changed => { root.lit-changed(); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }

@@ -322,7 +322,7 @@ struct Local {
     mix_lum0: vec4<f32>,
     mix_lum1: vec4<f32>,
     // Its own midtones, in x; its Opacity, in y, which scales the
-    // weight its look goes on by and not the mask the overlay shows;
+    // weight its look goes on by, and the red the overlay shows it in;
     // its share of the output sharpen's amount, in z, which under zero
     // scales the picture's and over it adds: nothing while its Detail
     // is off.
@@ -1086,8 +1086,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             if (p.range.y > 0.5) {
                 return vec4<f32>(vec3<f32>(weights[k]), 1.0);
             }
-            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * weights[k]);
-            overlaid = overlaid || weights[k] > 0.0;
+            // As strong as its look goes on: its Opacity too.
+            let acts = weights[k] * clamp(locals[k].tone.y, 0.0, 1.0);
+            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * acts);
+            overlaid = overlaid || acts > 0.0;
         }
     }
     // The sharpen's mask on show, the same way.
@@ -1125,11 +1127,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
 // The scopes weighed by a mask: its coverage in the alpha, which the
 // analysis texture holds in eight bits and `scope.wgsl` reads; one
-// otherwise.
+// otherwise. As strong as its look goes on, its Opacity too, as the
+// red of the mask on show is.
 fn scope_weight(count: u32, weights: array<f32, 16>) -> f32 {
     if (p.range.w > 0.5) {
-        let k = u32(p.range.w) - 1u;
-        return select(0.0, weights[min(k, 15u)], k < count);
+        let k = min(u32(p.range.w) - 1u, 15u);
+        return select(0.0, weights[k] * clamp(locals[k].tone.y, 0.0, 1.0), k < count);
     }
     return 1.0;
 }

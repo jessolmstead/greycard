@@ -1378,13 +1378,48 @@ pub(crate) fn fetch_failed(
 }
 
 /// A tool has gone in hand: the mask shows while its shape is placed.
-/// The toggle as it was comes back once the tool is down, unless it
-/// is thrown meanwhile, when the choice stands.
+/// The toggle as it was comes back once the tool is down
+/// ([`tool_down`]), unless it is thrown meanwhile, when the choice
+/// stands.
 pub(crate) fn tool_in_hand(st: &mut State, app: &App) {
     if st.develop.show_mask_kept.is_none() {
         st.develop.show_mask_kept = Some(app.get_show_mask());
     }
     app.set_show_mask(true);
+}
+
+/// Whether the chosen mask has no edit yet, by the panel's look: until
+/// it changes the picture, the red is all there is to see of it.
+fn unedited(st: &State, app: &App) -> bool {
+    st.develop.target.is_some() && crate::panel::edit::read_look(app) == Look::default()
+}
+
+/// The tool is down: the toggle as it was before [`tool_in_hand`]
+/// comes back, unless the mask has no edit yet, where the red the tool
+/// put up stays, with Show mask on to say so. The toggle and its key
+/// take it down as ever, and the first move of a look slider does
+/// ([`look_edited`]).
+pub(crate) fn tool_down(st: &mut State, app: &App) {
+    if st.develop.placing.is_some() {
+        return;
+    }
+    let Some(was) = st.develop.show_mask_kept.take() else {
+        return;
+    };
+    if !unedited(st, app) {
+        app.set_show_mask(was);
+    }
+}
+
+/// The chosen mask shows while it has no edit yet: a shape made at
+/// once by its button or found by a model has come into it, as one a
+/// tool placed does ([`tool_down`]), or it was just made or chosen. One
+/// with an edit leaves the toggle as it is.
+pub(crate) fn shape_landed(st: &mut State, app: &App) {
+    if unedited(st, app) {
+        st.develop.show_mask_kept = None;
+        app.set_show_mask(true);
+    }
 }
 
 /// Whatever is in hand on the picture put down: a shape being placed,
@@ -1434,22 +1469,44 @@ fn dropper_retargeted(st: &mut State, app: &App, was: Option<usize>) -> bool {
     }
 }
 
-/// A panel control has changed with a mask chosen: if it was one of the
-/// mask's look sliders, or its Opacity, and the overlay is showing, the
-/// overlay goes off so the edit is seen. Shape and range controls leave
-/// the look as it was and so leave the overlay alone.
+/// A panel control has changed with a mask chosen. Show mask follows
+/// the mask's edit, as Lightroom's overlay does: a look slider moved
+/// off its default turns it off, so the edit is seen, and the last one
+/// put back, the mask with no edit again, turns it on. Between those
+/// the toggle and its key are the user's, and what they set stands
+/// until the next such move. Shape and range controls leave the look
+/// as it was and so leave the overlay alone.
 ///
-/// Every look change hides it, not only the first: the toggle turned on
-/// by hand is for a look, and the next drag hides it again. A tool in
-/// hand has its kept toggle dropped, so the tool going down does not
-/// bring the overlay back over the edit.
+/// Every look change that leaves an edit hides it, not only the first:
+/// the toggle turned on by hand is for a look, and the next drag hides
+/// it again. A tool in hand has its kept toggle dropped, so the tool
+/// going down does not bring the overlay back over the edit.
+///
+/// The Opacity hides it as a look slider does while the mask has an
+/// edit, and leaves it while it has none: there is no edit to see, and
+/// the overlay, which is as strong as the Opacity, is the only thing
+/// the slider moves.
 pub(crate) fn look_edited(st: &mut State, app: &App) {
     let now = (crate::panel::edit::read_look(app), app.get_mask_opacity());
     let before = st.develop.look_seen.borrow_mut().replace(now.clone());
-    if st.develop.target.is_some() && before.is_some_and(|b| b != now) && app.get_show_mask() {
-        app.set_show_mask(false);
-        st.develop.show_mask_kept = None;
+    let Some(before) = before.filter(|_| st.develop.target.is_some()) else {
+        return;
+    };
+    if before == now {
+        return;
     }
+    let edited = now.0 != Look::default();
+    let show = if before.0 != now.0 {
+        !edited
+    } else if edited {
+        false
+    } else {
+        return;
+    };
+    if app.get_show_mask() != show {
+        app.set_show_mask(show);
+    }
+    st.develop.show_mask_kept = None;
 }
 
 /// Whether the panel's edit asks for a detail plane the shown develop
@@ -1541,6 +1598,80 @@ pub(crate) fn shown_mask(app: &App, target: Option<usize>) -> Option<usize> {
     lit.or(target.filter(|_| app.get_show_mask()))
 }
 
+/// A brush's raster as everything its strokes touched: what it paints
+/// and what it cuts, together. A brush that only takes away would show
+/// nothing on its own. One with no cut is itself. Kept by the raster
+/// it was made from, so a hover uploads it once and not at every frame.
+fn touched(raster: RasterRef) -> RasterRef {
+    thread_local! {
+        static KEPT: std::cell::RefCell<Option<(RasterRef, RasterRef)>> =
+            const { std::cell::RefCell::new(None) };
+    }
+    if raster.0.cut().is_none() {
+        return raster;
+    }
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some((of, both)) = &*kept
+            && *of == raster
+        {
+            return both.clone();
+        }
+        let data = raster
+            .0
+            .data()
+            .iter()
+            .zip(raster.0.cut().unwrap_or_default())
+            .map(|(&paint, &cut)| paint.max(cut))
+            .collect();
+        let both = RasterRef(Arc::new(Raster::from_data(
+            raster.0.aspect,
+            raster.0.width,
+            data,
+        )));
+        *kept = Some((raster, both.clone()));
+        both
+    })
+}
+
+/// The shape whose row is under the pointer in the chosen mask's list,
+/// for the view to paint alone: a mask of that one shape, added, with
+/// no look and a whole Opacity, put after `locals`, and its place
+/// there. A brush shows all it touched ([`touched`]). Whatever Show mask says, as a hovered mask's row. Nothing
+/// with every mask the view holds already taken.
+pub(crate) fn lit_shape(
+    app: &App,
+    target: Option<usize>,
+    locals: &mut Vec<Local>,
+) -> Option<usize> {
+    let shape = usize::try_from(app.get_shape_lit())
+        .ok()
+        .filter(|_| app.get_panel_tab() == "Masks")?;
+    let of = locals.get(target?)?;
+    let component = of.mask.components.get(shape)?.clone();
+    if locals.len() >= MAX_LOCALS {
+        return None;
+    }
+    let alone = Local {
+        baked: crate::finish::Baked::of(&Look::default()),
+        mask: Mask {
+            components: vec![Component {
+                mode: Mode::Add,
+                enabled: true,
+                ..component
+            }],
+            ..Default::default()
+        },
+        enabled: true,
+        opacity: 1.0,
+        rasters: vec![of.rasters.get(shape).cloned().flatten().map(touched)],
+        refined: None,
+        depth: of.depth.clone(),
+    };
+    locals.push(alone);
+    Some(locals.len() - 1)
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // A mask's or a patch's row under the pointer or left: the view
     // drawn again with it lit or not.
@@ -1583,11 +1714,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
             let was = st.develop.target;
+            app.set_shape_lit(-1);
             let target = (i > 0).then(|| i as usize - 1);
             st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
             let develop = dropper_retargeted(&mut st, &app, was);
             app.set_component(0);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            shape_landed(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
             if develop {
@@ -1698,6 +1831,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let develop = dropper_retargeted(&mut st, &app, was);
             app.set_component(0);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            shape_landed(&mut st, &app);
             drop(st);
             if develop {
                 app.invoke_develop_changed();
@@ -1767,6 +1901,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_placing("".into());
                 app.set_component(which as i32);
                 show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                shape_landed(&mut st, &app);
                 drop(st);
                 app.invoke_view_changed();
                 arm_range_pick(&app, &state, kind.as_str());

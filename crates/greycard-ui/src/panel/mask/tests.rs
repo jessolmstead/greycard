@@ -130,9 +130,10 @@ fn a_look_change_hides_the_overlay_and_a_shape_change_does_not() {
 }
 
 /// A mask's Opacity: a new mask's is whole; the slider reads into
-/// the mask and not its look, hides the overlay as a look slider
-/// does, is named in the history, and is shown again from the
-/// edit; another mask shows its own.
+/// the mask and not its look, leaves the overlay while the mask has
+/// no edit and hides it as a look slider does once it has one, is
+/// named in the history, and is shown again from the edit; another
+/// mask shows its own.
 #[test]
 fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     use greycard_edit::history::describe;
@@ -152,7 +153,7 @@ fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     app.set_show_mask(true);
     app.set_mask_opacity(0.7);
     app.invoke_view_changed();
-    assert!(!app.get_show_mask(), "Opacity hides the overlay");
+    assert!(app.get_show_mask(), "no edit to see: the overlay stays");
     let after = edit();
     assert_eq!(after.adjustments[0].opacity, 0.7);
     assert_eq!(after.adjustments[0].look, before.adjustments[0].look);
@@ -163,6 +164,15 @@ fn a_masks_opacity_reads_into_the_mask_and_is_a_look_control() {
     assert_eq!(app.get_mask_opacity(), 1.0, "the second mask's");
     app.invoke_target_changed(1);
     assert_eq!(app.get_mask_opacity(), 0.7, "shown again from the edit");
+    // With an edit in the mask the Opacity changes what is seen of it,
+    // and hides the overlay as a look slider does.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    app.set_show_mask(true);
+    app.invoke_view_changed();
+    app.set_mask_opacity(0.4);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "an edit to see: Opacity hides it");
 }
 
 /// A mask's Detail: its sliders read into the mask's look and not
@@ -4975,6 +4985,98 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
         assert!(st.sheets.fetch.is_none());
     }
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// Show mask follows the chosen mask's edit, as Lightroom's overlay
+/// does, and the toggle is the one thing that says whether the red is
+/// up. A mask with no edit shows; a look slider moved turns the toggle
+/// off; the slider put back, no edit again, turns it on. Thrown by hand
+/// (the toggle, or its key) it stands until the next such move.
+#[test]
+fn show_mask_follows_whether_the_mask_has_an_edit() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    let shown = || shown_mask(&app, state.borrow().develop.target);
+    // The frame loop's turn, once the tool is down.
+    let down = || tool_down(&mut state.borrow_mut(), &app);
+    let by_hand = |on: bool| {
+        app.set_show_mask(on);
+        app.invoke_show_mask_toggled();
+        app.invoke_view_changed();
+    };
+
+    // A new mask has no edit: on, and its shape leaves it on.
+    assert!(!app.get_show_mask());
+    app.invoke_new_mask();
+    assert!(app.get_show_mask(), "no edit: on");
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_stop_placing();
+    down();
+    assert!(app.get_show_mask());
+    assert_eq!(shown(), Some(0));
+
+    // By hand it goes off and stays off, with no edit still.
+    by_hand(false);
+    down();
+    assert!(!app.get_show_mask(), "the toggle is the last word");
+    assert_eq!(shown(), None);
+    by_hand(true);
+    assert_eq!(shown(), Some(0));
+
+    // A shape placed with a tool: the red the tool put up stays.
+    app.invoke_add_shape("Radial".into(), "Add".into());
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_dragged(380.0, 260.0);
+    app.invoke_place_released();
+    down();
+    assert!(app.get_show_mask(), "no edit yet: it stays");
+
+    // A look slider moved: off. Put back: on again.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "an edit to see");
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    assert!(app.get_show_mask(), "no edit again");
+    assert_eq!(shown(), Some(0));
+
+    // On by hand over an edit, the next move hides it again; off by
+    // hand with no edit, the next edit and its reset turn it on.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    by_hand(true);
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    assert!(!app.get_show_mask(), "every move over an edit hides it");
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    by_hand(false);
+    app.set_exposure(0.3);
+    app.invoke_view_changed();
+    app.set_exposure(0.0);
+    app.invoke_view_changed();
+    assert!(app.get_show_mask(), "back to no edit: on");
+
+    // With an edit in the mask, a tool put down gives the toggle back
+    // as it was.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    app.invoke_add_shape("Radial".into(), "Add".into());
+    assert!(app.get_show_mask(), "a tool in hand shows the mask");
+    app.invoke_stop_placing();
+    down();
+    assert!(!app.get_show_mask(), "an edit: the toggle as it was");
+
+    // Another mask chosen: one with no edit shows, one with an edit
+    // leaves the toggle as it is.
+    app.invoke_new_mask();
+    assert!(app.get_show_mask(), "the new one has no edit");
+    app.invoke_target_changed(1);
+    assert!(app.get_show_mask(), "an edit: left as it was");
+    by_hand(false);
+    app.invoke_target_changed(2);
+    assert!(app.get_show_mask(), "no edit: on");
 }
 
 /// The Depth model's fetch declined: as a Sky's model declined, it
