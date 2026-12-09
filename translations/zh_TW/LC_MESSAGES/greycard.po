@@ -315,6 +315,11 @@ msgstr "沒有符合的封存。"
 msgid "Edit in"
 msgstr "外部編輯"
 
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "未下載人物模型"
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr "重設"
@@ -5322,6 +5327,11 @@ msgstr "沒有模型時，填補保持原樣"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
 msgstr "沒有模型時，由引擎內建的降噪代替"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "沒有模型時，該形狀不選取任何區域"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"

@@ -312,6 +312,10 @@ msgstr ""
 msgid "Edit in"
 msgstr ""
 
+#: crates/greycard-slint/ui/kit/button.slint
+msgid "Its model is downloaded first"
+msgstr ""
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr ""
@@ -5341,6 +5345,10 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "without the model the shape is not added"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs

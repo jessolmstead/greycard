@@ -4977,6 +4977,291 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// A learned shape added by its button with no model in the store,
+/// and every download it is offered declined. `more` shapes are put in
+/// the mask before it. The app and its state as that leaves them, or
+/// nothing where the runtime cannot be had at all.
+fn a_subject_added_and_declined(
+    name: &str,
+    more: &[&str],
+) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+    let (app, state, dir) = a_mask_with_no_models(name)?;
+    for kind in more {
+        app.invoke_add_shape((*kind).into(), "Add".into());
+    }
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    Some((app, state, dir))
+}
+
+/// The learned shapes of the edit asked for, as a draw would.
+fn ask_learned(app: &App, state: &Rc<Shared>) {
+    let mut st = state.borrow_mut();
+    let st = &mut *st;
+    let wants: Vec<_> = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .flat_map(|a| {
+            a.mask
+                .components
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.shape.is_learned())
+                .map(|(i, c)| ((a.id, i), c.shape.clone()))
+        })
+        .collect();
+    ask_for(st, app, wants);
+}
+
+/// The learned shapes of the edit asked for as a draw would, and each
+/// download offered for them declined, until nothing more is offered.
+/// How many were.
+fn decline_every_offer(app: &App, state: &Rc<Shared>) -> usize {
+    let mut declined = 0;
+    for _ in 0..4 {
+        ask_learned(app, state);
+        if !app.get_fetch_open() {
+            break;
+        }
+        app.invoke_fetch_answered(false);
+        declined += 1;
+    }
+    assert!(!app.get_fetch_open(), "offered for good");
+    declined
+}
+
+/// Pressed again after a "Not now": the download is offered again,
+/// since the button says one comes first, and declined again the
+/// shape is taken back out as the first time.
+#[test]
+fn a_shape_pressed_again_after_a_decline_is_offered_again() {
+    let Some((app, state, dir)) = a_subject_added_and_declined("subject-declined-again", &[])
+    else {
+        return;
+    };
+    show_missing(&state.borrow(), &app);
+    assert!(app.global::<crate::MaskModels>().get_subject_missing());
+    for _ in 0..2 {
+        app.invoke_add_shape("Subject".into(), "Add".into());
+        assert_eq!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .len(),
+            1
+        );
+        assert!(decline_every_offer(&app, &state) > 0, "offered again");
+        assert!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .is_empty()
+        );
+    }
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// "+ Mask", then Subject, and the model's download declined: the
+/// shape is not left to mask nothing. The mask stays, empty and under
+/// its own name, as "+ Mask" left it.
+#[test]
+fn a_declined_download_takes_the_shape_just_added_back_out() {
+    let Some((app, state, dir)) = a_subject_added_and_declined("subject-declined-fresh", &[])
+    else {
+        return;
+    };
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "the mask stays");
+        assert!(a[0].mask.components.is_empty());
+        assert_eq!(a[0].name, placeholder_name(a[0].id));
+        assert_eq!(st.develop.target, Some(0));
+    }
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Into a mask that has a shape already: only the declined shape
+/// goes, and the mask keeps its name and what it had.
+#[test]
+fn a_declined_download_leaves_the_mask_its_other_shapes() {
+    let Some((app, state, dir)) =
+        a_subject_added_and_declined("subject-declined-second", &["Luminance"])
+    else {
+        return;
+    };
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].mask.components.len(), 1);
+        assert!(!a[0].mask.components[0].shape.is_learned());
+        assert_eq!(a[0].name, format!("Luminance {}", a[0].id));
+    }
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A window on the Masks tab with a new mask chosen and no model in
+/// the store, for a shape's button to be pressed in. Nothing where the
+/// runtime cannot be had at all.
+fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+    let dir = crate::testing::scratch_dir(name);
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    state.borrow_mut().develop.store = empty_store(&dir);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return None;
+    }
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    Some((app, state, dir))
+}
+
+/// An Object's first pick with its model not downloaded, and the
+/// download declined: the shape goes again as a Subject does, and the
+/// picker is put down with it.
+#[test]
+fn a_declined_download_takes_an_object_just_picked_back_out() {
+    let Some((app, state, dir)) = a_mask_with_no_models("object-declined") else {
+        return;
+    };
+    app.invoke_add_shape("Object".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Object");
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_released();
+    assert_eq!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .len(),
+        1
+    );
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "the mask stays");
+        assert!(a[0].mask.components.is_empty());
+        assert_eq!(a[0].name, placeholder_name(a[0].id));
+        assert!(st.develop.placing.is_none());
+    }
+    assert_eq!(app.get_placing(), "", "the picker is put down");
+    assert_eq!(
+        app.get_status().as_str(),
+        "without the model the shape is not added"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Landscape and People ask for their download before any shape is
+/// made: declined, the mask is as it was, with nothing in it.
+#[test]
+fn a_declined_landscape_or_people_adds_no_shape() {
+    for kind in ["Landscape", "People"] {
+        let Some((app, state, dir)) = a_mask_with_no_models("found-declined") else {
+            return;
+        };
+        if kind == "Landscape" {
+            app.invoke_find_landscape("Add".into());
+        } else {
+            app.invoke_add_part("Lips".into(), "Add".into());
+        }
+        assert!(app.get_fetch_open(), "{kind}: offered");
+        app.invoke_fetch_answered(false);
+        assert_eq!(decline_every_offer(&app, &state), 0, "{kind}: once");
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments;
+        assert_eq!(a.len(), 1, "{kind}: the mask stays");
+        assert!(a[0].mask.components.is_empty(), "{kind}");
+        assert_eq!(a[0].name, placeholder_name(a[0].id), "{kind}");
+        drop(st);
+        crate::testing::remove_scratch(state, &dir);
+    }
+}
+
+/// Subject added, its download declined, then Undo: the shape does not
+/// come back. It was never a step of the edit's history, however long
+/// the question stood.
+#[test]
+fn an_undo_after_a_declined_download_does_not_bring_the_shape_back() {
+    let dir = crate::testing::scratch_dir("subject-declined-undo");
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    state.borrow_mut().develop.store = empty_store(&dir);
+    if let Err(why) = greycard_ai::runtime::status() {
+        greycard_ai::runtime::absent_in_test(why);
+        crate::testing::remove_scratch(state, &dir);
+        return;
+    }
+    // The save timer's rest.
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    // A learned shape in the edit's recorded state, and in the panel's.
+    let recorded = |state: &Rc<Shared>| {
+        state.borrow().sidecars[0]
+            .current()
+            .adjustments
+            .iter()
+            .flat_map(|a| &a.mask.components)
+            .any(|c| c.shape.is_learned())
+    };
+    let learned = |state: &Rc<Shared>| {
+        let in_panel = state
+            .borrow()
+            .develop
+            .edit
+            .adjustments
+            .iter()
+            .flat_map(|a| &a.mask.components)
+            .any(|c| c.shape.is_learned());
+        in_panel || recorded(state)
+    };
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    rest();
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    // Each question left standing past the save's rest before its
+    // "Not now".
+    let mut asked = 0;
+    for _ in 0..4 {
+        ask_learned(&app, &state);
+        if !app.get_fetch_open() {
+            break;
+        }
+        rest();
+        assert!(!recorded(&state), "no step while the question stands");
+        app.invoke_fetch_answered(false);
+        asked += 1;
+    }
+    assert!(asked > 0, "offered");
+    rest();
+    assert!(!learned(&state), "declined");
+    app.invoke_undo();
+    rest();
+    assert!(!learned(&state), "undone");
+    app.invoke_redo();
+    rest();
+    assert!(!learned(&state), "redone");
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The Depth model's fetch declined: as a Sky's model declined, it
 /// is not offered again this session, the status line keeps the
 /// decline's word, and the shape waits, neither failed nor asked of

@@ -530,6 +530,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            crate::panel::mask::offer_again(&mut state.borrow_mut(), "Part");
             if chosen(&mut state.borrow_mut(), &app, label.as_str(), mode.as_str()) {
                 app.invoke_develop_changed();
             }

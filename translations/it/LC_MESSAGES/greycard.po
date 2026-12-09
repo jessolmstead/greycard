@@ -321,6 +321,11 @@ msgstr "Nessun archivio corrispondente."
 msgid "Edit in"
 msgstr "Modifica in"
 
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "il modello Persone non è scaricato"
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr "Reimposta"
@@ -5515,6 +5520,11 @@ msgstr "senza il modello un riempimento resta com'era"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
 msgstr "senza il modello subentra la riduzione disturbo del motore"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "senza il modello la forma non maschera nulla"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"

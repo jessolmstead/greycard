@@ -26,6 +26,15 @@ export global Tips {
 // and the window takes it as its own. Not Tab, Slint's move to the
 // next control, and not under a sheet, whose own keys sit over its
 // controls and take what they turn away.
+// Which of the mask shapes' models are not in the store: their buttons
+// say a download comes first. Set by the window.
+export global MaskModels {
+    in-out property <bool> subject-missing: false;
+    in-out property <bool> sky-missing: false;
+    in-out property <bool> object-missing: false;
+    in-out property <bool> people-missing: false;
+}
+
 export global ButtonKeys {
     // Set by the window.
     in-out property <bool> sheet-up: false;

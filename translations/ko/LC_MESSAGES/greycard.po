@@ -319,6 +319,11 @@ msgstr "일치하는 아카이브가 없습니다."
 msgid "Edit in"
 msgstr "외부 편집"
 
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "사람 모델을 다운로드하지 않았습니다"
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr "재설정"
@@ -5390,6 +5395,11 @@ msgstr "모델이 없으면 채우기가 그대로 남습니다"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
 msgstr "모델이 없으면 엔진 자체의 노이즈 제거를 대신 사용합니다"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "모델이 없으면 이 모양은 아무것도 마스크하지 않습니다"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"

@@ -322,6 +322,11 @@ msgstr "Geen overeenkomende archieven."
 msgid "Edit in"
 msgstr "Bewerken in"
 
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "het Personen-model is niet gedownload"
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr "Reset"
@@ -5546,6 +5551,11 @@ msgstr "zonder het model blijft een vulling zoals hij was"
 msgid "without the model the engine's own denoise stands in"
 msgstr ""
 "zonder het model neemt de eigen ruisverwijdering van de engine het over"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "zonder het model maskeert de vorm niets"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"

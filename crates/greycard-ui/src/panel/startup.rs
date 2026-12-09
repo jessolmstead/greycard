@@ -879,6 +879,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         app.set_depth_offered(greycard_engine::ai::depth_offered(store.as_ref()));
         st.develop.depth_in_store = store.as_ref().is_some_and(|s| s.have(&greycard_ai::DEPTH));
         st.develop.store = store;
+        crate::panel::mask::show_missing(&st, &app);
         st.develop.monitors = monitors;
         st.develop.presets = presets;
         st.develop.preset_store = preset_store;

@@ -315,6 +315,11 @@ msgstr "没有匹配的归档。"
 msgid "Edit in"
 msgstr "用以下应用编辑"
 
+#: crates/greycard-slint/ui/kit/button.slint
+#, fuzzy
+msgid "Its model is downloaded first"
+msgstr "未下载人物模型"
+
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr "复位"
@@ -5317,6 +5322,11 @@ msgstr "没有模型时，填充保持原样"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the engine's own denoise stands in"
 msgstr "没有模型时，由引擎自带的降噪代替"
+
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+msgid "without the model the shape is not added"
+msgstr "没有模型时，该形状不选中任何区域"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "without the model the shape masks nothing"

@@ -498,6 +498,137 @@ pub(crate) fn read_range(shape: &mut Shape, app: &App) {
     }
 }
 
+/// A learned shape just added, by its button or an Object's first
+/// pick, with its model yet to be downloaded ([`drop_fresh`]).
+#[derive(Debug, Clone)]
+pub(crate) struct FreshLearned {
+    /// The adjustment it went into, by id, and its place there.
+    id: u64,
+    component: usize,
+    /// The mask's name before the shape named it.
+    name: String,
+}
+
+/// The models a shape of `kind` runs on, any one of them enough.
+fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
+    match kind {
+        "Subject" | "Background" => &[&greycard_ai::SUBJECT_WEBGPU, &greycard_ai::SUBJECT],
+        "Sky" | "Landscape" => &[&greycard_ai::SKY],
+        "Object" => &[&greycard_ai::SAM],
+        "Part" => &[&greycard_ai::SAM3],
+        _ => &[],
+    }
+}
+
+/// Whether a shape of `kind` has no model in the store to run on. Not
+/// with no store at all, where nothing can be downloaded either.
+fn model_missing(st: &State, kind: &str) -> bool {
+    let models = models_of(kind);
+    st.develop
+        .store
+        .as_ref()
+        .is_some_and(|s| !models.is_empty() && !models.iter().any(|m| s.have(m)))
+}
+
+/// The buttons say which shapes need a download first: at the start,
+/// and whenever the store gains a model or moves.
+pub(crate) fn show_missing(st: &State, app: &App) {
+    let g = app.global::<crate::MaskModels>();
+    g.set_subject_missing(model_missing(st, "Subject"));
+    g.set_sky_missing(model_missing(st, "Sky"));
+    g.set_object_missing(model_missing(st, "Object"));
+    g.set_people_missing(model_missing(st, "Part"));
+}
+
+/// A shape's button pressed with its model not in the store: a "Not
+/// now" from earlier this session is forgotten, so the press is asked
+/// again. The button says a download comes first, and pressing it all
+/// the same is asking for one. Not where a model of the kind is here:
+/// the faster file declined stays declined.
+pub(crate) fn offer_again(st: &mut State, kind: &str) {
+    if model_missing(st, kind) {
+        let models = models_of(kind);
+        st.sheets
+            .declined
+            .retain(|d| !models.iter().any(|m| m.id == *d));
+    }
+}
+
+/// The download a just-added learned shape waited on was declined: the
+/// shape is taken out again, where it would stay and mask nothing, and
+/// an Object's picker with it. The
+/// mask stays, under the name it had, as "New mask" leaves one. Only
+/// while the shape is the mask's last, as it was added, and only when
+/// nothing is left to make it: another model of its kind here, or to be
+/// offered next, keeps it (and with `gone`, the runtime declined, not
+/// even that). Whether anything went: the caller then says the view
+/// changed, once the state is let go.
+pub(crate) fn drop_fresh(
+    st: &mut State,
+    app: &App,
+    fresh: Option<FreshLearned>,
+    gone: bool,
+) -> bool {
+    let Some(fresh) = fresh else {
+        return false;
+    };
+    let shape = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .find(|a| a.id == fresh.id)
+        .filter(|a| a.mask.components.len() == fresh.component + 1)
+        .map(|a| a.mask.components[fresh.component].shape.clone());
+    let Some(shape) = shape.filter(Shape::is_learned) else {
+        return false;
+    };
+    if !gone {
+        match step_now(st, &shape) {
+            Some(Step::Ask(_)) => return false,
+            Some(Step::Offer(..)) => {
+                st.develop.fresh_learned = Some(fresh);
+                return false;
+            }
+            _ => {}
+        }
+    }
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
+    let Some(index) = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .position(|a| a.id == fresh.id)
+    else {
+        return false;
+    };
+    let a = &mut st.develop.edit.adjustments[index];
+    if a.mask.components.len() != fresh.component + 1
+        || !a.mask.components[fresh.component].shape.is_learned()
+    {
+        return false;
+    }
+    a.mask.components.remove(fresh.component);
+    a.name = fresh.name;
+    // An Object's picker still in hand has nothing left to pick for.
+    if st
+        .develop
+        .placing
+        .as_ref()
+        .is_some_and(|p| p.index == index && p.component == Some(fresh.component))
+    {
+        st.develop.placing = None;
+        app.set_placing("".into());
+        crate::panel::deliver::drop_hint(app, st);
+    }
+    shape_removed(st, fresh.id, fresh.component);
+    app.set_component(fresh.component.saturating_sub(1) as i32);
+    show_edit(st, &st.develop.edit, app, st.develop.target);
+    true
+}
+
 /// Whether a shape is made whole by its button, with no drag on the
 /// picture: a model's subject, or a range of the picture's own.
 fn made_at_once(kind: &str) -> bool {
@@ -1718,6 +1849,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(index) = st.develop.target else {
                 return;
             };
+            offer_again(&mut st, kind.as_str());
             if app.get_placing() == kind && app.get_placing_into() {
                 st.develop.placing = None;
                 app.set_placing("".into());
@@ -1754,14 +1886,25 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 let Some(a) = st.develop.edit.adjustments.get_mut(index) else {
                     return;
                 };
+                let (id, name) = (a.id, a.name.clone());
+                let shape = Shape::of_kind(kind.as_str());
                 a.mask.components.push(Component {
-                    shape: Shape::of_kind(kind.as_str()),
+                    shape: shape.clone(),
                     mode: joined,
                     invert: false,
                     enabled: true,
                 });
                 name_first_shape(a, kind.as_str());
                 let which = a.mask.components.len() - 1;
+                // Its model still to be downloaded: declined, the shape
+                // goes again (`drop_fresh`).
+                st.develop.fresh_learned = (shape.is_learned()
+                    && matches!(step_now(&st, &shape), Some(Step::Offer(..))))
+                .then_some(FreshLearned {
+                    id,
+                    component: which,
+                    name,
+                });
                 st.develop.fresh_mask = None;
                 st.develop.placing = None;
                 app.set_placing("".into());
@@ -2259,8 +2402,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Named only once it lands (`on_place_released`): a press
             // that turns out to be nothing placed must not have
             // renamed the mask on its way to being taken back.
+            let (id, name) = (a.id, a.name.clone());
+            let placed = component.shape.clone();
             a.mask.components.push(component);
             let which = a.mask.components.len() - 1;
+            // An Object's first pick with its model still to be
+            // downloaded: declined, the shape goes again
+            // (`drop_fresh`), as one made by its button does.
+            st.develop.fresh_learned = (placed.is_learned()
+                && matches!(step_now(&st, &placed), Some(Step::Offer(..))))
+            .then_some(FreshLearned {
+                id,
+                component: which,
+                name,
+            });
             placing.component = Some(which);
             placing.from = at;
             placing.boxed = false;
