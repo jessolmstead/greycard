@@ -3003,6 +3003,12 @@ msgstr ""
 msgid "One section open at a time"
 msgstr ""
 
+#. Interface: the panels' edge arrows
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"

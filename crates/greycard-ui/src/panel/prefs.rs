@@ -1191,6 +1191,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             keep(&state.borrow(), |s| s.one_section = on);
         });
     }
+    // The panels' arrows only under the pointer: kept as flipped.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_quiet_arrows_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let on = app.get_quiet_arrows();
+            keep(&state.borrow(), |s| s.quiet_arrows = on);
+        });
+    }
     // The aspect an uncropped frame's crop opens at: kept as chosen.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());

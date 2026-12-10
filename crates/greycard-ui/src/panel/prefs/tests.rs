@@ -2141,3 +2141,73 @@ fn the_wheel_switch_off_only_scrolls() {
     wheel(&app, -60.0, true);
     assert_eq!(app.get_grid_cell(), cell);
 }
+
+/// Hide panel arrows until hovered: a panel's arrow is quiet, the
+/// panel shown or put away by any key, as all three are after Tab,
+/// and still shows under the pointer; flipping the switch changes the
+/// arrow at once.
+#[test]
+fn the_panels_arrows_go_quiet_under_the_switch() {
+    use crate::testing::{press, settle};
+    use slint::platform::{Key, WindowEvent};
+    crate::testing::drawing_backend();
+    let (app, _state, _worker) = develop_window();
+    // Whether the right panel's arrow is drawn: any pixel of its box
+    // unlike the canvas just left of it.
+    let drawn = |app: &App, hover: bool| {
+        settle(app);
+        let arrow = i_slint_backend_testing::ElementHandle::find_by_accessible_label(
+            app,
+            &crate::i18n::text("Right panel"),
+        )
+        .next()
+        .expect("the right panel's arrow");
+        let (at, size) = (arrow.absolute_position(), arrow.size());
+        if hover {
+            app.window().dispatch_event(WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(
+                    at.x + size.width / 2.0,
+                    at.y + size.height / 2.0,
+                ),
+            });
+        }
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        let scale = app.window().scale_factor();
+        let px = |v: f32| (v * scale).round() as usize;
+        let width = shot.width() as usize;
+        let pixel = |x: usize, y: usize| shot.as_slice()[y * width + x];
+        let ground = pixel(px(at.x) - 4, px(at.y + size.height / 2.0));
+        (px(at.y)..px(at.y + size.height))
+            .any(|y| (px(at.x)..px(at.x + size.width)).any(|x| pixel(x, y) != ground))
+    };
+    let flip = |app: &App, on: bool| {
+        app.set_quiet_arrows(on);
+        app.invoke_quiet_arrows_changed();
+    };
+    assert!(!app.get_quiet_arrows(), "off by default");
+    assert!(drawn(&app, false), "off: a showing panel's arrow");
+    flip(&app, true);
+    assert!(!drawn(&app, false), "on: a showing panel's arrow quiet");
+    assert!(drawn(&app, true), "and found under the pointer");
+    flip(&app, false);
+    press(&app, Key::F8);
+    assert!(app.get_right_hidden());
+    assert!(drawn(&app, false), "off: the arrow stays");
+    flip(&app, true);
+    assert!(!drawn(&app, false), "on: quiet at once");
+    assert!(drawn(&app, true), "and found under the pointer");
+    // Tab with the panel away and back: quiet throughout.
+    press(&app, Key::Tab);
+    assert!(!drawn(&app, false), "all away");
+    press(&app, Key::Tab);
+    assert!(app.get_right_hidden(), "F8's panel stays away");
+    assert!(!drawn(&app, false), "still away by hand");
+    // Shown again, still quiet.
+    press(&app, Key::F8);
+    assert!(!app.get_right_hidden());
+    assert!(!drawn(&app, false), "shown again, still quiet");
+    // Off with the panel away: back at once.
+    press(&app, Key::F8);
+    flip(&app, false);
+    assert!(drawn(&app, false), "off again: the arrow back");
+}

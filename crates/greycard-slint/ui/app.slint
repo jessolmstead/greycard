@@ -3250,6 +3250,11 @@ export component App inherits Window {
     /// sections folds the others (`Folds`).
     in-out property <bool> one-section <=> Folds.one-open;
     callback one-section-changed();
+    /// The Settings sheet's switch: every panel's arrow is quiet
+    /// (`EdgeArrow`), shown or put away, as all three are with
+    /// everything away.
+    in-out property <bool> quiet-arrows: false;
+    callback quiet-arrows-changed();
     /// The Settings sheet's Start in: "Last folder" or "Chosen
     /// folder", the chosen folder as shown, and a click on either.
     in-out property <string> start-choice: "Last folder";
@@ -5938,7 +5943,7 @@ export component App inherits Window {
         y: root.arrow-top(self.x, root.left-w + root.arrow-crop-left + root.arrow-crop-width);
         width: 16px;
         height: 40px;
-        quiet: root.all-hidden();
+        quiet: root.all-hidden() || root.quiet-arrows;
         light-ground: root.canvas-light;
         // View menu
         label: @tr("Right panel");
@@ -5977,7 +5982,7 @@ export component App inherits Window {
         y: root.height - root.strip-h - self.height;
         width: 40px;
         height: 16px;
-        quiet: root.all-hidden();
+        quiet: root.all-hidden() || root.quiet-arrows;
         light-ground: root.canvas-light;
         // View menu: the filmstrip
         label: @tr("Filmstrip");
@@ -6865,14 +6870,16 @@ export component App inherits Window {
     // The left pane's arrow, over the grid too, at the grid's edge
     // and the window's middle there: the grid keeps the pane, and the
     // arrow is its way back. Quiet in the loupe with all three away,
-    // as the others, and in the lightbox, which shows nothing but the
-    // pictures until the pointer asks; there its ground is the canvas.
+    // as the others, always under the Settings switch, and in the
+    // lightbox, which shows nothing but the pictures until the
+    // pointer asks; there its ground is the canvas.
     EdgeArrow {
         x: root.left-w;
         y: root.grid-open ? (root.height - self.height) / 2 : root.arrow-top(self.x, root.left-w + root.arrow-crop-left);
         width: 16px;
         height: 40px;
-        quiet: (root.all-hidden() && !root.grid-open) || (root.lightbox && root.grid-open);
+        quiet: (root.all-hidden() && !root.grid-open) || (root.lightbox && root.grid-open)
+            || root.quiet-arrows;
         light-ground: root.canvas-light && (!root.grid-open || root.lightbox);
         label: @tr("Left panel");
         words: root.left-hidden ? @tr("Show panel") : @tr("Hide panel");
@@ -7483,6 +7490,8 @@ export component App inherits Window {
         language-changed => { root.language-changed(); }
         one-section <=> root.one-section;
         one-section-changed => { root.one-section-changed(); }
+        quiet-arrows <=> root.quiet-arrows;
+        quiet-arrows-changed => { root.quiet-arrows-changed(); }
         section-order-moved: root.section-order-moved;
         section-order-reset => { root.section-order-reset(); }
         start-choice <=> root.start-choice;

@@ -103,6 +103,11 @@ pub struct Settings {
     /// others of its tab. Off by default. Written as the switch is
     /// flipped.
     pub one_section: bool,
+    /// Whether the panels' arrows, shown or put away, show only under
+    /// the pointer, as all three do once everything is away. Off by
+    /// default.
+    /// Written as the switch is flipped.
+    pub quiet_arrows: bool,
     /// The grid's cell, logical pixels: the zoom it was left at.
     pub grid_cell: f32,
     /// Whether Ctrl and the wheel size the grid's cells. On by
@@ -841,6 +846,7 @@ impl Default for Settings {
             section_orders: Default::default(),
             shares: Default::default(),
             one_section: false,
+            quiet_arrows: false,
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             lightbox_across: crate::lightbox::ACROSS,
@@ -1458,6 +1464,7 @@ mod tests {
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
+            quiet_arrows: true,
             grid_cell: 256.0,
             grid_wheel: false,
             lightbox_across: 5,
