@@ -156,8 +156,12 @@ opt-level = 3
 # The generated UI is the largest compile in the tree: line tables only
 # take 1.3 to 2 GB off rustc's peak and keep backtraces' line numbers.
 # A debugger shows no local variables inside the generated code.
+# It stays unoptimized when CI raises the workspace to opt-level 1: there
+# it is one unit of 8 to 19 minutes that the rest of the test build
+# waits on (#359). Locally the setting changes nothing.
 [profile.dev.package.greycard-slint]
 debug = "line-tables-only"
+opt-level = 0
 
 # scripts/ort-dylib.sh runs its helper in the dev profile; unoptimized,
 # unpacking the Windows archive's 928 MB through LZMA2 and hashing the
