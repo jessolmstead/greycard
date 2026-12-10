@@ -90,6 +90,22 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
+      - name: The runner's machine
+        # A hosted runner of one label is not always the same machine:
+        # Linux's test step has run at about 57 minutes or about 85,
+        # little between, with clippy slower in the same runs. The image
+        # names itself in the log but not its processor, so say it
+        # here, as a notice the run's annotations keep, to tell a slow
+        # change from a slow runner when comparing timings (#359).
+        run: |
+          case "$RUNNER_OS" in
+            Linux) cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1) ;;
+            macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
+            Windows) cpu=$(powershell -NoProfile -Command \
+              "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name" | tr -d '\r') ;;
+          esac
+          echo "::notice title=Runner machine::$cpu, $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads"
+
       - name: Room to build
         # The hosted image ships .NET, Android and Haskell toolchains
         # this build never uses, some fourteen gigabytes of the disk
