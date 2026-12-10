@@ -145,7 +145,14 @@ jobs:
         # build fingerprint) run here as they did when it was linked in.
         run: scripts/ort-dylib.sh debug
 
-      - name: cargo test
+      # A prebuilt binary at a pinned version, a few seconds; built
+      # from source it is minutes of every run.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: cargo nextest
         # On Linux a GPU test that finds no adapter fails instead of
         # returning, so a broken lavapipe cannot pass the GPU tests by
         # skipping them. The Mac and Windows runners are not held to
@@ -158,11 +165,19 @@ jobs:
         # so a test that cannot find it fails rather than skipping, and
         # a library that lands where the tests do not look turns the
         # run red instead of leaving the runtime paths unchecked.
+        # Under nextest, a process a test over all the binaries at once
+        # (.config/nextest.toml), where cargo test ran the
+        # binaries in turn.
         env:
           GREYCARD_REQUIRE_ORT: '1'
           GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
           WGPU_BACKEND: ${{ runner.os == 'Linux' && 'vulkan' || '' }}
-        run: cargo test --locked
+        run: cargo nextest run --locked --profile ci
+
+      - name: cargo test --doc
+        # nextest runs no doctests. The workspace has none today, and
+        # this is seconds on the build above; one added later runs here.
+        run: cargo test --locked --doc
 
   # The translators' catalogs: the template against the source and each
   # language's placeholders, in seconds with no build. A catalog behind
