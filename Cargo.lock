@@ -1990,6 +1990,7 @@ dependencies = [
  "ort",
  "pollster",
  "rayon",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",
@@ -4908,7 +4909,7 @@ checksum = "1839c82df8c23135a69c027587efada55602a7311af4b5849313062f831630ca"
 [[package]]
 name = "rawler"
 version = "0.8.0"
-source = "git+https://github.com/jessolmstead/dnglab?rev=c4621f2aadcfff6762b89ac381a61d1f188477c0#c4621f2aadcfff6762b89ac381a61d1f188477c0"
+source = "git+https://github.com/jessolmstead/dnglab?rev=c2832e9b8b4e4f635dc15cf3f09e7334aa2771ae#c2832e9b8b4e4f635dc15cf3f09e7334aa2771ae"
 dependencies = [
  "backtrace",
  "bitstream-io",
@@ -5352,9 +5353,9 @@ dependencies = [
 
 [[package]]
 name = "serde_json"
-version = "1.0.154"
+version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7e9cc8b1b85264074fbcc02a88680c4096b1e47df8f739dceb03bf482f04bd6"
+checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
  "itoa",
  "memchr",

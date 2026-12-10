@@ -312,114 +312,114 @@ msgstr ""
 msgid "Edit in"
 msgstr ""
 
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
 msgstr ""
 
 #. Spoken by a screen reader: the typed value of the slider named {}
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its stars
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "{n} star"
 msgid_plural "{n} stars"
 msgstr[0] ""
 msgstr[1] ""
 
 #. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "pick"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "reject"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "green"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "red"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "yellow"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "blue"
 msgstr ""
 
 #. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "purple"
 msgstr ""
 
 #. A thumbnail's tip: the picture is made from the frame's edit
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Showing the edit"
 msgstr ""
 
 #. A thumbnail's tip: the picture is the camera's own preview
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Showing the camera preview"
 msgstr ""
 
 #. A thumbnail's tip and badge: making the picture from the edit failed
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Couldn't render the edit"
 msgstr ""
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Edited"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Exported"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "In a collection"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "With the camera's JPEG"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Frame {} of a stack of {}, open"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Stack of {}"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's version badge
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Version {}"
 msgstr ""
 
 #. Spoken by a screen reader: a scroll bar
-#: crates/greycard-slint/ui/controls.slint
+#: crates/greycard-slint/ui/kit/scroll.slint
 msgid "Scroll"
 msgstr ""
 
@@ -1001,8 +1001,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
-"· Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
+"compare · Enter develops"
 msgstr ""
 
 #. Culling section: the row with the Left and Right buttons
@@ -3269,6 +3269,18 @@ msgid "DOWNLOADS"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Use default"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Move the models there?"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Leave them"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset to defaults"
 msgstr ""
 
@@ -3279,6 +3291,10 @@ msgstr ""
 #. About: the version row
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Version"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Support greycard"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -6072,7 +6088,6 @@ msgstr ""
 msgid "developing... the highlight fill is at work"
 msgstr ""
 
-#. WORDING PENDING the user's approval.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "learned: not on this graphics card"
 msgstr ""
@@ -6125,7 +6140,7 @@ msgstr ""
 msgid "{name} found on {provider} in {seconds} s"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/mask.rs
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "mask: {message}"
 msgstr ""
 
@@ -7289,6 +7304,22 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs
 msgid "Download all ({})"
+msgstr ""
+
+#. Settings, Models: the folder's line while a move runs
+#: crates/greycard-ui/src/panel/models.rs
+msgid "Moving the models..."
+msgstr ""
+
+#. Settings, Models: the folder's line when a chosen folder is
+#. not there (a drive unplugged)
+#: crates/greycard-ui/src/panel/models.rs
+msgid "Cannot find {}"
+msgstr ""
+
+#. Status line: a move of the models' folder left some behind
+#: crates/greycard-ui/src/panel/models.rs
+msgid "some models could not be moved"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/models.rs

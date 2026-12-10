@@ -247,7 +247,10 @@ fn f64_local_contrast(
             texture_radius,
             f64::from(reference::TEXTURE_EPSILON),
         );
-        f64_apply(&mut px, &log, &base, clip_level, |u, b| k * (u - b));
+        let knee = f64::from(reference::TEXTURE_KNEE);
+        f64_apply(&mut px, &log, &base, clip_level, |u, b| {
+            k * knee * ((u - b) / knee).clamp(-9.0, 9.0).tanh()
+        });
     }
     if options.clarity != 0.0 || options.structure != 0.0 {
         f64_box_mean(&mut log, w, h, texture_radius);

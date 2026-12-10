@@ -361,38 +361,190 @@ pub(crate) fn merge_tag_stream(file: impl Read + Seek) -> Result<Option<crate::m
 }
 
 /// Whether a DNG carries its own render (`RawFrame::own_render`), read
-/// from its IFDs with no value read: a gain table map
-/// (`ProfileGainTableMap2` on IFD 0, or `ProfileGainTableMap` on IFD 0
-/// or a SubIFD) and IFD 0's `ProfileToneCurve`, and no merge tag of
+/// from its IFDs with no gain read, by the rule the decode's frame
+/// follows ([`crate::raw::offers_own_render`]) on the tags where the
+/// decoder reads them: `ProfileGainTableMap2` on IFD 0, or
+/// `ProfileGainTableMap` on the raw image's IFD (the first of IFD 0
+/// and its SubIFDs that is a full image, `NewSubFileType` 0, with a
+/// compression rawler reads, as rawler finds it: IFD 0 in a linear
+/// DNG, a SubIFD in an iPhone's); `DNGPrivateData` on IFD 0 that is a
+/// merge tag of ours; and a `BaselineExposure` under a `Software` of
 /// ours. False for a file that is not TIFF-based.
 pub(crate) fn own_render_stream(file: impl Read + Seek) -> Result<bool> {
-    const TONE_CURVE: u16 = 50940;
     const GAIN_TABLE: u16 = 52525;
     const GAIN_TABLE_2: u16 = 52544;
     const SUB_IFDS: u16 = 330;
+    const SOFTWARE: u16 = 305;
+    const BASELINE_EXPOSURE: u16 = 50730;
     let mut tiff = Tiff::new(file)?;
     let head = tiff.read_at(0, 2.min(tiff.len))?;
     if head != b"II" && head != b"MM" {
         return Ok(false);
     }
     let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
-    if find(&ifd0, TONE_CURVE).is_none() || find(&ifd0, TAG_DNG_PRIVATE_DATA).is_some() {
-        return Ok(false);
-    }
-    if find(&ifd0, GAIN_TABLE_2).is_some() || find(&ifd0, GAIN_TABLE).is_some() {
-        return Ok(true);
-    }
-    let subs = find(&ifd0, SUB_IFDS)
-        .and_then(|f| tiff.ints(&f))
-        .unwrap_or_default();
-    for at in subs.into_iter().take(8) {
-        if let Ok(ifd) = tiff.ifd(at as u64, 0, endian)
-            && find(&ifd, GAIN_TABLE).is_some()
-        {
-            return Ok(true);
+    let merged = find(&ifd0, TAG_DNG_PRIVATE_DATA)
+        .filter(|f| matches!(f.typ, 1 | 7))
+        .and_then(|f| tiff.bytes(&f))
+        .and_then(|b| crate::merge::Tag::parse(&b))
+        .is_some();
+    let ours = find(&ifd0, BASELINE_EXPOSURE).is_some()
+        && find(&ifd0, SOFTWARE)
+            .and_then(|f| tiff.ascii(&f))
+            .is_some_and(|s| crate::raw::is_ours(&s));
+    let raw_image = |tiff: &mut Tiff<_>, ifd: &[Field]| {
+        let compression = find(ifd, 259).and_then(|f| tiff.int(&f));
+        let subfile = find(ifd, 254).and_then(|f| tiff.int(&f)).unwrap_or(0);
+        subfile == 0 && matches!(compression, Some(1 | 7 | 8 | 0x884c | 52546))
+    };
+    let mut map = find(&ifd0, GAIN_TABLE_2).is_some();
+    if !map {
+        let mut ifds = vec![ifd0.clone()];
+        let subs = find(&ifd0, SUB_IFDS)
+            .and_then(|f| tiff.ints(&f))
+            .unwrap_or_default();
+        for at in subs.into_iter().take(8) {
+            if let Ok(ifd) = tiff.ifd(at as u64, 0, endian) {
+                ifds.push(ifd);
+            }
+        }
+        if let Some(raw) = ifds.iter().find(|ifd| raw_image(&mut tiff, ifd)) {
+            map = find(raw, GAIN_TABLE).is_some();
         }
     }
-    Ok(false)
+    Ok(crate::raw::offers_own_render(map, ours, merged))
+}
+
+/// A gain table map's tag as one IFD holds it ([`IfdFacts`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapFacts {
+    /// Its count of bytes.
+    pub bytes: u32,
+    /// Points down, across, and of brightness, and the count of gains;
+    /// or why it would not read.
+    pub read: std::result::Result<(u32, u32, u32, usize), String>,
+}
+
+/// The tags of one IFD of a DNG that decide its own render, read from
+/// the file with no decode: what `greycard info` prints.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct IfdFacts {
+    /// Where it is: "IFD 0", "IFD 1", "IFD 0 SubIFD 2".
+    pub name: String,
+    pub new_subfile_type: Option<i64>,
+    pub photometric: Option<i64>,
+    pub size: Option<(i64, i64)>,
+    pub baseline_exposure: Option<f64>,
+    pub baseline_exposure_offset: Option<f64>,
+    pub default_black_render: Option<i64>,
+    /// `ProfileGainTableMap` (52525, 0xCD2D).
+    pub gain_table: Option<MapFacts>,
+    /// `ProfileGainTableMap2` (52544, 0xCD40).
+    pub gain_table_2: Option<MapFacts>,
+    /// `ProfileToneCurve`'s count of points.
+    pub tone_curve_points: Option<u32>,
+    /// `OpcodeList1` to `3`: each list's opcode ids, in order.
+    pub opcode_lists: [Option<Vec<u32>>; 3],
+    /// `DNGPrivateData`'s count of bytes, and whether it is a merge tag
+    /// of ours.
+    pub private_data: Option<(u32, bool)>,
+}
+
+/// Every IFD of a TIFF-based file that [`IfdFacts`] reads: IFD 0 and
+/// its chain, and each one's SubIFDs, eight at most of each.
+pub fn dng_facts_stream(file: impl Read + Seek) -> Result<Vec<IfdFacts>> {
+    const MAX_READ: u64 = 256 << 20;
+    let mut tiff = Tiff::new(file)?;
+    let header = tiff.read_at(0, 8).map_err(|_| note_error("not a TIFF"))?;
+    let endian = match &header[..2] {
+        b"II" => Endian::Little,
+        b"MM" => Endian::Big,
+        _ => return Err(note_error("not a TIFF")),
+    };
+    let big = endian == Endian::Big;
+    let whole = |tiff: &mut Tiff<_>, f: &Field| -> Option<Vec<u8>> {
+        let size = type_size(f.typ)?.checked_mul(f.count as u64)?;
+        (size <= MAX_READ).then(|| tiff.read_at(f.at, size).ok())?
+    };
+    let srational = |tiff: &mut Tiff<_>, f: &Field| -> Option<f64> {
+        let b = tiff.read_at(f.at, 8).ok()?;
+        let (n, d) = (
+            u32_of(endian, &b[0..4]) as i32,
+            u32_of(endian, &b[4..8]) as i32,
+        );
+        (d != 0).then(|| f64::from(n) / f64::from(d))
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut todo: Vec<(String, u64)> = Vec::new();
+    let mut next = u32_of(endian, &header[4..8]) as u64;
+    for i in 0..8 {
+        if next == 0 || !seen.insert(next) {
+            break;
+        }
+        todo.push((format!("IFD {i}"), next));
+        let n = u16_of(endian, &tiff.read_at(next, 2)?) as u64;
+        next = u32_of(endian, &tiff.read_at(next + 2 + 12 * n, 4)?) as u64;
+    }
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < todo.len() {
+        let (name, at) = todo[k].clone();
+        k += 1;
+        let ifd = tiff.ifd(at, 0, endian)?;
+        let mut facts = IfdFacts {
+            name: name.clone(),
+            ..IfdFacts::default()
+        };
+        let int = |tiff: &mut Tiff<_>, tag| find(&ifd, tag).and_then(|f| tiff.int(&f));
+        facts.new_subfile_type = int(&mut tiff, 254);
+        facts.photometric = int(&mut tiff, 262);
+        facts.size = int(&mut tiff, 256).zip(int(&mut tiff, 257));
+        facts.default_black_render = int(&mut tiff, 51110);
+        facts.baseline_exposure = find(&ifd, 50730).and_then(|f| srational(&mut tiff, &f));
+        facts.baseline_exposure_offset = find(&ifd, 51109).and_then(|f| srational(&mut tiff, &f));
+        for (tag, second) in [(52525u16, false), (52544, true)] {
+            let Some(f) = find(&ifd, tag) else { continue };
+            let read = match whole(&mut tiff, &f) {
+                Some(b) => crate::gain_table::GainTableMap::parse(&b, big, second)
+                    .map(|m| (m.points_v, m.points_h, m.points_n, m.gains.len())),
+                None => Err("its bytes would not read".into()),
+            };
+            let map = Some(MapFacts {
+                bytes: f.count,
+                read,
+            });
+            if second {
+                facts.gain_table_2 = map;
+            } else {
+                facts.gain_table = map;
+            }
+        }
+        facts.tone_curve_points = find(&ifd, 50940).map(|f| f.count / 2);
+        facts.private_data = find(&ifd, TAG_DNG_PRIVATE_DATA).map(|f| {
+            let merge = matches!(f.typ, 1 | 7)
+                && tiff
+                    .bytes(&f)
+                    .and_then(|b| crate::merge::Tag::parse(&b))
+                    .is_some();
+            (f.count, merge)
+        });
+        for (i, tag) in [51008u16, 51009, 51022].into_iter().enumerate() {
+            facts.opcode_lists[i] = find(&ifd, tag).and_then(|f| whole(&mut tiff, &f)).map(|b| {
+                crate::opcodes::parse_list(&b)
+                    .iter()
+                    .map(|o| o.id)
+                    .collect()
+            });
+        }
+        if let Some(subs) = find(&ifd, 330).and_then(|f| tiff.ints(&f)) {
+            for (j, s) in subs.into_iter().take(8).enumerate() {
+                if s > 0 && seen.insert(s as u64) {
+                    todo.push((format!("{name} SubIFD {j}"), s as u64));
+                }
+            }
+        }
+        out.push(facts);
+    }
+    Ok(out)
 }
 
 fn read_merge_tag(file: impl Read + Seek) -> Result<Option<crate::merge::Tag>> {
@@ -1246,6 +1398,85 @@ pub fn exposure_lift_path(path: &Path) -> Option<f32> {
     })
 }
 
+/// `FocalLengthIn35mmFormat` (`0xA405`), in millimeters.
+const TAG_FOCAL_LENGTH_IN_35MM: u16 = 0xa405;
+
+/// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,
+/// `0xA405`) from `path`'s EXIF IFD, guarded against a file on a
+/// vanishing volume: `None` when the tag is missing, zero ("unknown"
+/// in EXIF), or the file cannot be read or is not one whose EXIF this
+/// reader walks.
+pub fn focal_length_35mm_path(path: &Path) -> Option<u16> {
+    let read = guarded(
+        || half_copy_at(path),
+        || focal_length_35mm_stream(&mut BufReader::new(File::open(path)?)),
+    );
+    read.unwrap_or_else(|e| {
+        log::debug!("{}: 35 mm focal length: {e}", path.display());
+        None
+    })
+}
+
+/// [`focal_length_35mm_path`] on any seekable source, unguarded.
+pub(crate) fn focal_length_35mm_stream(mut file: impl Read + Seek) -> Result<Option<u16>> {
+    let mut head = [0u8; 16];
+    let n = read_up_to(&mut file, &mut head)?;
+    let head = &head[..n];
+    file.seek(SeekFrom::Start(0))?;
+
+    if head.len() >= 12 && &head[4..8] == b"ftyp" && &head[8..12] == b"crx " {
+        let filebox = FileBox::parse(&mut file).map_err(boxes_error)?;
+        let Some(desc) = filebox.moov.cr3desc else {
+            return Ok(None);
+        };
+        return Ok(desc
+            .cmt2
+            .tiff
+            .get_entry(TAG_FOCAL_LENGTH_IN_35MM)
+            .map(|e| e.force_u16(0))
+            .filter(|&v| v > 0));
+    }
+    if head.starts_with(RAF_MAGIC) {
+        let jpeg = raf_jpeg_head(file)?;
+        let Some(exif) = jpeg_exif(&jpeg) else {
+            return Ok(None);
+        };
+        return tiff_focal_length_35mm(std::io::Cursor::new(exif));
+    }
+    if head.starts_with(&[0xff, 0xd8]) {
+        let len = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(0))?;
+        let jpeg = jpeg_head(&mut file, 0, len)?;
+        let Some(exif) = jpeg_exif(&jpeg) else {
+            return Ok(None);
+        };
+        return tiff_focal_length_35mm(std::io::Cursor::new(exif));
+    }
+    if head.starts_with(b"II") || head.starts_with(b"MM") {
+        return tiff_focal_length_35mm(file);
+    }
+    Ok(None)
+}
+
+fn tiff_focal_length_35mm(file: impl Read + Seek) -> Result<Option<u16>> {
+    let mut tiff = Tiff::new(file)?;
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    let Some(at) = find(&ifd0, TAG_EXIF_IFD)
+        .and_then(|f| tiff.int(&f))
+        .and_then(|v| u64::try_from(v).ok())
+    else {
+        return Ok(None);
+    };
+    let exif = tiff.ifd(at, 0, endian)?;
+    let Some(field) = find(&exif, TAG_FOCAL_LENGTH_IN_35MM) else {
+        return Ok(None);
+    };
+    Ok(tiff
+        .int(&field)
+        .and_then(|v| u16::try_from(v).ok())
+        .filter(|&v| v > 0))
+}
+
 /// The RAF heads [`exposure_lift_path`] opened, on any thread, for the
 /// tests that say a path reads none ([`lift_heads_read_under`]).
 #[cfg(any(test, feature = "testing"))]
@@ -1503,18 +1734,23 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
         }
         style.adaptive.push(Adaptive::known(DRP, false));
     } else {
-        // DynamicRangeSetting: 0 Auto, 1 Manual (DevelopmentDynamicRange
-        // then says 100, 200 or 400), 256 Standard (100%), 512 Wide mode 1
-        // (230%), 513 Wide mode 2 (400%), 32768 Film simulation mode.
-        // Anything above 100 lifts the shadows; Auto picks by the scene.
+        // DynamicRangeSetting: 0 Auto (AutoDynamicRange then says what
+        // the camera chose: 100, 200 or 400), 1 Manual
+        // (DevelopmentDynamicRange says 100, 200 or 400), 256 Standard
+        // (100%), 512 Wide mode 1 (230%), 513 Wide mode 2 (400%), 32768
+        // Film simulation mode. Anything above 100 lifts the shadows;
+        // Auto that picked 100% applied no DR expansion and renders like
+        // Manual DR100.
         let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
         let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
-        style.adaptive.push(match (setting, development) {
-            (Some(0), _) => Adaptive::known(DR, true),
-            (Some(1) | None, Some(100)) => Adaptive::known(DR, false),
-            (Some(1) | None, Some(200 | 400)) => Adaptive::known(DR, true),
-            (Some(256), _) => Adaptive::known(DR, false),
-            (Some(512 | 513), _) => Adaptive::known(DR, true),
+        let auto = get(FUJI_AUTO_DYNAMIC_RANGE);
+        style.adaptive.push(match (setting, development, auto) {
+            (Some(0), _, Some(100)) => Adaptive::known(DR, false),
+            (Some(0), _, _) => Adaptive::known(DR, true),
+            (Some(1) | None, Some(100), _) => Adaptive::known(DR, false),
+            (Some(1) | None, Some(200 | 400), _) => Adaptive::known(DR, true),
+            (Some(256), _, _) => Adaptive::known(DR, false),
+            (Some(512 | 513), _, _) => Adaptive::known(DR, true),
             _ => Adaptive::unknown(DR),
         });
 
@@ -2769,31 +3005,97 @@ pub(crate) mod tests {
         out
     }
 
-    /// A file carries its own render with IFD 0's tone curve and a gain
-    /// table map: the second tag on IFD 0, or the first on IFD 0 or a
-    /// SubIFD, as an iPhone keeps it. Not with the curve or a map alone,
-    /// and not for a merge of ours, which says so in its private data.
+    /// A file carries its own render with a gain table map where the
+    /// decoder reads it: the second tag on IFD 0, or the first on the
+    /// raw image's IFD, a SubIFD as an iPhone keeps it or IFD 0 as a
+    /// Galaxy's linear DNG does, its preview the SubIFD; with IFD 0's
+    /// tone curve or without one. Not with the curve alone, not with the
+    /// first tag on a preview, and not for a file of ours: a merge, which
+    /// says so in its private data, or one whose `Software` is ours
+    /// with a `BaselineExposure`. A maker's own private data is no bar.
     #[test]
-    fn a_dng_with_a_map_and_a_curve_offers_its_own_render() {
+    fn a_dng_with_a_map_offers_its_own_render() {
         let curve = (50940, 11, 4, vec![0; 16]);
         let map2 = (52544, UNDEFINED, 4, vec![0; 4]);
         let map1 = (52525, UNDEFINED, 4, vec![0; 4]);
-        let ours = (TAG_DNG_PRIVATE_DATA, 1, 4, vec![0; 4]);
+        let full = (254, LONG, 1, 0u32.to_le_bytes().to_vec());
+        let preview = (254, LONG, 1, 1u32.to_le_bytes().to_vec());
+        let flat = (259, SHORT, 1, 1u16.to_le_bytes().to_vec());
+        let jpeg = (259, SHORT, 1, 7u16.to_le_bytes().to_vec());
+        let ycbcr = (262, SHORT, 1, 6u16.to_le_bytes().to_vec());
+        let linear = (262, SHORT, 1, 34892u16.to_le_bytes().to_vec());
+        let baseline = (50730, 10, 1, [300i32, 100].map(i32::to_le_bytes).concat());
+        let merge = crate::merge::Tag {
+            kind: "hdr".into(),
+            frames: vec!["a.CR3".into()],
+            ..Default::default()
+        }
+        .to_bytes();
+        let merged = (TAG_DNG_PRIVATE_DATA, 1, merge.len() as u32, merge);
+        let makers = (TAG_DNG_PRIVATE_DATA, 1, 8, b"Samsung\0".to_vec());
+        let software = |s: &str| {
+            let b = format!("{s}\0").into_bytes();
+            (305, 2, b.len() as u32, b)
+        };
         let own = |bytes: Vec<u8>| own_render_stream(Cursor::new(bytes)).unwrap();
-        assert!(own(tiff(&[curve.clone(), map2.clone()])));
-        assert!(own(tiff(&[curve.clone(), map1.clone()])));
-        assert!(!own(tiff(std::slice::from_ref(&curve))));
-        assert!(!own(tiff(std::slice::from_ref(&map2))));
-        assert!(!own(tiff(&[curve.clone(), map2, ours])));
-        // The first tag on the raw image's SubIFD, after IFD 0.
-        let with_sub = |at: u32| vec![curve.clone(), (330, LONG, 1, at.to_le_bytes().to_vec())];
-        let len = ifd_bytes(8, &with_sub(0)).len();
-        let at = 8 + len;
-        let mut file = b"II*\0".to_vec();
-        file.extend_from_slice(&8u32.to_le_bytes());
-        file.extend(ifd_bytes(8, &with_sub(at as u32)));
-        file.extend(ifd_bytes(at, &[map1]));
-        assert!(own(file));
+        let raw0 = |more: &[(u16, u16, u32, Vec<u8>)]| {
+            let mut e = vec![full.clone(), flat.clone(), linear.clone()];
+            e.extend_from_slice(more);
+            tiff(&e)
+        };
+        assert!(own(raw0(&[curve.clone(), map2.clone()])));
+        assert!(own(raw0(&[curve.clone(), map1.clone()])));
+        assert!(!own(raw0(std::slice::from_ref(&curve))));
+        assert!(own(raw0(std::slice::from_ref(&map2))));
+        assert!(own(raw0(&[map1.clone(), baseline.clone(), makers.clone()])));
+        assert!(!own(raw0(&[curve.clone(), map2.clone(), merged.clone()])));
+        assert!(!own(raw0(&[map2.clone(), merged])));
+        assert!(!own(raw0(&[
+            map2.clone(),
+            baseline.clone(),
+            software("greycard 0.14.0")
+        ])));
+        assert!(own(raw0(&[
+            map2.clone(),
+            baseline.clone(),
+            software("Some Phone")
+        ])));
+        // IFD 0 and one SubIFD after it, `sub` given its offset.
+        let with_sub = |ifd0: Vec<(u16, u16, u32, Vec<u8>)>, sub: &[(u16, u16, u32, Vec<u8>)]| {
+            let entries = |at: u32| {
+                let mut e = ifd0.clone();
+                e.push((330, LONG, 1, at.to_le_bytes().to_vec()));
+                e
+            };
+            let at = 8 + ifd_bytes(8, &entries(0)).len();
+            let mut file = b"II*\0".to_vec();
+            file.extend_from_slice(&8u32.to_le_bytes());
+            file.extend(ifd_bytes(8, &entries(at as u32)));
+            file.extend(ifd_bytes(at, sub));
+            file
+        };
+        // An iPhone's: a preview in IFD 0, the raw and its map a SubIFD.
+        let iphone = with_sub(
+            vec![preview.clone(), jpeg.clone(), ycbcr.clone(), curve.clone()],
+            &[full.clone(), flat.clone(), map1.clone()],
+        );
+        assert!(own(iphone));
+        // A Galaxy's: the raw and its map in IFD 0 with its baseline, a
+        // same-size preview the SubIFD.
+        let galaxy = with_sub(
+            vec![
+                full.clone(),
+                flat.clone(),
+                linear.clone(),
+                map1.clone(),
+                baseline.clone(),
+            ],
+            &[preview.clone(), jpeg.clone(), ycbcr.clone()],
+        );
+        assert!(own(galaxy));
+        // The first tag on a preview is not the raw's.
+        let on_preview = with_sub(vec![preview, jpeg, ycbcr, map1], &[full, flat, linear]);
+        assert!(!own(on_preview));
         assert!(!own(b"not a raw at all".to_vec()));
     }
 
@@ -3251,6 +3553,45 @@ pub(crate) mod tests {
             short(FUJI_DYNAMIC_RANGE_SETTING, 0),
         ]);
         assert!(auto.adaptive[0].on);
+        assert!(!auto.is_fixed());
+        assert_eq!(auto.group_key().as_deref(), Some("Fujifilm Provia"));
+
+        for chosen in [200, 400, 300] {
+            let auto_lifted = fuji(&[
+                short(FUJI_FILM_MODE, 0),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+                short(FUJI_AUTO_DYNAMIC_RANGE, chosen),
+            ]);
+            assert_eq!(
+                auto_lifted.adaptive[0],
+                Adaptive::known("Dynamic Range", true),
+                "chosen={chosen}"
+            );
+            assert!(!auto_lifted.is_fixed(), "chosen={chosen}");
+            assert_eq!(
+                auto_lifted.group_key().as_deref(),
+                Some("Fujifilm Provia"),
+                "chosen={chosen}"
+            );
+        }
+    }
+
+    #[test]
+    fn fujifilm_dr_auto_at_100_is_fixed() {
+        let s = fuji(&[
+            short(FUJI_FILM_MODE, 0xb00),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert_eq!(
+            s.adaptive,
+            vec![
+                Adaptive::known("Dynamic Range", false),
+                Adaptive::known("D-Range Priority", false),
+            ]
+        );
+        assert!(s.is_fixed());
+        assert_eq!(s.group_key().as_deref(), Some("Fujifilm Reala Ace"));
     }
 
     #[test]
@@ -5790,5 +6131,54 @@ pub(crate) mod tests {
         b.extend(u64s(0));
         b.extend(text);
         b
+    }
+
+    #[test]
+    fn focal_length_35mm_is_read_from_tiff_jpeg_and_raf() {
+        let with_exif = |entries: &[(u16, u16, u32, Vec<u8>)]| {
+            let exif = tiff(entries);
+            // Put the Exif IFD's entries at offset `8 + 2 + 12 + 4 = 26`.
+            let ifd0 = tiff(&[long(TAG_EXIF_IFD, 26)]);
+            let mut out = ifd0;
+            // Copy Exif IFD starting from its entry count (skip the 8-byte TIFF header).
+            let exif_count = u16::from_le_bytes([exif[8], exif[9]]) as usize;
+            let exif_len = 2 + exif_count * 12 + 4;
+            out.extend_from_slice(&exif[8..8 + exif_len]);
+            out
+        };
+
+        let read = |bytes: &[u8]| focal_length_35mm_stream(std::io::Cursor::new(bytes)).unwrap();
+
+        // TIFF with FocalLengthIn35mmFormat = 70.
+        let tiff_70 = with_exif(&[short(TAG_FOCAL_LENGTH_IN_35MM, 70)]);
+        assert_eq!(read(&tiff_70), Some(70));
+
+        // Zero means unknown in EXIF and is omitted.
+        let tiff_0 = with_exif(&[short(TAG_FOCAL_LENGTH_IN_35MM, 0)]);
+        assert_eq!(read(&tiff_0), None);
+
+        // Missing tag.
+        let tiff_none = with_exif(&[short(0x9000, 1)]);
+        assert_eq!(read(&tiff_none), None);
+
+        // JPEG APP1 Exif\0\0 wrapping the same TIFF.
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+        let seg_len = (2 + 6 + tiff_70.len()) as u16;
+        jpeg.extend_from_slice(&seg_len.to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&tiff_70);
+        jpeg.extend_from_slice(&[0xff, 0xd9]);
+        assert_eq!(read(&jpeg), Some(70));
+
+        // Fujifilm RAF embedding that JPEG.
+        let mut raf = vec![0u8; 92];
+        raf[..16].copy_from_slice(RAF_MAGIC);
+        raf[84..88].copy_from_slice(&92u32.to_be_bytes());
+        raf[88..92].copy_from_slice(&(jpeg.len() as u32).to_be_bytes());
+        raf.extend_from_slice(&jpeg);
+        assert_eq!(read(&raf), Some(70));
+
+        // Non-EXIF bytes.
+        assert_eq!(read(b"\x89PNG\r\n\x1a\n"), None);
     }
 }

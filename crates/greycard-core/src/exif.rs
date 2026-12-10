@@ -26,8 +26,10 @@
 //! travel as the rest of its tags do, and the XMP says nothing of
 //! them. A frame's own title, caption, and location ride with them
 //! ([`Rights::with_frame`]): `dc:title` and `dc:description` (with
-//! `XPTitle` and `ImageDescription` in the EXIF), `photoshop:City`,
-//! `photoshop:State`, `photoshop:Country`, and `Iptc4xmpCore:Location`;
+//! `XPTitle` and `ImageDescription` in the EXIF), its keywords
+//! ([`Rights::with_keywords`]) as `dc:subject` (with `XPKeywords`),
+//! `photoshop:City`, `photoshop:State`, `photoshop:Country`, and
+//! `Iptc4xmpCore:Location`;
 //! and its stars and color label ([`Rights::with_marks`]), `xmp:Rating`
 //! and `xmp:Label`, in the XMP alone. They are what an export with no
 //! source's tags still carries ([`rights_payload`], [`rights_xmp`]):
@@ -67,6 +69,11 @@ pub struct Provenance<'a> {
     pub edit: Option<&'a str>,
     /// The user's author and copyright, over the camera's.
     pub rights: &'a Rights,
+    /// The 35 mm equivalent focal length (`FocalLengthIn35mmFormat`,
+    /// `0xA405`) from the source file, in millimeters: `None` when the
+    /// source had none or was zero, and carried as shot even when
+    /// cropped.
+    pub focal_length_35mm: Option<u16>,
 }
 
 /// Who made a picture and who holds its rights, as the user says
@@ -90,6 +97,9 @@ pub struct Rights {
     /// XMP `dc:description` in its default language, and EXIF
     /// `ImageDescription`. Its line breaks are kept ([`passage`]).
     pub caption: Option<String>,
+    /// XMP `dc:subject`, a bag of flat keywords, and EXIF `XPKeywords`
+    /// (`;` between them). Empty for none ([`keywords`]).
+    pub keywords: Vec<String>,
     /// The location in words, IPTC's: `Iptc4xmpCore:Location`,
     /// `photoshop:City`, `photoshop:State`, `photoshop:Country`.
     pub sublocation: Option<String>,
@@ -110,6 +120,7 @@ pub static NO_RIGHTS: Rights = Rights {
     copyright: None,
     title: None,
     caption: None,
+    keywords: Vec::new(),
     sublocation: None,
     city: None,
     state: None,
@@ -143,6 +154,12 @@ impl Rights {
         self
     }
 
+    /// These with a frame's keywords, as [`keywords`] reads them.
+    pub fn with_keywords<'a>(mut self, words: impl IntoIterator<Item = &'a str>) -> Self {
+        self.keywords = keywords(words);
+        self
+    }
+
     /// These with a frame's stars and the name of its color label: the
     /// stars 1 to 5, none for 0 (unrated) or past 5; the label read as
     /// [`statement`] does, empty for none. A reject is the consumer's
@@ -162,6 +179,11 @@ impl Rights {
             copyright: or(self.copyright, &under.copyright),
             title: or(self.title, &under.title),
             caption: or(self.caption, &under.caption),
+            keywords: if self.keywords.is_empty() {
+                under.keywords.clone()
+            } else {
+                self.keywords
+            },
             sublocation: or(self.sublocation, &under.sublocation),
             city: or(self.city, &under.city),
             state: or(self.state, &under.state),
@@ -176,12 +198,13 @@ impl Rights {
     }
 
     /// Whether any `dc:` property is said: the author, the copyright,
-    /// the title, or the caption.
+    /// the title, the caption, or the keywords.
     fn says_dc(&self) -> bool {
         self.author.is_some()
             || self.copyright.is_some()
             || self.title.is_some()
             || self.caption.is_some()
+            || !self.keywords.is_empty()
     }
 
     /// Whether any of the city, the state, and the country is said,
@@ -197,14 +220,15 @@ impl Rights {
     }
 
     /// Only what the EXIF carries: the author, the copyright, the
-    /// title, and the caption. The location, the stars, and the label
-    /// are the XMP's alone.
+    /// title, the caption, and the keywords. The location, the stars,
+    /// and the label are the XMP's alone.
     fn in_exif(&self) -> Rights {
         Rights {
             author: self.author.clone(),
             copyright: self.copyright.clone(),
             title: self.title.clone(),
             caption: self.caption.clone(),
+            keywords: self.keywords.clone(),
             ..Rights::default()
         }
     }
@@ -274,6 +298,44 @@ pub fn passage(text: &str) -> Option<String> {
     cut(&spaced, PASSAGE_MAX)
 }
 
+/// The most of one keyword kept, in bytes: IPTC's own limit for a
+/// keyword.
+pub const KEYWORD_MAX: usize = 64;
+
+/// The most keywords kept.
+pub const KEYWORDS_MAX: usize = 200;
+
+/// The most bytes of keywords kept, all told, as the XMP writes them
+/// escaped: with `XPKeywords`' UTF-16 copy, still room in a JPEG's
+/// 64 KB segments.
+pub const KEYWORDS_BYTES: usize = 4000;
+
+/// A frame's keywords, as they are written: each as [`statement`] reads
+/// it but cut at [`KEYWORD_MAX`] bytes, the empty ones dropped, each
+/// once whatever its case, in order; and no more than [`KEYWORDS_MAX`]
+/// of them or [`KEYWORDS_BYTES`] all told, escaped, the rest left off
+/// whole. A hand-edited sidecar cannot bloat an export: an `&` is five
+/// bytes in the packet, and counted as five.
+pub fn keywords<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut bytes = 0;
+    for word in words {
+        let Some(word) = statement(word).and_then(|w| cut(&w, KEYWORD_MAX)) else {
+            continue;
+        };
+        if out.iter().any(|k| k.to_lowercase() == word.to_lowercase()) {
+            continue;
+        }
+        let size = escape(&word).len();
+        if out.len() == KEYWORDS_MAX || bytes + size > KEYWORDS_BYTES {
+            break;
+        }
+        bytes += size;
+        out.push(word);
+    }
+    out
+}
+
 /// `s`, trimmed, cut at `max` bytes on a character's boundary; None
 /// when nothing is left.
 fn cut(s: &str, max: usize) -> Option<String> {
@@ -326,6 +388,13 @@ fn dc_properties(rights: &Rights) -> String {
             ));
             p.push_str(&format!("    </rdf:Alt>\n   </dc:{name}>\n"));
         }
+    }
+    if !rights.keywords.is_empty() {
+        p.push_str("   <dc:subject>\n    <rdf:Bag>\n");
+        for k in &rights.keywords {
+            p.push_str(&format!("     <rdf:li>{}</rdf:li>\n", escape(k)));
+        }
+        p.push_str("    </rdf:Bag>\n   </dc:subject>\n");
     }
     for (name, text) in [
         ("photoshop:City", &rights.city),
@@ -385,9 +454,10 @@ pub fn rights_xmp(rights: &Rights) -> Option<String> {
 }
 
 /// The EXIF payload of an export that carries nothing else, laid out
-/// as [`payload`]'s: `Artist`, `Copyright`, `ImageDescription`, and
-/// `XPTitle` in the root directory, as said, and no other tag. None
-/// when none of them is said; a location alone makes no EXIF.
+/// as [`payload`]'s: `Artist`, `Copyright`, `ImageDescription`,
+/// `XPTitle`, and `XPKeywords` in the root directory, as said, and no
+/// other tag. None when none of them is said; a location alone makes
+/// no EXIF.
 pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
     if rights.in_exif().is_empty() {
         return Ok(None);
@@ -403,8 +473,9 @@ pub fn rights_payload(rights: &Rights) -> Result<Option<Vec<u8>>> {
 }
 
 /// The said author and copyright into the root directory, over
-/// whatever is there; and the caption as `ImageDescription` and the
-/// title as Windows' `XPTitle` (UTF-16, little-endian, ended by a NUL).
+/// whatever is there; the caption as `ImageDescription`; and the
+/// title and the keywords as Windows' `XPTitle` and `XPKeywords`
+/// (UTF-16, little-endian, ended by a NUL; the keywords split by `;`).
 /// The location has no EXIF tag of its own.
 fn put_rights(root: &mut DirectoryWriter, rights: &Rights) {
     if let Some(a) = &rights.author {
@@ -416,13 +487,18 @@ fn put_rights(root: &mut DirectoryWriter, rights: &Rights) {
     if let Some(c) = &rights.caption {
         root.add_tag(ExifTag::ImageDescription, c.as_str());
     }
-    if let Some(t) = &rights.title {
-        let bytes: Vec<u8> = t
-            .encode_utf16()
+    let ucs2 = |t: &str| -> Vec<u8> {
+        t.encode_utf16()
             .chain([0])
             .flat_map(u16::to_le_bytes)
-            .collect();
-        root.add_tag(ExifTag::XPTitle, Value::Byte(bytes));
+            .collect()
+    };
+    if let Some(t) = &rights.title {
+        root.add_tag(ExifTag::XPTitle, Value::Byte(ucs2(t)));
+    }
+    if !rights.keywords.is_empty() {
+        let words = rights.keywords.join(";");
+        root.add_tag(ExifTag::XPKeywords, Value::Byte(ucs2(&words)));
     }
 }
 
@@ -910,6 +986,9 @@ fn fill<W: Write + Seek>(
     );
     exif.add_untyped_tag(PIXEL_X_DIMENSION, Value::Long(vec![provenance.width]));
     exif.add_untyped_tag(PIXEL_Y_DIMENSION, Value::Long(vec![provenance.height]));
+    if let Some(focal) = provenance.focal_length_35mm.filter(|&f| f > 0) {
+        exif.add_tag(ExifTag::FocalLengthIn35mmFormat, focal);
+    }
     Ok(())
 }
 
@@ -1162,6 +1241,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (root, exif) = read(&bytes);
@@ -1242,6 +1322,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         };
         let lens_of = |exif: &IFD| {
             (
@@ -1310,6 +1391,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (root, exif) = read(&bytes);
@@ -1345,6 +1427,7 @@ mod tests {
                 output: Some("TIFF 16-bit, Rec.2020"),
                 edit: Some("{\"version\": 2}"),
                 rights: &NO_RIGHTS,
+                focal_length_35mm: None,
             }),
         )
         .unwrap();
@@ -1414,6 +1497,7 @@ mod tests {
             output: Some("TIFF, ProPhoto RGB"),
             edit: Some("{\"version\": 2}"),
             rights: &rights,
+            focal_length_35mm: None,
         };
         let tags = Tags::Provenance(&provenance);
         // Offsets differ with the strips' sizes, and so where each value
@@ -1491,6 +1575,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         };
         let tags = Tags::Provenance(&provenance);
         write_grey16_tiff_tagged(&mut file, w, h, &data, Some(&icc), tags).unwrap();
@@ -1538,6 +1623,7 @@ mod tests {
             output: Some("JPEG quality 88"),
             edit,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         }
     }
 
@@ -1687,6 +1773,7 @@ mod tests {
             output: None,
             edit: None,
             rights: &NO_RIGHTS,
+            focal_length_35mm: None,
         })
         .unwrap();
         let (_, exif) = read(&bytes);
@@ -2080,5 +2167,236 @@ mod tests {
         let under = Rights::default().with_marks(2, "Red");
         let over = Rights::default().with_marks(0, "").over(&under);
         assert_eq!((over.rating, over.label.as_deref()), (Some(2), Some("Red")));
+    }
+
+    /// `FocalLengthIn35mmFormat` rides on `Provenance` into both the
+    /// EXIF payload and the 16-bit TIFF, and `0` or `None` is omitted.
+    #[test]
+    fn focal_length_35mm_is_written_when_nonzero() {
+        let m = metadata();
+        let make = |focal| Provenance {
+            metadata: &m,
+            software: "greycard test",
+            width: 4,
+            height: 3,
+            srgb: true,
+            written: None,
+            source_name: None,
+            output: None,
+            edit: None,
+            rights: &NO_RIGHTS,
+            focal_length_35mm: focal,
+        };
+
+        let (_, exif) = read(&payload(&make(Some(70))).unwrap());
+        assert_eq!(
+            exif.get_entry(ExifTag::FocalLengthIn35mmFormat)
+                .unwrap()
+                .force_u16(0),
+            70
+        );
+
+        let mut tiff = Cursor::new(Vec::new());
+        write_rgb16_tiff(&mut tiff, 4, 3, &[0; 36], None, Some(&make(Some(70)))).unwrap();
+        let (_, exif) = read(&tiff.into_inner());
+        assert_eq!(
+            exif.get_entry(ExifTag::FocalLengthIn35mmFormat)
+                .unwrap()
+                .force_u16(0),
+            70
+        );
+
+        for omitted in [None, Some(0)] {
+            let (_, exif) = read(&payload(&make(omitted)).unwrap());
+            assert!(exif.get_entry(ExifTag::FocalLengthIn35mmFormat).is_none());
+        }
+    }
+
+    /// The keywords of `packet`'s `dc:subject`, each `rdf:li` of its
+    /// bag in order, as a strict reader parses them.
+    fn subjects(packet: &str) -> Vec<String> {
+        let doc = roxmltree::Document::parse(packet).unwrap_or_else(|e| panic!("{e}: {packet}"));
+        let Some(subject) = doc
+            .descendants()
+            .find(|n| n.tag_name().namespace() == Some(DC) && n.tag_name().name() == "subject")
+        else {
+            return Vec::new();
+        };
+        let bag = subject
+            .children()
+            .find(|n| n.has_tag_name("Bag"))
+            .expect("a bag");
+        bag.children()
+            .filter(|n| n.has_tag_name("li"))
+            .map(|n| n.text().unwrap_or_default().to_string())
+            .collect()
+    }
+
+    /// `XPKeywords` in `root`, as UTF-16 read back, without its NUL.
+    fn xp_keywords(root: &IFD) -> Option<String> {
+        match &root.get_entry(ExifTag::XPKeywords)?.value {
+            Value::Byte(b) => {
+                let units: Vec<u16> = b
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
+                assert_eq!(units.last(), Some(&0));
+                String::from_utf16(&units[..units.len() - 1]).ok()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A frame's keywords go into `dc:subject` as a bag, escaped, in
+    /// every script, and into `XPKeywords` split by `;`; in both packets,
+    /// both payloads, and a TIFF.
+    #[test]
+    fn a_frames_keywords_go_into_the_subject_and_xp_keywords() {
+        let m = metadata();
+        let words = [
+            "Fish & <chips>",
+            "\"quoted\" 'one'",
+            "港の夕暮れ",
+            "Ελλάδα",
+            "a\u{1}b",
+        ];
+        let r = framed().with_keywords(words);
+        let want = [
+            "Fish & <chips>",
+            "\"quoted\" 'one'",
+            "港の夕暮れ",
+            "Ελλάδα",
+            "a b",
+        ];
+        assert_eq!(r.keywords, want);
+        for packet in packets(&r) {
+            assert!(packet.contains("<rdf:li>Fish &amp; &lt;chips&gt;</rdf:li>"));
+            assert_eq!(subjects(&packet), want, "{packet}");
+            assert_eq!(packet.matches("xmlns:dc=").count(), 1, "{packet}");
+        }
+        let p = Provenance {
+            rights: &r,
+            ..provenance(&m, None)
+        };
+        let mut tiff = Cursor::new(Vec::new());
+        write_rgb16_tiff_tagged(&mut tiff, 2, 2, &[0u16; 12], None, Tags::Rights(&r)).unwrap();
+        for bytes in [
+            payload(&p).unwrap(),
+            rights_payload(&r).unwrap().unwrap(),
+            tiff.into_inner(),
+        ] {
+            let reader = GenericTiffReader::new_with_buffer(&bytes, 0, 0, None).unwrap();
+            assert_eq!(xp_keywords(reader.root_ifd()), Some(want.join(";")));
+        }
+        // Keywords alone make an EXIF and a packet of `dc:` alone.
+        let alone = Rights::default().with_keywords(["harbor"]);
+        assert!(rights_payload(&alone).unwrap().is_some());
+        let packet = rights_xmp(&alone).unwrap();
+        assert_eq!(subjects(&packet), ["harbor"]);
+        assert!(!packet.contains("photoshop") && !packet.contains("xmlns:xmp="));
+    }
+
+    /// No keywords, or only blank ones, write exactly what was written
+    /// before exports carried keywords: no `dc:subject`, no
+    /// `XPKeywords`, and every byte the same.
+    #[test]
+    fn no_keywords_write_what_was_written_before() {
+        let m = metadata();
+        for none in [Vec::new(), vec!["", "  ", "\u{1}"]] {
+            let before = framed();
+            let after = framed().with_keywords(none.iter().copied());
+            assert_eq!(after, before);
+            assert!(after.keywords.is_empty());
+            let p = |r| Provenance {
+                rights: r,
+                ..provenance(&m, Some("edit"))
+            };
+            assert_eq!(xmp(&p(&after), None), xmp(&p(&before), None));
+            assert_eq!(rights_xmp(&after), rights_xmp(&before));
+            assert_eq!(payload(&p(&after)).unwrap(), payload(&p(&before)).unwrap());
+            assert_eq!(
+                rights_payload(&after).unwrap(),
+                rights_payload(&before).unwrap()
+            );
+            for packet in packets(&after) {
+                assert!(!packet.contains("subject"), "{packet}");
+            }
+            let (root, _) = read(&payload(&p(&after)).unwrap());
+            assert!(root.get_entry(ExifTag::XPKeywords).is_none());
+        }
+        assert!(Rights::default().with_keywords([" "]).is_empty());
+    }
+
+    /// A keyword is cut at IPTC's 64 bytes on a character's boundary,
+    /// each is kept once whatever its case, and the list stops at the
+    /// count and the bytes allowed, so a hand-edited sidecar cannot
+    /// bloat an export.
+    #[test]
+    fn keywords_are_bounded() {
+        let long = "é".repeat(40);
+        assert_eq!(keywords([long.as_str()]), ["é".repeat(32)]);
+        assert_eq!(
+            keywords(["Sea", "sea", " SEA ", "Ελλάδα", "ΕΛΛΆΔΑ"]),
+            ["Sea", "Ελλάδα"]
+        );
+
+        let many: Vec<String> = (0..1000).map(|i| format!("k{i}")).collect();
+        let kept = keywords(many.iter().map(String::as_str));
+        assert_eq!(kept.len(), KEYWORDS_MAX);
+        assert_eq!(kept[..3], ["k0", "k1", "k2"]);
+
+        let big: Vec<String> = (0..1000)
+            .map(|i| format!("{i:03}{}", "x".repeat(61)))
+            .collect();
+        let kept = keywords(big.iter().map(String::as_str));
+        let bytes: usize = kept.iter().map(String::len).sum();
+        assert!(bytes <= KEYWORDS_BYTES && bytes + KEYWORD_MAX > KEYWORDS_BYTES);
+        assert!(kept.iter().all(|k| k.len() == KEYWORD_MAX));
+
+        // What is written stays small whatever the sidecar held.
+        let r = Rights::default().with_keywords(big.iter().map(String::as_str));
+        assert!(rights_xmp(&r).unwrap().len() < 2 * KEYWORDS_BYTES);
+        assert!(rights_payload(&r).unwrap().unwrap().len() < 3 * KEYWORDS_BYTES);
+    }
+
+    /// A frame's keywords are its own; with none, the ones under it
+    /// stand.
+    #[test]
+    fn a_frames_keywords_go_over_the_settings() {
+        let under = Rights::default().with_keywords(["under"]);
+        let frame = Rights::default().with_keywords(["frame"]);
+        assert_eq!(frame.over(&under).keywords, ["frame"]);
+        assert_eq!(Rights::default().over(&under).keywords, ["under"]);
+    }
+
+    /// The bytes a keyword counts against [`KEYWORDS_BYTES`] are the
+    /// packet's, escaped: keywords of `&` alone stay as small in the XMP
+    /// as plain ones, and every field said at its most still makes a
+    /// JPEG whose packet's segment fits.
+    #[test]
+    fn keywords_are_bounded_as_the_packet_writes_them() {
+        let words: Vec<String> = (0..300).map(|i| format!("{i}{}", "&".repeat(60))).collect();
+        let r = Rights::default().with_keywords(words.iter().map(String::as_str));
+        let escaped: usize = r.keywords.iter().map(|k| escape(k).len()).sum();
+        assert!(escaped <= KEYWORDS_BYTES, "{escaped}");
+        let alone = rights_xmp(&r).unwrap().len();
+        assert!(alone < 3 * KEYWORDS_BYTES, "{alone}");
+
+        let most = "&".repeat(2000);
+        let names = "&;".repeat(512);
+        let full = Rights::new(&names, &most)
+            .with_frame(&most, &most, [&most, &most, &most, &most])
+            .with_keywords(words.iter().map(String::as_str));
+        let m = metadata();
+        let name = "&".repeat(255);
+        let p = Provenance {
+            rights: &full,
+            source_name: Some(&name),
+            ..provenance(&m, Some("edit"))
+        };
+        let packet = xmp(&p, Some(JPEG_PACKET_LIMIT));
+        assert!(packet.len() <= JPEG_PACKET_LIMIT, "{}", packet.len());
     }
 }

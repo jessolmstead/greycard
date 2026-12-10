@@ -18,16 +18,16 @@ pub(super) const HLG: u16 = 18;
 
 /// One box: its four-character type and its body, which for a box the
 /// head cuts short is what the head holds.
-struct Item<'a> {
-    kind: [u8; 4],
-    body: &'a [u8],
+pub(super) struct Item<'a> {
+    pub(super) kind: [u8; 4],
+    pub(super) body: &'a [u8],
     /// Whether the head holds all of the box.
-    whole: bool,
+    pub(super) whole: bool,
 }
 
 /// The boxes of `buf`, one after the other, to the first one that does
 /// not parse.
-fn boxes(mut buf: &[u8]) -> impl Iterator<Item = Item<'_>> {
+pub(super) fn boxes(mut buf: &[u8]) -> impl Iterator<Item = Item<'_>> {
     std::iter::from_fn(move || {
         let head = buf.get(..8)?;
         let size = u32::from_be_bytes(head[..4].try_into().ok()?);
@@ -198,47 +198,7 @@ pub(super) fn is_hdr(head: &[u8]) -> bool {
 pub(super) mod tests {
     use super::*;
 
-    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
-        out.extend(kind);
-        out.extend(body);
-        out
-    }
-
-    /// A HEIF's head with a primary item (id 7) and another (id 8).
-    /// The other has a PQ `colr`; the primary has an `ispe` and then
-    /// the `colr` the code points say, or no `colr` for `None`.
-    pub(crate) fn head(nclx: Option<(u16, u16, u16)>) -> Vec<u8> {
-        let colr = |(p, t, m): (u16, u16, u16)| {
-            let mut body = b"nclx".to_vec();
-            for v in [p, t, m] {
-                body.extend(v.to_be_bytes());
-            }
-            body.push(0x80);
-            boxed(b"colr", &body)
-        };
-        let mut ipco = boxed(b"ispe", &[0; 12]);
-        ipco.extend(colr((9, PQ, 9)));
-        // Version 0, flags 0, two entries: item 8 has property 2; item
-        // 7 has the `ispe` and, if it has one, a `colr` after the other's.
-        let mut ipma = vec![0, 0, 0, 0, 0, 0, 0, 2];
-        ipma.extend([0, 8, 1, 2]);
-        match nclx {
-            Some(code_points) => {
-                ipco.extend(colr(code_points));
-                ipma.extend([0, 7, 2, 1, 3]);
-            }
-            None => ipma.extend([0, 7, 1, 1]),
-        }
-        let mut iprp = boxed(b"ipco", &ipco);
-        iprp.extend(boxed(b"ipma", &ipma));
-        let mut meta = vec![0; 4];
-        meta.extend(boxed(b"pitm", &[0, 0, 0, 0, 0, 7]));
-        meta.extend(boxed(b"iprp", &iprp));
-        let mut file = boxed(b"ftyp", b"heic\0\0\0\0mif1heic");
-        file.extend(boxed(b"meta", &meta));
-        file
-    }
+    pub(crate) use crate::testing::heif::{boxed, head};
 
     #[test]
     fn the_primary_items_transfer_is_read_from_its_own_property() {

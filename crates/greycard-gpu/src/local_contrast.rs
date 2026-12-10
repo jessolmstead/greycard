@@ -75,7 +75,8 @@ struct Params {
     structure_k: f32,
     structure_step: u32,
     knee: f32,
-    _pad: [u32; 3],
+    texture_knee: f32,
+    _pad: [u32; 2],
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 112);
@@ -144,19 +145,21 @@ impl Pipelines {
         });
         use wgpu::StorageTextureAccess::{ReadWrite, WriteOnly};
         use wgpu::TextureFormat::{R32Float, Rgba16Float};
-        let write = || storage_texture(R32Float, WriteOnly);
+        // Use `ReadWrite` even for write-only r32float destinations so wgpu's
+        // DX12 backend emits a UAV barrier before subsequent `ReadWrite` passes
+        // (gfx-rs/wgpu#10632); see `local_contrast.wgsl`.
         let both = || storage_texture(R32Float, ReadWrite);
         // The bindings as the shader numbers them; each layout the
         // subset its kernels use.
         let log_layout = layout_at(
             device,
             "local contrast log",
-            &[(0, uniform(true)), (2, write()), (9, PICTURE)],
+            &[(0, uniform(true)), (2, both()), (9, PICTURE)],
         );
         let plane_layout = layout_at(
             device,
             "local contrast plane",
-            &[(0, uniform(true)), (1, SAMPLED), (2, write())],
+            &[(0, uniform(true)), (1, SAMPLED), (2, both())],
         );
         let blocks_layout = layout_at(
             device,
@@ -164,9 +167,9 @@ impl Pipelines {
             &[
                 (0, uniform(true)),
                 (1, SAMPLED),
-                (2, write()),
-                (3, write()),
-                (4, write()),
+                (2, both()),
+                (3, both()),
+                (4, both()),
             ],
         );
         let coef_layout = layout_at(
@@ -190,7 +193,7 @@ impl Pipelines {
             "local contrast gain",
             &[
                 (0, uniform(true)),
-                (2, write()),
+                (2, both()),
                 (9, PICTURE),
                 (10, SAMPLED),
                 (11, SAMPLED),
@@ -202,7 +205,7 @@ impl Pipelines {
             "local contrast structure top",
             &[
                 (0, uniform(true)),
-                (2, write()),
+                (2, both()),
                 (10, SAMPLED),
                 (11, SAMPLED),
                 (12, SAMPLED),
@@ -939,6 +942,7 @@ impl Context {
             floor: reference::FLOOR,
             clip_fade: reference::CLIP_FADE,
             knee: reference::STRUCTURE_KNEE,
+            texture_knee: reference::TEXTURE_KNEE,
             ..Default::default()
         };
         let uniforms = Uniforms::new(&self.device, "local contrast params", 64);

@@ -43,6 +43,7 @@ mod open_note;
 mod owners;
 mod panel;
 mod panes;
+mod picture_tip;
 mod preparing;
 mod report;
 mod roots;
@@ -648,7 +649,8 @@ struct Cli {
     #[arg(long, value_name = "DIR")]
     backup: Option<PathBuf>,
     /// The names --import gives, a pattern of {date}, {yyyy}, {mm},
-    /// {dd}, {name}, {camera}, {seq} and {folder} with any text
+    /// {dd}, {hours}, {mins}, {secs}, {ms}, {name}, {camera}, {seq}
+    /// and {folder} with any text
     /// between; {name} without it
     #[arg(long, value_name = "PATTERN")]
     name: Option<String>,
@@ -975,6 +977,7 @@ impl State {
                 pictures: Default::default(),
                 saved_since: Default::default(),
                 asked_again: Default::default(),
+                answer_began: Default::default(),
                 thumb_asked: vec![worker::THUMB_WIDTH; count],
                 thumb_want: worker::THUMB_WIDTH,
                 reframed: Default::default(),
@@ -1208,6 +1211,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
+    picture_tip::install(app, &state);
     panel::edit_in::install(app, &state, &worker);
     panel::versions::install(app, &state, &worker);
     panel::import::install(app, &state, &worker);

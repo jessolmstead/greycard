@@ -22,6 +22,7 @@ use greycard_core::develop::sharpen::{
     SharpenOptions, SharpenStats, sharpen_delta, sharpen_with_delta, sharpen_with_mask,
 };
 use greycard_core::develop::warp::{WarpPlacement, apply_warps};
+use greycard_core::develop::xtrans::Passes;
 use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared,
     prepare_with,
@@ -1943,10 +1944,7 @@ fn start(
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
                 eight_bit: false,
-                own_curve: frame
-                    .own_render()
-                    .then(|| frame.dng.tone_curve.clone())
-                    .flatten(),
+                own_curve: frame.own_curve(),
                 stepped_down: false,
             },
         ),
@@ -2219,52 +2217,18 @@ fn attempt(
                         let Step::Op(stage) = step else {
                             unreachable!()
                         };
-                        match e {
-                            greycard_gpu::Error::Unsupported(why) => {
-                                log::info!("the {} on the CPU: {why}", stage.name());
-                            }
-                            // The demosaic's working set is made for
-                            // its run and is the largest of any op's,
-                            // and the denoise's, the defringe's, and the
-                            // X-Trans CA's are made for their runs too:
-                            // a card too small for any of them says so
-                            // with an error of its own, which is the
-                            // picture's and not the device's.
-                            e @ greycard_gpu::Error::Gpu { .. }
-                                if matches!(
-                                    stage,
-                                    Stage::Demosaic(..) | Stage::Denoise(_) | Stage::Defringe(_)
-                                ) || (matches!(stage, Stage::Ca(_)) && on_xtrans(&st)) =>
-                            {
-                                log::warn!(
-                                    "the GPU's {}: {e}; the CPU's for this frame",
-                                    stage.name()
-                                );
-                                ctx.release();
-                            }
-                            e if keeps_device(hold, &e) => {
-                                log::warn!(
-                                    "the GPU's {}: {e}; this frame on the CPU",
-                                    stage.name()
-                                );
-                                ctx.release();
-                                plan[i..].iter_mut().for_each(|p| *p = Place::Cpu);
-                            }
-                            e => {
-                                log::warn!(
-                                    "the GPU's {}: {e}; the CPU's from now on",
-                                    stage.name()
-                                );
-                                if let Some(ctx) = gpu.take() {
-                                    ctx.release();
-                                }
-                                kept.forget_device();
-                                plan[i..].iter_mut().for_each(|p| *p = Place::Cpu);
-                            }
-                        }
+                        // The demosaic's working set is made for its
+                        // run and is the largest of any op's, and the
+                        // denoise's, the defringe's, and the X-Trans
+                        // CA's are made for their runs too.
+                        let own = matches!(
+                            stage,
+                            Stage::Demosaic(..) | Stage::Denoise(_) | Stage::Defringe(_)
+                        ) || (matches!(stage, Stage::Ca(_)) && on_xtrans(&st));
+                        device_failed(stage.name(), e, own, hold, gpu, kept, &mut plan[i..]);
                         places.push(Place::Cpu);
                         let started = Instant::now();
-                        cpu_op(stage, input, &mut st, models, &mut walked, hold)?;
+                        cpu_op(stage, input, &mut st, models, &mut walked, hold, None)?;
                         walked
                             .seconds
                             .push((stage.name(), started.elapsed().as_secs_f64()));
@@ -2304,7 +2268,34 @@ fn attempt(
             Step::Op(stage) => {
                 places.push(Place::Cpu);
                 let started = Instant::now();
-                cpu_op(stage, input, &mut st, models, &mut walked, hold)?;
+                // The learned denoiser runs on its own providers; its
+                // pair's plain demosaic goes where the plan put the
+                // demosaic it stands in for.
+                let mut lent = gpu
+                    .as_ref()
+                    .filter(|_| matches!(stage, Stage::Learned(_)) && plan[i] == Place::Gpu)
+                    .map(Lent::new);
+                cpu_op(
+                    stage,
+                    input,
+                    &mut st,
+                    models,
+                    &mut walked,
+                    hold,
+                    lent.as_mut(),
+                )?;
+                // A step with a part run on the device is the device's,
+                // so a point it keeps serves only a plan that puts it
+                // there.
+                if lent.as_ref().is_some_and(|l| l.ran) {
+                    *places.last_mut().expect("pushed above") = Place::Gpu;
+                }
+                // The pair's demosaic is the demosaic's, working set
+                // and all; the rest of the frame goes where its error
+                // says.
+                if let Some(e) = lent.and_then(|l| l.failed) {
+                    device_failed(stage.name(), e, true, hold, gpu, kept, &mut plan[i + 1..]);
+                }
                 walked
                     .seconds
                     .push((stage.name(), started.elapsed().as_secs_f64()));
@@ -2452,8 +2443,138 @@ thread_local! {
     pub(crate) static FAIL_AT_BY_TEST: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
+/// `method`'s device version on `prepared`'s mosaic, the dual's
+/// threshold as the reference's demosaic takes it (the measured
+/// noise's, through the gains); [`greycard_gpu::Error::Unsupported`]
+/// for a method with none, or a frame with no mosaic.
+fn demosaic_on_device(
+    ctx: &greycard_gpu::Context,
+    method: DemosaicMethod,
+    prepared: &Prepared,
+    settings: &DevelopSettings,
+) -> greycard_gpu::Result<Vec<f32>> {
+    let Some(pattern) = prepared.pattern.as_ref() else {
+        return Err(greycard_gpu::Error::Unsupported(
+            "a file with no mosaic".into(),
+        ));
+    };
+    let (samples, w, h) = (&prepared.samples, prepared.width, prepared.height);
+    let contrast =
+        || core_develop::dual_contrast(settings, prepared.noise.as_ref(), prepared.gains);
+    match method {
+        DemosaicMethod::Rcd => ctx.demosaic_rcd(samples, w, h, pattern),
+        DemosaicMethod::Vng4 => ctx.demosaic_vng4(samples, w, h, pattern),
+        DemosaicMethod::Amaze => ctx.demosaic_amaze(samples, w, h, pattern),
+        DemosaicMethod::RcdVng4 => ctx.demosaic_rcd_dual(samples, w, h, pattern, contrast()),
+        DemosaicMethod::AmazeVng4 => ctx.demosaic_amaze_dual(samples, w, h, pattern, contrast()),
+        DemosaicMethod::Markesteijn1 => {
+            ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::One)
+        }
+        DemosaicMethod::Markesteijn3 => {
+            ctx.demosaic_markesteijn(samples, w, h, pattern, Passes::Three)
+        }
+        m => Err(greycard_gpu::Error::Unsupported(format!(
+            "{} has no device version",
+            m.name()
+        ))),
+    }
+}
+
+/// The device lent to a CPU stage for a part of its work, and what
+/// came of it, for the walk to record and judge.
+struct Lent<'a> {
+    ctx: &'a greycard_gpu::Context,
+    /// Whether the part ran there.
+    ran: bool,
+    /// The device's error, other than a decline, before the CPU took
+    /// the part over.
+    failed: Option<greycard_gpu::Error>,
+}
+
+impl<'a> Lent<'a> {
+    fn new(ctx: &'a greycard_gpu::Context) -> Self {
+        Self {
+            ctx,
+            ran: false,
+            failed: None,
+        }
+    }
+}
+
+/// What a device's failure in the stage `name` leaves the walk. A
+/// decline is the stage's and costs nothing. A card too small for a
+/// working set made for the run (`own`) says so with an error of its
+/// own, which is the picture's and not the device's: only the stage
+/// goes to the CPU. Otherwise a device the session keeps leaves `rest`
+/// of this frame to the CPU, and one it loses leaves the rest of the
+/// session there.
+fn device_failed(
+    name: &str,
+    e: greycard_gpu::Error,
+    own: bool,
+    hold: &dyn Hold,
+    gpu: &mut Option<greycard_gpu::Context>,
+    kept: &mut Kept,
+    rest: &mut [Place],
+) {
+    match e {
+        greycard_gpu::Error::Unsupported(why) => {
+            log::info!("the {name} on the CPU: {why}");
+        }
+        e @ greycard_gpu::Error::Gpu { .. } if own => {
+            log::warn!("the GPU's {name}: {e}; the CPU's for this frame");
+            if let Some(ctx) = gpu.as_ref() {
+                ctx.release();
+            }
+        }
+        e if keeps_device(hold, &e) => {
+            log::warn!("the GPU's {name}: {e}; this frame on the CPU");
+            if let Some(ctx) = gpu.as_ref() {
+                ctx.release();
+            }
+            rest.iter_mut().for_each(|p| *p = Place::Cpu);
+        }
+        e => {
+            log::warn!("the GPU's {name}: {e}; the CPU's from now on");
+            if let Some(ctx) = gpu.take() {
+                ctx.release();
+            }
+            kept.forget_device();
+            rest.iter_mut().for_each(|p| *p = Place::Cpu);
+        }
+    }
+}
+
+/// The plain half of a learned pair: the frame's own demosaic, on the
+/// device when one is lent and the demosaic has a device version (the
+/// one the walk without the network would have run there), else the
+/// reference's on the CPU. A profiled denoise in `settings` keeps it
+/// on the CPU, where the reference runs the two together. A device
+/// that declines or fails leaves this demosaic to the CPU, and its
+/// error to the walk, in `lent`.
+fn plain_for_pair(
+    lent: Option<&mut Lent>,
+    prepared: &Prepared,
+    settings: &DevelopSettings,
+) -> greycard_core::error::Result<Vec<f32>> {
+    if let Some(lent) = lent.filter(|_| settings.denoise.is_none()) {
+        match demosaic_on_device(lent.ctx, prepared.demosaic, prepared, settings) {
+            Ok(rgb) => {
+                lent.ran = true;
+                return Ok(rgb);
+            }
+            Err(greycard_gpu::Error::Unsupported(why)) => {
+                log::info!("the learned pair's plain demosaic on the CPU: {why}");
+            }
+            Err(e) => lent.failed = Some(e),
+        }
+    }
+    demosaic_prepared(prepared, settings).map(|(rgb, _, _)| rgb)
+}
+
 /// A stage on the CPU; the learned denoiser asks `hold` between its
-/// tiles whether to give way.
+/// tiles whether to give way, and its pair's plain demosaic runs on
+/// the device where one is `lent`.
 fn cpu_op(
     stage: &Stage,
     input: &Input,
@@ -2461,6 +2582,7 @@ fn cpu_op(
     models: &mut dyn Models,
     walked: &mut Walked,
     hold: &dyn Hold,
+    lent: Option<&mut Lent>,
 ) -> Result<(), Retry> {
     let take =
         |buf: &mut Buf| std::mem::replace(buf, Buf::Working(Arc::new(WorkingImage::new(0, 0))));
@@ -2606,7 +2728,7 @@ fn cpu_op(
             // The network is the demosaic: the one the edit chose gave
             // way to nothing.
             st.meta.gave_way = None;
-            let (plain, _, _) = demosaic_prepared(&prepared, &st.settings).map_err(failed)?;
+            let plain = plain_for_pair(lent, &prepared, &st.settings).map_err(failed)?;
             st.buf = Buf::CameraPair {
                 prepared,
                 network,
@@ -2933,34 +3055,7 @@ fn device_run(
                 unreachable!("the demosaic is the mosaic's")
             };
             let started = Instant::now();
-            let Some(pattern) = prepared.pattern.as_ref() else {
-                return Err(greycard_gpu::Error::Unsupported(
-                    "a file with no mosaic".into(),
-                ));
-            };
-            let (samples, w, h) = (&prepared.samples, prepared.width, prepared.height);
-            // The dual's threshold as the reference's demosaic takes it:
-            // the measured noise's, through the gains.
-            let contrast = || {
-                core_develop::dual_contrast(&st.settings, prepared.noise.as_ref(), prepared.gains)
-            };
-            let rgb = match method {
-                DemosaicMethod::Rcd => ctx.demosaic_rcd(samples, w, h, pattern)?,
-                DemosaicMethod::Vng4 => ctx.demosaic_vng4(samples, w, h, pattern)?,
-                DemosaicMethod::Amaze => ctx.demosaic_amaze(samples, w, h, pattern)?,
-                DemosaicMethod::RcdVng4 => {
-                    ctx.demosaic_rcd_dual(samples, w, h, pattern, contrast())?
-                }
-                DemosaicMethod::AmazeVng4 => {
-                    ctx.demosaic_amaze_dual(samples, w, h, pattern, contrast())?
-                }
-                m => {
-                    return Err(greycard_gpu::Error::Unsupported(format!(
-                        "{} has no device version",
-                        m.name()
-                    )));
-                }
-            };
+            let rgb = demosaic_on_device(ctx, *method, prepared, &st.settings)?;
             let Buf::Mosaic(prepared) =
                 std::mem::replace(&mut st.buf, Buf::Working(Arc::new(WorkingImage::new(0, 0))))
             else {
@@ -3396,45 +3491,64 @@ const LUMA: [f32; 3] = [0.2627, 0.6780, 0.0593];
 ///
 /// With the two equal it is the per-sample mix it always was, bit for
 /// bit, and at the ends no copy is made.
+///
+/// Each pixel is its own, so the pool takes the picture in blocks and
+/// writes the output once, without copying the plain first; the sum a
+/// pixel makes is the same on any number of threads (§510).
 pub fn blend(
     model: &Arc<WorkingImage>,
     plain: &Arc<WorkingImage>,
     luma: f32,
     chroma: f32,
 ) -> Arc<WorkingImage> {
+    use rayon::prelude::*;
+    /// Pixels a task: enough that the pool's overhead is lost in the
+    /// work, few enough that a viewport's picture spreads over a pool.
+    const BLOCK: usize = 3 * 16 * 1024;
     let s = luma.clamp(0.0, 1.0);
     let c = chroma.clamp(0.0, 1.0);
+    if s == c && s >= 1.0 {
+        return model.clone();
+    }
+    if s == c && s <= 0.0 {
+        return plain.clone();
+    }
+    let mut data = vec![0f32; plain.data.len()];
+    let blocks = data
+        .par_chunks_mut(BLOCK)
+        .zip(plain.data.par_chunks(BLOCK))
+        .zip(model.data.par_chunks(BLOCK));
     if s == c {
-        if s >= 1.0 {
-            return model.clone();
-        }
-        if s <= 0.0 {
-            return plain.clone();
-        }
-        let mut out = (**plain).clone();
-        for (o, m) in out.data.iter_mut().zip(&model.data) {
-            *o += (m - *o) * s;
-        }
-        return Arc::new(out);
+        blocks.for_each(|((out, p), m)| {
+            for ((o, p), m) in out.iter_mut().zip(p).zip(m) {
+                *o = p + (m - p) * s;
+            }
+        });
+    } else {
+        // plain + c d + (s - c) Y: the chroma's share of the whole
+        // change, and the luminance's difference on top.
+        let k = s - c;
+        blocks.for_each(|((out, p), m)| {
+            for ((o, p), m) in out
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(p.as_chunks::<3>().0)
+                .zip(m.as_chunks::<3>().0)
+            {
+                let d = [m[0] - p[0], m[1] - p[1], m[2] - p[2]];
+                let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
+                for ((o, p), d) in o.iter_mut().zip(p).zip(d) {
+                    *o = p + (c * d + y);
+                }
+            }
+        });
     }
-    // plain + c d + (s - c) Y: the chroma's share of the whole change,
-    // and the luminance's difference on top.
-    let k = s - c;
-    let mut out = (**plain).clone();
-    for (o, m) in out
-        .data
-        .as_chunks_mut::<3>()
-        .0
-        .iter_mut()
-        .zip(model.data.as_chunks::<3>().0)
-    {
-        let d = [m[0] - o[0], m[1] - o[1], m[2] - o[2]];
-        let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
-        for (o, d) in o.iter_mut().zip(d) {
-            *o += c * d + y;
-        }
-    }
-    Arc::new(out)
+    Arc::new(WorkingImage {
+        width: plain.width,
+        height: plain.height,
+        data,
+    })
 }
 
 /// The masks' bands being made on a thread of their own beside the
@@ -3553,7 +3667,11 @@ mod tests {
     /// `scale` times their radius from the center: a lateral chromatic
     /// aberration for the CA to find.
     fn frame_of(w: usize, h: usize, scale: [f32; 2]) -> Arc<RawFrame> {
-        let pattern = CfaPattern::rggb();
+        frame_on(CfaPattern::rggb(), w, h, scale)
+    }
+
+    /// [`frame_of`] through `pattern`.
+    fn frame_on(pattern: CfaPattern, w: usize, h: usize, scale: [f32; 2]) -> Arc<RawFrame> {
         let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
         let scene = |x: f32, y: f32| {
             let ramp = 200.0 + 2400.0 * x / w as f32;
@@ -5321,6 +5439,95 @@ mod tests {
         assert!(off.dehaze.is_some());
     }
 
+    /// Whether two pictures are the same to the bit (a zero of the
+    /// other sign is apart).
+    fn same_bits(a: &[f32], b: &[f32]) -> bool {
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits())
+    }
+
+    /// A learned pair's plain demosaic on a lent device runs there, on
+    /// Bayer and X-Trans alike: it is the device's demosaic to the bit,
+    /// and on X-Trans, whose device demosaic is the reference's to the
+    /// bit, the CPU's too. With a profiled denoise to run beside it, it
+    /// stays the CPU's.
+    #[test]
+    fn a_learned_pair_s_plain_demosaic_runs_on_the_device() {
+        let Some(Some(ctx)) = device() else {
+            return;
+        };
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans().shifted(2, 1)] {
+            let xtrans = pattern.is_xtrans();
+            let frame = frame_on(pattern, 300, 220, [1.0, 1.0]);
+            let mut settings = Edit::default().settings(&greycard_edit_io::Stores::user());
+            settings.denoise = None;
+            let prepared = core_develop::prepare_before_ca(&frame, &settings, false).unwrap();
+            let device = demosaic_on_device(&ctx, prepared.demosaic, &prepared, &settings)
+                .expect("the frame's demosaic has a device version");
+            let mut lent = Lent::new(&ctx);
+            let plain = plain_for_pair(Some(&mut lent), &prepared, &settings).unwrap();
+            assert!(lent.ran, "the device declined (X-Trans: {xtrans})");
+            assert!(lent.failed.is_none());
+            assert!(same_bits(&plain, &device), "X-Trans: {xtrans}");
+            if xtrans {
+                let cpu = plain_for_pair(None, &prepared, &settings).unwrap();
+                assert!(
+                    same_bits(&plain, &cpu),
+                    "the device's is not the reference's"
+                );
+            }
+            // A denoise beside it: the reference's, demosaic and
+            // denoise, and the step the CPU's.
+            let mut denoised = settings.clone();
+            denoised.denoise = edit().settings(&greycard_edit_io::Stores::user()).denoise;
+            if denoised.denoise.is_some() {
+                let want = demosaic_prepared(&prepared, &denoised).unwrap().0;
+                let mut lent = Lent::new(&ctx);
+                let got = plain_for_pair(Some(&mut lent), &prepared, &denoised).unwrap();
+                assert!(!lent.ran);
+                assert!(same_bits(&got, &want), "X-Trans: {xtrans}");
+            }
+        }
+    }
+
+    /// A walk whose learned pair's plain demosaic ran on the device
+    /// records the learned step as the device's, so what it keeps
+    /// serves only a plan that puts it there.
+    #[test]
+    fn a_learned_step_with_a_device_demosaic_is_the_device_s() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans().shifted(2, 1)] {
+            let input = Input::Raw(frame_on(pattern, 300, 220, [1.0, 1.0]));
+            let mut e = edit();
+            e.noise.learned = greycard_edit::Learned::Fast;
+            let steps = stages::stages(&e, &Purpose::Viewport, &input.facts(0), None);
+            let i = steps
+                .steps
+                .iter()
+                .position(|s| matches!(s, Step::Op(Stage::Learned(_))))
+                .expect("a learned step");
+            let places = plan(&steps, &Purpose::Viewport, true);
+            assert_eq!(places[i], Place::Gpu);
+            let mut models = Fake {
+                there: true,
+                ..Fake::default()
+            };
+            let walked = walk(
+                &steps,
+                &places,
+                &input,
+                &mut Kept::new(),
+                &mut models,
+                &mut gpu,
+                &NoHold,
+            )
+            .expect("walks");
+            assert_eq!(walked.places[i], Place::Gpu);
+            assert!(!allowed(&walked.places, &vec![Place::Cpu; places.len()]));
+        }
+    }
+
     /// Models of the tests' own: a network that is the plain demosaic
     /// when it is `there`, no fills, and the unmade Fill patches each
     /// raster was made beside.
@@ -5634,7 +5841,7 @@ mod tests {
     }
 
     /// A pair of noisy pictures, the same scene apart.
-    fn noisy_pair() -> (Arc<WorkingImage>, Arc<WorkingImage>) {
+    fn noisy_pair(w: usize, h: usize) -> (Arc<WorkingImage>, Arc<WorkingImage>) {
         let mut seed = 0x9e37_79b9_u32;
         let mut next = || {
             seed ^= seed << 13;
@@ -5642,7 +5849,6 @@ mod tests {
             seed ^= seed << 5;
             seed as f32 / u32::MAX as f32
         };
-        let (w, h) = (16, 8);
         let plain: Vec<f32> = (0..w * h * 3).map(|_| next()).collect();
         let model: Vec<f32> = (0..w * h * 3).map(|_| next()).collect();
         (
@@ -5653,17 +5859,43 @@ mod tests {
 
     #[test]
     fn equal_strengths_blend_as_one_did_bit_for_bit() {
-        let (model, plain) = noisy_pair();
+        let (model, plain) = noisy_pair(16, 8);
         for s in [0.0f32, 0.05, 0.25, 0.41, 0.5, 0.9, 1.0] {
             let both = blend(&model, &plain, s, s);
             assert!(both.data == one_strength(&model, &plain, s), "strength {s}");
         }
     }
 
+    /// A picture of several of the pool's blocks and a part of one
+    /// blends as one pass over it would, bit for bit, at either path.
+    #[test]
+    fn the_blend_in_blocks_is_the_blend_in_one_pass() {
+        let (model, plain) = noisy_pair(301, 167);
+        for (s, c) in [(0.41f32, 0.41f32), (0.41, 1.0), (0.8, 0.2)] {
+            let k = s - c;
+            let mut one = plain.data.clone();
+            for (o, m) in one
+                .as_chunks_mut::<3>()
+                .0
+                .iter_mut()
+                .zip(model.data.as_chunks::<3>().0)
+            {
+                let d = [m[0] - o[0], m[1] - o[1], m[2] - o[2]];
+                let y = k * (LUMA[0] * d[0] + LUMA[1] * d[1] + LUMA[2] * d[2]);
+                for (o, d) in o.iter_mut().zip(d) {
+                    *o += if s == c { d * s } else { c * d + y };
+                }
+            }
+            let out = blend(&model, &plain, s, c);
+            assert_eq!((out.width, out.height), (301, 167));
+            assert!(out.data == one, "luma {s}, chroma {c}");
+        }
+    }
+
     #[test]
     fn the_chroma_and_the_luminance_blend_apart() {
         let lum = |px: &[f32; 3]| LUMA[0] * px[0] + LUMA[1] * px[1] + LUMA[2] * px[2];
-        let (model, plain) = noisy_pair();
+        let (model, plain) = noisy_pair(16, 8);
         // Chroma whole, luminance at 0.41: each pixel's luminance is
         // the plain's taken 0.41 of the way, its color the model's.
         let out = blend(&model, &plain, 0.41, 1.0);

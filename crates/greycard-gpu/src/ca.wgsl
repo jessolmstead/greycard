@@ -171,12 +171,14 @@ fn interpolate_green(@builtin(global_invocation_id) gid: vec3<u32>) {
                 + abs(cfa(y, x - 1) - cfa(y, x + 1))
                 + abs(cfa(y, x) - cfa(y, x + 2))
                 + abs(cfa(y, x + 1) - cfa(y, x + 3)));
-        // The weighted mean as the upper green and the weighted
-        // differences from it, as the reference takes it.
+        // Weighted mean as `up` plus weighted differences from it, matching the
+        // CPU reference. Pin the quotient so Metal and DX12 fast math do not
+        // fuse the division and addition (e.g., via reciprocal multiply-add),
+        // which shifts green by 1 ULP on clipped plateaus and trips the
+        // resample overshoot guard.
         let up = cfa(y - 1, x);
-        v = up
-            + (wtd * (cfa(y + 1, x) - up) + wtl * (cfa(y, x - 1) - up) + wtr * (cfa(y, x + 1) - up))
-                / (wtu + wtd + wtl + wtr);
+        let weighted = wtd * (cfa(y + 1, x) - up) + wtl * (cfa(y, x - 1) - up) + wtr * (cfa(y, x + 1) - up);
+        v = up + pinned(weighted / (wtu + wtd + wtl + wtr));
     }
     textureStore(green, vec2<i32>(gid.xy), vec4<f32>(v, 0.0, 0.0, 0.0));
 }
@@ -440,7 +442,7 @@ fn factors(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Direct source/destination plane bindings for `blur_lines` (avoids per-tap
 // uniform branching between `factor_r`, `factor_b`, and `tmp`).
 @group(0) @binding(10) var blur_in: texture_2d<f32>;
-@group(0) @binding(11) var blur_out: texture_storage_2d<r32float, write>;
+@group(0) @binding(11) var blur_out: texture_storage_2d<r32float, read_write>;
 
 // Box-blur pass over every row or column of a color-shift factor plane.
 // Unrolls the interior 8 pixels per loop iteration (no edge clamping needed in

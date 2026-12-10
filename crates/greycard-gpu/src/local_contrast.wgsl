@@ -44,9 +44,9 @@ struct Params {
     structure_k: f32,
     structure_step: u32,
     knee: f32,
-    // Three words, not a vec3, which would align to sixteen and make
-    // the struct 128 bytes against the host's 112.
-    pad0: u32,
+    // Texture's soft knee, in stops.
+    texture_knee: f32,
+    // Two words, not a vec2, so the struct stays at the host's 112.
     pad1: u32,
     pad2: u32,
 }
@@ -82,11 +82,14 @@ fn midtone_weight(stops: f32) -> f32 {
 // The bindings, numbered once for the module; each kernel's layout
 // is the subset it uses.
 //
-// A pass's one sampled source and its storage destinations.
+// Sampled source and storage destinations. `dst`, `dst2`, and `dst3` are bound
+// `read_write` even though passes only write them: wgpu's DX12 backend only
+// emits a UAV barrier after `STORAGE_READ_WRITE` (gfx-rs/wgpu#10632), so
+// `write` allows a following `read_write` pass to race with the writes.
 @group(0) @binding(1) var src: texture_2d<f32>;
-@group(0) @binding(2) var dst: texture_storage_2d<r32float, write>;
-@group(0) @binding(3) var dst2: texture_storage_2d<r32float, write>;
-@group(0) @binding(4) var dst3: texture_storage_2d<r32float, write>;
+@group(0) @binding(2) var dst: texture_storage_2d<r32float, read_write>;
+@group(0) @binding(3) var dst2: texture_storage_2d<r32float, read_write>;
+@group(0) @binding(4) var dst3: texture_storage_2d<r32float, read_write>;
 // The coefficient passes' two planes in place, and the grid's
 // weights beside them.
 @group(0) @binding(5) var mean: texture_storage_2d<r32float, read_write>;
@@ -253,7 +256,9 @@ fn texture_gain(@builtin(global_invocation_id) gid: vec3<u32>) {
     let u = textureLoad(log_lum_in, at, 0).r;
     let base = textureLoad(intercept, at, 0).r + textureLoad(slope, at, 0).r * u;
     let px = pixel(at);
-    let g = exp2(clip_weight(px) * p.k * (u - base));
+    // The band through its soft knee, as the reference's `texture_band`.
+    let band = p.texture_knee * tanh(clamp((u - base) / p.texture_knee, -9.0, 9.0));
+    let g = exp2(clip_weight(px) * p.k * band);
     textureStore(dst, at, vec4<f32>(g, 0.0, 0.0, 0.0));
 }
 

@@ -21,8 +21,15 @@ name: CI
 on:
   # Branches only: a tag's push runs this through release.yml instead,
   # which publishes nothing until it is green.
+  # A push that changes only the docs runs nothing: no job here reads
+  # them but the layering test, which reads docs/architecture.md.
   push:
     branches: ['**']
+    paths:
+      - '**'
+      - '!docs/**'
+      - 'docs/architecture.md'
+      - '!README.md'
   pull_request:
   workflow_call:
   # Weekly, so an advisory filed against a lock file that has not
@@ -33,12 +40,13 @@ on:
 permissions:
   contents: read
 
-# One run a branch or pull request: a newer push to a pull request
-# stops the run of the older one. A branch's own runs, the weekly
-# audit, and a release's call are never stopped, only kept apart.
+# One run a branch or pull request: a newer push to a pull request or
+# to a branch stops the run of the older one, an hour of three runners
+# nobody will read. The weekly audit and a release's call (a tag's
+# push) are never stopped, only kept apart.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -47,6 +55,15 @@ env:
   # fails, and the debug sections for wgpu, ort, Slint and rawler are
   # most of a build that filled the Linux runner's disk on 2026-09-21.
   CARGO_PROFILE_DEV_DEBUG: 0
+  # The workspace's own crates at opt-level 1 here, where Cargo.toml
+  # leaves them at 0 for a quick build at a desk: a leg is an hour of
+  # tests running to four minutes of them building, and with the
+  # dependencies already at 2 the loops left are ours (issue 359).
+  # Debug assertions and overflow checks belong to the dev profile and
+  # not to the level, so they stay on. Set for the whole workflow, so
+  # clippy, the ONNX Runtime step and the tests share one build of
+  # every build script.
+  CARGO_PROFILE_DEV_OPT_LEVEL: 1
 
 jobs:
   check:
@@ -72,6 +89,22 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: The runner's machine
+        # A hosted runner of one label is not always the same machine:
+        # Linux's test step has run at about 57 minutes or about 85,
+        # little between, with clippy slower in the same runs. The image
+        # names itself in the log but not its processor, so say it
+        # here, as a notice the run's annotations keep, to tell a slow
+        # change from a slow runner when comparing timings (#359).
+        run: |
+          case "$RUNNER_OS" in
+            Linux) cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1) ;;
+            macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
+            Windows) cpu=$(powershell -NoProfile -Command \
+              "(Get-CimInstance Win32_Processor | Select-Object -First 1).Name" | tr -d '\r') ;;
+          esac
+          echo "::notice title=Runner machine::$cpu, $(nproc 2>/dev/null || sysctl -n hw.ncpu) threads"
 
       - name: Room to build
         # The hosted image ships .NET, Android and Haskell toolchains
@@ -128,7 +161,14 @@ jobs:
         # build fingerprint) run here as they did when it was linked in.
         run: scripts/ort-dylib.sh debug
 
-      - name: cargo test
+      # A prebuilt binary at a pinned version, a few seconds; built
+      # from source it is minutes of every run.
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: cargo nextest
         # On Linux a GPU test that finds no adapter fails instead of
         # returning, so a broken lavapipe cannot pass the GPU tests by
         # skipping them. The Mac and Windows runners are not held to
@@ -141,11 +181,19 @@ jobs:
         # so a test that cannot find it fails rather than skipping, and
         # a library that lands where the tests do not look turns the
         # run red instead of leaving the runtime paths unchecked.
+        # Under nextest, a process a test over all the binaries at once
+        # (.config/nextest.toml), where cargo test ran the
+        # binaries in turn.
         env:
           GREYCARD_REQUIRE_ORT: '1'
           GREYCARD_REQUIRE_GPU: ${{ runner.os == 'Linux' && '1' || '' }}
           WGPU_BACKEND: ${{ runner.os == 'Linux' && 'vulkan' || '' }}
-        run: cargo test --locked
+        run: cargo nextest run --locked --profile ci
+
+      - name: cargo test --doc
+        # nextest runs no doctests. The workspace has none today, and
+        # this is seconds on the build above; one added later runs here.
+        run: cargo test --locked --doc
 
   # The translators' catalogs: the template against the source and each
   # language's placeholders, in seconds with no build. A catalog behind

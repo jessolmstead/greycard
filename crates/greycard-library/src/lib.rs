@@ -117,7 +117,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 26;
+pub const SCHEMA_VERSION: i32 = 28;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -248,7 +248,15 @@ macro_rules! taken_at {
 /// for it, once. Schema 26 adds nothing: the reader learned Fujifilm's
 /// D-Range Priority lift and camera-match group, so every `.raf` row
 /// has its `lift` cleared and `style_read` zeroed, and the next pass
-/// over its folder re-reads the file's head.
+/// over its folder re-reads the file's head. Schema 27 adds nothing:
+/// the reader learned that Fujifilm's DR Auto at 100% is fixed, so
+/// every `.raf` row with `style_fixed = 0` has `style_read` zeroed and
+/// the next pass over its folder re-reads its maker note. Schema 28
+/// adds nothing: a DNG with a gain table map and no tone curve now
+/// carries its own render, so every `.dng` row not marked with one has
+/// its `lift` cleared, and the next pass over its folder reads its
+/// IFDs for it, once. The same step marks every Sony A7 V and a7R VI
+/// row's EXIF unread, for the lens the reader before misnamed.
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -376,6 +384,25 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         25,
         "UPDATE files SET lift = NULL, style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
+    // Fujifilm DR Auto frames where the camera chose 100% are now fixed;
+    // re-read the maker note on unfixed RAF rows without touching lift.
+    (
+        26,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
+    ),
+    // A DNG with a gain table map and no tone curve (a Galaxy's linear
+    // DNG) now carries its own render; read the start of every DNG row
+    // not marked with one again. The reader also named every full-frame
+    // lens on a Sony A7 V or a7R VI a Sigma 24-70mm (lens id 514 read at
+    // the wrong offset); mark those bodies' rows to have their EXIF read
+    // once more, whatever lens they hold. rawler's clean make and model
+    // are what the row stores, and its fix matches the model by prefix.
+    (
+        27,
+        "UPDATE files SET lift = NULL WHERE lower(name) LIKE '%.dng' AND own_render = 0;
+         UPDATE files SET exif_unread = 1 WHERE make LIKE 'Sony%'
+             AND (model LIKE 'ILCE-7M5%' OR model LIKE 'ILCE-7RM6%');",
     ),
 ];
 
@@ -2862,6 +2889,12 @@ impl Library {
             }
         }
         tx.commit()?;
+        // Keyed first: the map is not held across a look at the disk.
+        let keys: Vec<PathBuf> = paths.iter().map(|p| canonical_file(p)).collect();
+        let mut given_up = index::given_up_files();
+        for p in keys.iter().chain(paths) {
+            given_up.remove(p);
+        }
         Ok(gone)
     }
 

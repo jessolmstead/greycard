@@ -806,6 +806,14 @@ pub struct DngTags {
 /// file it writes (`dng::LinearDngOptions::software` and the default).
 pub const OUR_SOFTWARE: &str = "greycard";
 
+/// The one rule for a file's own render, which the decode's frame
+/// ([`RawFrame::own_render`]) and the header probe a new edit starts
+/// from both follow: a gain table map, and the file neither one we
+/// wrote nor a merge of ours.
+pub fn offers_own_render(map: bool, ours: bool, merged: bool) -> bool {
+    map && !ours && !merged
+}
+
 /// Whether a `Software` tag is greycard's ([`OUR_SOFTWARE`] first).
 pub fn is_ours(software: &str) -> bool {
     software
@@ -1020,17 +1028,32 @@ fn number(v: f32) -> String {
 
 impl RawFrame {
     /// Whether the file carries its own render beyond its colors: a
-    /// `ProfileGainTableMap` and the `ProfileToneCurve` its maker
-    /// renders it with, as a phone's DNG does. Its tone alone: a
-    /// profile's `ProfileHueSatMap` and `ProfileLookTable` (a Pixel's)
-    /// are not read with it (`color::Profile::from_frame`). Never one of
-    /// ours (a merge, a linear DNG of a develop), whose tags are not the
-    /// maker's.
+    /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
+    /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].
+    /// Its tone alone: a profile's `ProfileHueSatMap` and
+    /// `ProfileLookTable` (a Pixel's) are not read with it
+    /// (`color::Profile::from_frame`). Never one of ours (a merge, a
+    /// linear DNG of a develop), whose tags are not the maker's.
     pub fn own_render(&self) -> bool {
-        self.dng.gain_table.is_some()
-            && self.dng.tone_curve.is_some()
-            && !self.dng.ours
-            && self.dng.merged.is_none()
+        offers_own_render(
+            self.dng.gain_table.is_some(),
+            self.dng.ours,
+            self.dng.merged.is_some(),
+        )
+    }
+
+    /// The curve the file's own render tones with, where it offers one
+    /// ([`RawFrame::own_render`]): its `ProfileToneCurve`, or for a
+    /// file with a map and no curve (a Galaxy's linear DNG) the default
+    /// one ([`ToneCurve::default_render`](crate::tone_curve::ToneCurve::default_render)),
+    /// as a DNG reader tones a profile that brings none.
+    pub fn own_curve(&self) -> Option<std::sync::Arc<crate::tone_curve::ToneCurve>> {
+        self.own_render().then(|| {
+            self.dng
+                .tone_curve
+                .clone()
+                .unwrap_or_else(crate::tone_curve::ToneCurve::default_render)
+        })
     }
 
     /// Check the invariants a decoder must uphold.

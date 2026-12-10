@@ -1,7 +1,7 @@
 //! The focus stack: every frame read twice, once to place it and once
 //! to blend it, merged band by band from whichever frame holds each
 //! sharpest (the core's `stack_camera_from`), and written as a linear
-//! DNG beside the first frame, `<first> stack.dng`.
+//! DNG beside the first frame, `<first>-stack.dng`.
 //!
 //! The placing reads take a short develop ([`register_settings`]): the
 //! registration fits log luminance, and a fast demosaic with no CA
@@ -66,7 +66,7 @@ use crate::stages::{CaFitRef, MergeCa, MergeInput};
 use crate::walk::Models;
 
 /// What goes after the first frame's name.
-pub const SUFFIX: &str = " stack";
+pub const SUFFIX: &str = "-stack";
 
 /// What a stack is asked. The default is what the window asks: the
 /// middle frame, the core's selectivity and residual, the CA fitted
@@ -207,7 +207,7 @@ pub fn room(frames: usize, pixels: usize, memory: Option<u64>, learned: bool) ->
     Ok(())
 }
 
-/// `<first frame> stack.dng`, beside the first frame.
+/// `<first frame>-stack.dng`, beside the first frame.
 pub fn default_output(first: &Path) -> PathBuf {
     let stem = first
         .file_stem()
@@ -1755,11 +1755,11 @@ mod tests {
     fn a_stack_is_numbered_and_never_written_over_a_frame() {
         let dir = scratch("names");
         let files = frames_of(&dir, 2, 40);
-        std::fs::write(dir.join("IMG_0 stack.dng"), b"there").unwrap();
+        std::fs::write(dir.join("IMG_0-stack.dng"), b"there").unwrap();
         let report = stacked(&files, &Options::default());
-        assert_eq!(report.out, dir.join("IMG_0 stack-1.dng"));
+        assert_eq!(report.out, dir.join("IMG_0-stack-1.dng"));
         assert_eq!(
-            std::fs::read(dir.join("IMG_0 stack.dng")).unwrap(),
+            std::fs::read(dir.join("IMG_0-stack.dng")).unwrap(),
             b"there"
         );
         let e = stack(
@@ -1830,7 +1830,7 @@ mod tests {
         .expect_err("refused");
         assert!(e.to_string().contains("close other programs"), "{e}");
         assert_eq!(*heard.borrow(), [Step::Frame { index: 1, of: 2 }]);
-        assert!(!dir.join("IMG_0 stack.dng").exists());
+        assert!(!dir.join("IMG_0-stack.dng").exists());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

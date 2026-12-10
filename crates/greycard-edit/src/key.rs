@@ -82,7 +82,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// mean, by the engine's recipes (0x800b and 0x800c): the finish alone.
 /// 7: the X-Trans CA's anchored estimate and edge mean, by the
 /// engine's recipes (0x800d and 0x800e), as at 2.
-pub const PROCESS_KEYED: u32 = 7;
+/// 8: Texture's wider epsilon and soft knee, by the engine's recipes
+/// (0x800f and 0x8010), as at 3: the Detail section is past the masks'
+/// tap.
+pub const PROCESS_KEYED: u32 = 8;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the

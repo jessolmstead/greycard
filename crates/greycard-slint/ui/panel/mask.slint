@@ -609,7 +609,17 @@ export component AdjustmentsSection inherits Section {
                                     x: (parent.width - self.width) / 2;
                                     y: (parent.height - self.height) / 2;
                                 }
+                                // The focus came by a click, not the keys:
+                                // its words go when the pointer does.
+                                property <bool> clicked-in: false;
                                 invert-focus := FocusScope {
+                                    // The window or a popup taking the keys a
+                                    // moment is no new focus.
+                                    focus-lost(reason) => {
+                                        if (reason != FocusReason.window-activation && reason != FocusReason.popup-activation) {
+                                            invert-button.clicked-in = false;
+                                        }
+                                    }
                                     key-pressed(e) => {
                                         if (e.text == " " || e.text == Key.Return) {
                                             root.invert-shape-toggled(i);
@@ -621,11 +631,12 @@ export component AdjustmentsSection inherits Section {
                                 invert-hit := TouchArea {
                                     mouse-cursor: MouseCursor.pointer;
                                     clicked => {
+                                        invert-button.clicked-in = true;
                                         invert-focus.focus();
                                         root.invert-shape-toggled(i);
                                     }
                                 }
-                                if invert-hit.has-hover || invert-focus.has-focus: Rectangle {
+                                if invert-hit.has-hover || (invert-focus.has-focus && !invert-button.clicked-in): Rectangle {
                                     y: -self.height - 4px;
                                     x: parent.width - self.width;
                                     width: tip-text.width + Theme.space-2 * 2;

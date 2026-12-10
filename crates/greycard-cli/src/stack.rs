@@ -271,6 +271,7 @@ fn write_tiff(
         output: None,
         edit: None,
         rights: &greycard_core::exif::NO_RIGHTS,
+        focal_length_35mm: None,
     };
     write_linear_tiff(&working, out_path, &provenance)
 }
@@ -303,11 +304,11 @@ mod tests {
     fn without_a_name_the_merge_goes_beside_the_first_frame() {
         assert_eq!(
             focus::default_output(std::path::Path::new("/photos/DSC_0001.NEF")),
-            PathBuf::from("/photos/DSC_0001 stack.dng")
+            PathBuf::from("/photos/DSC_0001-stack.dng")
         );
         assert_eq!(
             focus::default_output(std::path::Path::new("DSC_0001.NEF")),
-            PathBuf::from("DSC_0001 stack.dng")
+            PathBuf::from("DSC_0001-stack.dng")
         );
     }
 

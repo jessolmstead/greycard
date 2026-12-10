@@ -172,6 +172,27 @@ fn scratch(what: &str) -> PathBuf {
     dunce::canonicalize(&dir).unwrap()
 }
 
+/// A tile's count is by name: no HEIF's head is read to count a
+/// folder's frames, and one in PQ, which the folder's listing leaves
+/// out, is counted.
+#[test]
+fn a_tiles_count_reads_no_heif_head() {
+    use greycard_core::picture::{heif_heads_read_under, read_heif_under};
+    use greycard_core::testing::heif::{PQ, head};
+    let dir = scratch("tiles-heif");
+    read_heif_under(&dir);
+    let shoot = dir.join("shoot");
+    std::fs::create_dir_all(&shoot).unwrap();
+    std::fs::write(shoot.join("a.HIF"), head(Some((1, 13, 5)))).unwrap();
+    std::fs::write(shoot.join("b.HIF"), head(Some((9, PQ, 9)))).unwrap();
+    let nodes = loose_nodes(&dir, false).unwrap();
+    let read = heif_heads_read_under(&dir);
+    crate::testing::remove_dir_retry(&dir);
+    let counts: Vec<usize> = nodes.iter().map(|n| n.direct).collect();
+    assert_eq!(read, 0, "no head read for a count");
+    assert_eq!(counts, [2], "the one in PQ counted");
+}
+
 fn frames(dir: &Path, names: &[&str]) -> Vec<PathBuf> {
     std::fs::create_dir_all(dir).unwrap();
     names
@@ -1468,12 +1489,17 @@ fn the_tiles_shift_the_cells_and_the_keys_skip_them() {
     let top = crate::grid::tiles_top(1, 176.0, 6);
     assert_eq!(top, 92.0);
     assert_eq!(seen.borrow().last().map(|r| (r.2, r.3)), Some((6, top)));
-    // The tile at the sheet's first place: under the header (its two
-    // rows of controls, two of facets, and the ranges' row, 177) and
-    // the padding, at the pane's edge (240), the padding and the slack
-    // beside six cells in 1,260.
+    // The tile at the sheet's first place: under the header (as tall
+    // as its filter bar wraps in the machine's font) and the padding,
+    // at the pane's edge (240), the padding and the slack beside six
+    // cells in 1,260.
     let slack = crate::grid::slack(1260.0, 176.0, 6);
-    let (x0, y0) = (240.0 + crate::grid::PAD + slack, 177.0 + crate::grid::PAD);
+    let header =
+        i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "GridSheet::grid-sheet")
+            .next()
+            .map(|e| e.absolute_position().y)
+            .expect("the sheet");
+    let (x0, y0) = (240.0 + crate::grid::PAD + slack, header + crate::grid::PAD);
     let (at, size) = crate::testing::by_key(&app, FOLDER_TILE, "export");
     assert_eq!((at.x, at.y), (x0, y0));
     assert_eq!((size.width, size.height), (176.0, 88.0));

@@ -263,7 +263,7 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
 
 /// Two frames of one subject: Merge to Focus stack is offered only
 /// with more than one frame chosen, refuses one, and with two
-/// writes `<first> stack.dng` beside them, on top of a stack of
+/// writes `<first>-stack.dng` beside them, on top of a stack of
 /// them, with the reference's edit less the learned denoiser.
 #[test]
 fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
@@ -344,7 +344,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0)];
     app.invoke_merge_focus();
     assert_eq!(app.get_status(), "choose two frames or more to merge");
-    let out = shoot.join("IMG_0 stack.dng");
+    let out = shoot.join("IMG_0-stack.dng");
     assert!(!out.exists());
 
     // Both: each frame said as it is read, the file written.
@@ -358,7 +358,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0), cell(1)];
     app.invoke_merge_focus();
     HEARD.with(|h| *h.borrow_mut() = None);
-    assert_eq!(app.get_status(), "merged 2 frames into IMG_0 stack.dng");
+    assert_eq!(app.get_status(), "merged 2 frames into IMG_0-stack.dng");
     assert!(out.is_file());
     assert_eq!(
         heard.borrow()[..2],
@@ -381,7 +381,7 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     let stacks = state.borrow().views.stacks.list.clone();
     assert_eq!(stacks.len(), 1);
     assert_eq!(stacks[0].refs.len(), 3);
-    assert!(stacks[0].refs[0].hint.ends_with("IMG_0 stack.dng"));
+    assert!(stacks[0].refs[0].hint.ends_with("IMG_0-stack.dng"));
 
     drop(writer);
     drop(app);
@@ -849,7 +849,7 @@ fn rig_of(name: &str, kind: Kind) -> Rig {
     state.borrow_mut().views.picked = cells;
     let name = if focus {
         app.invoke_merge_focus();
-        "IMG_0 stack.dng"
+        "IMG_0-stack.dng"
     } else {
         app.invoke_merge_hdr();
         "IMG_0-HDR.dng"
@@ -1133,7 +1133,7 @@ fn the_row_makes_a_focus_stack_again() {
     assert_eq!(r.app.get_merge_again_tier(), "off", "the recipe ran none");
     r.app.set_merge_again_tier("balanced".into());
     r.app.invoke_merge_again();
-    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0 stack.dng");
+    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0-stack.dng");
     assert!(!r.app.get_merge_running());
     let made = greycard_core::decode::merge_tag_path(&r.out)
         .unwrap()
@@ -1198,4 +1198,144 @@ fn a_never_opened_dr400_anchor_merges_as_an_opened_one() {
     let off = edit_on_disk(&raf, false, Fresh::default()).unwrap();
     assert_eq!(off.lift, Some(2.0));
     crate::testing::remove_scratch(state, &dir);
+}
+
+/// Frames are put in the order they were taken: by time, then the
+/// fraction of a second, then the name. Should one have no time, all
+/// go by name alone.
+#[test]
+fn frames_are_ordered_by_when_they_were_taken() {
+    let files: Vec<PathBuf> = ["d/IMG_9.dng", "d/IMG_1.dng", "d/IMG_5.dng", "d/IMG_3.dng"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    let at = |t: &str, ms: Option<u16>| Taken {
+        at: Some(t.into()),
+        milliseconds: ms,
+    };
+    let taken = [
+        at("2026-11-01 12:00:01", Some(100)),
+        at("2026-11-01 12:00:02", None),
+        at("2026-11-01 12:00:01", Some(50)),
+        at("2026-11-01 12:00:00", None),
+    ];
+    // IMG_3 the second before, IMG_5 earlier in the second than IMG_9,
+    // IMG_1 the second after, whatever their names.
+    assert_eq!(capture_order(&files, &taken), [3, 2, 0, 1]);
+    // Within one second and with no fraction, the camera's numbering.
+    let same = vec![at("2026-11-01 12:00:00", None); 4];
+    assert_eq!(capture_order(&files, &same), [1, 3, 2, 0]);
+    // One frame with no time: every frame by name, none moved to an
+    // end for want of a time.
+    let mut one_short = taken.clone();
+    one_short[2] = Taken::default();
+    assert_eq!(capture_order(&files, &one_short), [1, 3, 2, 0]);
+}
+
+/// Four frames of a focus stack, IMG_0 to IMG_3, written in `dir`
+/// and taken in an order their names do not give: IMG_3, then IMG_1
+/// in the same second, told apart by its fraction, then IMG_2, then
+/// IMG_0.
+fn focus_frames(dir: &Path) -> Vec<PathBuf> {
+    use greycard_core::merge::testing::write_dng_taken;
+    std::fs::create_dir_all(dir).unwrap();
+    let (w, h) = (192, 128);
+    let taken = [
+        ("2026:11:01 12:00:03", None),
+        ("2026:11:01 12:00:01", Some("500")),
+        ("2026:11:01 12:00:02", None),
+        ("2026:11:01 12:00:01", Some("250")),
+    ];
+    taken
+        .iter()
+        .enumerate()
+        .map(|(k, &(at, sub))| {
+            let p = dir.join(format!("IMG_{k}.dng"));
+            let samples = mosaic(w, h, 0.25, Noise::ASSUMED, 30 + k as u64);
+            write_dng_taken(&p, samples, (w, h), "Focus", at, sub);
+            p
+        })
+        .collect()
+}
+
+/// The frames a merged file's recipe names, in its order.
+fn recipe_frames(out: &Path) -> Vec<String> {
+    greycard_core::decode::merge_tag_path(out)
+        .unwrap()
+        .expect("our tag")
+        .frames
+}
+
+/// A focus stack chosen with its frames scrambled, the stack's top
+/// first, is chained in the order the frames were taken, and the file
+/// is still named for the top. The capture time read from a frame's
+/// ends is the one the whole file gives.
+#[test]
+fn a_focus_stack_chains_its_frames_in_the_order_they_were_taken() {
+    let dir = crate::testing::scratch_dir("merge-focus-order");
+    let frames = focus_frames(&dir);
+    for f in &frames {
+        let ends = greycard_core::decode::probe_ends_path(f).unwrap();
+        let whole = greycard_core::decode::probe_path(f).unwrap();
+        assert_eq!(
+            (&ends.taken, ends.milliseconds),
+            (&whole.taken, whole.milliseconds)
+        );
+    }
+    assert_eq!(Taken::of(&frames[3]).milliseconds, Some(250));
+    let given: Vec<PathBuf> = [2, 0, 3, 1].iter().map(|&k| frames[k].clone()).collect();
+    let done = Merge {
+        kind: Kind::Focus,
+        files: given,
+        edits: vec![None; 4],
+        waiting: vec![false; 4],
+        stack: None,
+        placement: Placement::default(),
+        write_sidecars: false,
+        fresh: Fresh::default(),
+    }
+    .run(&|_| {});
+    let made = done.made.expect("merged");
+    assert_eq!(made.out, dir.join("IMG_2-stack.dng"));
+    assert_eq!(
+        recipe_frames(&made.out),
+        ["IMG_3.dng", "IMG_1.dng", "IMG_2.dng", "IMG_0.dng"]
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A stack whose recipe was written with its frames out of capture
+/// order, as the window wrote one before it ordered them, is made
+/// again in the order the recipe records.
+#[test]
+fn an_old_focus_stack_is_made_again_in_its_recorded_order() {
+    let dir = crate::testing::scratch_dir("merge-focus-old-order");
+    let frames = focus_frames(&dir);
+    let given: Vec<PathBuf> = [2, 0, 1, 3].iter().map(|&k| frames[k].clone()).collect();
+    let first = focus::stack(
+        &given,
+        &Edit::default(),
+        &focus::Options::default(),
+        &mut greycard_engine::walk::NoModels,
+        &|_: Step| {},
+    )
+    .unwrap();
+    let recorded = ["IMG_2.dng", "IMG_0.dng", "IMG_1.dng", "IMG_3.dng"];
+    assert_eq!(recipe_frames(&first.out), recorded);
+    let tag = greycard_core::decode::merge_tag_path(&first.out)
+        .unwrap()
+        .unwrap();
+    let done = Remerge {
+        file: first.out.clone(),
+        frames: tag.frames.len(),
+        reference: dir.join(&tag.frames[tag.reference]),
+        edit: Some(Box::new(Edit::default())),
+        tier: None,
+        fresh: Fresh::default(),
+    }
+    .run(&|_| {});
+    let made = done.made.expect("made again");
+    assert_eq!(made.out, first.out);
+    assert_eq!(recipe_frames(&made.out), recorded);
+    crate::testing::remove_dir_retry(&dir);
 }

@@ -389,6 +389,43 @@ fn answered(st: &mut State, frame: &crate::versions::Key, began: std::time::Inst
     }
 }
 
+/// Whether the worker's answer for `frame` in cell `index`, begun at
+/// `began`, is newer than the last one taken for that cell, noted as the
+/// last when it is (a frame queued twice is two cells, and one's answer
+/// is not the other's). The
+/// pool begins a frame's next answer only once the one in hand is made
+/// (`thumbpool::serve`), so the one begun later knows more, its edit's
+/// pictures above all; but a thread put off between its making and its
+/// delivery can land after it. The older one's picture and marks would
+/// then stand for good, nothing asking again (an hourglass over the
+/// edit's picture, or over a look that cannot be made).
+fn newest(
+    st: &mut State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    if older(st, frame, index, began) {
+        return false;
+    }
+    st.views.answer_began.insert((frame.clone(), index), began);
+    true
+}
+
+/// Whether an answer for `frame` in cell `index`, begun at `began`, is
+/// older than the last one taken for that cell ([`newest`]), not noted.
+fn older(
+    st: &State,
+    frame: &crate::versions::Key,
+    index: usize,
+    began: std::time::Instant,
+) -> bool {
+    st.views
+        .answer_began
+        .get(&(frame.clone(), index))
+        .is_some_and(|&last| last > began)
+}
+
 /// One picture from the thumbnails' pool, or word that none could be
 /// made, put on its file's row.
 pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
@@ -408,7 +445,7 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             // A thumbnail of a list since replaced by another folder's,
             // or renumbered under it, would land on a stranger's cell:
             // only its own frame's.
-            if st.key_of(index) != Some(frame.clone()) {
+            if st.key_of(index) != Some(frame.clone()) || !newest(st, &frame, index, began) {
                 return;
             }
             // What it is of, for the tile's marks: the picture that
@@ -468,6 +505,18 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             frame,
             began,
         } if st.key_of(index).as_ref() == Some(&frame) => {
+            // Under a root that is offline a miss says only that the
+            // file could not be reached: it never outranks a picture,
+            // and one begun before it (made from the file as the root
+            // went, landing after the cache's miss) is still taken.
+            let stale = if crate::rows::is_offline(st, index) {
+                older(st, &frame, index, began)
+            } else {
+                !newest(st, &frame, index, began)
+            };
+            if stale {
+                return;
+            }
             count_thumb(st, index, None, 0.0);
             // Nothing larger came: what was asked is what is in hand,
             // so the next look at a larger cell asks again.
@@ -2211,12 +2260,12 @@ fn time_shift_of(st: &State, source: &Path) -> i64 {
     }
 }
 
-/// The title, caption, location, stars, and label of the file at
-/// `source`, as an export carries them (`export::said_of`): the meta
-/// the window holds for a file it lists and has read, and otherwise the
-/// sidecar beside it, since a row standing in for an unread sidecar
-/// carries no title, caption, or location. Taken as the set starts, as
-/// the shift is.
+/// The title, caption, keywords, location, stars, and label of the
+/// file at `source`, as an export carries them (`export::said_of`): the
+/// meta the window holds for a file it lists and has read, and
+/// otherwise the sidecar beside it, since a row standing in for an
+/// unread sidecar carries no title, caption, or location. Taken as the
+/// set starts, as the shift is.
 fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
     let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
     match st.file_by_path(source) {
@@ -2295,7 +2344,7 @@ fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
 
 #[cfg(test)]
 thread_local! {
-    /// How many files [`shot_of`] has read, the index having no row.
+    /// How many files [`shot_of`] has read for naming.
     pub(crate) static SHOTS_READ: RefCell<usize> = const { RefCell::new(0) };
 }
 
@@ -2303,7 +2352,7 @@ thread_local! {
     /// The [`export_name::Shot`] of each file asked for since the
     /// sheet opened or the last export started: the sheet's line asks
     /// at every keystroke, and the set again as it starts.
-    static SHOTS: RefCell<HashMap<PathBuf, export_name::Shot>> = RefCell::new(HashMap::new());
+    static SHOTS: RefCell<HashMap<(PathBuf, bool), export_name::Shot>> = RefCell::new(HashMap::new());
 }
 
 /// Forget the files' shots: the sheet opened, or a set has its names.
@@ -2332,27 +2381,45 @@ fn any_output_sharpens(st: &State, app: &App) -> bool {
 
 /// What `{date}` and `{camera}` fill from for `source`, file `file` of
 /// the list when it is one: the index's row when it has one, which
-/// asks nothing of the disk, else the file's metadata read from the
-/// pieces of it it is in.
-fn shot_of(st: &State, file: Option<usize>, source: &Path) -> export_name::Shot {
-    if let Some(shot) = SHOTS.with(|s| s.borrow().get(source).cloned()) {
+/// asks nothing of the disk unless milliseconds are needed, else the
+/// file's metadata read from the pieces of it it is in.
+fn shot_of(
+    st: &State,
+    file: Option<usize>,
+    source: &Path,
+    milliseconds: bool,
+) -> export_name::Shot {
+    let key = (source.to_path_buf(), milliseconds);
+    if let Some(shot) = SHOTS.with(|s| s.borrow().get(&key).cloned()) {
         return shot;
     }
     let row = file
         .and_then(|f| st.views.index_ids.get(f).copied().flatten())
         .and_then(|id| st.views.index_reader.as_ref()?.by_id(id).ok().flatten());
-    let shot = match row {
-        Some(row) => export_name::Shot {
+    let shot = match (row, milliseconds) {
+        (Some(row), false) => export_name::Shot {
             taken: row.exif.taken,
+            milliseconds: None,
             camera: row.exif.camera,
         },
-        None => {
+        (row, milliseconds) => {
             #[cfg(test)]
             SHOTS_READ.with(|n| *n.borrow_mut() += 1);
-            export_name::read_shot(source)
+            let read = export_name::read_shot(source);
+            match row {
+                // An offline frame's file will not read, so the read
+                // has no capture time; its index row still holds the
+                // real one, and only the milliseconds are unknown.
+                Some(row) if milliseconds && read.taken.is_none() => export_name::Shot {
+                    taken: row.exif.taken,
+                    milliseconds: None,
+                    camera: row.exif.camera,
+                },
+                _ => read,
+            }
         }
     };
-    SHOTS.with(|s| s.borrow_mut().insert(source.to_path_buf(), shot.clone()));
+    SHOTS.with(|s| s.borrow_mut().insert(key, shot.clone()));
     shot
 }
 
@@ -2378,7 +2445,7 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
         .iter()
         .map(|&source| {
             let file = files.get(source).copied();
-            let shot = shots.then(|| shot_of(st, file, source));
+            let shot = shots.then(|| shot_of(st, file, source, pattern.contains("{ms}")));
             let shift = match file {
                 Some(f) if date => st.sidecars[f].meta.time_shift,
                 _ if date => time_shift_of(st, source),

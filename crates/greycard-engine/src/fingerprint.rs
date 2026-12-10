@@ -184,6 +184,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         copyright,
         title,
         caption,
+        keywords,
         sublocation,
         city,
         state,
@@ -209,6 +210,14 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         }
     }
     h.num("rating", rating.map_or(u64::MAX, u64::from));
+    // Only when there are any, so a frame with none keeps the
+    // fingerprint it had before exports carried keywords.
+    if !keywords.is_empty() {
+        h.num("keywords", keywords.len() as u64);
+        for k in keywords {
+            h.text("keyword", k);
+        }
+    }
 }
 
 /// Named fields hashed one after another, each name and value with its
@@ -311,6 +320,9 @@ mod tests {
         let mut titled = meta.clone();
         titled.set_title("Dusk");
         assert_ne!(of(&s, &frame(&source, &titled)), base, "the title");
+        let mut tagged = meta.clone();
+        tagged.set_keywords(vec!["harbor".into()]);
+        assert_ne!(of(&s, &frame(&source, &tagged)), base, "the keywords");
         let rejected = Meta {
             flag: Flag::Reject,
             ..meta.clone()

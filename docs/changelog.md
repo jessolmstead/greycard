@@ -3,6 +3,111 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
+## 0.14.1
+
+### Develop
+
+- Texture reaches fur, grass, and other strong fine detail: about twice the lift at +100, with grain lifted no more than before
+  ([§841](https://github.com/jessolmstead/greycard/blob/master/docs/notes/841-textures-edge-guard-loosened.md)).
+- A Samsung Galaxy Expert RAW DNG opens at its meant brightness, by its own gain table, where it
+  opened three stops dark ([§839](https://github.com/jessolmstead/greycard/blob/master/docs/notes/839-a-gain-table-without-a-tone-curve.md), [issue 457](https://github.com/jessolmstead/greycard/issues/457)).
+- `greycard info` prints a DNG's baseline exposure, gain table, tone curve, and opcode lists, and
+  whether the file is offered its own render.
+- Developing a picture is quicker: copies to and from the graphics card go a band at a time
+  ([§831](https://github.com/jessolmstead/greycard/blob/master/docs/notes/831-the-copies-to-and-from-the-gpu-in-bands.md)).
+- Clarity, Structure, chromatic aberration correction, and capture sharpening no longer corrupt now
+  and then on Windows under DX12 ([§828](https://github.com/jessolmstead/greycard/blob/master/docs/notes/828-gpu-dx12-uav-barrier-workaround.md)).
+- A Black & White picture in the viewport matches its export on a Mac and on Windows under DX12
+  ([§829](https://github.com/jessolmstead/greycard/blob/master/docs/notes/829-viewport-wide-mean-f16-rounding.md)).
+- Chromatic aberration correction at the edge of clipped highlights matches the reference on a Mac
+  and under DX12 ([§830](https://github.com/jessolmstead/greycard/blob/master/docs/notes/830-gpu-ca-green-interpolation-pin.md)).
+- `GREYCARD_SHADER_VARIANTS=off` draws the picture by one general shader, to tell whether a driver's
+  freeze comes from 0.14.0's per-edit shaders ([issue 472](https://github.com/jessolmstead/greycard/issues/472)).
+- A Heal's or Clone's source shows the repair's outline, so you can see what it covers before
+  placing it ([issue 467](https://github.com/jessolmstead/greycard/issues/467)).
+- Fujifilm X-Trans frames demosaic on the GPU, with the same result as before to the bit
+  ([§836](https://github.com/jessolmstead/greycard/blob/master/docs/notes/836-markesteijn-on-the-gpu.md), [pull request 478](https://github.com/jessolmstead/greycard/pull/478)).
+- AI denoise blends its result on every core, so a large frame finishes sooner
+  ([§835](https://github.com/jessolmstead/greycard/blob/master/docs/notes/835-the-learned-blend-on-every-core.md), [pull request 485](https://github.com/jessolmstead/greycard/pull/485)).
+- AI denoise under 100% takes its plain half from the graphics card's demosaic, so it finishes
+  sooner on Bayer and X-Trans frames alike
+  ([§840](https://github.com/jessolmstead/greycard/blob/master/docs/notes/840-the-learned-pairs-plain-demosaic-on-the-gpu.md), [pull request 484](https://github.com/jessolmstead/greycard/pull/484)).
+
+### Camera match
+
+- A Fujifilm frame shot with Dynamic Range on Auto, where the camera chose 100%, now counts toward a
+  camera match ([§832](https://github.com/jessolmstead/greycard/blob/master/docs/notes/832-fujifilm-dr-auto-at-100-is-fixed.md)).
+
+### Export
+
+- An export carries the 35 mm equivalent focal length, so a viewer shows it for a crop-sensor camera
+  ([§837](https://github.com/jessolmstead/greycard/blob/master/docs/notes/837-focal-length-in-35mm-format-in-exports.md), [pull request 454](https://github.com/jessolmstead/greycard/pull/454)).
+- Import and export names take `{hours}`, `{mins}`, `{secs}`, and `{ms}`, the capture time down to
+  the millisecond, to tell a burst's frames apart
+  ([§838](https://github.com/jessolmstead/greycard/blob/master/docs/notes/838-capture-time-naming-tokens.md), [pull request 488](https://github.com/jessolmstead/greycard/pull/488)).
+- An export carries the frame's keywords, as `dc:subject` and for Windows as `XPKeywords`, wherever it
+  carries the title and caption ([issue 498](https://github.com/jessolmstead/greycard/issues/498)).
+- The export's Subfolder refuses a name with `{` or `}` and says tokens go in Name; it made folders
+  named `{yyyy}` ([issue 297](https://github.com/jessolmstead/greycard/issues/297)).
+
+### Install
+
+- The Windows installer asks where to install greycard, so it can go on another drive
+  ([issue 451](https://github.com/jessolmstead/greycard/issues/451)).
+- Choose where the AI models are kept in Settings, Models, and move the downloaded ones there
+  ([§833](https://github.com/jessolmstead/greycard/blob/master/docs/notes/833-choosing-where-the-models-are-kept.md)).
+
+### Interface
+
+- The options of a segmented row hold still when the choice changes: the chosen one's bolder label no longer shifts its neighbors
+  ([pull request 521](https://github.com/jessolmstead/greycard/pull/521)).
+- **Support greycard** in Settings, About opens the project's Ko-fi page.
+- The keyword suggestions show in Develop: at the foot of the panel the list opened out of view
+  ([discussion 59](https://github.com/jessolmstead/greycard/discussions/59)).
+
+### Library
+
+- Resting the pointer on a picture in the grid or the filmstrip shows its capture data in a tooltip
+  ([§842](https://github.com/jessolmstead/greycard/blob/master/docs/notes/842-a-pictures-capture-data-at-the-pointer.md)).
+- The filter bar wraps in a narrow window, so every color label stays in view beside the search field
+  ([§834](https://github.com/jessolmstead/greycard/blob/master/docs/notes/834-the-grid-headers-filter-bar-wraps.md)).
+- A folder of HEIF files, a Fujifilm camera's `.HIF` among them, no longer hangs the window on a
+  slow drive: 0.14.0 opened every one at each redraw.
+- A Sony `.HIF` shows in the grid: its embedded preview is one libheif refuses, and the tile said
+  Unreadable ([issue 479](https://github.com/jessolmstead/greycard/issues/479)).
+- A file on a network share that gets no answer is left alone until it changes, not tried again on
+  every pass, so one slow folder no longer slows each pass
+  ([issue 329](https://github.com/jessolmstead/greycard/issues/329)).
+- A rejected camera JPEG that cannot be moved keeps its sidecars beside it, not moved away without it
+  ([pull request 410](https://github.com/jessolmstead/greycard/pull/410)).
+- A tile no longer stays on the hourglass, or on the camera's picture, after a paste or a save: an
+  older answer could land after the newer one.
+- The Kind chips in the filter bar work again; they showed disabled once a folder of one kind had
+  been open ([issue 449](https://github.com/jessolmstead/greycard/issues/449)).
+- A frame's location is no longer stripped by an older greycard sharing its folder: 0.13 opens such
+  a frame read-only. Update every machine that shares a folder
+  ([§827](https://github.com/jessolmstead/greycard/blob/master/docs/notes/827-the-fields-outside-the-states-take-a-level.md)).
+- A Lightroom catalog kept in a folder inside its pictures folder finds them, and a folder whose
+  earliest pictures were moved is no longer refused ([issue 497](https://github.com/jessolmstead/greycard/issues/497)).
+- A Sony A7 V or a7R VI raw names its own lens: every full-frame lens read as a Sigma 24-70mm
+  ([issue 455](https://github.com/jessolmstead/greycard/issues/455), [dnglab pull request 1021](https://github.com/dnglab/dnglab/pull/1021)).
+
+### Merge
+
+- A focus stack or panorama made in the Library merges its frames in the order they were taken, not top of the stack first.
+- A focus stack is written as `<first frame>-stack.dng`, with no space in its name, as an HDR's and a
+  panorama's are.
+
+### Masks
+
+- A shape's **Invert** tooltip goes away when the pointer leaves after a click
+  ([pull request 520](https://github.com/jessolmstead/greycard/pull/520)).
+- With more than 16 masks, the viewport and an export on the processor sharpen by the same 16 as the
+  graphics card ([pull request 415](https://github.com/jessolmstead/greycard/pull/415)).
+- A **Depth** mask selects by distance, from a depth map a model estimates on your machine; the
+  model is a 1.3 GB download, offered when first used (issue 217,
+  [§770](https://github.com/jessolmstead/greycard/blob/master/docs/notes/770-a-depth-model.md)).
+
 ## 0.14.0, 2026-12-06
 
 The develop moves further onto the graphics card: the profiled denoise,

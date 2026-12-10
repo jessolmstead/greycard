@@ -3,7 +3,11 @@
 //! a panorama's frames, or a focus stack, merged by the engine's merge
 //! (the one `greycard merge hdr`, `greycard merge pano`, or `greycard
 //! stack` runs) into a linear DNG beside the first of them,
-//! `<first>-HDR.dng`, `<first>-pano.dng`, or `<first> stack.dng`.
+//! `<first>-HDR.dng`, `<first>-pano.dng`, or `<first>-stack.dng`, the
+//! first as the grid shows them. A focus stack's and a panorama's
+//! frames are handed to the engine in the order they were taken, which
+//! is the order through the focus or the turn; a bracket's order is
+//! nothing to its merge.
 //!
 //! The merge reads every frame whole, seconds a frame, so it runs on a
 //! thread of its own, saying each frame as it comes in the status line;
@@ -399,9 +403,90 @@ fn step_line(step: Step) -> String {
 const FIRST: &str = "first.dng";
 const SECOND: &str = "second.dng";
 
+/// When a frame was taken, for the order a chain of frames is merged
+/// in: the EXIF's time, normalized, and its fraction of a second; none
+/// for a frame that does not say or will not read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Taken {
+    at: Option<String>,
+    milliseconds: Option<u16>,
+}
+
+impl Taken {
+    /// The camera's own clock, not the index's shifted time: a burst
+    /// is one body's, and its clock orders it. Read from the file's
+    /// head and tail alone, so a long stack on a share is not read
+    /// whole before its first frame. A picture is no frame of a merge,
+    /// which refuses it, and has none.
+    fn of(path: &Path) -> Taken {
+        if greycard_core::picture::is_picture_path(path) {
+            return Taken::default();
+        }
+        match greycard_core::decode::probe_ends_path(path) {
+            Ok(p) => Taken {
+                at: p
+                    .taken
+                    .as_deref()
+                    .and_then(greycard_library::normalize_taken),
+                milliseconds: p.milliseconds,
+            },
+            Err(e) => {
+                tracing::warn!("merge: {}: no capture time read: {e:#}", path.display());
+                Taken::default()
+            }
+        }
+    }
+}
+
+/// The order `files` were taken in, as indices into them: by time,
+/// then the fraction of a second, then the file's name (a camera's
+/// numbering within one second), then its path. Should any frame have
+/// no time, by name and path alone: a frame put last for want of one
+/// would leave its neighbors' chain broken where it was.
+fn capture_order(files: &[PathBuf], taken: &[Taken]) -> Vec<usize> {
+    let name = |k: usize| files[k].file_name().map(|n| n.to_string_lossy());
+    let timed = taken.iter().all(|t| t.at.is_some());
+    let mut order: Vec<usize> = (0..files.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (ta, tb) = (&taken[a], &taken[b]);
+        let at = if timed {
+            ta.at
+                .cmp(&tb.at)
+                .then(ta.milliseconds.cmp(&tb.milliseconds))
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        at.then_with(|| name(a).cmp(&name(b)))
+            .then_with(|| files[a].cmp(&files[b]))
+    });
+    order
+}
+
 impl Merge {
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    /// The frames, their edits, and what waits put in the order they
+    /// were taken. A focus stack places each frame on its neighbor in
+    /// the list and a panorama matches each with its neighbors, so the
+    /// list must run through the focus or the turn, which a burst's
+    /// capture order does; the grid's order, a stack's top first, need
+    /// not. The engine keeps the order it is given (the command line's
+    /// frames are in focus order by its word, and a recipe's are
+    /// replayed as made), so the window puts it right here.
+    fn in_capture_order(&mut self) {
+        let taken: Vec<Taken> = self.files.iter().map(|f| Taken::of(f)).collect();
+        let order = capture_order(&self.files, &taken);
+        self.files = order.iter().map(|&k| self.files[k].clone()).collect();
+        self.edits = order.iter().map(|&k| self.edits[k].clone()).collect();
+        self.waiting = order.iter().map(|&k| self.waiting[k]).collect();
+    }
+
+    fn run(mut self, said: &dyn Fn(String)) -> Done {
         let frames = self.files.len();
+        // The file is named for the first frame the grid shows, a
+        // stack's top, as it was before the frames were ordered.
+        let named = self.files[0].clone();
+        if matches!(self.kind, Kind::Focus | Kind::Pano) {
+            self.in_capture_order();
+        }
         let made = (|| -> anyhow::Result<Made> {
             let edit_of = |k: usize| match self.edits[k].clone() {
                 Some(edit) => Ok(edit),
@@ -415,7 +500,10 @@ impl Merge {
                         // The frames are walked under the reference's
                         // edit, as a bracket's are; a reference the
                         // stack finds is the window's only by asking.
-                        let options = focus::Options::default();
+                        let options = focus::Options {
+                            out: Some(focus::default_output(&named)),
+                            ..focus::Options::default()
+                        };
                         let known = focus::reference_of(self.files.len(), options.reference);
                         let walked = match known {
                             Some(k) => edit_of(k)?,
@@ -480,7 +568,7 @@ impl Merge {
                         // fails leaves the first to keep.
                         let held = merge::hold(
                             &merge::Files(&self.files),
-                            &pano::default_output(&self.files[0]),
+                            &pano::default_output(&named),
                             Default::default(),
                         )?;
                         // Under `edit`, the learned denoiser on each frame

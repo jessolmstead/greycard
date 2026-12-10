@@ -838,6 +838,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::warn!("settings: {} would not open: {e}", dir.display());
         }
     });
+    // An About link opens in the browser, as the release page does:
+    // off the event loop, and never from a test.
+    app.on_about_link_clicked(|url| {
+        let url = url.to_string();
+        tracing::info!("settings: opening {url}");
+        if cfg!(test) {
+            return;
+        }
+        std::thread::spawn(move || {
+            if let Err(e) = crate::web::open_url(&url) {
+                tracing::warn!("settings: no browser would open {url}: {e}");
+            }
+        });
+    });
     // The category the sheet shows, kept for its next opening.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -1012,6 +1026,32 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             crate::panel::models::fetch_all(&mut state.borrow_mut(), &app);
+        });
+    }
+    // The models' folder, in the Models category: Choose..., Use
+    // default, and the move's offer answered.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_folder_choose(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::folder_choose(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_folder_default(move || {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::folder_default(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_models_move(move |yes| {
+            if let Some(app) = app_weak.upgrade() {
+                crate::panel::models::move_answered(&mut state.borrow_mut(), &app, yes);
+            }
         });
     }
     // Ctrl+, or the gear: the count first, then the sheet.

@@ -100,7 +100,7 @@ into one frame that is sharp everywhere.
   breathes as it focuses. A frame that cannot be lined up is left out,
   and the log says which and why.
 - The merge is a DNG beside the first frame, named after it:
-  `IMG_0001 stack.dng`, numbered when the name is taken, and on top of
+  `IMG_0001-stack.dng`, numbered when the name is taken, and on top of
   a stack with its frames, as a merge to HDR is. It opens with the
   middle frame's edit, its exposure kept, less the learned denoiser.
 - Each frame is developed as the editor develops it, with its

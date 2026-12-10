@@ -53,6 +53,7 @@ image = { version = "0.25", default-features = false, features = ["tiff", "png",
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
+same-file = "1.0.6"
 # float_roundtrip: every float read back as the one written. Without
 # it serde_json parses some seventeen-digit numbers a unit in the last
 # place off, so an f64 in a sidecar (a white balance's tint) could move
@@ -101,11 +102,13 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # The pinned branch, pin-next, is upstream main at e3f7cded (which has
 # dnglab/dnglab#896, Deflate compressed floating point DNGs, and
 # dnglab/dnglab#925, a Panasonic v4 window read within its block) and
-# six things on top:
+# seven things on top:
 # dnglab/dnglab#929, lenses sharing an id told apart by the EXIF
 # LensSpecification;
 # dnglab/dnglab#937, the Canon EOS R8 Mark II;
 # the Sony ILX-LR1;
+# dnglab/dnglab#1021, a Sony lens id read at the model's offset on the
+# ILCE-7M5 and ILCE-7RM6;
 # an SRW's embedded preview and thumbnail;
 # dnglab/dnglab#621, GoPro GPR's VC-5 compression; and
 # dnglab/dnglab#835, Nikon High Efficiency decoding, behind a `jpegxs`
@@ -117,7 +120,7 @@ slint = { version = "1.19", features = ["unstable-wgpu-30", "unstable-winit-030"
 # patch comes out when a release has both. fuzz/Cargo.toml carries a
 # copy of this line, its workspace being its own; change both.
 [patch.crates-io]
-rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "c4621f2aadcfff6762b89ac381a61d1f188477c0" }
+rawler = { git = "https://github.com/jessolmstead/dnglab", rev = "c2832e9b8b4e4f635dc15cf3f09e7334aa2771ae" }
 # Slint's femtovg renderer, drawing glyph runs from whole pixels (271).
 # slint pins it =1.19.0: past that this stops applying; text_pixel_grid fails.
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

@@ -213,7 +213,8 @@ dark corners. Not yet applied: a DNG's correction for lens
 distortion, and a phone's own color tables (a Pixel's look table),
 so the color is greycard's rather than the phone's. A phone's DNG
 that carries its own tone rendering (its local tone mapping and tone
-curve, at its own exposure) opens with it on, under the switch
+curve, at its own exposure; a default curve where it brings none, as a
+Galaxy's does) opens with it on, under the switch
 **Profile tone curve** below **Embedded**; off, or in an edit made
 before greycard read it, the frame develops as any raw.
 

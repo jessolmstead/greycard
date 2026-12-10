@@ -1749,7 +1749,7 @@ fn the_primary_button_reads_export_and_the_row_names_the_subfolder() {
     assert_eq!(row(&app, 500), format!("{long} beside each original"));
     assert_eq!(row(&app, 30), "\u{2026}-gallery beside each original");
     assert_eq!(app.invoke_export_subfolder_name(long.into()), long);
-    for typed in ["../out", "/tmp/x", "."] {
+    for typed in ["../out", "/tmp/x", ".", "{yyyy}", "a/{name}", "}"] {
         assert!(!app.invoke_export_subfolder_problem(typed.into()).is_empty());
         // And a click on it is refused.
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
@@ -2079,6 +2079,79 @@ fn the_name_line_reads_a_file_only_when_the_index_has_no_row() {
     forget_shots();
     line("{seq} {name}");
     assert_eq!(read(), before + 2);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// A frame whose file is gone still names itself by the index row's
+/// capture day when the pattern asks for milliseconds: only the
+/// milliseconds are unknown, written as zero.
+#[test]
+fn an_offline_frames_name_with_ms_keeps_the_index_rows_date() {
+    use greycard_library::fixture::{R5, write_frame};
+    let dir = crate::testing::scratch_dir("export-name-offline-ms");
+    let files = vec![dir.join("a.tif")];
+    write_frame(&files[0], &R5, 1);
+    let mut lib = greycard_library::Library::open_in_memory().unwrap();
+    lib.index_file(&files[0]).unwrap();
+    let id = lib.by_path(&files[0]).unwrap().unwrap().id;
+    // Gone from the disk: only the index knows when it was taken.
+    std::fs::remove_file(&files[0]).unwrap();
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.index_ids = vec![Some(id)];
+        st.views.index_reader = Some(lib);
+        st.sidecars[0].meta.time_shift = 9 * 3600;
+        st.work.export_last_folder = Some(dir.join("out"));
+    }
+    forget_shots();
+    let read = || SHOTS_READ.with(|n| *n.borrow());
+    let before = read();
+    let line = || name_example(&state.borrow(), "{date}-{ms}", "", "JPEG");
+    assert_eq!(line(), "2024-08-25-000.jpg");
+    assert_eq!(line(), "2024-08-25-000.jpg");
+    assert_eq!(read(), before + 1, "the offline frame is read once");
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn time_tokens_read_milliseconds_for_indexed_and_unindexed_frames() {
+    use greycard_library::fixture::{R5, write_frame_with_subseconds};
+    let dir = crate::testing::scratch_dir("export-name-milliseconds");
+    let files = vec![dir.join("a.tif"), dir.join("b.tif")];
+    for (i, file) in files.iter().enumerate() {
+        write_frame_with_subseconds(file, &R5, i as u16, Some("007"));
+    }
+    let mut lib = greycard_library::Library::open_in_memory().unwrap();
+    lib.index_file(&files[0]).unwrap();
+    let id = lib.by_path(&files[0]).unwrap().unwrap().id;
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.index_ids = vec![Some(id), None];
+        st.views.index_reader = Some(lib);
+        st.sidecars[0].meta.time_shift = 9 * 3600;
+        st.sidecars[1].meta.time_shift = 9 * 3600;
+        st.work.export_last_folder = Some(dir.join("out"));
+    }
+    forget_shots();
+    let pattern = "{yyyy}{mm}{dd}-{hours}{mins}{secs}-{ms}";
+    let line = || name_example(&state.borrow(), pattern, "", "JPEG");
+    assert_eq!(line(), "20240825-003239-007.jpg");
+    state.borrow_mut().current = Some(1);
+    assert_eq!(line(), "20240825-003239-007.jpg");
+    let frames: SetFrames = files
+        .into_iter()
+        .map(|file| (file, Edit::default(), 0, false, None))
+        .collect();
+    assert_eq!(
+        set_stems(&state.borrow(), &frames, pattern),
+        ["20240825-003239-007", "20240825-003239-007"]
+    );
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -5192,12 +5265,22 @@ fn a_depth_map_that_failed_flags_its_rows_and_its_find_is_said_only_when_asked()
         show_failed(&st, &app, &st.develop.edit);
         app.get_shape_failed().iter().collect::<Vec<_>>()
     };
-    // No model: failed for good at once, both rows flagged.
+    // The map failed on its last try (the worker could not make it):
+    // both rows flagged.
     {
         let mut st = state.borrow_mut();
-        st.develop.store = None;
-        crate::panel::mask::ask_for(&mut st, &app, vec![(key, Shape::DEPTH)]);
+        st.develop.asked.insert(key, Shape::DEPTH);
+        st.develop
+            .mask_tries
+            .insert(key, (crate::panel::mask::MASK_TRIES, String::new()));
     }
+    deliver(
+        &app,
+        Outcome::MaskFailed {
+            key,
+            message: "the frame's picture for its depth: unreadable".into(),
+        },
+    );
     assert_eq!(rows(&state), vec![true, true], "every Depth row");
     // Asked again from the second row: the first's ask, the map's, goes.
     app.invoke_retry_shape(1);
@@ -5236,4 +5319,31 @@ fn a_depth_map_that_failed_flags_its_rows_and_its_find_is_said_only_when_asked()
     app.set_status("developed".into());
     deliver(&app, made(&state));
     assert_eq!(app.get_status().as_str(), "developed", "made on open");
+}
+
+/// Choosing an option of a segmented row moves none of the others:
+/// the chosen one's words are set heavier, so wider, and each option
+/// is as wide as its heavier words whichever is chosen.
+#[test]
+fn choosing_a_format_moves_no_other_option_of_the_row() {
+    let app = crate::testing::window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1400.0));
+    app.set_export_open(true);
+    let formats = ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
+    let places = || {
+        crate::testing::settle(&app);
+        formats.map(|f| {
+            let (at, size) = crate::testing::segment(&app, "ExportSheet::format-row", f);
+            (at.x, size.width)
+        })
+    };
+    app.set_export_format("JPEG".into());
+    let first = places();
+    for chosen in formats {
+        app.set_export_format(chosen.into());
+        assert_eq!(places(), first, "with {chosen} chosen");
+    }
 }
