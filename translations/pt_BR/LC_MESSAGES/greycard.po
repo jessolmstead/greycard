@@ -4221,6 +4221,11 @@ msgstr "Difusão do pincel, menos e mais"
 msgid "Brush opacity, less and more"
 msgstr "Opacidade do pincel, menos e mais"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "Mostrar a máscara"

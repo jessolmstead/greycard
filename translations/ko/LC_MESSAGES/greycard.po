@@ -4169,6 +4169,11 @@ msgstr "브러시 페더, 적게 및 많이"
 msgid "Brush opacity, less and more"
 msgstr "브러시 불투명도, 낮게 및 높게"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "마스크 표시"

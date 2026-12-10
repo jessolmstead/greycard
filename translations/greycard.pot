@@ -4148,6 +4148,11 @@ msgstr ""
 msgid "Brush opacity, less and more"
 msgstr ""
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr ""

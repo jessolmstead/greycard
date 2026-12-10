@@ -4243,6 +4243,11 @@ msgstr "Weiche Kante des Pinsels, weniger und mehr"
 msgid "Brush opacity, less and more"
 msgstr "Deckkraft des Pinsels, weniger und mehr"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr "In Entwickeln: Schwarzweiß ein und aus"
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "Die Maske zeigen"

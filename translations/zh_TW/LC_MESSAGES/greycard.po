@@ -4152,6 +4152,11 @@ msgstr "筆刷羽化，減少和增加"
 msgid "Brush opacity, less and more"
 msgstr "筆刷不透明度，降低和提高"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "顯示遮色片"

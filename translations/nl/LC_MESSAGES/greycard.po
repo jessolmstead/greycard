@@ -4249,6 +4249,11 @@ msgstr "Doezelaar van het penseel, minder en meer"
 msgid "Brush opacity, less and more"
 msgstr "Dekking van het penseel, minder en meer"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "Het masker tonen"

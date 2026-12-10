@@ -4177,6 +4177,11 @@ msgstr "ブラシのぼかし（少なく・多く）"
 msgid "Brush opacity, less and more"
 msgstr "ブラシの不透明度（下げる・上げる）"
 
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
+
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
 msgstr "マスクを表示"

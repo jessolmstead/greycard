@@ -4224,6 +4224,16 @@ export component App inherits Window {
                 if (!e.repeat) { root.crop-overlay-key(chord == "Shift+O"); }
                 return accept;
             }
+            // V outside Cull, Lightroom's key: the black and white on
+            // and off, as its section's switch. In Cull V compares,
+            // above. Held, one press; with no frame open, nothing.
+            if (chord == "V" && !root.grid-open && !root.cull-mode && !root.frozen) {
+                if (!e.repeat && root.selected >= 0) {
+                    root.bw-enabled = !root.bw-enabled;
+                    root.view-changed();
+                }
+                return accept;
+            }
             // O, Lightroom's overlay key: the chosen mask's Show mask,
             // as a click on it.
             if (chord == "O" && !root.grid-open && !root.cull-mode

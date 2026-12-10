@@ -434,6 +434,14 @@ pub(crate) const TABLE: &[Group] = &[
                 "Ctrl+[ Ctrl+]",
                 marked::tr!("Brush opacity, less and more"),
             ),
+            // V's other line, as J has two: Lightroom's key for the
+            // black and white, where nothing is compared.
+            act(
+                "compare",
+                &["V"],
+                // Keys sheet: V outside Cull
+                marked::tr!("In Develop, black and white on and off"),
+            ),
             act("show-mask", &["O"], marked::tr!("Show the mask")),
             // O's other line, as J has two: crop mode is the Crop
             // tab's, where no mask is shown. Lightroom's crop keys.

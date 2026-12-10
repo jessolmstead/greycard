@@ -246,7 +246,7 @@ again. In Cull, the mouse's buttons step the frames instead.
 | D | Develop: the Loupe with the edit panel |
 | L | The lightbox, and back |
 | C | Cull; in the Loupe, Cull or Develop in turn |
-| V | In Cull, compare two or four frames |
+| V | In Cull, compare two or four frames; in Develop, black and white on and off |
 | Enter | Open the frame chosen in the grid or the lightbox; from Cull, Develop |
 | + − | Bigger or smaller tiles in the grid; fewer or more across the lightbox |
 | Tab | Hide the panels and the filmstrip, and bring them back (in the grid, the left pane) |
