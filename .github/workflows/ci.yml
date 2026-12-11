@@ -5,7 +5,8 @@
 # On Linux, macOS and Windows, since the file chooser, the monitor
 # profile and the window subsystem each have a Linux side and an
 # everywhere-else side behind cfg, and a change to one cannot be seen
-# to compile from the others. The Mac runner is Apple silicon and, on
+# to compile from the others. The macOS side is linted from Linux
+# (clippy-macos-from-linux below), not on the Mac. The Mac runner is Apple silicon and, on
 # a private repo, costs ten Linux minutes to the minute; drop it from
 # the matrix if that is too dear.
 #
@@ -159,6 +160,10 @@ jobs:
         run: cargo fmt --check
 
       - name: cargo clippy
+        # Not on the Mac: its code is linted from Linux, in a job of
+        # its own, so the Mac leg holds one of an account's five macOS
+        # runners for less of the hour.
+        if: runner.os != 'macOS'
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: ONNX Runtime library
@@ -224,6 +229,42 @@ jobs:
         # nextest runs no doctests. The workspace has none today, and
         # this is seconds on the build above; one added later runs here.
         run: cargo test --locked --doc
+
+  # clippy for aarch64-apple-darwin, on Linux: the macOS-only code is
+  # linted here, where a Linux runner is plentiful, not on the Mac,
+  # where an account may run five at once (#359). Checking does not
+  # link, so no macOS linker or library is needed; zig compiles the four
+  # C build scripts (blake3, ring, lcms2-sys, libsqlite3-sys) with the
+  # macOS C headers it ships, and no Apple SDK is used.
+  clippy-macos-from-linux:
+    if: github.event_name != 'schedule'
+    name: clippy for macOS, on Linux
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          components: clippy
+          targets: aarch64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
+
+      - name: zig and cargo-zigbuild
+        run: |
+          python3 -m pip install --user --break-system-packages ziglang==0.15.2
+          cargo install --locked cargo-zigbuild@0.24.1
+
+      - name: cargo clippy
+        # cargo-zigbuild's own clippy, called directly: through cargo,
+        # as a zigbuild subcommand, it only builds.
+        run: |
+          cargo-zigbuild clippy --locked --all-targets \
+            --target aarch64-apple-darwin -- -D warnings
 
   # The translators' catalogs: the template against the source and each
   # language's placeholders, in seconds with no build. A catalog behind
