@@ -5391,6 +5391,66 @@ fn show_mask_follows_whether_the_mask_has_an_edit() {
     assert!(app.get_show_mask(), "no edit: on");
 }
 
+/// A shape's row under the pointer shows that shape alone, added
+/// and whole, whether Show mask is on or off; the pointer gone, the
+/// view shows what it showed before.
+#[test]
+fn pointing_at_a_shapes_row_shows_that_shape_alone() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    app.invoke_stop_placing();
+    app.invoke_add_shape("Luminance".into(), "Subtract".into());
+    app.invoke_stop_placing();
+    let (edit, target) = {
+        let st = state.borrow();
+        (
+            read_edit(&app, &st.develop.edit, st.develop.target),
+            st.develop.target,
+        )
+    };
+    assert_eq!(target, Some(0));
+    let shapes = &edit.adjustments[0].mask.components;
+    assert_eq!(shapes.len(), 2);
+    assert_eq!(shapes[1].mode, Mode::Subtract);
+    // What the frame loop paints: the lit shape, else the mask shown.
+    let painted =
+        |locals: &mut Vec<Local>| lit_shape(&app, target, locals).or(shown_mask(&app, target));
+    let baked = || {
+        let mut st = state.borrow_mut();
+        let st = &mut *st;
+        bake_locals(
+            &edit,
+            &mut st.develop.rasters,
+            &mut st.develop.learned,
+            1.5,
+            None,
+        )
+        .0
+    };
+    for show in [false, true] {
+        app.set_show_mask(show);
+        app.set_shape_lit(1);
+        let mut locals = baked();
+        assert_eq!(painted(&mut locals), Some(1), "Show mask {show}");
+        let alone = &locals[1];
+        assert_eq!(alone.mask.components.len(), 1);
+        assert_eq!(alone.mask.components[0].shape, shapes[1].shape);
+        assert_eq!(alone.mask.components[0].mode, Mode::Add);
+        assert_eq!(alone.opacity, 1.0);
+        app.set_shape_lit(-1);
+        let mut locals = baked();
+        assert_eq!(
+            painted(&mut locals),
+            show.then_some(0),
+            "left, Show mask {show}"
+        );
+        assert_eq!(locals.len(), 1, "nothing added once left");
+    }
+}
+
 /// The Depth model's fetch declined: as a Sky's model declined, it
 /// is not offered again this session, the status line keeps the
 /// decline's word, and the shape waits, neither failed nor asked of

@@ -246,6 +246,16 @@ pub(crate) fn press(app: &App, key: impl Into<slint::SharedString>) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
+/// `key` pressed with Shift held.
+pub(crate) fn press_shift(app: &App, key: impl Into<slint::SharedString>) {
+    let shift = || slint::SharedString::from(slint::platform::Key::Shift);
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: shift() });
+    press(app, key);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift() });
+}
+
 /// A state over `files` and a no-op worker, wired to `app` exactly
 /// as `run` wires the real one: enough to drive any of the window's
 /// callbacks without a picture open or a file on disk.

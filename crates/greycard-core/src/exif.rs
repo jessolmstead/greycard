@@ -1141,13 +1141,15 @@ pub fn name_lens(metadata: &mut RawMetadata, lens: &LensName) {
 
 /// One value of a lens specification as exiftool prints it: at most
 /// four decimals, trailing zeros dropped. None for a zero or unknown
-/// (0/0) value, which a lens with no electronics writes.
+/// (0/0) value, which a lens with no electronics writes, and for one
+/// so near zero that it would print as 0.
 fn spec_number(r: &Rational) -> Option<String> {
     if r.n == 0 || r.d == 0 {
         return None;
     }
     let text = format!("{:.4}", f64::from(r.n) / f64::from(r.d));
-    Some(text.trim_end_matches('0').trim_end_matches('.').to_string())
+    let text = text.trim_end_matches('0').trim_end_matches('.');
+    (text != "0").then(|| text.to_string())
 }
 
 /// A lens specification (`LensSpecification`, the shortest and longest
@@ -1498,12 +1500,13 @@ mod tests {
     }
 
     /// A zero or unknown (0/0) value, which an adapted manual lens
-    /// writes, names nothing, and neither does no specification.
+    /// writes, names nothing, nor does one that would print as 0, nor
+    /// no specification.
     #[test]
     fn a_specification_with_a_zero_or_unknown_value_names_nothing() {
         let good = [(94, 10), (257, 10), (18, 10), (28, 10)];
         for at in 0..4 {
-            for bad in [(0, 1), (0, 0), (5, 0)] {
+            for bad in [(0, 1), (0, 0), (5, 0), (1, 100_000), (4, 100_000)] {
                 let mut v = good;
                 v[at] = bad;
                 let mut m = metadata();

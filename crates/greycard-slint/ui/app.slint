@@ -4340,8 +4340,9 @@ export component App inherits Window {
                 if (!e.repeat) { root.lightbox-badges = !root.lightbox-badges; }
                 return accept;
             }
-            // The panel's head, folded and back, as its arrow does.
-            if (chord == "I" && !root.grid-open) {
+            // The panel's head, folded and back, as its arrow does, in
+            // Develop's Loupe only.
+            if (chord == "Shift+I" && !root.grid-open && !root.cull-mode) {
                 if (!e.repeat) { root.head-folded = !root.head-folded; }
                 return accept;
             }

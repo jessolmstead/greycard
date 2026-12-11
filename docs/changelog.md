@@ -94,7 +94,7 @@ design note behind it.
 - The keyword suggestions show in Develop: at the foot of the panel the list opened out of view
   ([discussion 59](https://github.com/jessolmstead/greycard/discussions/59)).
 - **V** in Develop turns **Black & White** on and off ([pull request 533](https://github.com/jessolmstead/greycard/pull/533)).
-- An arrow by the file name, or **I**, folds the frame details and scopes away
+- An arrow by the file name, or **Shift+I**, folds the frame details and scopes away
   ([pull request 519](https://github.com/jessolmstead/greycard/pull/519)).
 - **Hide panel arrows until hovered** in Settings draws the panels' arrows only while the pointer is over them
   ([§854](https://github.com/jessolmstead/greycard/blob/master/docs/notes/854-the-panels-arrows-quiet-by-choice.md)).

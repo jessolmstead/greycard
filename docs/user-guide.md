@@ -257,6 +257,7 @@ again. In Cull, the mouse's buttons step the frames instead.
 | F | A mat of the canvas around the picture at Fit, or none |
 | J | In the Loupe, shadow and highlight clipping warnings; in the lightbox, the badges |
 | Shift+J | In the Loupe, focus peaking: the sharpest parts painted over the picture |
+| Shift+I | In Develop, fold or show the frame details and scopes |
 | S | Soft proof (in the grid, a stack: below) |
 
 **Ctrl+wheel** over the grid changes the tile size as **+** and **−**

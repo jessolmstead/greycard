@@ -1798,8 +1798,10 @@ fn touched(raster: RasterRef) -> RasterRef {
 /// The shape whose row is under the pointer in the chosen mask's list,
 /// for the view to paint alone: a mask of that one shape, added, with
 /// no look and a whole Opacity, put after `locals`, and its place
-/// there. A brush shows all it touched ([`touched`]). Whatever Show mask says, as a hovered mask's row. Nothing
-/// with every mask the view holds already taken.
+/// there. It shows whether Show mask is on or off, as a hovered mask's
+/// row does ([`shown_mask`]). A brush shows all it touched
+/// ([`touched`]). None with no shape's row under the pointer, outside
+/// the Masks tab, or with `locals` already full.
 pub(crate) fn lit_shape(
     app: &App,
     target: Option<usize>,
