@@ -6309,6 +6309,40 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A first walk of a share cut off by its unmount records nothing that
+    /// makes a later walk skip what it never reached: no folder is marked
+    /// walked, nothing missing, and once the share is back the next walk
+    /// from the root indexes every frame.
+    #[test]
+    fn a_first_walk_cut_off_by_an_unmount_is_finished_by_the_next() {
+        let dir = scratch("first-walk-cut-off");
+        let nas = dir.join("nas");
+        let frames = two_days(&nas);
+        let share = Mount::new(&dir, &nas);
+        let mut lib = share.library(&dir.join("library.sqlite"));
+        let mut gone = false;
+        let r = lib.index_tree(&nas, &mut |_| {
+            if !std::mem::replace(&mut gone, true) {
+                share.unmount(None);
+            }
+        });
+        assert!(gone);
+        let indexed = |lib: &Library| {
+            frames
+                .iter()
+                .filter(|f| lib.by_path(f).unwrap().is_some_and(|r| !r.missing))
+                .count()
+        };
+        assert!(indexed(&lib) < frames.len(), "{r:?}");
+        assert_eq!(missing_among(&lib, &frames), Vec::<PathBuf>::new(), "{r:?}");
+        share.remount();
+        let r = lib.index_tree(&nas, &mut quiet()).unwrap();
+        assert_eq!(indexed(&lib), frames.len(), "{r:?}");
+        drop(lib);
+        drop(share);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// The caller's table says a folder is a share's, but by the time its
     /// mount point is looked for the share is gone, and the highest folder
     /// on its device is the local mount above: not recorded, since the

@@ -109,6 +109,8 @@ design note behind it.
 
 ### Library
 
+- A network share that was away when greycard started is rescanned once it is back, and the log says when a scan starts, goes on, or is skipped
+  ([§859](https://github.com/jessolmstead/greycard/blob/master/docs/notes/859-a-share-away-at-the-start-walked-when-it-is-back.md)).
 - Frames move between folders and roots with their sidecars: drag them onto a folder in the tree, or choose **Move to folder...**
   ([§853](https://github.com/jessolmstead/greycard/blob/master/docs/notes/853-moving-frames-between-folders.md)).
 - Resting the pointer on a picture in the grid or the filmstrip shows its capture data in a tooltip

@@ -62,6 +62,11 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(250);
 /// roots read again.
 const BACKGROUND_EVERY: Duration = Duration::from_secs(2);
 
+/// How often a walk in the background says in the log how far it has got:
+/// a walk over a large share that finds nothing new says nothing else for
+/// many minutes.
+const WALK_LOG_EVERY: Duration = Duration::from_secs(60);
+
 /// The most chips a facet's row offers; the chips on are kept past
 /// it. A zoom's focal lengths or a day of ISOs can run to dozens,
 /// and the rest are a term away in the text field (`focal:70`).
@@ -115,6 +120,13 @@ enum Ask {
     /// The timer's tick over the roots on a network mount: a tree pass
     /// over each, behind everything else ([`queue_poll`]).
     Poll(Vec<PathBuf>),
+    /// Roots found answering again by the window, each with when: a walk
+    /// of each for what changed while it was away, unless one is waiting
+    /// or one read it whole since ([`Retries::walked`]). The timer's walk
+    /// that brought it back lands before this is read, the indexer's
+    /// thread waiting on it, so a check of what is waiting alone would
+    /// walk a large share twice running.
+    Back(Vec<(PathBuf, Instant)>),
     /// The network mounts below the local roots, all of them as the
     /// last watcher's build found them: a local root's walk leaves them
     /// out, since each is passed over as its own root, so a share there
@@ -377,6 +389,11 @@ impl Asker {
     /// [`queue_poll`].
     pub(crate) fn poll(&self, roots: Vec<PathBuf>) {
         send(&self.0, &self.1, Ask::Poll(roots));
+    }
+
+    /// Roots back, each with when it was found back: see [`Ask::Back`].
+    pub(crate) fn back(&self, roots: Vec<(PathBuf, Instant)>) {
+        send(&self.0, &self.1, Ask::Back(roots));
     }
 }
 
@@ -1309,6 +1326,10 @@ struct Retries {
     /// The local roots whose walks reached [`WALK_TRIES`]: not walked
     /// again for it until a walk of the root reads whole.
     given_up: HashSet<PathBuf>,
+    /// By root: when its own walk last read it whole, begun and landed,
+    /// local or not, for a root back not to be walked again behind it
+    /// ([`Ask::Back`]).
+    walked: HashMap<PathBuf, (Instant, Instant)>,
     /// By root: whether it was on a local disk when it last answered. A
     /// disk unmounted leaves its path to the volume below it, or to none
     /// the mount list can name, so what it is on is not asked then.
@@ -1323,6 +1344,7 @@ impl Retries {
         self.given_up.retain(|r| !r.starts_with(root));
         self.away.retain(|r| !r.starts_with(root));
         self.local.retain(|r, _| !r.starts_with(root));
+        self.walked.retain(|r, _| !r.starts_with(root));
     }
 
     /// `root` answers: what it is on, from the mount list as it is now.
@@ -1921,11 +1943,72 @@ fn serve(
                             |p: &Parked| p.tree.is_some() && root.starts_with(p.job.path());
                         parked.retain(|p| !(covers(p) && p.not_before.is_some()));
                         let put_by = parked.iter().any(covers);
-                        if put_by || !queue_poll(&mut background, root.clone()) {
-                            tracing::debug!(
-                                "index: {} is still to be passed over; the timer's tick skipped",
+                        // Said at info, with why: a tick that finds the
+                        // share's pass put by behind a read that never came
+                        // back is all the log says of a share left so.
+                        if put_by {
+                            tracing::info!(
+                                "index: {}: the timer's tick skipped; its pass is put by until {}",
+                                root.display(),
+                                if greycard_library::reads_out(&root) {
+                                    "a read on the network mount that has had no answer comes back"
+                                } else {
+                                    "a pass set aside over it is back"
+                                }
+                            );
+                        } else if !queue_poll(&mut background, root.clone()) {
+                            tracing::info!(
+                                "index: {}: the timer's tick skipped; a pass over it is waiting or \
+                                 under way",
                                 root.display()
                             );
+                        }
+                    }
+                }
+                Ask::Back(back) => {
+                    for (root, since) in back {
+                        if removed.iter().any(|r| root.starts_with(r)) {
+                            continue;
+                        }
+                        let covers = |dir: &Path| root.starts_with(dir);
+                        let waiting = background.iter().any(|b| match b {
+                            Background::Root(r)
+                            | Background::Poll(r)
+                            | Background::Change(Change::Tree(r)) => covers(r),
+                            Background::Change(Change::Folder(_)) => false,
+                        }) || parked
+                            .iter()
+                            .any(|p| p.tree.is_some() && covers(p.job.path()))
+                            || hung
+                                .jobs
+                                .iter()
+                                .any(|a| a.tree.as_deref().is_some_and(covers));
+                        // A watched root's walk covers it only when begun
+                        // after it was found back: one begun before may
+                        // have passed a folder written in meanwhile (an
+                        // import), and its watch was not up to see it
+                        // (issue 398). A share's next tick covers that.
+                        let local = retries.local(&root);
+                        let walked = retries.walked.iter().any(|(r, (begun, landed))| {
+                            covers(r)
+                                && if local {
+                                    *begun >= since
+                                } else {
+                                    *landed >= since
+                                }
+                        });
+                        if waiting || walked {
+                            tracing::info!(
+                                "index: {} back; not walked again, a walk of it {}",
+                                root.display(),
+                                if walked {
+                                    "read it whole since"
+                                } else {
+                                    "is waiting"
+                                }
+                            );
+                        } else {
+                            queue(&mut background, Background::Change(Change::Tree(root)));
                         }
                     }
                 }
@@ -2115,6 +2198,19 @@ fn serve(
         }
         let started = Instant::now();
         let walk = tree.as_ref().and_then(|d| walks.remove(d));
+        // A walk begun, said: the only word of one that finds nothing new
+        // until it lands, which over a large share is many minutes.
+        if let (Some(dir), None) = (&tree, &walk) {
+            tracing::info!(
+                "index: walking {} ({})",
+                dir.display(),
+                match &job {
+                    Background::Root(_) => "launch or added",
+                    Background::Poll(_) => "timer or retry",
+                    Background::Change(_) => "a change seen",
+                }
+            );
+        }
         let given_up = match (&job, &tree) {
             (Background::Change(Change::Folder(dir)), None) => stalls.given_up_in(dir),
             _ => Vec::new(),
@@ -2162,9 +2258,23 @@ fn serve(
                 // grows across folders: one more is a word that the pass
                 // got further ([`Word::Read`]), not a bare beat.
                 let mut read: Option<usize> = None;
+                // How far a walk has got, said in the log now and then.
+                let (mut first_read, mut logged) = (None::<usize>, Instant::now());
+                let walking = tree_on_lane.is_some();
                 let mut progress = |p: greycard_library::Progress<'_>| {
                     let further = read.is_some_and(|r| p.read > r);
                     read = Some(p.read);
+                    let first = *first_read.get_or_insert(p.read);
+                    if walking && logged.elapsed() >= WALK_LOG_EVERY {
+                        logged = Instant::now();
+                        tracing::info!(
+                            "index: still walking {}: {} file(s) read from the disk by this leg, \
+                             now in {}",
+                            job.path().display(),
+                            p.read.saturating_sub(first),
+                            p.path.parent().unwrap_or(Path::new("")).display()
+                        );
+                    }
                     word(if further { Word::Read } else { Word::Beat });
                     #[cfg(test)]
                     if let Some(hold) = &each_file {
@@ -2490,6 +2600,11 @@ fn pass_back(back: Handed, passed: Passed, put: &mut Put<'_>, told: &dyn Fn(Told
     let whole = finished && !failed;
     if whole {
         put.retries.answered(&key);
+        if own {
+            put.retries
+                .walked
+                .insert(key.clone(), (started, Instant::now()));
+        }
     }
     // Back once a walk of the root itself has run to its end on a disk
     // that stayed, whatever folders it could not read: its watches went
@@ -4009,6 +4124,8 @@ fn back_online(state: &Rc<Shared>, app: &App, path: &Path) {
     crate::sync::follow_offline(&mut st, app);
     crate::panel::browser::rebuild_browser(&mut st, app);
     crate::roots::show(&st, app);
+    // Walked just now: watched or on the timer as what it is on now.
+    crate::roots::came_back(&mut st, app, &back, false);
 }
 
 /// What the window says of a root whose pass was skipped, or left

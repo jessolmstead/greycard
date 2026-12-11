@@ -4281,6 +4281,85 @@ fn a_tick_for_a_root_taken_out_passes_over_nothing() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A root found back by the window while the timer's walk of it was under
+/// way is not walked again behind that walk: the ask is read only once
+/// the walk has landed, and a second walk of a large share would follow
+/// the first. One found back after the last walk landed is walked.
+#[test]
+fn a_root_back_is_not_walked_again_behind_the_walk_that_read_it() {
+    let dir = scratch("back-walked");
+    let nas = share(&dir, 1);
+    let root = nas.root.clone();
+    let (indexer, rx) = indexer_in(&dir, network_guard(Box::new(|_| true)));
+    let found_back = Instant::now();
+    indexer.asker().poll(vec![root.clone()]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    indexer.asker().back(vec![(root.clone(), found_back)]);
+    let quiet_until = Instant::now() + Duration::from_millis(1500);
+    while Instant::now() < quiet_until {
+        if let Ok(t) = rx.recv_timeout(Duration::from_millis(20)) {
+            assert!(!matches!(t, Told::Background { .. }), "walked twice: {t:?}");
+        }
+    }
+    indexer.asker().back(vec![(root.clone(), Instant::now())]);
+    wait_for(
+        &rx,
+        &|t| matches!(t, Told::Background { path, .. } if *path == root),
+    );
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root found back while its walk was under way: a local root is walked
+/// again, since that walk may have passed a folder written in before the
+/// watch was up (issue 398); a share is not, its next tick covering it.
+#[test]
+fn a_local_root_back_mid_walk_is_walked_again_and_a_share_is_not() {
+    let dir = scratch("back-mid-walk");
+    let local = dir.join("a");
+    std::fs::create_dir_all(local.join("day")).unwrap();
+    write_frame(&local.join("day").join("x.tif"), &R5, 1);
+    let nas = share(&dir, 1);
+    // When each walk was in its first file: the root found back then.
+    let found: Arc<Mutex<HashMap<PathBuf, Instant>>> = Arc::default();
+    let seen = found.clone();
+    let roots = [local.clone(), nas.root.clone()];
+    let guard = Guard {
+        each_file: Some(Arc::new(move |file: &Path| {
+            if let Some(root) = roots.iter().find(|r| file.starts_with(r)) {
+                let mut seen = seen.lock().unwrap();
+                if !seen.contains_key(root) {
+                    seen.insert(root.clone(), Instant::now());
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        })),
+        ..network_guard(Box::new(|_| true))
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    let mut walked = Vec::new();
+    for root in [&local, &nas.root] {
+        indexer.asker().poll(vec![root.clone()]);
+        wait_for(
+            &rx,
+            &|t| matches!(t, Told::Background { path, .. } if path == root),
+        );
+        let at = found.lock().unwrap()[root];
+        indexer.asker().back(vec![(root.clone(), at)]);
+        let quiet_until = Instant::now() + Duration::from_millis(1500);
+        while Instant::now() < quiet_until {
+            if let Ok(Told::Background { path, .. }) = rx.recv_timeout(Duration::from_millis(20)) {
+                walked.push(path);
+            }
+        }
+    }
+    assert_eq!(walked, vec![local.clone()]);
+    indexer.stop(Duration::from_secs(20));
+    drop(nas);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A share whose mount point goes while its walk is put by (macOS takes
 /// `/Volumes/NAS` away with the share): the walk is not taken up without
 /// a look, the look finds no root, and nothing under it is marked

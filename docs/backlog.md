@@ -333,6 +333,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] A folder's walk asked for from the window (adding a folder
+      already in the library could walk it), a count on a root's row
+      while it is walked, and a share looked at afresh once it is
+      back, so a read that never returned stops holding its passes
+      (issue 552, §859)
 - [ ] Frames renamed on disk from the Library, their sidecars with them
       (pixls, 2026-12-08)
 - [ ] Filter chips for edited and unedited frames, and for frames with

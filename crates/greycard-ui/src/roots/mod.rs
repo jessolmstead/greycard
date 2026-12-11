@@ -93,7 +93,7 @@ pub(crate) use self::{
         On, loading_words, open_listing, open_nothing, open_view, open_view_on, read_view_now,
         refresh_view,
     },
-    watcher::{poll_every, restart_poll, start, watch_again},
+    watcher::{came_back, poll_every, restart_poll, start, watch_again},
 };
 use crate::worker::Worker;
 use crate::{App, RootChip, Shared, chooser, tr};
@@ -145,6 +145,9 @@ pub(crate) struct Library {
     /// Roots added this session whose second walk waits for the watcher
     /// over them to be up ([`watcher::watch_then_walk`]).
     pub(crate) walk_after_watch: Vec<PathBuf>,
+    /// Roots found back online, with when, whose walk waits for the
+    /// watcher over them as the added roots' does ([`watcher::came_back`]).
+    pub(crate) back_after_watch: Vec<(PathBuf, Instant)>,
     /// The launch's look at the roots is out, and the launch pass not
     /// asked for yet.
     pub(crate) starting: bool,
