@@ -9726,6 +9726,92 @@ fn peaking_stays_under_a_sharpen_mask_that_does_not_show() {
     );
 }
 
+/// With peaking on and an adjustment's mask on show, a pixel the mask's
+/// red cannot be seen on keeps its peaking paint, as under a sharpen's
+/// (above): a faint tail across the frame, here a mask over all of it
+/// at an Opacity whose red is under half a level, hides no peaks. At a
+/// full Opacity the red is drawn over the paint, as before.
+#[test]
+fn peaking_stays_under_an_adjustment_mask_that_does_not_show() {
+    let Some((device, queue)) = device("peaking_stays_under_an_adjustment_mask_that_does_not_show")
+    else {
+        return;
+    };
+    let (w, h) = (128usize, 64usize);
+    let image = faint_checker_and_ramp(w, h);
+    let (vw, vh) = (w as u32, h as u32);
+    let shot = |r: &mut Renderer, v: &View| {
+        let t = r.render(vw, vh, v).0;
+        r.read_back(&t).unwrap()
+    };
+    let magenta = [255u8, 0, 255, 255];
+    let peaking = Some([1.0, 0.0, 1.0]);
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    // A window on all of the picture's lightness: one everywhere.
+    let all = Shape::Luminance {
+        low: 0.0,
+        high: 1.0,
+        low_feather: 0.0,
+        high_feather: 0.0,
+    };
+    let mut local = local_of(vec![(all, Mode::Add)]);
+    // Its red at a fifth of a level: above zero, not seen.
+    local.opacity = 0.2 / 255.0 / 0.6;
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    view.locals = vec![local];
+    let bare = shot(&mut renderer, &view);
+    view.show_mask = Some(0);
+    let shown = shot(&mut renderer, &view);
+    let most = differing(&shown, &bare)
+        .iter()
+        .map(|(.., p, q)| p.iter().zip(q).map(|(a, b)| a.abs_diff(*b)).max().unwrap())
+        .max();
+    assert!(
+        most <= Some(1),
+        "the mask's red is not seen: {most:?} levels"
+    );
+    view.peaking = peaking;
+    let both = shot(&mut renderer, &view);
+    view.show_mask = None;
+    let peaks = shot(&mut renderer, &view);
+    assert!(
+        peaks
+            .enumerate_pixels()
+            .any(|(x, _, p)| p.0 == magenta && (x as usize) < w / 2),
+        "the checker peaks"
+    );
+    let off = differing(&both, &peaks);
+    assert!(
+        off.is_empty(),
+        "the peaks under the faint mask: {} differ, first {:?}",
+        off.len(),
+        off.first()
+    );
+    // At a full Opacity the red is seen, and drawn over the paint.
+    view.locals[0].opacity = 1.0;
+    view.show_mask = Some(0);
+    let both = shot(&mut renderer, &view);
+    view.peaking = None;
+    let red = shot(&mut renderer, &view);
+    assert!(
+        red.pixels()
+            .zip(bare.pixels())
+            .all(|(r, b)| r.0[0] > b.0[0]),
+        "the mask's red is seen everywhere"
+    );
+    let off = differing(&both, &red);
+    assert!(
+        off.is_empty(),
+        "the red over the peaks: {} differ, first {:?}",
+        off.len(),
+        off.first()
+    );
+}
+
 /// In the compare view each tile is measured on its own: the shader's
 /// paint is the CPU's with a rectangle a tile.
 #[test]

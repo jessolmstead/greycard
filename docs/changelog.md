@@ -11,7 +11,7 @@ design note behind it.
   ([§857](https://github.com/jessolmstead/greycard/blob/master/docs/notes/857-an-fp16-denoiser-tile-checked-before-it-is-kept.md)).
 - **Output sharpen** has a **Show mask**, as Sharpen does: red where it acts, clear where the Threshold leaves the picture alone
   ([§856](https://github.com/jessolmstead/greycard/blob/master/docs/notes/856-the-output-sharpens-mask-in-the-viewport.md)).
-- Focus peaking keeps its paint under Sharpen's **Show mask** wherever the mask's red is too faint to see: it was wiped across the picture.
+- Focus peaking keeps its paint under a **Show mask**, Sharpen's or an adjustment's, wherever the mask's red is too faint to see: it was wiped across the picture.
 - A graphics card out of memory no longer fails the develop with "the worker panicked" or closes greycard: that picture is
   developed on the processor, and shown smaller when the card has no room for it
   (issue 195, [§851](https://github.com/jessolmstead/greycard/blob/master/docs/notes/851-a-card-out-of-memory-steps-down.md)).

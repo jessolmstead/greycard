@@ -1097,8 +1097,8 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             }
             // As strong as its look goes on: its Opacity too.
             let acts = weights[k] * clamp(locals[k].tone.y, 0.0, 1.0);
-            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * acts);
-            overlaid = overlaid || acts > 0.0;
+            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), SHOWN_RED * acts);
+            overlaid = overlaid || red_shows(acts);
         }
     }
     // The sharpen's mask on show, the same way.
@@ -1145,15 +1145,18 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(d, scope_weight(count, weights) * select(1.0, share, p.persp.w > 0.5));
 }
 
-// The red a sharpen's mask on show is mixed in at, at its full.
+// The red a mask on show is mixed in at, at its full: an adjustment's
+// and the sharpens'.
 const SHOWN_RED: f32 = 0.6;
 
-// Whether a sharpen's mask, on show at `shown`, moves the pixel by half
-// an 8-bit level or more. Both masks are above zero nearly everywhere
+// Whether a mask, on show at `shown`, moves the pixel by half an 8-bit
+// level or more. The sharpens' masks are above zero nearly everywhere
 // (the capture sharpen's sigmoid never quite reaches it, and the output
-// sharpen's knee passes any difference a little), so a pixel counts as
-// overlaid only where its red can be seen: elsewhere, under peaking, it
-// would be drawn over the paint as the picture, and the peaks vanish.
+// sharpen's knee passes any difference a little), and an adjustment's
+// can be too (a feather's or a model's faint tail, a low Opacity), so a
+// pixel counts as overlaid only where its red can be seen: elsewhere,
+// under peaking, it would be drawn over the paint as the picture, and
+// the peaks vanish.
 fn red_shows(shown: f32) -> bool {
     return SHOWN_RED * shown >= 0.5 / 255.0;
 }
