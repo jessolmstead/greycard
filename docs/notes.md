@@ -866,3 +866,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§852. The lens an export names from its own lens specification](notes/852-lens-model-from-lens-specification.md) (2026-12-10)
 - [§853. Moving frames between folders and roots](notes/853-moving-frames-between-folders.md) (2026-12-09)
 - [§854. The panels' arrows quiet by choice](notes/854-the-panels-arrows-quiet-by-choice.md) (2026-12-10)
+- [§855. The camera match's search on every core](notes/855-the-camera-matchs-search-on-every-core.md) (2026-12-10)
+- [§856. The output sharpen's mask in the viewport](notes/856-the-output-sharpens-mask-in-the-viewport.md) (2026-12-10)

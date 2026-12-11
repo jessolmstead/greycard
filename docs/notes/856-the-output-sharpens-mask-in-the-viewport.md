@@ -1,4 +1,4 @@
-# The output sharpen's mask in the viewport
+# §856. The output sharpen's mask in the viewport
 
 §47 gave the capture sharpen a Show mask, so its threshold is set by
 looking at where it falls. The output sharpen's Threshold had nothing

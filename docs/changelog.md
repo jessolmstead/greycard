@@ -7,6 +7,9 @@ design note behind it.
 
 ### Develop
 
+- **Output sharpen** has a **Show mask**, as Sharpen does: red where it acts, clear where the Threshold leaves the picture alone
+  ([§856](https://github.com/jessolmstead/greycard/blob/master/docs/notes/856-the-output-sharpens-mask-in-the-viewport.md)).
+- Focus peaking keeps its paint under Sharpen's **Show mask** wherever the mask's red is too faint to see: it was wiped across the picture.
 - A graphics card out of memory no longer fails the develop with "the worker panicked" or closes greycard: that picture is
   developed on the processor, and shown smaller when the card has no room for it
   (issue 195, [§851](https://github.com/jessolmstead/greycard/blob/master/docs/notes/851-a-card-out-of-memory-steps-down.md)).
@@ -61,6 +64,8 @@ design note behind it.
 
 ### Camera match
 
+- **Fit this camera's look** lays each camera JPEG over its frame on every core, about a fifth quicker a frame
+  ([§855](https://github.com/jessolmstead/greycard/blob/master/docs/notes/855-the-camera-matchs-search-on-every-core.md)).
 - A Fujifilm frame shot with Dynamic Range on Auto, where the camera chose 100%, now counts toward a
   camera match ([§832](https://github.com/jessolmstead/greycard/blob/master/docs/notes/832-fujifilm-dr-auto-at-100-is-fixed.md)).
 
