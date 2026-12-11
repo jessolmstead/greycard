@@ -585,9 +585,12 @@ fn develop_learned(
     let noise = prepared
         .noise_model()
         .context("the learned denoiser needs the frame's noise model")?;
-    let tiling = denoiser.tiling();
+    let (tiling, runs) = (denoiser.tiling(), denoiser.runs());
     let cache = model.and_then(|m| match greycard_ai::DenoiseCache::user() {
-        Ok(cache) => Some((cache, greycard_ai::DenoiseCache::key(m, tiling, &prepared))),
+        Ok(cache) => Some((
+            cache,
+            greycard_ai::DenoiseCache::key(m, tiling, runs, &prepared),
+        )),
         Err(e) => {
             tracing::warn!("no cache for the denoiser's answer: {e}");
             None

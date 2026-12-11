@@ -7,6 +7,8 @@ design note behind it.
 
 ### Develop
 
+- On a Mac, a learned denoise whose answer comes back wrong in part of the picture is caught and run again, not shown as blocks of wrong pixels
+  ([§857](https://github.com/jessolmstead/greycard/blob/master/docs/notes/857-an-fp16-denoiser-tile-checked-before-it-is-kept.md)).
 - **Output sharpen** has a **Show mask**, as Sharpen does: red where it acts, clear where the Threshold leaves the picture alone
   ([§856](https://github.com/jessolmstead/greycard/blob/master/docs/notes/856-the-output-sharpens-mask-in-the-viewport.md)).
 - Focus peaking keeps its paint under Sharpen's **Show mask** wherever the mask's red is too faint to see: it was wiped across the picture.

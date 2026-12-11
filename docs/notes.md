@@ -868,3 +868,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§854. The panels' arrows quiet by choice](notes/854-the-panels-arrows-quiet-by-choice.md) (2026-12-10)
 - [§855. The camera match's search on every core](notes/855-the-camera-matchs-search-on-every-core.md) (2026-12-10)
 - [§856. The output sharpen's mask in the viewport](notes/856-the-output-sharpens-mask-in-the-viewport.md) (2026-12-10)
+- [§857. An fp16 denoiser tile checked before it is kept](notes/857-an-fp16-denoiser-tile-checked-before-it-is-kept.md) (2026-12-10)

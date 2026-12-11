@@ -22,6 +22,12 @@ working, and what testers report against 0.14.0 is fixed.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
+- [ ] By hand on an Apple silicon Mac, before the cut: a learned
+      denoise at each tier shows no blocks, and the log names no
+      refused tile on an ordinary frame (§857)
+- [ ] By hand, before the cut: frames moved on a scratch folder; out
+      of an archive root is refused, and Move to folder... to another
+      drive asks first (§853)
 - [ ] By hand on Windows, before the cut: the installer given a
       folder on another drive installs there, greycard starts, an
       upgrade asks nothing, and the uninstall takes the folder and
