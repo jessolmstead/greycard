@@ -2917,14 +2917,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let p = view_to_source(&st, &app, at.0 + dx, at.1 + dy);
-            // Plain drags pivot a linear gradient's end about its
-            // center; Alt reads the same drag the old way, holding
-            // the far end fixed, to pin one edge and lengthen only
-            // the fade. Read from the press-time shape either way, so
-            // nothing drifts or accumulates from one move to the
-            // next — toggling Alt mid-drag keeps the dragged end
-            // under the pointer, though the far end does jump between
-            // its mirrored and its press-time spot.
+            // A linear gradient's end moves alone, its far end held,
+            // so one edge stays pinned while the fade lengthens; Alt
+            // spreads it about its center instead. Read from the
+            // press-time shape either way, so nothing drifts or
+            // accumulates from one move to the next — toggling Alt
+            // mid-drag keeps the dragged end under the pointer, though
+            // the far end jumps between its press-time and mirrored
+            // spots.
             // Shift holds it as placing does.
             let moved = if held {
                 shape.dragged_held(handle, p, alt, |a, q| on_view_step(&st, &app, a, q, !alt))

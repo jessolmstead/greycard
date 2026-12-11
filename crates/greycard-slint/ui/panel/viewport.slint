@@ -1395,9 +1395,19 @@ export component Viewport inherits Rectangle {
         width: root.crop-mode ? root.crop-width : parent.width;
         height: root.crop-mode ? root.crop-height : parent.height;
     }
-    // The chosen mask shape: its outline and its handles.
-    if root.mask-kind == "Linear" && root.mask-handles.length == 3 && !root.bare && !root.handles-down: Rectangle {
-        for h[i] in root.mask-handles: Rule {
+    // The chosen mask shape: its outline and its handles. A linear's
+    // three lines through its middle and its two ends, and its axis
+    // across them from the one end to the turn handle past the other.
+    if root.mask-kind == "Linear" && root.mask-handles.length == 4 && !root.bare && !root.handles-down: Rectangle {
+        Rule {
+            stroke: #ffffffcc;
+            halo: true;
+            x0: root.mask-handles[1].x;
+            y0: root.mask-handles[1].y;
+            x1: root.mask-handles[3].x;
+            y1: root.mask-handles[3].y;
+        }
+        for h[i] in [root.mask-handles[0], root.mask-handles[1], root.mask-handles[2]]: Rule {
             stroke: i == 0 ? #ffffff60 : #ffffffcc;
             halo: i != 0;
             property <float> dx: cos(root.mask-line-angles[i] * 1deg) * 4000;
@@ -1489,14 +1499,17 @@ export component Viewport inherits Rectangle {
             y: h.y * 1px - 10px;
             width: 20px;
             height: 20px;
-            cursor: i == 0 ? MouseCursor.move : MouseCursor.crosshair;
+            // A linear's fourth handle turns it: a ring, grabbed.
+            property <bool> turn: root.mask-kind == "Linear" && i == 3;
+            cursor: self.turn ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab)
+                : i == 0 ? MouseCursor.move : MouseCursor.crosshair;
             Rectangle {
-                x: i == 0 ? 4px : 5px; y: i == 0 ? 4px : 5px;
-                width: i == 0 ? 12px : 10px; height: i == 0 ? 12px : 10px;
-                background: i == 0 ? Theme.overlay : #ffffff;
-                border-radius: i == 0 ? 6px : 2px;
-                border-width: 1px;
-                border-color: #00000080;
+                x: i == 0 || parent.turn ? 4px : 5px; y: i == 0 || parent.turn ? 4px : 5px;
+                width: i == 0 || parent.turn ? 12px : 10px; height: i == 0 || parent.turn ? 12px : 10px;
+                background: parent.turn ? transparent : i == 0 ? Theme.overlay : #ffffff;
+                border-radius: i == 0 || parent.turn ? self.width / 2 : 2px;
+                border-width: parent.turn ? 2px : 1px;
+                border-color: parent.turn ? #ffffffcc : #00000080;
             }
             grabbed(k) => { root.mask-grabbed(k, self.press-modifiers.shift); }
             dragged(k, dx, dy) => { root.mask-dragged(k, dx, dy, self.alt, self.shift); }

@@ -3333,14 +3333,15 @@ fn shift_on_a_placed_shapes_handle_holds_it() {
         to: [0.6, 0.45],
     };
     assert!(off_step(degrees(&linear)) > 1.0, "placed off a step");
-    let held = run(linear.clone(), 2, (17.0, -6.0), true);
-    assert_ne!(held, linear, "the end moved");
+    // The turn handle held steps the angle; free, it does not.
+    let held = run(linear.clone(), 3, (17.0, -6.0), true);
+    assert_ne!(held, linear, "it turned");
     assert!(off_step(degrees(&held)) < 1e-3, "{held:?}");
-    let free = run(linear.clone(), 2, (17.0, -6.0), false);
+    let free = run(linear.clone(), 3, (17.0, -2.0), false);
     assert!(off_step(degrees(&free)) > 1.0, "{free:?}");
-    // The other end too.
-    let held = run(linear, 1, (-11.0, 9.0), true);
-    assert!(off_step(degrees(&held)) < 1e-3, "{held:?}");
+    // An end, held or not, spreads and never turns.
+    let end = run(linear.clone(), 2, (17.0, -6.0), true);
+    assert!((degrees(&end) - degrees(&linear)).abs() < 1e-3, "{end:?}");
 }
 
 /// Off the body a drag still pans, and the shape stays put.
@@ -4264,7 +4265,8 @@ fn a_straightened_frame_draws_its_linear_only_once_its_size_is_known() {
     assert_eq!(app.get_mask_kind(), "Linear");
     assert!(app.get_mask_angle().is_finite());
     let handles = state.borrow().develop.mask_handles.clone();
-    assert_eq!(handles.row_count(), 3);
+    // The middle, the two ends and the turn handle.
+    assert_eq!(handles.row_count(), 4);
     assert!(handles.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
     rest();
 }
