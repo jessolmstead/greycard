@@ -9598,6 +9598,134 @@ fn peaking_reads_the_clipping_paint_on_the_sharpened_picture() {
     }
 }
 
+/// A frame for the sharpen masks under peaking: a fine checker of a
+/// level or so on the left, in focus, and on the right a ramp of a
+/// fraction of a level, near flat but not flat.
+fn faint_checker_and_ramp(w: usize, h: usize) -> WorkingImage {
+    let mut data = Vec::with_capacity(w * h * 3);
+    for y in 0..h {
+        for x in 0..w {
+            let v = if x < w / 2 {
+                if (x / 3 + y / 3) % 2 == 0 { 0.2 } else { 0.205 }
+            } else {
+                0.2 + 0.002 * (y as f32 / h as f32)
+            };
+            data.extend_from_slice(&[v, v, v]);
+        }
+    }
+    WorkingImage {
+        width: w,
+        height: h,
+        data,
+    }
+}
+
+/// The pixels where two shots differ, `(x, y, a, b)`.
+fn differing(a: &image::RgbaImage, b: &image::RgbaImage) -> Vec<(u32, u32, [u8; 4], [u8; 4])> {
+    a.enumerate_pixels()
+        .zip(b.pixels())
+        .filter(|((_, _, p), q)| p != q)
+        .map(|((x, y, p), q)| (x, y, p.0, q.0))
+        .collect()
+}
+
+/// With peaking on and a sharpen's mask on show, a pixel the mask's
+/// red cannot be seen on keeps its peaking paint. Both masks are above
+/// zero nearly everywhere: the output sharpen's knee passes a little of
+/// any difference, at its highest threshold too, and the capture
+/// sharpen's sigmoid never reaches zero. Over a faint, in-focus checker
+/// the red is under half a level, so the picture is the same with the
+/// mask on or off, peaking on or off.
+#[test]
+fn peaking_stays_under_a_sharpen_mask_that_does_not_show() {
+    let Some((device, queue)) = device("peaking_stays_under_a_sharpen_mask_that_does_not_show")
+    else {
+        return;
+    };
+    let (w, h) = (128usize, 64usize);
+    let image = faint_checker_and_ramp(w, h);
+    let (vw, vh) = (w as u32, h as u32);
+    let shot = |r: &mut Renderer, v: &View| {
+        let t = r.render(vw, vh, v).0;
+        r.read_back(&t).unwrap()
+    };
+    let magenta = [255u8, 0, 255, 255];
+    let peaking = Some([1.0, 0.0, 1.0]);
+    // The output sharpen's, at its highest threshold.
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, None));
+    let mut edit = greycard_edit::Edit::default();
+    edit.output_sharpen.amount = 1.0;
+    edit.output_sharpen.radius = 1.0;
+    edit.output_sharpen.threshold = greycard_edit::output_sharpen::THRESHOLD_MAX;
+    let mut view = View {
+        center: (w as f32 / 2.0, h as f32 / 2.0),
+        plane: (w as f32, h as f32),
+        frame_size: (w as f32, h as f32),
+        ..View::with_look(&edit)
+    };
+    let sharp = shot(&mut renderer, &view);
+    view.show_output_sharpen = true;
+    let shown = shot(&mut renderer, &view);
+    let most = differing(&shown, &sharp)
+        .iter()
+        .map(|(.., p, q)| p.iter().zip(q).map(|(a, b)| a.abs_diff(*b)).max().unwrap())
+        .max();
+    assert!(
+        most <= Some(1),
+        "the output sharpen's red is not seen: {most:?} levels"
+    );
+    view.peaking = peaking;
+    let both = shot(&mut renderer, &view);
+    view.show_output_sharpen = false;
+    let peaks = shot(&mut renderer, &view);
+    assert!(
+        peaks
+            .enumerate_pixels()
+            .any(|(x, _, p)| p.0 == magenta && (x as usize) < w / 2),
+        "the checker peaks"
+    );
+    let off = differing(&both, &peaks);
+    assert!(
+        off.is_empty(),
+        "the peaks under the output sharpen's mask: {} differ, first {:?}",
+        off.len(),
+        off.first()
+    );
+    // The capture sharpen's, its blend at the sigmoid's floor all over.
+    let floor = greycard_core::develop::sharpen::blend_factor(0.0, 1.0);
+    assert!(floor > 0.0, "the sigmoid's floor is above zero");
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(&image, Some(&vec![floor; w * h])));
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    let bare = shot(&mut renderer, &view);
+    view.show_sharpen = true;
+    let shown = shot(&mut renderer, &view);
+    let most = differing(&shown, &bare)
+        .iter()
+        .map(|(.., p, q)| p.iter().zip(q).map(|(a, b)| a.abs_diff(*b)).max().unwrap())
+        .max();
+    assert!(
+        most <= Some(1),
+        "the capture sharpen's red is not seen: {most:?} levels"
+    );
+    view.peaking = peaking;
+    let both = shot(&mut renderer, &view);
+    view.show_sharpen = false;
+    let peaks = shot(&mut renderer, &view);
+    assert!(peaks.pixels().any(|p| p.0 == magenta), "the checker peaks");
+    let off = differing(&both, &peaks);
+    assert!(
+        off.is_empty(),
+        "the peaks under the capture sharpen's mask: {} differ, first {:?}",
+        off.len(),
+        off.first()
+    );
+}
+
 /// In the compare view each tile is measured on its own: the shader's
 /// paint is the CPU's with a rectangle a tile.
 #[test]
