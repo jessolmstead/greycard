@@ -143,6 +143,8 @@ design note behind it.
 
 ### Masks
 
+- A Subject, Background, or Sky whose model download is declined is taken back out, not left in the mask masking nothing
+  ([pull request 517](https://github.com/jessolmstead/greycard/pull/517)).
 - A shape's **Invert** tooltip goes away when the pointer leaves after a click
   ([pull request 520](https://github.com/jessolmstead/greycard/pull/520)).
 - With more than 16 masks, the viewport and an export on the processor sharpen by the same 16 as the

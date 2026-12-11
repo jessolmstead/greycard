@@ -683,7 +683,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       2026-12-03)
 - [ ] The zoom and the place looked at kept for each frame through a
       session, so going back and forth between two frames compares
-      the same detail (discussion 311, 2026-12-03)
+      the same detail (discussion 311, 2026-12-03); and the zoom and
+      the place carried to the next frame, to find the sharpest of a
+      series at 1:1, as Lightroom does (issue 540)
 - [ ] A setting changed by a held key and the wheel, a two-finger
       scroll, or a drag, its value shown over the picture, as
       Capture One's Speed Editing and RapidRaw's (issue 375,
@@ -763,6 +765,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       for the denoiser's to go after an export (pixls)
 - [ ] The pick, reject, and unflag keys rebindable in Settings >
       Keys, their Shift forms following (discussion 59, 2026-11-28)
+- [ ] A key for each of the panel's tabs, and one that opens the
+      next section in Develop (issue 535)
 - [ ] Other long jobs shown where a running export's card is
       (issue 242)
 - [ ] The strip's and the panes' show and hide buttons hidden until
