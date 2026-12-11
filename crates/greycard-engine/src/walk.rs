@@ -1654,8 +1654,13 @@ fn walk_held(
         steps = steps.without_learned();
         stood_in = Some(why);
     }
+    // Whether the card has already been tried again for want of room.
+    let mut retried = false;
     loop {
-        match attempt(&steps, &mut plan, input, kept, models, gpu, hold, &stood_in) {
+        let tried = attempt(
+            &steps, &mut plan, input, kept, models, gpu, hold, &stood_in, retried,
+        );
+        match tried {
             Ok(mut out) => {
                 let mut walked = out.walked;
                 if let Some(job) = out.planes.take() {
@@ -1702,6 +1707,19 @@ fn walk_held(
                 plan = replan(&steps, &plan);
                 steps = steps.without_learned();
                 stood_in = Some(why);
+            }
+            // The attempt's pictures on the card are gone with it; what
+            // the walk and the ops keep there goes too, before the
+            // second try.
+            Err(Retry::Again(short)) => {
+                retried = true;
+                kept.forget_device();
+                let freed = gpu.as_ref().map_or(0, |ctx| ctx.free());
+                log::info!(
+                    "{short}; the walk's pictures on the card let go, and the ops' kept working \
+                     sets ({} MB), the card tried once more",
+                    freed / 1_000_000
+                );
             }
             Err(Retry::Cpu { from, keep_context }) => {
                 if !keep_context && let Some(ctx) = gpu.take() {
@@ -1859,7 +1877,50 @@ enum Retry {
         from: (usize, usize),
         keep_context: bool,
     },
+    /// The card had no room for a run's work, the first time in this
+    /// walk: what the walk keeps on it is let go and the walk made again
+    /// as planned. What ran short, for the log.
+    Again(String),
     Stop(Stopped),
+}
+
+/// The size of the picture `buf` holds.
+fn buf_size(buf: &Buf) -> (usize, usize) {
+    match buf {
+        Buf::Mosaic(p) | Buf::Camera { prepared: p, .. } | Buf::CameraPair { prepared: p, .. } => {
+            (p.width, p.height)
+        }
+        Buf::Pair { model, .. } => (model.width, model.height),
+        Buf::Working(image) => (image.width, image.height),
+        Buf::Device(image) => (image.width() as usize, image.height() as usize),
+        Buf::Texture(t) => (t.width() as usize, t.height() as usize),
+    }
+}
+
+/// The card had no room for the `name`'s work on a `w` by `h` picture.
+/// The first time in a walk, the walk is made again once what it keeps
+/// on the card is let go: [`Retry::Again`]. The second, the context is
+/// told, so a picture as large goes to the CPU for a while without
+/// asking the card, and the caller runs this work there: `None`.
+fn short_of_memory(
+    name: &str,
+    e: &greycard_gpu::Error,
+    (w, h): (usize, usize),
+    ctx: &greycard_gpu::Context,
+    retried: bool,
+) -> Option<Retry> {
+    if !retried {
+        return Some(Retry::Again(format!(
+            "the GPU's {name}: no room on the card for a {w}x{h} picture ({e})"
+        )));
+    }
+    let wait = ctx.short_of_memory(w, h);
+    log::warn!(
+        "the GPU's {name}: no room on the card for a {w}x{h} picture, after letting go of what \
+         it kept ({e}); this on the CPU, and a picture as large there for {} s",
+        wait.as_secs()
+    );
+    None
 }
 
 fn failed(e: impl std::fmt::Display) -> Retry {
@@ -2005,6 +2066,7 @@ fn attempt(
     gpu: &mut Option<greycard_gpu::Context>,
     hold: &dyn Hold,
     stood_in: &Option<NoLearned>,
+    retried: bool,
 ) -> Result<Out, Retry> {
     let (begin, mut st, from, mut places) = start(steps, plan, input, kept, models)?;
     // Said afresh on every walk: the stand-in's list is the one an
@@ -2201,6 +2263,7 @@ fn attempt(
                             | Stage::Defringe(_)
                     )
                 );
+                let size = buf_size(&st.buf);
                 let run = device_run(
                     steps,
                     i..end,
@@ -2235,7 +2298,18 @@ fn attempt(
                             stage,
                             Stage::Demosaic(..) | Stage::Denoise(_) | Stage::Defringe(_)
                         ) || (matches!(stage, Stage::Ca(_)) && on_xtrans(&st));
-                        device_failed(stage.name(), e, own, hold, gpu, kept, &mut plan[i..]);
+                        // Short of room: tried once more, else this
+                        // stage on the CPU and the context kept.
+                        if matches!(e, greycard_gpu::Error::OutOfMemory { .. }) {
+                            if let Some(retry) =
+                                short_of_memory(stage.name(), &e, size, ctx, retried)
+                            {
+                                return Err(retry);
+                            }
+                            ctx.release();
+                        } else {
+                            device_failed(stage.name(), e, own, hold, gpu, kept, &mut plan[i..]);
+                        }
                         places.push(Place::Cpu);
                         let started = Instant::now();
                         cpu_op(stage, input, &mut st, models, &mut walked, hold, None)?;
@@ -2244,8 +2318,21 @@ fn attempt(
                             .push((stage.name(), started.elapsed().as_secs_f64()));
                         i += 1;
                     }
+                    // Short of room: tried once more, else the run on
+                    // the CPU and the context kept.
+                    Err(e @ greycard_gpu::Error::OutOfMemory { .. }) => {
+                        let name = steps_name(steps, i);
+                        if let Some(retry) = short_of_memory(name, &e, size, ctx, retried) {
+                            return Err(retry);
+                        }
+                        ctx.release();
+                        return Err(Retry::Cpu {
+                            from: (i, end),
+                            keep_context: true,
+                        });
+                    }
                     Err(greycard_gpu::Error::Unsupported(why)) => {
-                        log::info!("the {} on the CPU: {why}", steps_name(steps, i));
+                        on_the_cpu(steps_name(steps, i), &why);
                         ctx.release();
                         return Err(Retry::Cpu {
                             from: (i, end),
@@ -2511,6 +2598,17 @@ impl<'a> Lent<'a> {
     }
 }
 
+/// Say the `name` declined the device for `why` and runs on the CPU: at
+/// debug where the card's shortage declined it, which was said once as
+/// the card ran short, so a drag does not say it every frame.
+fn on_the_cpu(name: &str, why: &str) {
+    if greycard_gpu::declined_for_room(why) {
+        log::debug!("the {name} on the CPU: {why}");
+    } else {
+        log::info!("the {name} on the CPU: {why}");
+    }
+}
+
 /// What a device's failure in the stage `name` leaves the walk. A
 /// decline is the stage's and costs nothing. A card too small for a
 /// working set made for the run (`own`) says so with an error of its
@@ -2529,7 +2627,14 @@ fn device_failed(
 ) {
     match e {
         greycard_gpu::Error::Unsupported(why) => {
-            log::info!("the {name} on the CPU: {why}");
+            on_the_cpu(name, &why);
+        }
+        // A card short of room keeps its context whatever the stage.
+        e @ greycard_gpu::Error::OutOfMemory { .. } => {
+            log::warn!("the GPU's {name}: {e}; the CPU's for this frame");
+            if let Some(ctx) = gpu.as_ref() {
+                ctx.release();
+            }
         }
         e @ greycard_gpu::Error::Gpu { .. } if own => {
             log::warn!("the GPU's {name}: {e}; the CPU's for this frame");
@@ -2574,7 +2679,7 @@ fn plain_for_pair(
                 return Ok(rgb);
             }
             Err(greycard_gpu::Error::Unsupported(why)) => {
-                log::info!("the learned pair's plain demosaic on the CPU: {why}");
+                on_the_cpu("learned pair's plain demosaic", &why);
             }
             Err(e) => lent.failed = Some(e),
         }
@@ -3220,7 +3325,9 @@ fn device_run(
     {
         began = Some((picture.clone(), image.clone()));
     }
-    let texture = shader.then(|| ctx.viewport_texture(image.width(), image.height()));
+    let texture = shader
+        .then(|| ctx.viewport_texture(image.width(), image.height()))
+        .transpose()?;
     // Once the texture is written there is no picture to keep.
     let mut written = None;
     let run_started = Instant::now();
@@ -3335,7 +3442,7 @@ fn device_run(
             Step::Op(stage @ Stage::Sharpen(options, delta)) => {
                 let out = match &texture {
                     Some(out) => out.clone(),
-                    None => ctx.viewport_texture(image.width(), image.height()),
+                    None => ctx.viewport_texture(image.width(), image.height())?,
                 };
                 let (radius, clip) = (st.meta.radius, st.meta.clip_level);
                 let guide = match st.taps.sharpen_guide.take() {
@@ -4520,6 +4627,113 @@ mod tests {
         assert_eq!(failed.places[later], Place::Gpu, "the rest stays there");
         let cpu = go(&on_cpu, &mut gpu);
         assert!(picture(&failed).data == picture(&cpu).data);
+    }
+
+    /// A count of the errors that reach the device's uncaptured
+    /// handler, whose default panics.
+    fn uncaptured(ctx: &greycard_gpu::Context) -> Arc<std::sync::atomic::AtomicUsize> {
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = count.clone();
+        ctx.device().on_uncaptured_error(Arc::new(move |e| {
+            eprintln!("uncaptured: {e}");
+            seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }));
+        count
+    }
+
+    /// A card out of memory short of losing the device (issue 195): the
+    /// walk the viewport waits on lets go of what the card keeps and
+    /// tries once more, then finishes on the CPU with the reference's
+    /// picture, the device kept. The same size again does not ask the
+    /// card, and a smaller frame is the card's.
+    #[test]
+    fn a_card_out_of_memory_steps_down_to_the_cpu_and_keeps_the_device() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let count = uncaptured(gpu.as_ref().unwrap());
+        let (w, h) = (640, 480);
+        let large = Input::Raw(frame_of(w, h, [1.0, 1.0]));
+        let e = edit();
+        let purpose = Purpose::Export(Box::default());
+        let go = |input: &Input, gpu: &mut Option<greycard_gpu::Context>| {
+            let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+            let plan = plan(&steps, &purpose, gpu.is_some());
+            assert_eq!(plan.contains(&Place::Gpu), gpu.is_some());
+            walk(
+                &steps,
+                &plan,
+                input,
+                &mut Kept::new(),
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("the develop goes on")
+        };
+        let reference = go(&large, &mut None);
+        gpu.as_ref().unwrap().fail_memory_from(Some((w * h) as u64));
+
+        let short = go(&large, &mut gpu);
+        assert!(gpu.is_some(), "the device is kept");
+        assert!(short.places.iter().all(|p| *p == Place::Cpu));
+        assert!(picture(&short).data == picture(&reference).data);
+        let ctx = gpu.as_ref().unwrap();
+        assert_eq!(ctx.memory_failures(), 2, "the card is tried once more");
+        assert!(!ctx.is_lost());
+
+        let again = go(&large, &mut gpu);
+        assert!(picture(&again).data == picture(&reference).data);
+        let ctx = gpu.as_ref().unwrap();
+        assert_eq!(
+            ctx.memory_failures(),
+            2,
+            "the same size does not ask the card"
+        );
+
+        let small = go(&Input::Raw(frame_of(w / 2, h / 2, [1.0, 1.0])), &mut gpu);
+        assert!(
+            small.places.contains(&Place::Gpu),
+            "a smaller frame is the card's"
+        );
+        assert_eq!(gpu.as_ref().unwrap().memory_failures(), 2);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    /// The viewport's walk, which ends at the shader's texture, steps
+    /// down the same way: the texture itself is made in a scope.
+    #[test]
+    fn the_viewport_s_walk_out_of_memory_finishes_on_the_cpu() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let count = uncaptured(gpu.as_ref().unwrap());
+        let input = Input::Raw(frame_of(640, 480, [1.0, 1.0]));
+        let mut e = edit();
+        e.lens.defringe = false;
+        let steps = stages::stages(&e, &Purpose::Viewport, &input.facts(0), None);
+        let on_device = plan(&steps, &Purpose::Viewport, true);
+        let mut kept = Kept::new();
+        gpu.as_ref().unwrap().fail_memory_from(Some(640 * 480));
+        let walked = walk(
+            &steps,
+            &on_device,
+            &input,
+            &mut kept,
+            &mut NoModels,
+            &mut gpu,
+            &NoHold,
+        )
+        .expect("the develop goes on");
+        assert!(gpu.is_some(), "the device is kept");
+        // The finish is the shader's still; every op before it the CPU's.
+        let ops = steps.steps.iter().zip(&walked.places);
+        for (step, place) in ops.filter(|(s, _)| !matches!(s, Step::Op(Stage::Finish(_)))) {
+            assert_eq!(*place, Place::Cpu, "{step:?}");
+        }
+        assert!(matches!(walked.buf, Buf::Working(_)));
+        assert_eq!(gpu.as_ref().unwrap().memory_failures(), 2);
+        assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     /// A base whose denoise alone ran on the device ran there, as one

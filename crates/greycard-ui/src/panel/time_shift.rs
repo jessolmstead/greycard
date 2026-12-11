@@ -276,7 +276,7 @@ pub(crate) fn moved(st: &mut State, app: &App, files: &[usize]) {
                     | "capture time of {n} frames moved" % many.len())
             }
         };
-        app.set_status(said.into());
+        crate::panel::plate::say_done(st, app, said);
     }
     let by_time = st.views.sort.choice(&st.views.view).order().map(|o| o.by)
         == Some(greycard_library::SortBy::Taken);

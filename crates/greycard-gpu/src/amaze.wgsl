@@ -88,6 +88,11 @@ const GAUSS_GRAD: array<f32, 6> = array<f32, 6>(
 );
 const GAUSS_EVEN: array<f32, 2> = array<f32, 2>(0.13719494, 0.05640253);
 const G_QUINC: array<f32, 4> = array<f32, 4>(0.169917, 0.108947, 0.069855, 0.0287182);
+// The least the sum of the four weights at a green site's chroma is let
+// be, as the reference's `HV_SUM_FLOOR`: under anything correct
+// arithmetic makes (the sum is never under the weight below the site,
+// at least 1e-24), a stop against a division by zero.
+const HV_SUM_FLOOR: f32 = 1e-30;
 
 // Plane indices: `p / PER_BINDING` selects the storage buffer (`s0`..`s3`,
 // 6 planes each) and `p % PER_BINDING` selects the slot within it. `choose`
@@ -237,6 +242,28 @@ fn clear(p: u32) {
 // reassociation (`P.size.x >> 31` is always 0 at runtime).
 fn pinned(v: f32) -> f32 {
     return bitcast<f32>(bitcast<u32>(v) ^ (P.size.x >> 31u));
+}
+
+// The vertical/horizontal weight of two variances, `h / (v + h)`, held
+// to zero and one as the reference's `hv_weight` holds it: correctly
+// rounded it is inside them, but under fast math (Metal's) pass 4's
+// `vwt` or `hwt` can be an ulp over one, a variance under zero, and
+// this weight outside them.
+fn hv_weight(h: f32, v: f32) -> f32 {
+    return clamp(h / (v + h), 0.0, 1.0);
+}
+
+// One over the sum of the four weights about a green site, as the
+// reference's `hv_sum_inverse`. The sum is pinned in the reference's
+// order: so taken it is never under `down`, the weight below, since
+// the first three terms come to at least zero with every weight at
+// most one; reassociated (`(up + down) + 2 - ...`), a tiny `up` and
+// `down` round away and the sum can be exactly zero. A NaN sum, which
+// only NaN samples make, is left to the driver's `max`, where the
+// reference's gives the floor: the two may differ there.
+fn hv_sum_inverse(up: f32, right: f32, left: f32, down: f32) -> f32 {
+    let sum = pinned(pinned(pinned(up + 2.0) - right) - left) + down;
+    return 1.0 / max(sum, HV_SUM_FLOOR);
 }
 
 fn sq(x: f32) -> f32 {
@@ -580,8 +607,8 @@ fn weights(@builtin(global_invocation_id) id: vec3<u32>) {
     let vcdvar1 = EPS_SQ + vwt * vard1 + (1.0 - vwt) * varu1;
     let hcdvar1 = EPS_SQ + hwt * varr1 + (1.0 - hwt) * varl1;
 
-    let varwt = hcdvar / (vcdvar + hcdvar);
-    let diffwt = hcdvar1 / (vcdvar1 + hcdvar1);
+    let varwt = hv_weight(hcdvar, vcdvar);
+    let diffwt = hv_weight(hcdvar1, vcdvar1);
 
     var hvwt = diffwt;
     if (0.5 - varwt) * (0.5 - diffwt) > 0.0 && abs(0.5 - diffwt) < abs(0.5 - varwt) {
@@ -687,7 +714,7 @@ fn nyquist_area(@builtin(global_invocation_id) id: vec3<u32>) {
     areawt *= 0.5;
     let hcdvar = EPS_SQ + abs(areawt * sumsqh - sumh * sumh);
     let vcdvar = EPS_SQ + abs(areawt * sumsqv - sumv * sumv);
-    st(HVWT, i, hcdvar / (vcdvar + hcdvar));
+    st(HVWT, i, hv_weight(hcdvar, vcdvar));
 }
 
 // Pass 6: green at red and blue sites. The weight at a cell reads its
@@ -1040,7 +1067,7 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
     var r: f32;
     var bl: f32;
     if green {
-        let temp = 1.0 / (b(HVWT, -V1) + 2.0 - b(HVWT, 1) - b(HVWT, -1) + b(HVWT, V1));
+        let temp = hv_sum_inverse(b(HVWT, -V1), b(HVWT, 1), b(HVWT, -1), b(HVWT, V1));
         r = chroma_at_green(DGRB0, g, temp);
         bl = chroma_at_green(DGRB1, g, temp);
     } else {

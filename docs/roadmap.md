@@ -22,15 +22,10 @@ working, and what testers report against 0.14.0 is fixed.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] The crop dragged under a Rotate angle (issue 439)
-- [ ] A card out of memory that loses no device steps down quietly:
-      today a develop fails with "the worker panicked: wgpu error:
-      Out of Memory" on the status line when a full-size texture has
-      no room (issue 195; Reddit, 2026-12-06, on 0.14.0)
-- [ ] The models folder's wording signed off before the cut: "Use
-      default", "Move the models there?", "Leave them", "Cannot find
-      {}", "Moving the models...", "some models could not be moved"
-      (§833)
+- [ ] The viewport's own upload on a card out of memory: it has no
+      processor path and still ends the process; put the picture up
+      reduced (§851; built on a branch, the wording of a reduced
+      preview undecided)
 - [ ] By hand on Windows, before the cut: the installer given a
       folder on another drive installs there, greycard starts, an
       upgrade asks nothing, and the uninstall takes the folder and
@@ -252,6 +247,13 @@ What we mean to build, in no order within a theme.
       corrupt or crafted raw can take the decode down. Wants raising
       upstream with a bound against the file's length (found fuzzing
       the Canon mode reader, 2026-11-17)
+- [ ] AMaZE's direction weights summed stably: where all four sit
+      near 0 or 1 the sum cancels and a fast-math driver may differ
+      from the reference; it changes renders, so with a process bump
+- [ ] The profiled denoise's inverse just past its pole: a value in
+      the narrow band above it still comes back far too bright;
+      tried first on a real low-noise-floor profile with noisy
+      black, and a process bump if the reach widens
 
 ### Masks, fill, and models
 
@@ -361,6 +363,8 @@ What we mean to build, in no order within a theme.
 - [ ] ONNX Runtime's WebGPU Conv is wrong for input channel counts
       that are a multiple of 3 but not 12 (§399); report upstream with
       the reproducer under target/rorem/ortbug
+- [ ] A fill for the empty corners of a crop past the picture's
+      edge, made from the picture, where they are black today (§844)
 
 ### Develop tools and film
 

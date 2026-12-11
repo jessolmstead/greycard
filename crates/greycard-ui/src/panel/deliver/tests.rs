@@ -700,8 +700,10 @@ fn an_actions_words_and_a_warning_are_joined() {
     let (state, _worker) = state_for(&app, folder(1));
     {
         let mut st = state.borrow_mut();
-        st.develop.status_after_develop =
-            Some((st.develop.generation, "Portra 400 onto 2 frames".into()));
+        st.develop.status_after_develop = Some((
+            st.develop.generation,
+            crate::panel::plate::Said::Done("Portra 400 onto 2 frames".into()),
+        ));
     }
     let status = land_develop(
         &app,
@@ -3808,7 +3810,8 @@ fn a_first_round_is_not_the_picture_at_rest_until_its_settle_lands() {
     nudge(&app, 0.7);
     let generation = state.borrow().develop.generation;
     let said = "Muted Slide onto 3 frames".to_string();
-    state.borrow_mut().develop.status_after_develop = Some((generation, said.clone()));
+    state.borrow_mut().develop.status_after_develop =
+        Some((generation, crate::panel::plate::Said::Done(said.clone())));
     let whole = |state: &Rc<Shared>| crate::panel::original::edit_picture_whole(&state.borrow());
     let land = |state: &Rc<Shared>| {
         let mut st = state.borrow_mut();

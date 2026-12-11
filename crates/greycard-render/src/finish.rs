@@ -1605,12 +1605,28 @@ fn wrap360(v: f32) -> f32 {
     v - 360.0 * (v / 360.0).floor()
 }
 
-/// Every pixel's own Oklab L, a, and b.
+/// The largest magnitude of a sample the means read: far past any light
+/// the develop lets in ([`greycard_core::image::SAMPLE_LIMIT`]). The
+/// shader's `TAP_LIMIT`.
+pub const TAP_LIMIT: f32 = 1e30;
+
+/// Every pixel's own Oklab L, a, and b; NaN for a pixel the means leave
+/// out, one with a channel that is no number or past [`TAP_LIMIT`]. The
+/// shader's `texel_kept` tests the texel before the preview's white
+/// balance, which this picture has in it, so the two leave out the same
+/// NaNs and infinities, and a finite sample differs only within a
+/// white balance's gain of the limit, far past any light.
 fn pixel_lab(image: &WorkingImage) -> Vec<[f32; 3]> {
     image
         .data
         .par_chunks(3)
-        .map(|px| oklab([px[0], px[1], px[2]]))
+        .map(|px| {
+            if px.iter().all(|v| v.abs() <= TAP_LIMIT) {
+                oklab([px[0], px[1], px[2]])
+            } else {
+                [f32::NAN; 3]
+            }
+        })
         .collect()
 }
 
@@ -1653,6 +1669,12 @@ fn wide_lab(lab: &[[f32; 3]], local: &[[f32; 2]], w: usize, h: usize, reach: f32
                     for dx in &offsets {
                         let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
                         let t = lab[sy * w + sx];
+                        // A tap that is no number counts for nothing,
+                        // or the mean about every pixel it reaches is
+                        // none (the shader's `wide_lab_in`).
+                        if !t.iter().all(|v| v.is_finite()) {
+                            continue;
+                        }
                         let (da, db) = (t[1] - m[0], t[2] - m[1]);
                         let wt = (k * (da * da + db * db)).exp();
                         for c in 0..3 {
@@ -1713,9 +1735,50 @@ fn box_ab(ab: &[[f32; 3]], w: usize, h: usize, reach: f32) -> Vec<[f32; 2]> {
                 acc[1] += k * rows[sy * w + x][1];
             }
             *o = [acc[0] / n, acc[1] / n];
+            // A tap that is no number would make the whole box none,
+            // a square of the picture as wide as the mean; worked out
+            // again without it, as the shader's `local_ab_in` leaves
+            // it out. Only where the box came out so: a picture of
+            // numbers takes the sums above alone.
+            if !(o[0].is_finite() && o[1].is_finite()) {
+                *o = box_ab_finite(ab, w, h, x, y, r, &weights);
+            }
         }
     });
     out
+}
+
+/// [`box_ab`]'s mean about `(x, y)` over the taps whose a and b are
+/// both numbers, by the share of the weight they hold: zero where none
+/// is. Taps in rows, then columns, as the shader sums them.
+fn box_ab_finite(
+    ab: &[[f32; 3]],
+    w: usize,
+    h: usize,
+    x: usize,
+    y: usize,
+    r: isize,
+    weights: &[f32],
+) -> [f32; 2] {
+    let (mut acc, mut total) = ([0.0f32; 2], 0.0f32);
+    for (dy, ky) in (-r..=r).zip(weights) {
+        let sy = (y as isize + dy).clamp(0, h as isize - 1) as usize;
+        for (dx, kx) in (-r..=r).zip(weights) {
+            let sx = (x as isize + dx).clamp(0, w as isize - 1) as usize;
+            let t = ab[sy * w + sx];
+            let k = ky * kx;
+            if k > 0.0 && t[1].is_finite() && t[2].is_finite() {
+                acc[0] += k * t[1];
+                acc[1] += k * t[2];
+                total += k;
+            }
+        }
+    }
+    if total > 0.0 {
+        [acc[0] / total, acc[1] / total]
+    } else {
+        [0.0; 2]
+    }
 }
 
 /// The color curves on one pixel: to Oklab, a and b shifted by what
@@ -6711,6 +6774,69 @@ mod tests {
             }
         }
         assert!((corner[0] - tally[0]).abs() < 1e-6 && (corner[1] - tally[1]).abs() < 1e-6);
+    }
+
+    /// A pixel that is no number, or an infinity, leaves no square: the
+    /// means about its neighbors are of the taps that are numbers, at
+    /// full size and reduced, and the black and white's wide mean too.
+    #[test]
+    fn a_pixel_that_is_no_number_leaves_no_square_in_the_means() {
+        let a = [0.5, 0.2, 0.1];
+        let b = [0.1, 0.3, 0.5];
+        let (la, lb) = (oklab(a), oklab(b));
+        let (w, h) = (11usize, 9usize);
+        let mut data = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                data.extend_from_slice(if (x + y) % 2 == 0 { &a } else { &b });
+            }
+        }
+        let mut image = WorkingImage {
+            width: w,
+            height: h,
+            data,
+        };
+        // A NaN at (5, 4), a `b` pixel, and an infinity at (1, 1).
+        image.data[(4 * w + 5) * 3..(4 * w + 5) * 3 + 3].fill(f32::NAN);
+        image.data[(w + 1) * 3] = f32::INFINITY;
+        let local = local_ab(&image);
+        for (i, ab) in local.iter().enumerate() {
+            assert!(ab[0].is_finite() && ab[1].is_finite(), "{i}: {ab:?}");
+        }
+        // Beside the NaN: the 5x5 about (6, 4) is 13 of `a` and 12 of
+        // `b`, the NaN one of the `b`s.
+        let ab = local[4 * w + 6];
+        let want = [
+            (13.0 * la[1] + 11.0 * lb[1]) / 24.0,
+            (13.0 * la[2] + 11.0 * lb[2]) / 24.0,
+        ];
+        assert!(
+            (ab[0] - want[0]).abs() < 1e-6 && (ab[1] - want[1]).abs() < 1e-6,
+            "{ab:?} {want:?}"
+        );
+        for reach in [0.5, 0.7] {
+            for ab in local_ab_at(&image, reach) {
+                assert!(ab[0].is_finite() && ab[1].is_finite(), "{reach}: {ab:?}");
+            }
+        }
+        let wide = wide_lab_at(&image, &local, 1.0);
+        for (i, lab) in wide.iter().enumerate() {
+            let own = i == 4 * w + 5 || i == w + 1;
+            assert!(own || lab.iter().all(|v| v.is_finite()), "{i}: {lab:?}");
+        }
+        // A pixel past any light, finite, is left out as a NaN is.
+        let mut huge = image.clone();
+        let mut nan = image.clone();
+        huge.data[(7 * w + 8) * 3] = 1e35;
+        nan.data[(7 * w + 8) * 3] = f32::NAN;
+        assert_eq!(local_ab(&huge), local_ab(&nan));
+        // A box of nothing but NaN is a mean of nothing, zero.
+        let blank = WorkingImage {
+            width: 3,
+            height: 3,
+            data: vec![f32::NAN; 27],
+        };
+        assert!(local_ab(&blank).iter().all(|ab| *ab == [0.0, 0.0]));
     }
 
     #[test]

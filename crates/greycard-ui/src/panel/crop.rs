@@ -839,6 +839,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         ),
         portrait: app.get_portrait(),
         past_edge: app.get_geo_past_edge(),
+        decided: false,
     }
 }
 

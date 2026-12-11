@@ -1,4 +1,4 @@
-# Kept fills at half precision, served shared (2026-12-09)
+# §848. Kept fills at half precision, served shared
 
 A Fill's replacement comes from a model, LaMa or the generative
 remove. Once made it is kept in memory (`Ai::fills`) and on disk, so a
@@ -81,4 +81,4 @@ stroke; that is gone.
 The print of the picture under the window and the crop's key, built
 on each lookup, and the frame's copy at the start of the step, are
 the other costs in the same measurement; they are a separate change,
-[Kept fills looked up quicker](kept-fills-looked-up-quicker.md).
+§849.

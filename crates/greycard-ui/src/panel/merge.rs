@@ -931,7 +931,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
             // "developing...", and in culling the loupe's: this one is
             // put back once it lands.
             if reopened {
-                st.develop.status_after_develop = Some((st.develop.generation, said.clone()));
+                crate::panel::plate::stash(&mut st, crate::panel::plate::Said::Stays(said.clone()));
             } else if let Some(c) = st.current
                 && st.path_at(c) == Some(&made.out)
                 && let Some(cull) = st.culling.cull.as_mut()

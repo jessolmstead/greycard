@@ -1,4 +1,4 @@
-# Kept fills looked up quicker (2026-12-09)
+# §849. Kept fills looked up quicker
 
 A Fill is made once by its model and kept, in memory and on disk, so a
 develop after it only looks the fill up and blends it in. With every
@@ -51,7 +51,7 @@ of each figure.
   copying it first. A frame a kept point holds is still copied.
 
 The copies of the fills themselves are taken out by keeping fills at
-half precision, shared ([Kept fills at half precision](kept-fills-at-half-precision.md)).
+half precision, shared (§848).
 
 ## After
 

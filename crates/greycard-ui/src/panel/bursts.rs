@@ -307,7 +307,8 @@ fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
     if made > 0 {
         crate::panel::stacks::settle(st, app, worker);
     }
-    app.set_status(tr!("{n} frame stacked" | "{n} frames stacked" % frames).into());
+    let said = tr!("{n} frame stacked" | "{n} frames stacked" % frames);
+    crate::panel::plate::say_done(st, app, said);
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {

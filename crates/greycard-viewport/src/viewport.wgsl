@@ -322,7 +322,7 @@ struct Local {
     mix_lum0: vec4<f32>,
     mix_lum1: vec4<f32>,
     // Its own midtones, in x; its Opacity, in y, which scales the
-    // weight its look goes on by and not the mask the overlay shows;
+    // weight its look goes on by, and the red the overlay shows it in;
     // its share of the output sharpen's amount, in z, which under zero
     // scales the picture's and over it adds: nothing while its Detail
     // is off.
@@ -1086,8 +1086,10 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             if (p.range.y > 0.5) {
                 return vec4<f32>(vec3<f32>(weights[k]), 1.0);
             }
-            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * weights[k]);
-            overlaid = overlaid || weights[k] > 0.0;
+            // As strong as its look goes on: its Opacity too.
+            let acts = weights[k] * clamp(locals[k].tone.y, 0.0, 1.0);
+            d = mix(d, vec3<f32>(1.0, 0.15, 0.15), 0.6 * acts);
+            overlaid = overlaid || acts > 0.0;
         }
     }
     // The sharpen's mask on show, the same way.
@@ -1125,11 +1127,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 
 // The scopes weighed by a mask: its coverage in the alpha, which the
 // analysis texture holds in eight bits and `scope.wgsl` reads; one
-// otherwise.
+// otherwise. As strong as its look goes on, its Opacity too, as the
+// red of the mask on show is.
 fn scope_weight(count: u32, weights: array<f32, 16>) -> f32 {
     if (p.range.w > 0.5) {
-        let k = u32(p.range.w) - 1u;
-        return select(0.0, weights[min(k, 15u)], k < count);
+        let k = min(u32(p.range.w) - 1u, 15u);
+        return select(0.0, weights[k] * clamp(locals[k].tone.y, 0.0, 1.0), k < count);
     }
     return 1.0;
 }
@@ -1958,18 +1961,47 @@ fn local_ab_of(tex: texture_2d<f32>, s: vec2<f32>) -> vec2<f32> {
 // `hi`.
 fn local_ab_in(tex: texture_2d<f32>, center: vec2<i32>, lo: vec2<i32>, hi: vec2<i32>) -> vec2<f32> {
     var acc = vec2<f32>(0.0);
+    var count = 0;
     for (var j = -MEAN_RADIUS; j <= MEAN_RADIUS; j = j + 1) {
         let sy = clamp(center.y + j, lo.y, hi.y);
         for (var i = -MEAN_RADIUS; i <= MEAN_RADIUS; i = i + 1) {
             let sx = clamp(center.x + i, lo.x, hi.x);
             let t = textureLoad(tex, vec2<i32>(sx, sy), 0).rgb;
-            let c = vec3<f32>(dot(p.w0.xyz, t), dot(p.w1.xyz, t), dot(p.w2.xyz, t));
-            let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
-            acc = acc + (LMS_TO_LAB * lms).yz;
+            // A texel that is no number, or past any light, is left
+            // out (`pixel_lab` in `finish.rs` leaves out such a pixel
+            // too): one would make the whole box none, a square as
+            // wide as the mean. Read before any arithmetic on it.
+            if (texel_kept(t)) {
+                let c = vec3<f32>(dot(p.w0.xyz, t), dot(p.w1.xyz, t), dot(p.w2.xyz, t));
+                let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
+                acc = acc + (LMS_TO_LAB * lms).yz;
+                count = count + 1;
+            }
         }
     }
-    let n = f32(2 * MEAN_RADIUS + 1);
-    return acc / (n * n);
+    if (count == 0) {
+        return vec2<f32>(0.0);
+    }
+    return acc / f32(count);
+}
+
+// The largest magnitude of a texel the means read, as
+// `finish::TAP_LIMIT`: far past any light the develop lets in (65504).
+const TAP_LIMIT: f32 = 1e30;
+
+// Whether the means take texel `t`: every channel a finite number of at
+// most `TAP_LIMIT`. Two tests, as a compiler may defeat either alone:
+// the bits, an exponent of all ones being an infinity or a NaN, taken
+// through `zero` so that a compiler assuming no NaN cannot fold the
+// test away as a class check; and the magnitude, which a NaN or an
+// infinity fails in the hardware's comparison. `zero` is the sign bit
+// of the frame's width, a uniform no driver can know: zero, as the
+// width is positive, and were it one the XOR would move only the
+// lowest bit of the mantissa, never the exponent the test reads.
+fn texel_kept(t: vec3<f32>) -> bool {
+    let zero = bitcast<u32>(p.frame_size.x) >> 31u;
+    let e = (bitcast<vec3<u32>>(t) ^ vec3<u32>(zero)) & vec3<u32>(0x7f800000u);
+    return all(e != vec3<u32>(0x7f800000u)) && all(abs(t) <= vec3<f32>(TAP_LIMIT));
 }
 
 // The black and white's mean of Oklab L, a, and b about a texture
@@ -2004,7 +2036,13 @@ fn wide_lab_in(center: vec2<i32>, local: vec2<f32>, lo: vec2<i32>, hi: vec2<i32>
         let sy = clamp(center.y + j * step, lo.y, hi.y);
         for (var i = -BW_WIDE_TAPS; i <= BW_WIDE_TAPS; i = i + 1) {
             let sx = clamp(center.x + i * step, lo.x, hi.x);
-            let t = wide_tap(vec2<i32>(sx, sy));
+            let raw = textureLoad(src, vec2<i32>(sx, sy), 0).rgb;
+            // A texel the means leave out counts for nothing, as
+            // `wide_lab` in `finish.rs` skips it.
+            if (!texel_kept(raw)) {
+                continue;
+            }
+            let t = lab_of(raw);
             let d = t.yz - local;
             let wt = exp(falloff * dot(d, d));
             acc = acc + wt * t;
@@ -2108,7 +2146,11 @@ fn frame_box() -> vec4<i32> {
 
 // A texel's Oklab L, a, and b through the white balance.
 fn wide_tap(at: vec2<i32>) -> vec3<f32> {
-    let t = textureLoad(src, at, 0).rgb;
+    return lab_of(textureLoad(src, at, 0).rgb);
+}
+
+// A texel's Oklab L, a, and b through the white balance.
+fn lab_of(t: vec3<f32>) -> vec3<f32> {
     let c = vec3<f32>(dot(p.w0.xyz, t), dot(p.w1.xyz, t), dot(p.w2.xyz, t));
     let lms = signed_cbrt(vec3<f32>(dot(p.ok_in0.xyz, c), dot(p.ok_in1.xyz, c), dot(p.ok_in2.xyz, c)));
     return LMS_TO_LAB * lms;

@@ -2600,14 +2600,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                             .iter()
                             .any(|m| m.eq_ignore_ascii_case(name))
                     });
-                    app.set_status(
-                        if restorable {
-                            tr!("{name} removed; Settings can restore it", name = name)
-                        } else {
-                            tr!("{name} removed", name = name)
-                        }
-                        .into(),
-                    );
+                    // The way back is said until replaced.
+                    if restorable {
+                        let said = tr!("{name} removed; Settings can restore it", name = name);
+                        app.set_status(said.into());
+                    } else {
+                        let said = tr!("{name} removed", name = name);
+                        crate::panel::plate::say_done(&mut st, &app, said);
+                    }
                 }
                 Some(Err(e)) => {
                     tracing::warn!("preset {}: not removed: {e}", entry.preset.name);
@@ -2636,11 +2636,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 .map(|s| s.restore_shipped())
             {
                 Some(Ok(names)) if names.is_empty() => {
-                    app.set_status(tr!("every default preset is in the list").into());
+                    let said = tr!("every default preset is in the list");
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Ok(names)) => {
                     tracing::info!("presets restored: {}", names.join(", "));
-                    app.set_status(tr!("restored {names}", names = names.join(", ")).into());
+                    let said = tr!("restored {names}", names = names.join(", "));
+                    crate::panel::plate::say_done(&mut st, &app, said);
                 }
                 Some(Err(e)) => {
                     tracing::warn!("presets: not restored: {e}");
@@ -2692,7 +2694,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         let mut st = state.borrow_mut();
                         match chosen {
                             Ok(paths) if paths.is_empty() => {
-                                app.set_status(tr!("import canceled").into());
+                                crate::panel::plate::say_done(
+                                    &mut st,
+                                    &app,
+                                    tr!("import canceled"),
+                                );
                             }
                             Ok(paths) => import_presets(&mut st, &app, &paths),
                             Err(e) => {

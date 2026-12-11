@@ -1558,7 +1558,10 @@ fn a_single_frame_click_names_a_left_off_profile_and_the_words_ride_the_develop(
                  (made for another camera)";
     assert_eq!(
         state.borrow().develop.status_after_develop,
-        Some((generation, said.to_string()))
+        Some((
+            generation,
+            crate::panel::plate::Said::Stays(said.to_string())
+        ))
     );
     // The profile was left off; the rest of the preset still
     // landed.
@@ -1847,7 +1850,10 @@ fn a_multi_frame_presets_words_ride_the_develop_that_lands() {
     let generation = state.borrow().develop.generation;
     assert_eq!(
         state.borrow().develop.status_after_develop,
-        Some((generation, "Portra 400 onto 2 frames".to_string()))
+        Some((
+            generation,
+            crate::panel::plate::Said::Done("Portra 400 onto 2 frames".to_string())
+        ))
     );
 
     crate::panel::deliver::deliver(
@@ -3954,7 +3960,7 @@ fn own_edit(state: &Rc<Shared>, c: usize, exposure: f32, vibrance: f32) {
 /// onto the open frame asked for.
 fn said(state: &Rc<Shared>, app: &App) -> String {
     match &state.borrow().develop.status_after_develop {
-        Some((_, said)) => said.clone(),
+        Some((_, said)) => said.text().to_string(),
         None => app.get_status().to_string(),
     }
 }

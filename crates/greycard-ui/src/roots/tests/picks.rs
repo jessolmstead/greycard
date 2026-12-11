@@ -854,7 +854,7 @@ fn a_middle_click_while_the_last_waits_is_dropped() {
     assert!(!waiting.get(), "let go once it ran");
     assert!(state.borrow().from_row[1].read);
     let said = match &state.borrow().develop.status_after_develop {
-        Some((_, said)) => said.clone(),
+        Some((_, said)) => said.text().to_string(),
         None => app.get_status().to_string(),
     };
     assert!(

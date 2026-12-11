@@ -116,44 +116,126 @@ fn stem_of(p: &Path) -> String {
 /// path. A folder under `dir` that cannot be read is passed over and
 /// counted, the count returned; `dir` itself not read is the error.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<usize> {
-    let mut seen = HashSet::new();
-    let mut unreadable = 0;
-    walk_from(dir, out, &mut seen, &mut unreadable)?;
-    Ok(unreadable)
+    let mut w = Walker::new(&|| false);
+    w.walk(dir, &mut |path, _| out.push(path))?;
+    Ok(w.unreadable)
 }
 
-fn walk_from(
-    dir: &Path,
-    out: &mut Vec<PathBuf>,
-    seen: &mut HashSet<PathBuf>,
-    unreadable: &mut usize,
-) -> std::io::Result<()> {
-    let canonical = dunce::canonicalize(dir)?;
-    if !seen.insert(canonical) {
-        return Ok(());
-    }
-    let mut entries: Vec<_> = std::fs::read_dir(dir)?
-        .filter_map(|e| e.ok())
-        .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-        .collect();
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        let path = e.path();
-        match e.file_type() {
-            Ok(t) if t.is_symlink() => {
-                tracing::debug!("import: {} is a link, not followed", path.display());
-            }
-            Ok(t) if t.is_dir() => {
-                if let Err(e) = walk_from(&path, out, seen, unreadable) {
-                    tracing::warn!("import: {} not read: {e}", path.display());
-                    *unreadable += 1;
-                }
-            }
-            Ok(t) if t.is_file() => out.push(path),
-            _ => {}
+/// One walk of [`walk`]'s, which `stop` ends between any two entries:
+/// a share that answers each folder in a second must not hold Stop up
+/// for the whole tree.
+struct Walker<'a> {
+    stop: &'a dyn Fn() -> bool,
+    seen: HashSet<PathBuf>,
+    unreadable: usize,
+    /// Folders read, and files handed over.
+    folders: usize,
+    files: usize,
+    /// Whether `stop` ended it.
+    stopped: bool,
+    /// What to name in the log while it goes, and when it last spoke.
+    say: Option<(PathBuf, std::time::Instant)>,
+}
+
+/// How often a walk that is still going says so in the log.
+const WALK_SAYS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl<'a> Walker<'a> {
+    fn new(stop: &'a dyn Fn() -> bool) -> Self {
+        Self {
+            stop,
+            seen: HashSet::new(),
+            unreadable: 0,
+            folders: 0,
+            files: 0,
+            stopped: false,
+            say: None,
         }
     }
-    Ok(())
+
+    /// Each file under `dir` to `file`, with its listing's entry: on
+    /// Windows its size came with the listing, so asking it costs no
+    /// trip to a share. Only `dir` is made canonical; a folder under it
+    /// is its parent's canonical path and its name, links not being
+    /// followed, so no folder costs a second round trip.
+    fn walk(
+        &mut self,
+        dir: &Path,
+        file: &mut dyn FnMut(PathBuf, &std::fs::DirEntry),
+    ) -> std::io::Result<()> {
+        let canonical = dunce::canonicalize(dir)?;
+        self.walk_from(dir, canonical, file)
+    }
+
+    fn walk_from(
+        &mut self,
+        dir: &Path,
+        canonical: PathBuf,
+        file: &mut dyn FnMut(PathBuf, &std::fs::DirEntry),
+    ) -> std::io::Result<()> {
+        if !self.seen.insert(canonical.clone()) || self.halted() {
+            return Ok(());
+        }
+        let mut entries = Vec::new();
+        for e in std::fs::read_dir(dir)? {
+            if self.halted() {
+                return Ok(());
+            }
+            if let Ok(e) = e
+                && !e.file_name().to_string_lossy().starts_with('.')
+            {
+                entries.push(e);
+            }
+        }
+        self.folders += 1;
+        self.tell();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            if self.halted() {
+                return Ok(());
+            }
+            let path = e.path();
+            match e.file_type() {
+                Ok(t) if t.is_symlink() => {
+                    tracing::debug!("import: {} is a link, not followed", path.display());
+                }
+                Ok(t) if t.is_dir() => {
+                    let below = canonical.join(e.file_name());
+                    if let Err(e) = self.walk_from(&path, below, file) {
+                        tracing::warn!("import: {} not read: {e}", path.display());
+                        self.unreadable += 1;
+                    }
+                }
+                Ok(t) if t.is_file() => {
+                    self.files += 1;
+                    file(path, &e);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether `stop` asked, noted once it has.
+    fn halted(&mut self) -> bool {
+        self.stopped = self.stopped || (self.stop)();
+        self.stopped
+    }
+
+    /// A line in the log every [`WALK_SAYS_EVERY`] while it goes.
+    fn tell(&mut self) {
+        if let Some((root, last)) = &mut self.say
+            && last.elapsed() >= WALK_SAYS_EVERY
+        {
+            *last = std::time::Instant::now();
+            tracing::info!(
+                "import: looking over {}: {} folders, {} files so far",
+                root.display(),
+                self.folders,
+                self.files
+            );
+        }
+    }
 }
 
 /// How many folders are under `dir`, at any depth, as [`walk`] goes
@@ -455,6 +537,9 @@ pub struct Report {
     pub profile_left_off: usize,
     /// Frames whose edit came from the Lightroom XMP beside them.
     pub lightroom: usize,
+    /// Of them, those whose crop reaches past the picture's edge with
+    /// Past the edge on, as Lightroom had it: black there on export.
+    pub past_edge: usize,
     /// The stop was asked for before the last frame.
     pub canceled: bool,
     /// The file that stopped the import, and why.
@@ -529,6 +614,10 @@ impl Report {
         if self.lightroom > 0 {
             s.push_str(&tr!(", {} with a Lightroom edit", self.lightroom));
         }
+        if self.past_edge > 0 {
+            s.push_str(&tr!(", {n} crop reaches past the picture's edge"
+                | ", {n} crops reach past the picture's edge" % self.past_edge));
+        }
         if self.renamed > 0 {
             s.push_str(&tr!(
                 ", {} renamed with -1 (the name was another file's)",
@@ -575,7 +664,8 @@ pub fn log_report(opts: &Options, scan: &Scan, report: &Report) {
     let line = format!(
         "import: {} to {}: {} of {} imported ({} files, {} bytes in {:.2} s, {:.1} MB/s), \
          {} backed up{}, {} already there, {} renamed, {} companions not copied, \
-         {} given {}, profile left off {}, {} with a Lightroom edit, {} left on the card, \
+         {} given {}, profile left off {}, {} with a Lightroom edit ({} past the edge), \
+         {} left on the card, \
          {} folders unread{}{}",
         opts.source.display(),
         opts.destination.display(),
@@ -599,6 +689,7 @@ pub fn log_report(opts: &Options, scan: &Scan, report: &Report) {
             .map_or_else(|| "no preset".to_string(), |p| format!("\"{}\"", p.name)),
         report.profile_left_off,
         report.lightroom,
+        report.past_edge,
         scan.left.len(),
         report.unreadable,
         if report.canceled { "; stopped" } else { "" },
@@ -988,6 +1079,10 @@ pub struct Landing<'a> {
     /// how long the sync is taken to have been, in place of the clock.
     #[cfg(test)]
     pub on_sync: Option<&'a dyn Fn(u64) -> Option<Duration>>,
+    /// A test's stand-in for the volume's full flush: what it returns
+    /// is taken as the flush's answer, a share's refusal for one.
+    #[cfg(test)]
+    pub full_sync: Option<&'a dyn Fn() -> std::io::Result<()>>,
 }
 
 impl Default for Landing<'_> {
@@ -1002,8 +1097,27 @@ impl Default for Landing<'_> {
             tamper: None,
             #[cfg(test)]
             on_sync: None,
+            #[cfg(test)]
+            full_sync: None,
         }
     }
+}
+
+/// `out` flushed to the disk, its metadata too with `all`, by the
+/// fullest flush the volume has: a share that refuses the full one
+/// (macOS's `F_FULLFSYNC` on SMB) gets the plain one, and any other
+/// error fails the copy. Off Apple's systems std's flush is already
+/// the plain one, so a refusal there falls back to no flush; the copy
+/// is still read back before it is named. `path` is `out`'s.
+fn flush(out: &std::fs::File, path: &Path, all: bool, how: &Landing<'_>) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(full) = how.full_sync {
+        return greycard_core::fs::sync_or_plain(full(), path, || {
+            greycard_core::fs::plain_sync(out)
+        });
+    }
+    let _ = how;
+    greycard_core::fs::sync_file(out, path, all)
 }
 
 /// [`land_from`], the one copy the import and a backup share: a
@@ -1063,7 +1177,7 @@ pub fn land_with(
             if how.far && unsynced >= step {
                 let began = Instant::now();
                 let said = before_sync(unsynced);
-                out.sync_data().context(tr!("writing the copy"))?;
+                flush(&out, &tmp, false, how).context(tr!("writing the copy"))?;
                 step = next_step(step, said.unwrap_or_else(|| began.elapsed()));
                 unsynced = 0;
                 (how.beat)();
@@ -1081,7 +1195,7 @@ pub fn land_with(
         // On the disk before it is read back and named: what a copy
         // that has landed means.
         let _ = before_sync(unsynced);
-        out.sync_all().context(tr!("writing the copy"))?;
+        flush(&out, &tmp, true, how).context(tr!("writing the copy"))?;
         (how.beat)();
         drop_cached(&out);
         drop(out);
@@ -1238,27 +1352,35 @@ struct Existing {
     heads: HashMap<PathBuf, String>,
     wholes: HashMap<PathBuf, String>,
     verify: bool,
+    /// Folders the look read, and whether a stop cut it short.
+    folders: usize,
+    stopped: bool,
 }
 
 impl Existing {
-    fn under(root: &Path) -> Self {
-        let mut files = Vec::new();
+    /// The files under `root` by size, sized as the listing gave them.
+    /// `stop` ends the walk early, the map then partial and `stopped`
+    /// set: a run asked to stop uses none of it.
+    fn under(root: &Path, stop: &dyn Fn() -> bool) -> Self {
+        let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+        let mut w = Walker::new(stop);
+        w.say = Some((root.to_path_buf(), std::time::Instant::now()));
         if root.is_dir()
-            && let Err(e) = walk(root, &mut files)
+            && let Err(e) = w.walk(root, &mut |path, entry| {
+                if let Ok(m) = entry.metadata() {
+                    by_size.entry(m.len()).or_default().push(path);
+                }
+            })
         {
             tracing::warn!("import: {}: {e}", root.display());
-        }
-        let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
-        for f in files {
-            if let Ok(m) = std::fs::metadata(&f) {
-                by_size.entry(m.len()).or_default().push(f);
-            }
         }
         Self {
             by_size,
             heads: HashMap::new(),
             wholes: HashMap::new(),
             verify: false,
+            folders: w.folders,
+            stopped: w.stopped,
         }
     }
 
@@ -1634,7 +1756,7 @@ pub fn run(
     opts.destination = resolve(&opts.destination);
     opts.backup = opts.backup.as_deref().map(resolve);
     let looked = std::time::Instant::now();
-    let mut existing = Existing::under(&opts.destination);
+    let mut existing = Existing::under(&opts.destination, &|| job.is_canceled());
     existing.verify = opts.verify;
     tracing::info!(
         "import: {} files under {} looked over in {:.2} s",
@@ -1642,6 +1764,16 @@ pub fn run(
         opts.destination.display(),
         looked.elapsed().as_secs_f64()
     );
+    if existing.stopped {
+        tracing::info!(
+            "import: stopped while looking over {} ({} folders read)",
+            opts.destination.display(),
+            existing.folders
+        );
+        report.canceled = true;
+        report.seconds = started.elapsed().as_secs_f64();
+        return report;
+    }
     let library = opts
         .library
         .as_deref()
@@ -1788,10 +1920,12 @@ fn import_one(run: &mut Run<'_>, item: &Item, seq: usize, report: &mut Report) -
             .unwrap_or_default();
         // A first `.gcd` keeps the camera's stars, laid here as read.
         greycard_edit_io::on_disk::camera_stars_on_first(&frame, &mut sidecar);
-        if greycard_edit_io::lightroom::beside::take_and_save(&frame, &mut sidecar, placement)
-            .is_some_and(|t| t.saved)
+        if let Some(taken) =
+            greycard_edit_io::lightroom::beside::take_and_save(&frame, &mut sidecar, placement)
+                .filter(|t| t.saved)
         {
             report.lightroom += 1;
+            report.past_edge += usize::from(taken.cropped.past_edge());
         }
     }
     if let (Some(preset), Some(placement)) = (&opts.preset, opts.placement) {

@@ -332,6 +332,11 @@ export component AdjustmentsSection inherits Section {
     in property <[bool]> shape-failed;
     callback retry-shape(int);
     in-out property <int> component;
+    // The shape whose row is under the pointer, or -1: the view shows
+    // it alone in red, whatever Show mask says.
+    in-out property <int> shape-lit: -1;
+    callback shape-lit-changed();
+    changed component-names => { root.shape-lit = -1; root.shape-lit-changed(); }
     in-out property <bool> placing-into;
     in-out property <string> component-kind;
     in property <string> component-heading;
@@ -504,6 +509,14 @@ export component AdjustmentsSection inherits Section {
                             accessible-action-default => { root.component-changed(i); }
                             mouse-cursor: MouseCursor.pointer;
                             clicked => { root.component-changed(i); }
+                            changed has-hover => {
+                                if (self.has-hover) {
+                                    root.shape-lit = i;
+                                } else if (root.shape-lit == i) {
+                                    root.shape-lit = -1;
+                                }
+                                root.shape-lit-changed();
+                            }
                         }
                         HorizontalLayout {
                             padding-left: Theme.space-2;

@@ -1,4 +1,4 @@
-# A body's name is matched in order
+# §845. A body's name is matched in order
 
 Pictures from a Fujifilm X-T100 opened with the lens corrections of an
 X100T: `greycard_lens::Database::camera` found lensfun's X100T for

@@ -149,6 +149,18 @@ pub const ASPECT_FRAME: &str = "aspect-frame-1";
 /// kept here. 1: the first, 2026-11-19.
 pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
 
+/// The crop in force at a size other than the source's, by version:
+/// taken into the key of an edit whose crop could come out otherwise
+/// there ([`crate::geometry::Geometry::crop_depends_on_size`]), so the
+/// pictures kept of such an edit are made again and those of every
+/// other edit are kept. 1: decided once at the full develop's size and
+/// carried to the reduced picture as fractions
+/// ([`crate::geometry::Geometry::decided_at`]), where before a crop
+/// flush with a leaning edge could fail on the reduced picture's shape
+/// and be refitted about the middle, 2026-12-09. A full-size export is
+/// the same picture.
+pub const CROP_DECIDED: &str = "crop-decided-1";
+
 /// The output sharpen's radius, by version: taken into the key of an
 /// edit whose output sharpen acts ([`Edit::output_sharpens`]), so the
 /// pictures kept of such an edit are made again and those of every
@@ -423,6 +435,11 @@ impl Edit {
             hasher.update(b"aspect frame\0");
             hasher.update(&(ASPECT_FRAME.len() as u64).to_le_bytes());
             hasher.update(ASPECT_FRAME.as_bytes());
+        }
+        if self.geometry.crop_depends_on_size() {
+            hasher.update(b"crop decided\0");
+            hasher.update(&(CROP_DECIDED.len() as u64).to_le_bytes());
+            hasher.update(CROP_DECIDED.as_bytes());
         }
         if self.output_sharpens() {
             hasher.update(b"output sharpen\0");
@@ -791,6 +808,52 @@ mod tests {
         edit.geometry.aspect = crate::geometry::Aspect::Original;
         edit.geometry.portrait = true;
         assert!(!kept(&edit), "Original stood on end");
+    }
+
+    /// An edit whose crop came out otherwise at a size other than the
+    /// source's, whose kept pictures may show a crop refitted on the
+    /// reduced picture, is keyed anew so they are made again; a crop
+    /// stored on a picture unturned or turned a quarter, and a tone
+    /// alone, keep the keys they had.
+    #[test]
+    fn the_decided_crop_is_keyed_only_where_the_crop_depends_on_the_size() {
+        let kept = |edit: &Edit| key(edit, None) == key_before_the_aspect_frame(edit);
+        let mut edit = Edit::default();
+        edit.light.exposure = 0.5;
+        assert!(kept(&edit), "a tone alone");
+        edit.geometry.crop = Some(crate::geometry::Crop {
+            x: 0.0,
+            y: 0.1,
+            w: 1.0,
+            h: 0.8,
+        });
+        assert!(kept(&edit), "a crop stored");
+        edit.geometry.turns = 1;
+        assert!(kept(&edit), "a crop stored, turned a quarter");
+        let leaning = [
+            crate::geometry::Geometry {
+                angle: 2.0,
+                ..edit.geometry.clone()
+            },
+            crate::geometry::Geometry {
+                angle: 2.0,
+                crop: None,
+                ..edit.geometry.clone()
+            },
+            crate::geometry::Geometry {
+                vertical: 8.0,
+                ..edit.geometry.clone()
+            },
+            crate::geometry::Geometry {
+                shear: 5.0,
+                ..edit.geometry.clone()
+            },
+        ];
+        for geometry in leaning {
+            let said = format!("{geometry:?}");
+            edit.geometry = geometry;
+            assert!(!kept(&edit), "{said}");
+        }
     }
 
     #[test]

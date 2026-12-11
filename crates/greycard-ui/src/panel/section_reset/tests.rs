@@ -963,6 +963,7 @@ fn review_rotate_property() {
                                     aspect,
                                     portrait,
                                     past_edge: false,
+                                    decided: false,
                                 };
                                 for s in &seqs {
                                     let mut g = base.clone();

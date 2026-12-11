@@ -1208,24 +1208,32 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .filter(|&c| st.line(c).is_some_and(|l| l.current_waits()))
                     .map(|c| crate::panel::browser::read_only_words(&st, c));
                 // Said once when a refused turn left the same words.
-                let said = said.filter(|s| Some(s) != read_only.as_ref());
-                let status: Vec<String> = read_only
-                    .into_iter()
-                    .chain(said)
-                    .chain(start)
-                    .chain(without)
-                    .chain(fills_next)
-                    .chain(filling)
-                    .collect();
-                let status = status.join("; ");
-                let status = match card_short {
-                    Some(c) if status.is_empty() => c,
-                    Some(c) => format!("{c} {status}"),
-                    None => status,
+                let said = said.filter(|s| Some(s.text()) != read_only.as_deref());
+                let fades = matches!(said, Some(crate::panel::plate::Said::Done(_)));
+                // The line with the action's words and without: a
+                // finished action's go down on their own (`plate`),
+                // and the line without them stands.
+                let line = |said: Option<&str>| {
+                    let status: Vec<&str> = (read_only.as_deref().into_iter())
+                        .chain(said)
+                        .chain(start.as_deref())
+                        .chain(without.as_deref())
+                        .chain(fills_next.as_deref())
+                        .chain(filling.as_deref())
+                        .collect();
+                    let status = status.join("; ");
+                    match &card_short {
+                        Some(c) if status.is_empty() => c.clone(),
+                        Some(c) => format!("{c} {status}"),
+                        None => status,
+                    }
                 };
-                app.set_status(status.into());
+                let status = line(said.as_ref().map(|s| s.text()));
+                let under = line(None);
+                crate::panel::plate::landed(&mut st, app, status, under, fades, settles);
             } else {
                 show_hint(app, &mut st, &picking_hint(picking.as_str()));
+                crate::panel::plate::unstand(&mut st);
             }
             // Its line goes to the log; the status line says what shows.
             if original {
@@ -1235,6 +1243,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     image.height()
                 );
                 app.set_status(crate::panel::original::word().into());
+                crate::panel::plate::stands(&mut st, app);
             }
             // The picture the viewport draws from the next frame on,
             // whether it takes a camera picture's place or stands
@@ -1320,9 +1329,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The outline on the viewport says where; this says why
             // the picture has not moved yet, and how much of the wait
             // is left when more than one fill is ahead.
-            if generation == state.borrow().develop.generation {
+            let mut st = state.borrow_mut();
+            if generation == st.develop.generation {
                 app.set_fill_fraction(0.0);
                 app.set_status(filling_words(&name, made, of, lesser).into());
+                crate::panel::plate::unstand(&mut st);
             }
         }
         // The bar under way with the fill: how many of its steps are
@@ -1346,6 +1357,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             tracing::error!("failed: {message}");
             if generation == st.develop.generation {
                 app.set_status(tr!("failed: {message}", message = message).into());
+                crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
                 // No fill of it is coming, nor a settle.
                 st.develop.fills_pending.clear();
@@ -2712,7 +2724,7 @@ fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
         2 => (policy, Vec::new()),
         _ => {
             st.work.export_choosing = false;
-            app.set_status(tr!("export canceled").into());
+            crate::panel::plate::say_done(st, app, tr!("export canceled"));
             return;
         }
     };
@@ -3120,7 +3132,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if sheet::save_as(&mut st.work.export_presets, name, &current) {
                 show_presets_picker(&app, &st.work.export_presets, Some(name));
                 keep_presets(&st, &app);
-                app.set_status(tr!("export preset {name} saved", name = name).into());
+                let said = tr!("export preset {name} saved", name = name);
+                crate::panel::plate::say_done(&mut st, &app, said);
             }
         });
     }
@@ -3145,7 +3158,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if sheet::delete(&mut st.work.export_presets, &name) {
                 show_presets_picker(&app, &st.work.export_presets, None);
                 keep_presets(&st, &app);
-                app.set_status(tr!("export preset {name} deleted", name = name).into());
+                let said = tr!("export preset {name} deleted", name = name);
+                crate::panel::plate::say_done(&mut st, &app, said);
             }
         });
     }

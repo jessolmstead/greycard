@@ -319,10 +319,27 @@ msgstr "一致するアーカイブはありません。"
 msgid "Edit in"
 msgstr "外部編集"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame to {}"
+msgid_plural "Move {n} frames to {}"
+msgstr[0] "{n}枚を{}に戻す"
+
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame"
+msgid_plural "Move {n} frames"
+msgstr[0] "{n}枚"
+
 #: crates/greycard-slint/ui/kit/button.slint
 #, fuzzy
 msgid "Its model is downloaded first"
 msgstr "人物モデルがダウンロードされていません"
+
+#. Spoken by a screen reader: a scroll bar
+#: crates/greycard-slint/ui/kit/scroll.slint
+msgid "Scroll"
+msgstr "スクロール"
 
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
@@ -332,111 +349,6 @@ msgstr "リセット"
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
 msgstr "{}の値"
-
-#. Spoken by a screen reader for a thumbnail: its stars
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "{n} star"
-msgid_plural "{n} stars"
-msgstr[0] "星{n}つ"
-
-#. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "pick"
-msgstr "採用"
-
-#. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "reject"
-msgstr "除外"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "green"
-msgstr "グリーン"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "red"
-msgstr "レッド"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "yellow"
-msgstr "イエロー"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "blue"
-msgstr "ブルー"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "purple"
-msgstr "パープル"
-
-#. A thumbnail's tip: the picture is made from the frame's edit
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Showing the edit"
-msgstr "フィルターバーを表示"
-
-#. A thumbnail's tip: the picture is the camera's own preview
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Showing the camera preview"
-msgstr "カメラのプレビュー"
-
-#. A thumbnail's tip and badge: making the picture from the edit failed
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Couldn't render the edit"
-msgstr "GitHubに接続できませんでした"
-
-#. A thumbnail's tip and badge: the picture from the edit is on its way
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Updating to show the edit..."
-msgstr "編集には含まれません。"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
-msgstr "編集済み"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "書き出し済み"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "In a collection"
-msgstr "コレクション内"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "With the camera's JPEG"
-msgstr "カメラのJPEGあり"
-
-#. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Frame {} of a stack of {}, open"
-msgstr "{1}枚のスタックの{0}枚目、展開中"
-
-#. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Stack of {}"
-msgstr "{}枚のスタック"
-
-#. Spoken by a screen reader: a thumbnail's version badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Version {}"
-msgstr "バージョン{}"
-
-#. Spoken by a screen reader: a scroll bar
-#: crates/greycard-slint/ui/kit/scroll.slint
-msgid "Scroll"
-msgstr "スクロール"
 
 #: crates/greycard-slint/ui/panel/archive-sheet.slint
 msgid "To this folder:"
@@ -1889,6 +1801,12 @@ msgstr "レーティング"
 msgid "No stars"
 msgstr "星なし"
 
+#. Spoken by a screen reader for a thumbnail: its stars
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "{n} star"
+msgid_plural "{n} stars"
+msgstr[0] "星{n}つ"
+
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Pick"
 msgstr "採用"
@@ -1948,6 +1866,17 @@ msgstr "外部アプリで編集..."
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "All apps..."
 msgstr "すべてのアプリ..."
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move {n} frame to folder..."
+msgid_plural "Move {n} frames to folder..."
+msgstr[0] "{n}枚を{}に戻す"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move to folder..."
+msgstr "保存先フォルダー："
 
 #. Frame menu: {} is Back up or Bring back, then an archive's name
 #: crates/greycard-slint/ui/panel/frame-menu.slint
@@ -2627,6 +2556,10 @@ msgstr[0] ""
 "入力した内容は選択した{n}枚すべてに付きます。淡色の語は一部の写真にのみ付いて"
 "います。"
 
+#: crates/greycard-slint/ui/panel/move-confirm-sheet.slint
+msgid "Move"
+msgstr "移動"
+
 #: crates/greycard-slint/ui/panel/navigator.slint
 msgid "NAVIGATOR"
 msgstr "ナビゲーター"
@@ -2734,10 +2667,6 @@ msgstr "除外した写真を移動しますか？"
 #: crates/greycard-slint/ui/panel/rejects-sheet.slint
 msgid "Nothing is deleted; Move back undoes it."
 msgstr "何も削除されません。「戻す」で元に戻せます。"
-
-#: crates/greycard-slint/ui/panel/rejects-sheet.slint
-msgid "Move"
-msgstr "移動"
 
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "RETOUCH"
@@ -2853,6 +2782,11 @@ msgstr "+ このフォルダー"
 #: crates/greycard-slint/ui/panel/roots.slint
 msgid "+ Add a root..."
 msgstr "+ 追加..."
+
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
@@ -3435,6 +3369,100 @@ msgstr "垂直にしたい2本の線に沿ってドラッグしてください"
 msgid "Drag along two lines that should lie flat"
 msgstr "水平にしたい2本の線に沿ってドラッグしてください"
 
+#. Spoken by a screen reader for a thumbnail: its flag
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "pick"
+msgstr "採用"
+
+#. Spoken by a screen reader for a thumbnail: its flag
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "reject"
+msgstr "除外"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "green"
+msgstr "グリーン"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "red"
+msgstr "レッド"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "yellow"
+msgstr "イエロー"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "blue"
+msgstr "ブルー"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "purple"
+msgstr "パープル"
+
+#. A thumbnail's tip: the picture is made from the frame's edit
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Showing the edit"
+msgstr "フィルターバーを表示"
+
+#. A thumbnail's tip: the picture is the camera's own preview
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Showing the camera preview"
+msgstr "カメラのプレビュー"
+
+#. A thumbnail's tip and badge: making the picture from the edit failed
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Couldn't render the edit"
+msgstr "GitHubに接続できませんでした"
+
+#. A thumbnail's tip and badge: the picture from the edit is on its way
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Updating to show the edit..."
+msgstr "編集には含まれません。"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Edited"
+msgstr "編集済み"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Exported"
+msgstr "書き出し済み"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "In a collection"
+msgstr "コレクション内"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "With the camera's JPEG"
+msgstr "カメラのJPEGあり"
+
+#. Spoken by a screen reader: a thumbnail's stack badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Frame {} of a stack of {}, open"
+msgstr "{1}枚のスタックの{0}枚目、展開中"
+
+#. Spoken by a screen reader: a thumbnail's stack badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Stack of {}"
+msgstr "{}枚のスタック"
+
+#. Spoken by a screen reader: a thumbnail's version badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Version {}"
+msgstr "バージョン{}"
+
 #: crates/greycard-ui/src/adapter.rs
 msgid "Vulkan or DX12"
 msgstr "VulkanまたはDX12"
@@ -3813,7 +3841,7 @@ msgstr "すべての写真"
 msgid "{} or {last}"
 msgstr "{}または{last}"
 
-#: crates/greycard-ui/src/import.rs
+#: crates/greycard-ui/src/import.rs crates/greycard-ui/src/move_frames.rs
 msgid "{} is not a folder"
 msgstr "{}はフォルダーではありません"
 
@@ -3855,6 +3883,11 @@ msgstr "、{}枚は既に存在"
 #: crates/greycard-ui/src/import.rs
 msgid ", {} with a Lightroom edit"
 msgstr "、Lightroomの編集あり{}枚"
+
+#: crates/greycard-ui/src/import.rs
+msgid ", {n} crop reaches past the picture's edge"
+msgid_plural ", {n} crops reach past the picture's edge"
+msgstr[0] ""
 
 #: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
@@ -4075,6 +4108,11 @@ msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "ルーペで、シャドウとハイライトのクリッピング警告"
 
 #: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "編集前の写真を表示、および元に戻る"
+
+#: crates/greycard-ui/src/keys.rs
 msgid ""
 "In the Loupe, focus peaking: the sharpest parts painted over the picture"
 msgstr "ルーペで、フォーカスピーキング：最もシャープな部分を画像に重ねて表示"
@@ -4181,6 +4219,11 @@ msgstr "ブラシのぼかし（少なく・多く）"
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush opacity, less and more"
 msgstr "ブラシの不透明度（下げる・上げる）"
+
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
@@ -4337,6 +4380,56 @@ msgstr "ライブラリのインデックスを利用できません：{e}"
 msgid "{name} isn't reachable; showing its last indexed frames"
 msgstr ""
 "{name}に接続できません。最後にインデックスを作成した写真を表示しています"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "{} does not exist"
+msgstr "{}はもう存在しません"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "no file name"
+msgstr "ファイル名がありません"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is in this folder already"
+msgstr "既に除外フォルダーにあります"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is a link"
+msgstr "{}はリンクです"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is not a file"
+msgstr "{}はファイルではありません"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} is in {} already"
+msgstr "{}は既に{}にあります"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{owner} there answers to {} too"
+msgstr "そこにある{owner}も{}と同じ名前として扱われます"
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "{name} cannot be removed from source ({why})"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "source could not be removed ({why})"
+msgstr "除外写真を移動できませんでした：{why}"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} (it cannot be read)"
+msgstr "{}（読み取れません）"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "read-only"
+msgstr "RAWのみ"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "backing up to {label}: {done} of {total}"
@@ -5919,8 +6012,16 @@ msgid_plural "a rejects folder in each of the {n} folders they are in"
 msgstr[0] "それぞれがある{n}個のフォルダーの各除外フォルダー"
 
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 #: crates/greycard-ui/src/panel/versions.rs
 msgid "a delete is still under way"
+msgstr "削除がまだ進行中です"
+
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
+#: crates/greycard-ui/src/panel/versions.rs
+#, fuzzy
+msgid "a move is still under way"
 msgstr "削除がまだ進行中です"
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -5938,16 +6039,19 @@ msgid "the rejects could not be moved: {why}"
 msgstr "除外写真を移動できませんでした：{why}"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "moved {n} frame{companions} and {sidecars} to {folder}"
 msgid_plural "moved {n} frames{companions} and {sidecars} to {folder}"
 msgstr[0] "{n}枚{companions}、{sidecars}を{folder}に移動しました"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} left where it was ({why})"
 msgid_plural "; {n} left where they were ({why}; the log has each)"
 msgstr[0] "。{n}枚は元の場所に残りました（{why}。詳細はログにあります）"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} camera JPEG stayed behind its raw ({name}: {why})"
 msgid_plural "; {n} camera JPEGs stayed behind their raws ({name}: {why})"
 msgstr[0] ""
@@ -7020,6 +7124,11 @@ msgid "pictures are being deleted; rename the look when that is done"
 msgstr "画像を削除中です。完了してからルックの名前を変更してください"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+#, fuzzy
+msgid "pictures are being moved; rename the look when that is done"
+msgstr "画像を削除中です。完了してからルックの名前を変更してください"
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "the camera match is running; rename the look when it is done"
 msgstr "カメラマッチを実行中です。完了してからルックの名前を変更してください"
 
@@ -7462,6 +7571,105 @@ msgstr "今すぐ"
 #: crates/greycard-ui/src/panel/models.rs
 msgid "As needed"
 msgstr "必要に応じて"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "finishing the move... the window closes once it has landed"
+msgstr "{}を仕上げています... 完了するとウィンドウが閉じます"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved into an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "destination is outside the library roots"
+msgstr "読み込み先{}がカード上にあります（{}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move {n} frame to another drive?"
+msgid_plural "Move {n} frames to another drive?"
+msgstr[0] "{n}枚をキューから外しますか？"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"Moving across drives copies and verifies each file before removing the "
+"original, and cannot be undone."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "move canceled"
+msgstr "読み込みをキャンセルしました"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "no frame to move"
+msgstr "比較する写真がありません"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "choosing a folder to move to..."
+msgstr "開くフォルダーを選択中..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move to folder"
+msgstr "保存先フォルダー："
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "that folder is offline"
+msgstr "フォルダーが開いていません"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {done} of {total} frames..."
+msgstr "{total}枚中{}枚目を読み込み中：{name}"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {n} frame..."
+msgid_plural "moving {n} frames..."
+msgstr[0] "{n}枚を読み込み中..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move could not be started; nothing was moved"
+msgstr "削除を開始できませんでした。何も削除されていません"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "nothing moved"
+msgstr "何も戻していません"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] ""
+"。カメラのJPEG {n}枚がRAWと一緒に移動せず残りました（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} source file stayed behind ({name}: {why})"
+msgid_plural "; {n} source files stayed behind ({name}: {why})"
+msgstr[0] ""
+"。カメラのJPEG {n}枚がRAWと一緒に移動せず残りました（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] ""
+"。カメラのJPEG {n}枚がRAWと一緒に移動せず残りました（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; stopped early"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
 msgid "{label} is not on the People menu"
@@ -8411,22 +8619,6 @@ msgstr "既に除外フォルダーにあります"
 #: crates/greycard-ui/src/rejects.rs
 msgid "it is not in a rejects folder"
 msgstr "除外フォルダーにありません"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} (it cannot be read)"
-msgstr "{}（読み取れません）"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "no file name"
-msgstr "ファイル名がありません"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} is in {} already"
-msgstr "{}は既に{}にあります"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{owner} there answers to {} too"
-msgstr "そこにある{owner}も{}と同じ名前として扱われます"
 
 #: crates/greycard-ui/src/report.rs
 msgid ""

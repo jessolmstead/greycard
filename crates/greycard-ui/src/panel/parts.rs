@@ -242,6 +242,7 @@ fn add(st: &mut State, app: &App, pending: &Pending, person: Option<Person>) -> 
     st.develop.target = Some(index);
     app.set_component(which as i32);
     show_edit(st, &st.develop.edit, app, st.develop.target);
+    crate::panel::mask::shape_landed(st, app);
     let status = before_run(&pending.part.route)
         .map(str::to_string)
         .unwrap_or_else(|| {

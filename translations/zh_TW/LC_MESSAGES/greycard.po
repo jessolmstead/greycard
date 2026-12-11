@@ -315,10 +315,27 @@ msgstr "沒有符合的封存。"
 msgid "Edit in"
 msgstr "外部編輯"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame to {}"
+msgid_plural "Move {n} frames to {}"
+msgstr[0] "將 {n} 張相片移回 {}"
+
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+msgid "Move {n} frame"
+msgid_plural "Move {n} frames"
+msgstr[0] "{n} 張相片"
+
 #: crates/greycard-slint/ui/kit/button.slint
 #, fuzzy
 msgid "Its model is downloaded first"
 msgstr "未下載人物模型"
+
+#. Spoken by a screen reader: a scroll bar
+#: crates/greycard-slint/ui/kit/scroll.slint
+msgid "Scroll"
+msgstr "捲軸"
 
 #: crates/greycard-slint/ui/kit/section.slint
 msgid "Reset"
@@ -328,111 +345,6 @@ msgstr "重設"
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
 msgstr "{}的數值"
-
-#. Spoken by a screen reader for a thumbnail: its stars
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "{n} star"
-msgid_plural "{n} stars"
-msgstr[0] "{n} 星"
-
-#. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "pick"
-msgstr "留用"
-
-#. Spoken by a screen reader for a thumbnail: its flag
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "reject"
-msgstr "排除"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "green"
-msgstr "綠色"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "red"
-msgstr "紅色"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "yellow"
-msgstr "黃色"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "blue"
-msgstr "藍色"
-
-#. Spoken by a screen reader for a thumbnail: its label
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "purple"
-msgstr "紫色"
-
-#. A thumbnail's tip: the picture is made from the frame's edit
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Showing the edit"
-msgstr "顯示篩選列"
-
-#. A thumbnail's tip: the picture is the camera's own preview
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Showing the camera preview"
-msgstr "相機預覽"
-
-#. A thumbnail's tip and badge: making the picture from the edit failed
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Couldn't render the edit"
-msgstr "無法連線到 GitHub"
-
-#. A thumbnail's tip and badge: the picture from the edit is on its way
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-#, fuzzy
-msgid "Updating to show the edit..."
-msgstr "不屬於編輯。"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
-msgstr "已編輯"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Exported"
-msgstr "已匯出"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "In a collection"
-msgstr "在收藏集中"
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "With the camera's JPEG"
-msgstr "附相機 JPEG"
-
-#. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Frame {} of a stack of {}, open"
-msgstr "堆疊中的第 {} 張，共 {} 張，已展開"
-
-#. Spoken by a screen reader: a thumbnail's stack badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Stack of {}"
-msgstr "堆疊，共 {} 張"
-
-#. Spoken by a screen reader: a thumbnail's version badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Version {}"
-msgstr "版本 {}"
-
-#. Spoken by a screen reader: a scroll bar
-#: crates/greycard-slint/ui/kit/scroll.slint
-msgid "Scroll"
-msgstr "捲軸"
 
 #: crates/greycard-slint/ui/panel/archive-sheet.slint
 msgid "To this folder:"
@@ -1885,6 +1797,12 @@ msgstr "星等"
 msgid "No stars"
 msgstr "無星等"
 
+#. Spoken by a screen reader for a thumbnail: its stars
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "{n} star"
+msgid_plural "{n} stars"
+msgstr[0] "{n} 星"
+
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Pick"
 msgstr "留用"
@@ -1944,6 +1862,17 @@ msgstr "以其他應用程式編輯..."
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "All apps..."
 msgstr "所有應用程式..."
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move {n} frame to folder..."
+msgid_plural "Move {n} frames to folder..."
+msgstr[0] "將 {n} 張相片移回 {}"
+
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+#, fuzzy
+msgid "Move to folder..."
+msgstr "到此資料夾："
 
 #. Frame menu: {} is Back up or Bring back, then an archive's name
 #: crates/greycard-slint/ui/panel/frame-menu.slint
@@ -2618,6 +2547,10 @@ msgid_plural ""
 msgstr[0] ""
 "輸入的內容會套用到所選的全部 {n} 張相片；呈灰色的字詞只在其中部分相片上。"
 
+#: crates/greycard-slint/ui/panel/move-confirm-sheet.slint
+msgid "Move"
+msgstr "移動"
+
 #: crates/greycard-slint/ui/panel/navigator.slint
 msgid "NAVIGATOR"
 msgstr "導覽器"
@@ -2724,10 +2657,6 @@ msgstr "移動排除的相片？"
 #: crates/greycard-slint/ui/panel/rejects-sheet.slint
 msgid "Nothing is deleted; Move back undoes it."
 msgstr "不刪除任何檔案；「移回」可以復原。"
-
-#: crates/greycard-slint/ui/panel/rejects-sheet.slint
-msgid "Move"
-msgstr "移動"
 
 #: crates/greycard-slint/ui/panel/retouch.slint
 msgid "RETOUCH"
@@ -2842,6 +2771,11 @@ msgstr "+ 加入此資料夾"
 #: crates/greycard-slint/ui/panel/roots.slint
 msgid "+ Add a root..."
 msgstr "+ 加入根資料夾..."
+
+#. the frame's details and the scopes away
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Details and scopes"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Undo"
@@ -3419,6 +3353,100 @@ msgstr "沿兩條應當垂直的線拖曳"
 msgid "Drag along two lines that should lie flat"
 msgstr "沿兩條應當水平的線拖曳"
 
+#. Spoken by a screen reader for a thumbnail: its flag
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "pick"
+msgstr "留用"
+
+#. Spoken by a screen reader for a thumbnail: its flag
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "reject"
+msgstr "排除"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "green"
+msgstr "綠色"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "red"
+msgstr "紅色"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "yellow"
+msgstr "黃色"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "blue"
+msgstr "藍色"
+
+#. Spoken by a screen reader for a thumbnail: its label
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "purple"
+msgstr "紫色"
+
+#. A thumbnail's tip: the picture is made from the frame's edit
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Showing the edit"
+msgstr "顯示篩選列"
+
+#. A thumbnail's tip: the picture is the camera's own preview
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Showing the camera preview"
+msgstr "相機預覽"
+
+#. A thumbnail's tip and badge: making the picture from the edit failed
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Couldn't render the edit"
+msgstr "無法連線到 GitHub"
+
+#. A thumbnail's tip and badge: the picture from the edit is on its way
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+#, fuzzy
+msgid "Updating to show the edit..."
+msgstr "不屬於編輯。"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Edited"
+msgstr "已編輯"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Exported"
+msgstr "已匯出"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "In a collection"
+msgstr "在收藏集中"
+
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "With the camera's JPEG"
+msgstr "附相機 JPEG"
+
+#. Spoken by a screen reader: a thumbnail's stack badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Frame {} of a stack of {}, open"
+msgstr "堆疊中的第 {} 張，共 {} 張，已展開"
+
+#. Spoken by a screen reader: a thumbnail's stack badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Stack of {}"
+msgstr "堆疊，共 {} 張"
+
+#. Spoken by a screen reader: a thumbnail's version badge
+#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
+msgid "Version {}"
+msgstr "版本 {}"
+
 #: crates/greycard-ui/src/adapter.rs
 msgid "Vulkan or DX12"
 msgstr "Vulkan 或 DX12"
@@ -3790,7 +3818,7 @@ msgstr "所有相片"
 msgid "{} or {last}"
 msgstr "{} 或 {last}"
 
-#: crates/greycard-ui/src/import.rs
+#: crates/greycard-ui/src/import.rs crates/greycard-ui/src/move_frames.rs
 msgid "{} is not a folder"
 msgstr "{} 不是資料夾"
 
@@ -3832,6 +3860,11 @@ msgstr "，{} 已存在"
 #: crates/greycard-ui/src/import.rs
 msgid ", {} with a Lightroom edit"
 msgstr "，{} 帶有 Lightroom 編輯"
+
+#: crates/greycard-ui/src/import.rs
+msgid ", {n} crop reaches past the picture's edge"
+msgid_plural ", {n} crops reach past the picture's edge"
+msgstr[0] ""
 
 #: crates/greycard-ui/src/import.rs
 msgid ", {} renamed with -1 (the name was another file's)"
@@ -4050,6 +4083,11 @@ msgid "In the Loupe, shadow and highlight clipping warnings"
 msgstr "在放大檢視中，陰影和亮部剪裁警告"
 
 #: crates/greycard-ui/src/keys.rs
+#, fuzzy
+msgid "Fold or show the frame details and scopes"
+msgstr "顯示相片原來的樣子，再按一次返回"
+
+#: crates/greycard-ui/src/keys.rs
 msgid ""
 "In the Loupe, focus peaking: the sharpest parts painted over the picture"
 msgstr "在放大檢視中，峰值對焦：在影像上標出最清晰的部分"
@@ -4156,6 +4194,11 @@ msgstr "筆刷羽化，減少和增加"
 #: crates/greycard-ui/src/keys.rs
 msgid "Brush opacity, less and more"
 msgstr "筆刷不透明度，降低和提高"
+
+#. Keys sheet: V outside Cull
+#: crates/greycard-ui/src/keys.rs
+msgid "In Develop, black and white on and off"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Show the mask"
@@ -4308,6 +4351,56 @@ msgstr "圖庫索引無法使用：{e}"
 #: crates/greycard-ui/src/library.rs
 msgid "{name} isn't reachable; showing its last indexed frames"
 msgstr "{name} 無法存取；顯示上次編入索引的相片"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "{} does not exist"
+msgstr "{} 已不存在"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "no file name"
+msgstr "沒有檔名"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is in this folder already"
+msgstr "它已在排除資料夾中"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is a link"
+msgstr "{} 是連結"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "it is not a file"
+msgstr "{} 不是檔案"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} is in {} already"
+msgstr "{} 已在 {} 中"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{owner} there answers to {} too"
+msgstr "那裡的 {owner} 也使用 {} 這個名稱"
+
+#: crates/greycard-ui/src/move_frames.rs
+msgid "{name} cannot be removed from source ({why})"
+msgstr ""
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "source could not be removed ({why})"
+msgstr "無法移動排除的相片：{why}"
+
+#: crates/greycard-ui/src/move_frames.rs crates/greycard-ui/src/rejects.rs
+msgid "{} (it cannot be read)"
+msgstr "{}（無法讀取）"
+
+#: crates/greycard-ui/src/move_frames.rs
+#, fuzzy
+msgid "read-only"
+msgstr "僅限 RAW"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "backing up to {label}: {done} of {total}"
@@ -5828,8 +5921,16 @@ msgid_plural "a rejects folder in each of the {n} folders they are in"
 msgstr[0] "它們所在的 {n} 個資料夾中各自的排除資料夾"
 
 #: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 #: crates/greycard-ui/src/panel/versions.rs
 msgid "a delete is still under way"
+msgstr "刪除仍在進行中"
+
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
+#: crates/greycard-ui/src/panel/versions.rs
+#, fuzzy
+msgid "a move is still under way"
 msgstr "刪除仍在進行中"
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -5847,16 +5948,19 @@ msgid "the rejects could not be moved: {why}"
 msgstr "無法移動排除的相片：{why}"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "moved {n} frame{companions} and {sidecars} to {folder}"
 msgid_plural "moved {n} frames{companions} and {sidecars} to {folder}"
 msgstr[0] "已將 {n} 張相片{companions}和 {sidecars}移到 {folder}"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} left where it was ({why})"
 msgid_plural "; {n} left where they were ({why}; the log has each)"
 msgstr[0] "；{n} 張留在原處（{why}；記錄檔中有每一項）"
 
 #: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; {n} camera JPEG stayed behind its raw ({name}: {why})"
 msgid_plural "; {n} camera JPEGs stayed behind their raws ({name}: {why})"
 msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
@@ -6907,6 +7011,11 @@ msgid "pictures are being deleted; rename the look when that is done"
 msgstr "正在刪除相片；請在完成後再重新命名風格"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+#, fuzzy
+msgid "pictures are being moved; rename the look when that is done"
+msgstr "正在刪除相片；請在完成後再重新命名風格"
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "the camera match is running; rename the look when it is done"
 msgstr "相機比對正在執行；請在完成後再重新命名風格"
 
@@ -7329,6 +7438,102 @@ msgstr "現在"
 #: crates/greycard-ui/src/panel/models.rs
 msgid "As needed"
 msgstr "需要時"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "finishing the move... the window closes once it has landed"
+msgstr "正在完成 {}...匯入完成後視窗會關閉"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved into an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "destination is outside the library roots"
+msgstr "目標 {} 位於記憶卡上（{}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move {n} frame to another drive?"
+msgid_plural "Move {n} frames to another drive?"
+msgstr[0] "將 {n} 張相片移出佇列？"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid ""
+"Moving across drives copies and verifies each file before removing the "
+"original, and cannot be undone."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "move canceled"
+msgstr "已取消匯入"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "no frame to move"
+msgstr "沒有可比較的相片"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "choosing a folder to move to..."
+msgstr "正在選擇要開啟的資料夾..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "Move to folder"
+msgstr "到此資料夾："
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "that folder is offline"
+msgstr "沒有開啟的資料夾"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {done} of {total} frames..."
+msgstr "正在匯入第 {} 張，共 {total} 張：{name}"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "moving {n} frame..."
+msgid_plural "moving {n} frames..."
+msgstr[0] "正在匯入 {n} 張相片..."
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move could not be started; nothing was moved"
+msgstr "無法開始移除；未移除任何內容"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "nothing moved"
+msgstr "未移回任何相片"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} sidecar stayed behind ({name}: {why})"
+msgid_plural "; {n} sidecars stayed behind ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "; {n} source file stayed behind ({name}: {why})"
+msgid_plural "; {n} source files stayed behind ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid ""
+"; {n} file stayed at the destination after rollback failed ({name}: {why})"
+msgid_plural ""
+"; {n} files stayed at the destination after rollback failed ({name}: {why})"
+msgstr[0] "；{n} 張相機 JPEG 未隨其 RAW 檔案移動（{name}：{why}）"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "; stopped early"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/parts.rs
 msgid "{label} is not on the People menu"
@@ -8259,22 +8464,6 @@ msgstr "它已在排除資料夾中"
 #: crates/greycard-ui/src/rejects.rs
 msgid "it is not in a rejects folder"
 msgstr "它不在排除資料夾中"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} (it cannot be read)"
-msgstr "{}（無法讀取）"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "no file name"
-msgstr "沒有檔名"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{} is in {} already"
-msgstr "{} 已在 {} 中"
-
-#: crates/greycard-ui/src/rejects.rs
-msgid "{owner} there answers to {} too"
-msgstr "那裡的 {owner} 也使用 {} 這個名稱"
 
 #: crates/greycard-ui/src/report.rs
 msgid ""

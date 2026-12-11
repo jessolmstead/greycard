@@ -47,7 +47,7 @@ impl Shown {
         if w <= 0.0 || h <= 0.0 || geometry.is_identity_on(w, h, camera) {
             return None;
         }
-        let g = geometry.with_camera_frame(w, h, camera);
+        let g = geometry.decided_at(w, h, camera);
         let f = g.frame(w, h, None);
         let (x0, y0) = f.origin;
         let (x1, y1) = (x0 + f.size.0, y0 + f.size.1);

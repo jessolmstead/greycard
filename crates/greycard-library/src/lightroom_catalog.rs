@@ -475,6 +475,10 @@ pub struct Written {
     pub crops: usize,
     pub crops_drawn_in: usize,
     pub crops_not_carried: BTreeMap<String, usize>,
+    /// Frames whose crop reaches past the picture's edge with Past the
+    /// edge on, as Lightroom had it: a crop carried so, or the whole
+    /// frame under a Transform with no crop ([`Cropped::past_edge`]).
+    pub crops_past_edge: usize,
     /// Lightroom's Transforms (an Upright, the sliders, or both)
     /// carried as a turn, tilts, a stretch and a shear, and those not
     /// carried by why.
@@ -500,6 +504,17 @@ pub struct Written {
     pub read: u64,
 }
 
+/// What the report says of `n` crops let past the picture's edge
+/// ([`Written::crops_past_edge`]), `n` written as `said`: in the
+/// command's lines and the sheet's alike.
+fn past_edge_line(n: usize, said: &str) -> String {
+    if n == 1 {
+        format!("{said} reaches past the picture's edge")
+    } else {
+        format!("{said} reach past the picture's edge")
+    }
+}
+
 impl Written {
     /// What one frame's write counted, added to these: the counts the
     /// frame's sidecar and its crops and turns make.
@@ -509,6 +524,7 @@ impl Written {
         for (why, n) in frame.crops_not_carried {
             *self.crops_not_carried.entry(why).or_default() += n;
         }
+        self.crops_past_edge += frame.crops_past_edge;
         self.transforms += frame.transforms;
         for (why, n) in frame.transforms_not_carried {
             *self.transforms_not_carried.entry(why).or_default() += n;
@@ -1909,9 +1925,10 @@ fn write_frame(
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
     let mut tally = |cropped: Cropped, transformed: Transformed, turned: Turned| {
+        written.crops_past_edge += usize::from(cropped.past_edge());
         match cropped {
-            Cropped::None => {}
-            Cropped::Carried { drawn_in } => {
+            Cropped::None | Cropped::WholePastEdge => {}
+            Cropped::Carried { drawn_in, .. } => {
                 written.crops += 1;
                 written.crops_drawn_in += usize::from(drawn_in);
             }
@@ -4005,18 +4022,30 @@ impl Report {
                         w.collections, w.joined, w.collections_there, w.smart, w.smart_there
                     ),
                 );
-                let mut crops = format!("{} carried", w.crops);
-                if w.crops_drawn_in > 0 {
-                    crops.push_str(&format!(
-                        ", {} of them drawn in to stay on the turned picture",
-                        w.crops_drawn_in
+                let mut crops = Vec::new();
+                if w.crops + w.crops_not_carried.values().sum::<usize>() > 0 {
+                    let mut carried = format!("{} carried", w.crops);
+                    if w.crops_drawn_in > 0 {
+                        carried.push_str(&format!(
+                            ", {} of them drawn in to stay on the turned picture",
+                            w.crops_drawn_in
+                        ));
+                    }
+                    crops.push(carried);
+                }
+                // A crop past the edge exports black where the picture
+                // does not cover it: said, so that is no surprise.
+                if w.crops_past_edge > 0 {
+                    crops.push(past_edge_line(
+                        w.crops_past_edge,
+                        &w.crops_past_edge.to_string(),
                     ));
                 }
                 if !w.crops_not_carried.is_empty() {
-                    crops.push_str(&format!("; not: {}", counted(&w.crops_not_carried)));
+                    crops.push(format!("not: {}", counted(&w.crops_not_carried)));
                 }
-                if w.crops + w.crops_not_carried.values().sum::<usize>() > 0 {
-                    out.line("crops", &crops);
+                if !crops.is_empty() {
+                    out.line("crops", &crops.join("; "));
                 }
                 let mut transforms = format!(
                     "{} carried as a turn, tilts, a stretch, and a shear",
@@ -5438,6 +5467,176 @@ pub(crate) mod tests {
             assert_eq!(edit.geometry, Edit::default().geometry, "{settings}");
         }
         greycard_core::testing::remove_dir_retry(&s.dir);
+    }
+
+    /// A catalog of 300 by 200 frames, one a file, each named and with
+    /// the develop settings given, written by an import: where it is,
+    /// where its frames are, and the report. Large enough that a 5
+    /// degree turn of the whole frame runs well past the edge.
+    fn past_edge_shoot(what: &str, frames: &[(&str, String)]) -> (PathBuf, PathBuf, Report) {
+        let dir = scratch(&format!("lrcat-{what}"));
+        let catalog = dir.join("Past.lrcat");
+        let here = dir.join("photos");
+        std::fs::create_dir_all(&here).unwrap();
+        let (w, h) = (300u32, 200u32);
+        let data = vec![30_000u16; (w * h * 3) as usize];
+        let db = empty_catalog(&catalog, "1504001");
+        db.execute_batch(
+            "ALTER TABLE Adobe_images ADD COLUMN fileWidth;
+             ALTER TABLE Adobe_images ADD COLUMN fileHeight;
+             ALTER TABLE Adobe_images ADD COLUMN orientation;
+             INSERT INTO AgLibraryRootFolder VALUES (1, 'r', 'D:/Past/', 'Past', NULL);
+             INSERT INTO AgLibraryFolder VALUES (2, 'f', NULL, '', 1);",
+        )
+        .unwrap();
+        for (i, (name, settings)) in frames.iter().enumerate() {
+            crate::fixture::write_frame_of(
+                &here.join(format!("{name}.tif")),
+                &crate::fixture::R5,
+                w,
+                h,
+                &data,
+            );
+            let (file, image) = (10 + i as i64, 100 + i as i64);
+            db.execute(
+                "INSERT INTO AgLibraryFile VALUES (?1, ?2, ?3, 'tif', 2)",
+                rusqlite::params![file, format!("f{i}"), name],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO Adobe_images (id_local, id_global, rootFile, masterImage, \
+                 copyName, rating, pick, fileWidth, fileHeight, orientation) \
+                 VALUES (?1, ?2, ?3, NULL, NULL, 0.0, 0.0, 300.0, 200.0, 'AB')",
+                rusqlite::params![image, format!("i{i}"), file],
+            )
+            .unwrap();
+            db.execute(
+                "INSERT INTO Adobe_imageDevelopSettings (image, text, processVersion, \
+                 hasDevelopAdjustmentsEx) VALUES (?1, ?2, '15.4', 1.0)",
+                rusqlite::params![image, settings],
+            )
+            .unwrap();
+        }
+        drop(db);
+        let options = Options {
+            roots: vec![("D:/Past".into(), here.clone())],
+            library: dir.join("library").join("library.sqlite"),
+            write: true,
+            ..Options::default()
+        };
+        let report = import(&catalog, &options).unwrap();
+        (dir, here, report)
+    }
+
+    /// The written crops' line in the command's voice (after what the
+    /// catalog holds, under the same word) and in the sheet's.
+    fn crops_said(report: &Report) -> (Option<String>, Option<String>) {
+        let line = report
+            .lines()
+            .into_iter()
+            .rev()
+            .find(|(word, _)| word == "crops")
+            .map(|(_, said)| said);
+        let shown = report
+            .sheet(&|p| p.display().to_string())
+            .details
+            .into_iter()
+            .find(|(_, said)| said.starts_with("crops: "))
+            .map(|(_, said)| said);
+        (line, shown)
+    }
+
+    /// Whether the frame `name` under `here` was given Past the edge.
+    fn let_past(here: &Path, name: &str) -> bool {
+        Sidecar::load_as_file(&here.join(format!("{name}.tif")))
+            .unwrap()
+            .unwrap()
+            .current()
+            .geometry
+            .past_edge
+    }
+
+    /// A turned crop Lightroom let run past the picture's edge (no
+    /// Constrain Crop) comes with Past the edge on, and the report says
+    /// so in both voices; one it held there is drawn in, and one on the
+    /// picture is carried as it was, neither of them counted with it.
+    #[test]
+    fn a_crop_let_past_the_edge_is_counted_and_said() {
+        let whole = "CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 5";
+        let (dir, here, report) = past_edge_shoot(
+            "past-edge",
+            &[
+                (
+                    "on",
+                    "s = { Exposure2012 = 0.5, CropLeft = 0.25, CropRight = 0.75 }".into(),
+                ),
+                (
+                    "in",
+                    format!("s = {{ Exposure2012 = 0.5, {whole}, CropConstrainToWarp = 1 }}"),
+                ),
+                ("past", format!("s = {{ Exposure2012 = 0.5, {whole} }}")),
+            ],
+        );
+        let w = report.written.as_ref().unwrap();
+        assert_eq!(
+            (w.crops, w.crops_drawn_in, w.crops_past_edge),
+            (3, 1, 1),
+            "{report}"
+        );
+        assert!(w.crops_not_carried.is_empty(), "{report}");
+        let past = |name: &str| let_past(&here, name);
+        assert_eq!((past("on"), past("in"), past("past")), (false, false, true));
+        let (line, shown) = crops_said(&report);
+        assert_eq!(
+            line.as_deref(),
+            Some(
+                "3 carried, 1 of them drawn in to stay on the turned picture; \
+                 1 reaches past the picture's edge"
+            ),
+            "{report}"
+        );
+        assert_eq!(
+            shown.as_deref(),
+            Some(
+                "crops: 3 carried, 1 drawn in to stay on the turned picture; \
+                 1 reaches past the picture's edge"
+            )
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A Transform with no crop over it, which Lightroom shows with the
+    /// blank it leaves in the frame, comes with Past the edge on:
+    /// counted as past the edge and not as a crop carried, the crops
+    /// line saying that alone.
+    #[test]
+    fn a_transform_with_no_crop_past_the_edge_is_counted_and_said() {
+        let (dir, here, report) = past_edge_shoot(
+            "past-edge-transform",
+            &[(
+                "turned",
+                "s = { Exposure2012 = 0.5, PerspectiveRotate = 5 }".into(),
+            )],
+        );
+        let w = report.written.as_ref().unwrap();
+        assert_eq!(
+            (w.crops, w.crops_drawn_in, w.crops_past_edge, w.transforms),
+            (0, 0, 1, 1),
+            "{report}"
+        );
+        assert!(w.crops_not_carried.is_empty(), "{report}");
+        assert!(let_past(&here, "turned"));
+        let (line, shown) = crops_said(&report);
+        assert_eq!(
+            line.as_deref(),
+            Some("1 reaches past the picture's edge"),
+            "{report}"
+        );
+        assert_eq!(
+            shown.as_deref(),
+            Some("crops: 1 reaches past the picture's edge")
+        );
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     #[test]

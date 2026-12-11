@@ -238,6 +238,7 @@ pub(crate) fn chosen(st: &mut State, app: &App, kind: &str) -> bool {
     st.develop.target = Some(index);
     app.set_component(which as i32);
     show_edit(st, &st.develop.edit, app, st.develop.target);
+    crate::panel::mask::shape_landed(st, app);
     app.set_status(finding(kind).into());
     true
 }

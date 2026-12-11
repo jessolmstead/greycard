@@ -1,4 +1,4 @@
-# Radius-specialized and fused GPU local-contrast box filters
+# §850. Radius-specialized and fused GPU local-contrast box filters
 
 Separable box means accounted for roughly half of GPU local-contrast
 runtime because dynamic window loops in `local_contrast.wgsl` receive

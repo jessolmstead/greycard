@@ -729,7 +729,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     };
                     match chosen {
                         Ok(Some(dir)) => add(&state, &app, &worker, &dir),
-                        Ok(None) => app.set_status(tr!("nothing added").into()),
+                        Ok(None) => crate::panel::plate::say_done(
+                            &mut state.borrow_mut(),
+                            &app,
+                            tr!("nothing added"),
+                        ),
                         Err(e) => {
                             tracing::warn!("file chooser: {e:#}");
                             app.set_status(chooser::chooser_failed(&e).into());

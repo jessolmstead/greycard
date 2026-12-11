@@ -672,7 +672,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         aspect => aspect_tree,
         portrait,
         past_edge,
-    })
+    } never { decided })
 }
 
 fn crop_tree(c: &Crop) -> Value {

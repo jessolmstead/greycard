@@ -196,7 +196,7 @@ pub(crate) fn make(st: &mut State, app: &App, worker: &Worker) {
         under = name.map(|n| tr!(" under {n}", n = n)).unwrap_or_default()
     );
     tracing::info!("{said}");
-    app.set_status(said.into());
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// Unstack (Ctrl+Shift+G): each stack a frame chosen is in, no more.
@@ -219,7 +219,7 @@ pub(crate) fn unmake(st: &mut State, app: &App, worker: &Worker) {
     }
     settle(st, app, worker);
     tracing::info!("{said}");
-    app.set_status(said.into());
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// A stack opened, or closed: the stack of browser row `row` (its

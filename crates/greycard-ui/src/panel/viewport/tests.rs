@@ -5150,6 +5150,7 @@ fn a_carried_center_stays_over_the_same_source_pixel() {
             aspect: Aspect::Free,
             portrait: false,
             past_edge: false,
+            decided: false,
         };
         let frame = if rnd(0.0, 1.0) < 0.3 {
             geometry.bounds(sw, sh)

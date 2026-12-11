@@ -235,6 +235,54 @@ fn synthetic_mosaics_match_the_reference() {
     }
 }
 
+/// Exact black with what a dark frame has in it, as the reference's
+/// test of it (`dark_mosaic` in `develop/amaze.rs`): a quarter all zero,
+/// a quarter in stripes down, a quarter in stripes across, and a
+/// quarter with a lit site here and there.
+fn dark_mosaic(w: usize, h: usize) -> Vec<f32> {
+    (0..w * h)
+        .map(|i| {
+            let (y, x) = (i / w, i % w);
+            match (x < w / 2, y < h / 2) {
+                (true, true) => 0.0,
+                (false, true) => [0.0, 0.0, 0.004, 0.0][x % 4],
+                (true, false) => [0.0, 0.003, 0.0][y % 3],
+                (false, false) if (x * 7 + y * 13) % 29 == 0 => 0.02,
+                _ => 0.0,
+            }
+        })
+        .collect()
+}
+
+/// Exact black, where a weight's division on a backend that does not
+/// round it correctly (Metal's fast math) can make a weight a last bit
+/// over one and the sum of four nothing: every sample is a number,
+/// inside the clamp, and the reference's. (On lavapipe the division is
+/// correctly rounded, so this holds without the guards too; it is the
+/// check a Mac runs.)
+#[test]
+fn exact_black_is_the_references_and_finite() {
+    let Some(ctx) = context() else {
+        return;
+    };
+    let (w, h) = (300usize, 270usize);
+    let samples = dark_mosaic(w, h);
+    for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+        let pattern = bayer(name);
+        let cpu = demosaic_amaze(&samples, w, h, &pattern).unwrap();
+        let gpu = ctx.demosaic_amaze(&samples, w, h, &pattern).unwrap();
+        // `apart` holds every GPU sample to a number.
+        let a = apart(&cpu, &gpu);
+        println!("dark {name}: {a}");
+        assert!(gpu.iter().all(|v| (0.0..=1.0).contains(v)), "{name}");
+        assert!(a.max <= MAX_RELATIVE * a.scale, "{name}: {a}");
+        assert!(
+            a.over_3 as f64 <= (SHARE_PAST_1E3 * a.len as f64).max(FEW_PAST_1E3 as f64),
+            "{name}: {a}"
+        );
+    }
+}
+
 #[test]
 fn the_batches_meet_without_a_seam() {
     let Some(ctx) = context() else {

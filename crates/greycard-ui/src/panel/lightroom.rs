@@ -875,7 +875,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
                         };
                         match chosen {
                             Ok(Some(catalog)) => open(&mut state.borrow_mut(), &app, catalog),
-                            Ok(None) => app.set_status(tr!("import canceled").into()),
+                            Ok(None) => crate::panel::plate::say_done(
+                                &mut state.borrow_mut(),
+                                &app,
+                                tr!("import canceled"),
+                            ),
                             Err(e) => {
                                 tracing::warn!("file chooser: {e:#}");
                                 app.set_status(chooser::chooser_failed(&e).into());

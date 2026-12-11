@@ -634,7 +634,9 @@ fn each_output_has_a_threshold_of_its_own() {
         let (after, _) = ctx
             .local_contrast(&uploaded, &options, NO_CLIP)
             .expect("the GPU local contrast runs");
-        let out = ctx.viewport_texture(after.width(), after.height());
+        let out = ctx
+            .viewport_texture(after.width(), after.height())
+            .expect("a viewport texture");
         let gpu = ctx
             .sharpen(&after, None, &sharpen, None, NO_CLIP, &out)
             .expect("the GPU sharpen runs on the op's output");
@@ -670,7 +672,7 @@ fn the_viewport_texture_holds_the_picture_with_alpha_zero() {
     let image = scene(300, 200);
     let options = both(0.5, 0.5);
     let uploaded = ctx.upload(&image).expect("uploads");
-    let out = ctx.viewport_texture(300, 200);
+    let out = ctx.viewport_texture(300, 200).expect("a viewport texture");
     let stats = ctx
         .local_contrast_to_viewport(&uploaded, &options, 4.0, &out)
         .expect("the GPU local contrast runs to the viewport");
@@ -735,13 +737,13 @@ fn a_device_error_is_an_error_not_a_panic() {
     println!("caught: {err}");
     assert!(matches!(err, greycard_gpu::Error::Gpu { .. }), "{err}");
     // A wrong size is declined before anything runs.
-    let small = ctx.viewport_texture(10, 10);
+    let small = ctx.viewport_texture(10, 10).expect("a viewport texture");
     let err = ctx
         .local_contrast_to_viewport(&uploaded, &clarity(0.5), 2.0, &small)
         .expect_err("a texture of another size is refused");
     assert!(matches!(err, greycard_gpu::Error::Unsupported(_)), "{err}");
     // And the same op on a proper texture still runs.
-    let right = ctx.viewport_texture(96, 64);
+    let right = ctx.viewport_texture(96, 64).expect("a viewport texture");
     ctx.local_contrast_to_viewport(&uploaded, &clarity(0.5), 2.0, &right)
         .expect("the context works after a caught error");
 }
@@ -1177,7 +1179,7 @@ fn the_gpu_local_contrast_is_the_reference_over_random_settings() {
     });
 }
 
-/// Deterministically exercises fused patch transitions (`r = 3` vs `r = 4`)
+/// Deterministically exercises fused patch transitions (`r = 2` vs `r = 4`)
 /// and the fused/unfused cutoff (`r = 8` vs `r = 9`) across Texture, Clarity,
 /// and Structure.
 #[test]

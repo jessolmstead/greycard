@@ -791,10 +791,31 @@ pub fn place_transform(frame: &Frame, matrix: &Matrix) -> Result<PlacedTransform
 pub enum Cropped {
     /// The settings hold none.
     None,
-    /// Carried, and whether drawn in to stay on the turned picture.
-    Carried { drawn_in: bool },
+    /// Carried, and whether drawn in to stay on the turned picture or
+    /// let past its edge (`Geometry::past_edge`, the Crop section's Past
+    /// the edge on) as Lightroom had it; never both.
+    Carried { drawn_in: bool, past_edge: bool },
+    /// The settings hold none, and the whole frame laid through their
+    /// Transform is the edit's crop, let past the picture's edge as
+    /// Lightroom shows it ([`whole_past`]).
+    WholePastEdge,
     /// Not carried, and why.
     Not(String),
+}
+
+impl Cropped {
+    /// Whether the edit's crop was let past the picture's edge: what
+    /// the picture does not cover there exports black, which the
+    /// import's report says.
+    pub fn past_edge(&self) -> bool {
+        matches!(
+            self,
+            Cropped::Carried {
+                past_edge: true,
+                ..
+            } | Cropped::WholePastEdge
+        )
+    }
 }
 
 /// The whole frame laid through `matrix` as a crop past the picture's
@@ -898,6 +919,7 @@ pub fn crop_and_transform_onto(
             edit.geometry = placed.applied(&edit.geometry);
             Cropped::Carried {
                 drawn_in: placed.drawn_in,
+                past_edge: placed.past_edge,
             }
         }
         Err(e) => Cropped::Not(why(e, "crop")),
@@ -910,6 +932,7 @@ pub fn crop_and_transform_onto(
                     (
                         Cropped::Carried {
                             drawn_in: placed.drawn_in,
+                            past_edge: placed.past_edge,
                         },
                         Transformed::Carried,
                     )
@@ -926,7 +949,7 @@ pub fn crop_and_transform_onto(
         ) {
             (Some(placed), Ok(_)) => {
                 edit.geometry = placed.applied(&edit.geometry);
-                (Cropped::None, Transformed::Carried)
+                (Cropped::WholePastEdge, Transformed::Carried)
             }
             (None, Ok(placed)) => {
                 edit.geometry = placed.applied(&edit.geometry);
@@ -981,6 +1004,12 @@ pub fn turn_onto(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A crop carried on the picture: neither drawn in nor let past.
+    const ON: Cropped = Cropped::Carried {
+        drawn_in: false,
+        past_edge: false,
+    };
     use greycard_edit::Edit;
     use greycard_edit::geometry::Handle;
 
@@ -2457,12 +2486,22 @@ mod tests {
         };
         // Ticked, Lightroom held it: what is past the edge is drawn in.
         let ((cropped, _), g) = lay(&words("5", Some("1")));
-        assert_eq!(cropped, Cropped::Carried { drawn_in: true });
+        let held = Cropped::Carried {
+            drawn_in: true,
+            past_edge: false,
+        };
+        assert_eq!(cropped, held);
+        assert!(!cropped.past_edge());
         assert!(!g.past_edge && g.fits(&g.crop.unwrap(), sw, sh));
         // Unticked is a 0 in a sidecar and no key in a catalog.
         for free in [None, Some("0")] {
             let ((cropped, _), g) = lay(&words("5", free));
-            assert_eq!(cropped, Cropped::Carried { drawn_in: false }, "{free:?}");
+            let past = Cropped::Carried {
+                drawn_in: false,
+                past_edge: true,
+            };
+            assert_eq!(cropped, past, "{free:?}");
+            assert!(cropped.past_edge(), "{free:?}");
             let c = g.crop.unwrap();
             assert!(g.past_edge && !g.fits(&c, sw, sh) && g.holds(&c, sw, sh));
             assert!(c.x < 0.0 && c.w > 1.0, "{free:?} {c:?}");
@@ -2471,8 +2510,8 @@ mod tests {
         let mut on = words("0", Some("0"));
         on.insert("CropRight".into(), "0.5".into());
         let ((cropped, _), g) = lay(&on);
-        assert_eq!(cropped, Cropped::Carried { drawn_in: false });
-        assert!(!g.past_edge);
+        assert_eq!(cropped, ON);
+        assert!(!cropped.past_edge() && !g.past_edge);
     }
 
     /// The copies of the chart a32__Vp060 in the test catalogue, by the
@@ -2510,7 +2549,8 @@ mod tests {
         // With no crop over it Lightroom exports the whole frame, blank
         // corners and all.
         let (did, g) = lay(&ticked[..1]);
-        assert_eq!(did, (Cropped::None, Transformed::Carried));
+        assert_eq!(did, (Cropped::WholePastEdge, Transformed::Carried));
+        assert!(did.0.past_edge());
         let c = g.crop.unwrap();
         assert!(g.past_edge && !g.fits(&c, 1800.0, 1200.0), "{g:?}");
         assert!(
@@ -2520,10 +2560,7 @@ mod tests {
         let (held, unticked) = (lay(&ticked), lay(&ticked[..4]));
         assert_eq!(held, unticked);
         let (did, g) = held;
-        assert_eq!(
-            did,
-            (Cropped::Carried { drawn_in: false }, Transformed::Carried)
-        );
+        assert_eq!(did, (ON, Transformed::Carried));
         let c = g.crop.unwrap();
         assert!(!g.past_edge && g.fits(&c, 1800.0, 1200.0));
         assert!(
@@ -2538,10 +2575,7 @@ mod tests {
         // Both carried: the crop, and the turn and the perspective it
         // stands in.
         let (did, g) = lay(&settings(&cropped), true);
-        assert_eq!(
-            did,
-            (Cropped::Carried { drawn_in: false }, Transformed::Carried)
-        );
+        assert_eq!(did, (ON, Transformed::Carried));
         assert!(
             near(g.angle, -1.125, 0.001) && near(g.vertical, 0.666, 0.001),
             "{g:?}"
@@ -2583,10 +2617,7 @@ mod tests {
         // The sliders with no Upright under them are a Transform too.
         let mut words = settings(&cropped[..3]);
         words.insert("PerspectiveScale".into(), "114".into());
-        assert_eq!(
-            lay(&words, true).0,
-            (Cropped::Carried { drawn_in: false }, Transformed::Carried)
-        );
+        assert_eq!(lay(&words, true).0, (ON, Transformed::Carried));
         // Settings with neither.
         assert_eq!(
             lay(&settings(&[("Exposure2012", "0.5")]), true).0,
@@ -2597,7 +2628,7 @@ mod tests {
     #[test]
     fn a_transform_not_carried_leaves_the_crop_laid_without_it() {
         let cropped = guided_settings();
-        let carried = Cropped::Carried { drawn_in: false };
+        let carried = ON;
         // A slider that does not read holds the Upright back with it:
         // the crop is laid as with none, the edit's tilt as it was.
         let mut words = settings(&cropped);

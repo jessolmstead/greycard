@@ -48,7 +48,7 @@
 //! the viewport's half-float texture when the sharpen is off.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use greycard_core::develop::local_contrast::{
     self as reference, LocalContrastOptions, LocalContrastStats,
@@ -313,11 +313,69 @@ enum Kernel {
 
 enum Slot {
     Pending,
-    Ready(Vec<wgpu::ComputePipeline>),
+    /// Built, with the tick of [`Kernels::clock`] it was last asked for at.
+    Ready(Vec<wgpu::ComputePipeline>, u64),
+    /// Refused by the device, or panicked while building: never built again.
     Failed,
 }
 
-type KernelMap = std::collections::HashMap<(Kernel, u32), Slot>;
+/// How many radius-specialized kernels are kept built at once, the least
+/// recently asked for let go first and built again when asked for. One
+/// picture size asks for six at most: Texture's two one-pass kernels, and up
+/// to two each for Clarity and Structure (one-pass, separable, or the grid's
+/// separable). The viewport's fitted and 1:1 previews and an export are three
+/// sizes, so eighteen hold a session's working set; the cap only keeps a
+/// session that walks through many sizes from holding every radius it met.
+const MOST_KEPT: usize = 18;
+
+/// The specialized kernels built, on their way, and queued, shared with the
+/// worker thread.
+#[derive(Default)]
+struct Kernels {
+    slots: std::collections::HashMap<(Kernel, u32), Slot>,
+    /// Jobs not yet started, the most recently asked for last and taken
+    /// first, so the size a frame needs now does not wait behind stale ones.
+    queue: Vec<BuildJob>,
+    /// Set when the worker's owner goes: it starts no further job.
+    stop: bool,
+    /// Lookups so far, the clock the kept kernels are aged by.
+    clock: u64,
+    /// The worker starts nothing while set, so a test can queue jobs up.
+    #[cfg(test)]
+    paused: bool,
+    /// Every build started, in order.
+    #[cfg(test)]
+    started: Vec<(Kernel, u32)>,
+}
+
+impl Kernels {
+    /// Keeps the outcome of `key`'s build, letting the least recently asked
+    /// for kernel go when more than [`MOST_KEPT`] are built.
+    fn finish(&mut self, key: (Kernel, u32), made: Option<Vec<wgpu::ComputePipeline>>) {
+        let Some(made) = made else {
+            self.slots.insert(key, Slot::Failed);
+            return;
+        };
+        self.slots.insert(key, Slot::Ready(made, self.clock));
+        loop {
+            let built = self.slots.iter().filter_map(|(k, s)| match s {
+                Slot::Ready(_, at) => Some((*k, *at)),
+                _ => None,
+            });
+            if built.clone().count() <= MOST_KEPT {
+                return;
+            }
+            let oldest = built
+                .filter(|(k, _)| *k != key)
+                .min_by_key(|(_, at)| *at)
+                .map(|(k, _)| k)
+                .expect("more than one is built");
+            self.slots.remove(&oldest);
+        }
+    }
+}
+
+type Shared = Arc<(Mutex<Kernels>, Condvar)>;
 
 struct BuildJob {
     device: wgpu::Device,
@@ -326,17 +384,116 @@ struct BuildJob {
     radius: u32,
 }
 
+/// A radius no picture asks for, whose build panics, for the tests.
+#[cfg(test)]
+const PANICS_AT: u32 = u32::MAX;
+
+/// Builds `job`'s kernel, marking its key [`Slot::Failed`] (and saying so in
+/// the log) if the build panics, so no waiter is left on a key that never
+/// arrives and no frame asks for it again.
+fn compile(shared: &Shared, job: &BuildJob) -> Option<Vec<wgpu::ComputePipeline>> {
+    struct Unwound<'a> {
+        shared: &'a Shared,
+        key: (Kernel, u32),
+        armed: bool,
+    }
+    impl Drop for Unwound<'_> {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            let (kind, radius) = self.key;
+            log::warn!(
+                "greycard-gpu: local contrast {kind:?} kernel for radius {radius} panicked \
+                 while building, falling back to generic box passes"
+            );
+            let (lock, cvar) = &**self.shared;
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            kernels.slots.insert(self.key, Slot::Failed);
+            cvar.notify_all();
+        }
+    }
+    let mut guard = Unwound {
+        shared,
+        key: (job.kind, job.radius),
+        armed: true,
+    };
+    #[cfg(test)]
+    {
+        let (lock, _) = &**shared;
+        let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+        kernels.started.push((job.kind, job.radius));
+        drop(kernels);
+        assert_ne!(job.radius, PANICS_AT, "a test's build panics");
+    }
+    let made = build_kernel(&job.device, &job.layout, job.kind, job.radius);
+    guard.armed = false;
+    made
+}
+
 /// Single lazily-spawned background worker that compiles specialized kernels
-/// sequentially. Dropping it closes the channel (skipping unstarted queued
-/// jobs) and joins the thread so no compilation outlives the device.
+/// one at a time, the most recently asked for first. Dropping it sets the stop
+/// flag and joins the thread, so a drop waits for the one build in hand at
+/// most, never the queued ones, and no compilation outlives the device.
 struct KernelWorker {
-    tx: Option<mpsc::Sender<BuildJob>>,
+    shared: Shared,
     thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl KernelWorker {
+    fn spawn(shared: &Shared) -> Option<Self> {
+        let theirs = Arc::clone(shared);
+        let thread = std::thread::Builder::new()
+            .name("local-contrast-kernel".into())
+            .spawn(move || work_through(&theirs))
+            .ok()?;
+        Some(Self {
+            shared: Arc::clone(shared),
+            thread: Some(thread),
+        })
+    }
+}
+
+/// The worker's loop: take the newest job, build it, keep it; until stopped.
+fn work_through(shared: &Shared) {
+    let (lock, cvar) = &**shared;
+    loop {
+        let job = {
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if kernels.stop {
+                    return;
+                }
+                #[cfg(test)]
+                let paused = kernels.paused;
+                #[cfg(not(test))]
+                let paused = false;
+                if !paused && let Some(job) = kernels.queue.pop() {
+                    break job;
+                }
+                kernels = cvar.wait(kernels).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        // A panic is marked on its key by `compile`'s guard, and the worker
+        // goes on to the next job.
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compile(shared, &job)));
+        if let Ok(made) = made {
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            kernels.finish((job.kind, job.radius), made);
+            cvar.notify_all();
+        }
+    }
 }
 
 impl Drop for KernelWorker {
     fn drop(&mut self) {
-        self.tx.take();
+        {
+            let (lock, cvar) = &*self.shared;
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            kernels.stop = true;
+            kernels.queue.clear();
+            cvar.notify_all();
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -422,8 +579,9 @@ pub(crate) struct Pipelines {
     kernel_build: Mutex<KernelBuild>,
     /// Single background compiler worker, spawned on first `Behind` cache miss.
     kernel_worker: Mutex<Option<KernelWorker>>,
-    /// Cache of radius-specialized kernels and condition variable for `AtOnce` waits.
-    kernels: Arc<(Mutex<KernelMap>, Condvar)>,
+    /// Cache and queue of radius-specialized kernels, and the condition
+    /// variable the worker and `AtOnce` waits share.
+    kernels: Shared,
     coefficients: wgpu::ComputePipeline,
     texture_gain: wgpu::ComputePipeline,
     block_sums: wgpu::ComputePipeline,
@@ -580,7 +738,7 @@ impl Pipelines {
             box_cols: pipeline(device, &module, &plane_pl, "box_cols"),
             kernel_build: Mutex::new(KernelBuild::Behind),
             kernel_worker: Mutex::new(None),
-            kernels: Arc::new((Mutex::new(KernelMap::new()), Condvar::new())),
+            kernels: Arc::new((Mutex::new(Kernels::default()), Condvar::new())),
             coefficients: pipeline(device, &module, &coef_pl, "coefficients"),
             texture_gain: pipeline(device, &module, &gain_pl, "texture_gain"),
             block_sums: pipeline(device, &module, &blocks_pl, "block_sums"),
@@ -640,30 +798,34 @@ impl Pipelines {
         let (lock, cvar) = &*self.kernels;
         let key = (kind, radius);
         {
-            let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            kernels.clock += 1;
+            let now = kernels.clock;
             loop {
-                match map.get(&key) {
-                    Some(Slot::Ready(made)) => return Some(made.clone()),
+                match kernels.slots.get_mut(&key) {
+                    Some(Slot::Ready(made, at)) => {
+                        *at = now;
+                        return Some(made.clone());
+                    }
                     Some(Slot::Failed) => return None,
                     Some(Slot::Pending) => {
                         if build != KernelBuild::AtOnce {
+                            // Asked for again: to the front of the queue.
+                            let queue = &mut kernels.queue;
+                            if let Some(at) = queue.iter().position(|j| (j.kind, j.radius) == key) {
+                                let job = queue.remove(at);
+                                queue.push(job);
+                            }
                             return None;
                         }
-                        map = cvar.wait(map).unwrap_or_else(|e| e.into_inner());
+                        kernels = cvar.wait(kernels).unwrap_or_else(|e| e.into_inner());
                     }
                     None => {
-                        map.insert(key, Slot::Pending);
+                        kernels.slots.insert(key, Slot::Pending);
                         break;
                     }
                 }
             }
-        }
-        if build == KernelBuild::AtOnce {
-            let made = build_kernel(device, layout, kind, radius);
-            let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-            map.insert(key, made.clone().map_or(Slot::Failed, Slot::Ready));
-            cvar.notify_all();
-            return made;
         }
         let job = BuildJob {
             device: device.clone(),
@@ -671,72 +833,55 @@ impl Pipelines {
             kind,
             radius,
         };
-        let queued = self.enqueue_build(job);
-        if !queued {
-            let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-            if matches!(map.get(&key), Some(Slot::Pending)) {
-                map.remove(&key);
-            }
+        if build == KernelBuild::AtOnce {
+            let made = compile(&self.kernels, &job);
+            let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+            kernels.finish(key, made.clone());
             cvar.notify_all();
+            return made;
         }
+        let queued = self.ensure_worker();
+        let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if queued {
+            kernels.queue.push(job);
+        } else if matches!(kernels.slots.get(&key), Some(Slot::Pending)) {
+            kernels.slots.remove(&key);
+        }
+        cvar.notify_all();
         None
     }
 
-    /// Sends a compile job to the single background worker, spawning it on
-    /// first use. Returns `false` if spawning or sending fails.
-    fn enqueue_build(&self, job: BuildJob) -> bool {
+    /// Spawns the single background worker on first use. Returns `false` if
+    /// spawning fails.
+    fn ensure_worker(&self) -> bool {
         let mut slot = self.kernel_worker.lock().unwrap_or_else(|e| e.into_inner());
         if slot.is_none() {
-            let (tx, rx) = mpsc::channel::<BuildJob>();
-            let kernels = Arc::clone(&self.kernels);
-            let Ok(thread) = std::thread::Builder::new()
-                .name("local-contrast-kernel".into())
-                .spawn(move || {
-                    while let Ok(job) = rx.recv() {
-                        let made = build_kernel(&job.device, &job.layout, job.kind, job.radius);
-                        let (lock, cvar) = &*kernels;
-                        let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-                        map.insert(
-                            (job.kind, job.radius),
-                            made.map_or(Slot::Failed, Slot::Ready),
-                        );
-                        cvar.notify_all();
-                    }
-                })
-            else {
-                return false;
-            };
-            *slot = Some(KernelWorker {
-                tx: Some(tx),
-                thread: Some(thread),
-            });
+            *slot = KernelWorker::spawn(&self.kernels);
         }
-        slot.as_ref()
-            .and_then(|w| w.tx.as_ref())
-            .is_some_and(|tx| tx.send(job).is_ok())
+        slot.is_some()
     }
 
     /// Returns whether `(kind, radius)` has finished compiling successfully.
     #[cfg(test)]
     fn holds(&self, kind: Kernel, radius: u32) -> bool {
-        let map = self.kernels.0.lock().unwrap_or_else(|e| e.into_inner());
-        matches!(map.get(&(kind, radius)), Some(Slot::Ready(_)))
+        let kernels = self.kernels.0.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(kernels.slots.get(&(kind, radius)), Some(Slot::Ready(..)))
     }
 
     /// Returns whether `(kind, radius)` was ever requested (pending, ready, or failed).
     #[cfg(test)]
     fn requested(&self, kind: Kernel, radius: u32) -> bool {
-        let map = self.kernels.0.lock().unwrap_or_else(|e| e.into_inner());
-        map.contains_key(&(kind, radius))
+        let kernels = self.kernels.0.lock().unwrap_or_else(|e| e.into_inner());
+        kernels.slots.contains_key(&(kind, radius))
     }
 
     /// Blocks until all queued background kernel compilations finish.
     #[cfg(test)]
     fn wait_for_pending(&self) {
         let (lock, cvar) = &*self.kernels;
-        let mut map = lock.lock().unwrap_or_else(|e| e.into_inner());
-        while map.values().any(|s| matches!(s, Slot::Pending)) {
-            map = cvar.wait(map).unwrap_or_else(|e| e.into_inner());
+        let mut kernels = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while kernels.slots.values().any(|s| matches!(s, Slot::Pending)) {
+            kernels = cvar.wait(kernels).unwrap_or_else(|e| e.into_inner());
         }
     }
 
@@ -2063,6 +2208,174 @@ mod tests {
             .filter(|(a, b)| a.to_bits() != b.to_bits())
             .count();
         assert_eq!(differ, 0, "{differ} samples differ");
+    }
+
+    /// A context for the worker's tests, or `None` where there is no GPU and
+    /// none is required.
+    fn worker_context(what: &str) -> Option<crate::Context> {
+        match crate::Context::own() {
+            Ok(ctx) => Some(ctx),
+            Err(e) => {
+                let why = format!("{what} skipped ({e})");
+                assert!(
+                    std::env::var_os("GREYCARD_REQUIRE_GPU").is_none_or(|v| v.is_empty()),
+                    "{why} and GREYCARD_REQUIRE_GPU is set"
+                );
+                eprintln!("SKIPPED: {why}");
+                None
+            }
+        }
+    }
+
+    fn set_paused(pipelines: &super::Pipelines, paused: bool) {
+        let (lock, cvar) = &*pipelines.kernels;
+        lock.lock().unwrap().paused = paused;
+        cvar.notify_all();
+    }
+
+    fn started(shared: &super::Shared) -> Vec<(super::Kernel, u32)> {
+        shared.0.lock().unwrap().started.clone()
+    }
+
+    /// Dropping the op's pipelines with jobs queued starts none of them: the
+    /// drop waits for the one build in hand at most, however long the queue.
+    #[test]
+    fn a_drop_starts_no_queued_build() {
+        use super::{Kernel, Pipelines};
+        let Some(ctx) = worker_context("the worker's drop") else {
+            return;
+        };
+        let pipelines = Pipelines::new(&ctx.device, false);
+        set_paused(&pipelines, true);
+        for radius in 9..17 {
+            assert!(pipelines.kernel(&ctx.device, Kernel::Box, radius).is_none());
+        }
+        let shared = std::sync::Arc::clone(&pipelines.kernels);
+        assert_eq!(shared.0.lock().unwrap().queue.len(), 8);
+        // Let the worker go as the drop comes, so a worker that drained its
+        // queue would build all eight.
+        shared.0.lock().unwrap().paused = false;
+        drop(pipelines);
+        assert!(started(&shared).len() <= 1, "{:?}", started(&shared));
+    }
+
+    /// The newest job is built first, and one asked for again goes back to
+    /// the front of the queue.
+    #[test]
+    fn the_newest_job_is_built_first() {
+        use super::{Kernel, KernelBuild};
+        let Some(ctx) = worker_context("the worker's order") else {
+            return;
+        };
+        let p = &ctx.local_contrast;
+        p.set_kernel_build(KernelBuild::Behind);
+        set_paused(p, true);
+        for radius in [9, 10, 11] {
+            assert!(p.kernel(&ctx.device, Kernel::Box, radius).is_none());
+        }
+        assert!(p.kernel(&ctx.device, Kernel::Box, 9).is_none());
+        set_paused(p, false);
+        p.wait_for_pending();
+        let order: Vec<u32> = started(&p.kernels).iter().map(|(_, r)| *r).collect();
+        assert_eq!(order, [9, 11, 10]);
+    }
+
+    /// A build that panics leaves its key failed, not pending: a waiter
+    /// returns, the key is never built again, and the worker goes on.
+    #[test]
+    fn a_panicking_build_ends_failed() {
+        use super::{Kernel, KernelBuild, PANICS_AT, Slot};
+        let Some(ctx) = worker_context("the worker's panic") else {
+            return;
+        };
+        let p = &ctx.local_contrast;
+        let failed = |radius| {
+            matches!(
+                p.kernels
+                    .0
+                    .lock()
+                    .unwrap()
+                    .slots
+                    .get(&(Kernel::Box, radius)),
+                Some(Slot::Failed)
+            )
+        };
+        // On the worker.
+        p.set_kernel_build(KernelBuild::Behind);
+        assert!(p.kernel(&ctx.device, Kernel::Box, PANICS_AT).is_none());
+        p.wait_for_pending();
+        assert!(failed(PANICS_AT));
+        assert!(p.kernel(&ctx.device, Kernel::Box, PANICS_AT).is_none());
+        assert!(p.kernel(&ctx.device, Kernel::Box, 9).is_none());
+        p.wait_for_pending();
+        assert!(p.holds(Kernel::Box, 9), "the worker went on");
+        // At once, on the caller's thread.
+        p.set_kernel_build(KernelBuild::AtOnce);
+        let key = (Kernel::FusedBox, PANICS_AT);
+        let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            p.kernel(&ctx.device, key.0, key.1)
+        }));
+        assert!(unwound.is_err());
+        assert!(matches!(
+            p.kernels.0.lock().unwrap().slots.get(&key),
+            Some(Slot::Failed)
+        ));
+        assert!(p.kernel(&ctx.device, key.0, key.1).is_none());
+        p.wait_for_pending();
+        let tries = started(&p.kernels)
+            .iter()
+            .filter(|(_, r)| *r == PANICS_AT)
+            .count();
+        assert_eq!(tries, 2, "each failed key built once");
+    }
+
+    /// Past `MOST_KEPT`, the kernel asked for least recently is let go and
+    /// built again when asked for; a failed key is neither counted nor let go.
+    #[test]
+    fn the_cap_lets_the_oldest_go() {
+        use super::{Kernel, KernelBuild, MOST_KEPT, PANICS_AT, Slot};
+        let Some(ctx) = worker_context("the kept kernels' cap") else {
+            return;
+        };
+        let p = &ctx.local_contrast;
+        p.set_kernel_build(KernelBuild::AtOnce);
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            p.kernel(&ctx.device, Kernel::Box, PANICS_AT)
+        }));
+        let radii = 9..9 + MOST_KEPT as u32;
+        for radius in radii.clone() {
+            assert!(p.kernel(&ctx.device, Kernel::Box, radius).is_some());
+        }
+        // Radius 9 asked for again, so 10 is now the oldest.
+        assert!(p.kernel(&ctx.device, Kernel::Box, 9).is_some());
+        let next = radii.end;
+        assert!(p.kernel(&ctx.device, Kernel::Box, next).is_some());
+        let built = || {
+            p.kernels
+                .0
+                .lock()
+                .unwrap()
+                .slots
+                .values()
+                .filter(|s| matches!(s, Slot::Ready(..)))
+                .count()
+        };
+        assert_eq!(built(), MOST_KEPT);
+        assert!(p.holds(Kernel::Box, 9));
+        assert!(!p.holds(Kernel::Box, 10));
+        assert!(p.requested(Kernel::Box, PANICS_AT), "the failed key stays");
+        let builds_of = |radius| {
+            started(&p.kernels)
+                .iter()
+                .filter(|(_, r)| *r == radius)
+                .count()
+        };
+        assert_eq!(builds_of(10), 1);
+        assert!(p.kernel(&ctx.device, Kernel::Box, 10).is_some());
+        assert_eq!(builds_of(10), 2, "the let-go kernel built again");
+        assert!(p.kernel(&ctx.device, Kernel::Box, PANICS_AT).is_none());
+        assert_eq!(builds_of(PANICS_AT), 1, "the failed key never again");
+        assert_eq!(built(), MOST_KEPT);
     }
 
     /// Verifies fused workgroup patches fit within the 16 KiB shared-memory

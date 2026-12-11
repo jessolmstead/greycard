@@ -1,4 +1,4 @@
-# The heal blur on every core (2026-12-09)
+# §847. The heal blur on every core
 
 A Heal keeps the source's texture and takes the destination's color and
 light: two Gaussian blurs of the patch's window, the source's and the

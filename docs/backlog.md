@@ -162,9 +162,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       built in, the user's own saved, each on a key if wanted. A
       preset carries a mask today only with its strokes painted
       (issue 458)
-- [ ] Show mask left on when the mask's Opacity moves: the overlay
-      shows where the mask is, which Opacity does not change; today
-      Opacity hides it as every look slider does (§659; issue 471)
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
@@ -172,6 +169,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       with the fade following it, set by a slider or the wheel over the
       middle handle, zero as today, as darktable's gradient mask has
       (issue 512)
+- [ ] A Remove for each downloaded model in Settings, Models, to free
+      its space (issue 378)
+- [ ] A Cancel for a model download under way, which today cannot be
+      stopped once started (issue 378)
 
 ### Develop tools and film
 
@@ -210,10 +211,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
       lockable color picker has them. The histogram's readout follows
       the pointer only today. Asked for to set a grey wall to a known
       value when photographing artwork (issue 277)
-- [ ] A crop past the picture's edge after a perspective or a turn,
-      the empty corners kept for a pixel editor, and a scale beside
-      the perspective sliders to bring back what was pushed out, as
-      darktable has (discussion 149, 2026-11-14)
+- [ ] A scale beside the perspective sliders to bring back what was
+      pushed out, as darktable has, and the empty corners of a crop
+      past the edge kept transparent for a pixel editor (§844;
+      discussion 149, 2026-11-14)
 - [ ] Perspective fit automatically from the picture's own lines,
       as darktable's rotate and perspective does (pixls, 2026-11-23)
 - [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
@@ -460,6 +461,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Hierarchical keywords from the slash paths: a tree view of
       keywords, a place to rename and move them, and a filter on a
       parent keyword that finds its children (issue 505)
+- [ ] A record of the frames ever imported, so a frame deleted from
+      disk is not copied again from the same card, behind a switch on
+      the Import sheet (issue 539)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -779,8 +783,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       today it takes the lightbox and a double click (pixls,
       2026-12-06)
 - [ ] Presets given more room on the left: a tab of its own or a
-      list dragged taller, judged after the left pane's rework (issue
-      133, 2026-11-12)
+      list dragged taller, or moved into the right panel beside the
+      looks, judged after the left pane's rework (issue 133,
+      2026-11-12)
 - [ ] Choose a color grading wheel without enlarging it or moving
       its point: the name chooses, the icon beside it enlarges
       (discussion 166)
@@ -967,6 +972,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       no such file at hand
 - [ ] No test shows a DNG's OpcodeList2 GainMaps applied exactly once
       under the own render: the fixture's gains are one (§839's review)
+- [ ] A GoPro HERO9's GPR clips near 15550 under a declared white of
+      16383, so a clipped sun turns magenta; read the clip level from
+      the frame (§846)
+- [ ] A GoPro's fisheye has no lensfun profile, so a GPR opens
+      uncorrected (§846)
 
 ### Masks, fill, and models
 

@@ -1448,15 +1448,14 @@ pub fn make(
     reduced: &WorkingImage,
     finish: &Finish,
 ) -> Result<Made, greycard_render::geometry::TooLarge> {
-    // The camera's frame resolved into the geometry at the full
-    // develop's size, as the export resolves it, for the renderers that
-    // take a whole geometry.
+    // The crop decided at the full develop's size, the camera's frame
+    // where none is stored, as the export decides it, and carried to
+    // the reduced picture as fractions: checked again there, a crop
+    // flush with a leaning edge could fail on the reduced picture's
+    // shape and be refitted, and the thumbnail show another crop.
     let (fw, fh) = (finish.full.0 as f32, finish.full.1 as f32);
     let edit = &Edit {
-        geometry: finish
-            .edit
-            .geometry
-            .with_camera_frame(fw, fh, finish.camera),
+        geometry: finish.edit.geometry.decided_at(fw, fh, finish.camera),
         ..finish.edit.clone()
     };
     let framed;
@@ -2014,6 +2013,92 @@ pub mod tests {
         assert_eq!(at(0, 0), 0, "a corner");
         assert_eq!(at(big.width - 1, big.height - 1), 0, "the corner across");
         assert!(at(big.width / 2, big.height / 2) > 60, "the picture");
+    }
+
+    /// A crop as large as fits on a turned picture, flush with its
+    /// edges at the full develop's size, is in the edit's thumbnail as
+    /// that size has it: made from a reduced picture a pixel off the
+    /// full develop's shape, the thumbnail is the one made under the
+    /// crop the full size decides, not one refitted on the reduced
+    /// picture.
+    #[test]
+    fn a_thumbnail_shows_the_crop_the_full_develop_decides() {
+        let (fw, fh) = (6000u32, 4006u32);
+        let (w, h) = (1500usize, 1001usize);
+        let mut reduced = WorkingImage::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let k = (y * w + x) * 3;
+                reduced.data[k] = 0.05 + 0.5 * x as f32 / w as f32;
+                reduced.data[k + 1] = 0.05 + 0.5 * y as f32 / h as f32;
+                reduced.data[k + 2] = 0.2;
+            }
+        }
+        let leaning = Geometry {
+            angle: 10.0,
+            ..Geometry::default()
+        };
+        let largest = leaning.largest_fit((0.5, 0.5), 0.75, fw as f32, fh as f32);
+        let stored = Geometry {
+            crop: Some(largest),
+            ..leaning
+        };
+        let thumbnail = |geometry: Geometry| {
+            let finish = Finish {
+                edit: Edit {
+                    geometry,
+                    ..Edit::default()
+                },
+                turn: 0,
+                source: (w as u32, h as u32),
+                full: (fw, fh),
+                rasters: Default::default(),
+                clip_level: 1.0,
+                guide: None,
+                kind: greycard_render::finish::Source::SCENE,
+                white: None,
+                detail: None,
+                camera: None,
+                own_curve: None,
+            };
+            make(&reduced, &finish).unwrap().big
+        };
+        let decided = stored.decided_at(fw as f32, fh as f32, None);
+        assert_eq!(decided.crop, Some(largest), "the crop stands at full size");
+        // The same crop drawn in by a two-hundredth about its middle,
+        // which stands at every size: the thumbnail all but the same.
+        let (cx, cy) = largest.center();
+        let inside = Geometry {
+            crop: Some(greycard_edit::geometry::Crop {
+                x: cx - largest.w * 0.4975,
+                y: cy - largest.h * 0.4975,
+                w: largest.w * 0.995,
+                h: largest.h * 0.995,
+            }),
+            ..stored.clone()
+        };
+        let (made, meant) = (thumbnail(stored), thumbnail(inside));
+        let shape = |t: &Thumb| t.width as f32 / t.height as f32;
+        assert!(
+            (shape(&made) / shape(&meant) - 1.0).abs() < 0.01,
+            "{}x{} against {}x{}",
+            made.width,
+            made.height,
+            meant.width,
+            meant.height
+        );
+        let at = |t: &Thumb, u: f32, v: f32| {
+            let (x, y) = ((u * t.width as f32) as u32, (v * t.height as f32) as u32);
+            let k = ((y * t.width + x) * 3) as usize;
+            [t.rgb[k], t.rgb[k + 1]].map(i32::from)
+        };
+        for (u, v) in [(0.05, 0.05), (0.95, 0.05), (0.05, 0.95), (0.95, 0.95)] {
+            let (a, b) = (at(&made, u, v), at(&meant, u, v));
+            assert!(
+                (a[0] - b[0]).abs() <= 3 && (a[1] - b[1]).abs() <= 3,
+                "at {u} {v}: {a:?} against {b:?}"
+            );
+        }
     }
 
     /// A frame edited without being opened: its sidecar saved on disk

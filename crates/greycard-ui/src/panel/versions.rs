@@ -13,6 +13,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::panel::browser::{file_name, open_row, row_of, show_badges, show_thumb, thumb_turns};
 use crate::panel::edit::{read_edit, save_edit};
+use crate::panel::plate::Said;
 use crate::sidecars::write_file;
 use crate::versions::Key;
 use crate::worker::Worker;
@@ -438,13 +439,17 @@ pub(crate) fn answered(st: &mut State, app: &App, worker: &Worker, answer: i32) 
     if crate::versions::settle(st, app, worker) {
         app.set_rows_held(true);
     }
+    // Nothing deleted is the only trace of every version refused:
+    // it stays.
     let said = match gone.as_slice() {
-        [] => tr!("nothing deleted"),
-        [one] => tr!("deleted the version {name}", name = one),
-        many => tr!("deleted {n} version" | "deleted {n} versions" % many.len()),
+        [] => Said::Stays(tr!("nothing deleted")),
+        [one] => Said::Done(tr!("deleted the version {name}", name = one)),
+        many => Said::Done(tr!(
+            "deleted {n} version" | "deleted {n} versions" % many.len()
+        )),
     };
-    tracing::info!("versions: {said}");
-    app.set_status(said.into());
+    tracing::info!("versions: {}", said.text());
+    crate::panel::plate::say(st, app, said);
 }
 
 /// The most cells compare shows at once, the compare grid's most.
@@ -626,6 +631,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 if st.sheets.deleting.is_some() {
                     app.set_status(tr!("a delete is still under way").into());
+                    return;
+                }
+                if st.sheets.moving.is_some() {
+                    app.set_status(tr!("a move is still under way").into());
                     return;
                 }
                 let Some(c) = cell_for(&st, true) else {

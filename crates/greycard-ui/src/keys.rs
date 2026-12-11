@@ -298,6 +298,10 @@ pub(crate) const TABLE: &[Group] = &[
                 &["J"],
                 marked::tr!("In the Loupe, shadow and highlight clipping warnings"),
             ),
+            line(
+                &["I"],
+                marked::tr!("Fold or show the frame details and scopes"),
+            ),
             act(
                 "peaking",
                 &["Shift+J"],
@@ -433,6 +437,14 @@ pub(crate) const TABLE: &[Group] = &[
                 &["Ctrl+[", "Ctrl+]"],
                 "Ctrl+[ Ctrl+]",
                 marked::tr!("Brush opacity, less and more"),
+            ),
+            // V's other line, as J has two: Lightroom's key for the
+            // black and white, where nothing is compared.
+            act(
+                "compare",
+                &["V"],
+                // Keys sheet: V outside Cull
+                marked::tr!("In Develop, black and white on and off"),
             ),
             act("show-mask", &["O"], marked::tr!("Show the mask")),
             // O's other line, as J has two: crop mode is the Crop

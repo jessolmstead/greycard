@@ -103,9 +103,10 @@ pub fn limit_for(width: usize, height: usize) -> usize {
     MAX_FRAME_PIXELS.max(width.saturating_mul(height))
 }
 
-/// The frame of `geometry` cut from `image`. A frame the camera framed
-/// comes here with its frame resolved
-/// (`Geometry::with_camera_frame`), as every renderer here takes it.
+/// The frame of `geometry` cut from `image`. A geometry drawn at
+/// another size than its source's comes here with its crop decided at
+/// the source's (`Geometry::decided_at`), as does a frame the camera
+/// framed, as every renderer here takes it.
 /// A frame past [`limit_for`] the image is refused before any of it is
 /// allocated.
 pub fn apply(image: &WorkingImage, geometry: &Geometry) -> Result<WorkingImage, TooLarge> {
@@ -406,6 +407,78 @@ mod tests {
             [0.0; 3]
         );
         assert!(off > 100 && on > 2000, "{off} {on}");
+    }
+
+    /// A crop moved flush with a turned picture's edge at the source's
+    /// size, or as large as fits there, is the crop a picture reduced
+    /// to a shape a pixel off the source's shows too: decided at the
+    /// source's size, the reduced frame reaches the places of the
+    /// source the full-size frame does, where checked again on the
+    /// reduced picture it was refitted about the middle at the
+    /// picture's own shape.
+    #[test]
+    fn a_reduced_picture_shows_the_crop_the_full_size_frame_shows() {
+        use greycard_edit::geometry::Handle;
+        let (w, h) = (1200usize, 801usize);
+        let full = ramp(w, h);
+        // 300 by 200, where the source's shape is 300 by 200.25.
+        let reduced = crate::reduce::reduce(&full, 4);
+        let (fw, fh) = (w as f32, h as f32);
+        for angle in [2.0f32, 10.0, 30.0] {
+            let leaning = Geometry {
+                angle,
+                ..Default::default()
+            };
+            let max = leaning.largest_fit((0.5, 0.5), 0.75, fw, fh);
+            let (cx, cy) = max.center();
+            let half = Crop {
+                x: cx - max.w / 4.0,
+                y: cy - max.h / 4.0,
+                w: max.w / 2.0,
+                h: max.h / 2.0,
+            };
+            let moved = leaning.drag_within(&half, Handle::Move, 0.3, 0.1, None, (fw, fh));
+            for crop in [max, moved] {
+                let g = Geometry {
+                    crop: Some(crop),
+                    ..leaning.clone()
+                };
+                let said = format!("{angle} {crop:?}");
+                let big = apply(&full, &g).unwrap();
+                let small = apply(&reduced, &g.decided_at(fw, fh, None)).unwrap();
+                let shape = |i: &WorkingImage| i.width as f32 / i.height as f32;
+                assert!(
+                    (shape(&small) / shape(&big) - 1.0).abs() < 0.02,
+                    "{said}: {}x{} against {}x{}",
+                    small.width,
+                    small.height,
+                    big.width,
+                    big.height
+                );
+                // The ramp reads the source's pixel, the reduced one in
+                // the source's pixels too: the same place to within two
+                // of the reduced picture's pixels.
+                for (u, v) in [
+                    (0.05, 0.05),
+                    (0.95, 0.05),
+                    (0.05, 0.95),
+                    (0.95, 0.95),
+                    (0.5, 0.5),
+                ] {
+                    let read = |i: &WorkingImage| {
+                        let x = ((u * i.width as f32) as usize).min(i.width - 1);
+                        let y = ((v * i.height as f32) as usize).min(i.height - 1);
+                        let k = (y * i.width + x) * 3;
+                        (i.data[k], i.data[k + 1])
+                    };
+                    let (a, b) = (read(&big), read(&small));
+                    assert!(
+                        (a.0 - b.0).abs() <= 8.0 && (a.1 - b.1).abs() <= 8.0,
+                        "{said} at {u} {v}: {a:?} against {b:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

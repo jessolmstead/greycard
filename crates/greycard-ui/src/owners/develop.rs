@@ -473,8 +473,12 @@ pub(crate) struct Develop {
     /// A preset click's own words ("Muted Slide onto 3 frames"),
     /// waiting for the current frame's develop (its generation) to
     /// land: its "developing..." would otherwise take them away, and
-    /// the landing puts them back.
-    pub(crate) status_after_develop: Option<(u64, String)>,
+    /// the landing puts them back. Of the kind their call site said
+    /// they are: a finished action's word fades once they land.
+    pub(crate) status_after_develop: Option<(u64, crate::panel::plate::Said)>,
+    /// The status plate's finished word, on its timer, and the line
+    /// the plate stands on under it.
+    pub(crate) plate: crate::panel::plate::Plate,
     /// The hint the tool in hand put on the status line, which
     /// putting the tool down takes off while the line still says it.
     pub(crate) hint: Option<String>,
