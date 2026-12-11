@@ -146,7 +146,14 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      # Saved from master only: a pull request restores master's cache
+      # and leaves none of its own. A pull request's cache serves only
+      # its own later runs, and each one's three legs saved about 2 GB
+      # against the repository's 10 GB, so master's own were evicted
+      # and the next pull request built every dependency (#359).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: cargo fmt
         run: cargo fmt --check
@@ -255,6 +262,8 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: fuzz
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       - name: cargo check
         run: cargo check --locked --manifest-path fuzz/Cargo.toml
@@ -277,6 +286,9 @@ jobs:
           toolchain: stable
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # From master only, as in the check job.
+          save-if: ${{ github.ref == 'refs/heads/master' }}
 
       # Built from source, pinned and locked, and kept under its version
       # and the platform; see release.yml. The paths are release.yml's
