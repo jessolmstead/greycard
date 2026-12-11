@@ -520,6 +520,36 @@ fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
     }
 }
 
+/// Every model `shape` could be offered: a Subject's two files, and a
+/// Sky's SAM beside its own where the store has the Sky model.
+fn offered_for(shape: &Shape) -> &'static [&'static greycard_ai::Model] {
+    match shape {
+        Shape::Subject {} | Shape::Background {} => {
+            &[&greycard_ai::SUBJECT_WEBGPU, &greycard_ai::SUBJECT]
+        }
+        Shape::Sky { .. } => &[&greycard_ai::SKY, &greycard_ai::SAM],
+        Shape::Landscape { .. } => &[&greycard_ai::SKY],
+        Shape::Object { .. } => &[&greycard_ai::SAM],
+        Shape::Part { .. } => &[&greycard_ai::SAM3],
+        _ => &[],
+    }
+}
+
+/// The just-added shape `st` holds, taken, where an answer about
+/// `model` is the one it waits on; else left for its own answer.
+pub(crate) fn take_fresh_for(st: &mut State, model: &greycard_ai::Model) -> Option<FreshLearned> {
+    let fresh = st.develop.fresh_learned.as_ref()?;
+    let ours = st
+        .develop
+        .edit
+        .adjustments
+        .iter()
+        .find(|a| a.id == fresh.id)
+        .and_then(|a| a.mask.components.get(fresh.component))
+        .is_some_and(|c| offered_for(&c.shape).iter().any(|m| m.id == model.id));
+    ours.then(|| st.develop.fresh_learned.take()).flatten()
+}
+
 /// Whether a shape of `kind` has no model in the store to run on. Not
 /// with no store at all, where nothing can be downloaded either.
 fn model_missing(st: &State, kind: &str) -> bool {

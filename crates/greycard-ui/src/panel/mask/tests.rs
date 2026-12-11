@@ -5097,6 +5097,33 @@ fn a_declined_download_takes_the_shape_just_added_back_out() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// Subject added, and the lens offer answered before its own model's:
+/// that answer is not the shape's, which still goes when its own
+/// download is declined.
+#[test]
+fn another_offer_answered_first_leaves_the_shape_waiting_on_its_own() {
+    let Some((app, state, dir)) = a_mask_with_no_models("subject-lens-first") else {
+        return;
+    };
+    app.invoke_add_shape("Subject".into(), "Add".into());
+    assert!(state.borrow().develop.fresh_learned.is_some());
+    crate::panel::assets::offer_lenses(&mut state.borrow_mut(), &app, false);
+    assert!(app.get_fetch_open(), "the lens offer");
+    app.invoke_fetch_answered(false);
+    assert!(
+        state.borrow().develop.fresh_learned.is_some(),
+        "still waits"
+    );
+    assert!(decline_every_offer(&app, &state) > 0, "offered");
+    assert!(
+        state.borrow().develop.edit.adjustments[0]
+            .mask
+            .components
+            .is_empty()
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// Into a mask that has a shape already: only the declined shape
 /// goes, and the mask keeps its name and what it had.
 #[test]

@@ -2072,12 +2072,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(fetch) = st.sheets.fetch.take() else {
                 return;
             };
-            // A shape just added that waited on this answer: declined,
-            // it goes again.
-            let mut fresh = st.develop.fresh_learned.take();
-            // The save held back while it waited (`edit::schedule_save`)
-            // is due once this is answered, either way.
-            let waited = fresh.is_some();
+            // The save held back while a shape just added waited
+            // (`edit::schedule_save`) is due once any sheet is answered.
+            let waited = st.develop.fresh_learned.is_some();
+            // That shape, where this answer is about its own model:
+            // declined, it goes again. Another download's answer leaves
+            // it waiting on its own.
+            let mut fresh = match fetch {
+                Fetch::Model(model) | Fetch::Runtime(_, AfterRuntime::Model(model, _)) => {
+                    crate::panel::mask::take_fresh_for(&mut st, model)
+                }
+                _ => None,
+            };
             let mut dropped = false;
             // Answered either way, the lens offer has had its say.
             if fetch == Fetch::Lenses {

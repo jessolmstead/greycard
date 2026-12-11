@@ -20,12 +20,6 @@ export global Tips {
     }
 }
 
-// A key a focused button or switch does not take. The window's keys
-// sit beside the panel, not over it, so a key a control turned away
-// would go nowhere: the control hands it on here, as a slider does,
-// and the window takes it as its own. Not Tab, Slint's move to the
-// next control, and not under a sheet, whose own keys sit over its
-// controls and take what they turn away.
 // Which of the mask shapes' models are not in the store: their buttons
 // say a download comes first. Set by the window.
 export global MaskModels {
@@ -35,6 +29,12 @@ export global MaskModels {
     in-out property <bool> people-missing: false;
 }
 
+// A key a focused button or switch does not take. The window's keys
+// sit beside the panel, not over it, so a key a control turned away
+// would go nowhere: the control hands it on here, as a slider does,
+// and the window takes it as its own. Not Tab, Slint's move to the
+// next control, and not under a sheet, whose own keys sit over its
+// controls and take what they turn away.
 export global ButtonKeys {
     // Set by the window.
     in-out property <bool> sheet-up: false;
