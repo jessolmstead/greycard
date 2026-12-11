@@ -588,18 +588,9 @@ What we mean to build, in no order within a theme.
       so the Camera chip lists the body twice; a camera JPEG's make
       and model through the same table as a raw's (issue 225,
       2026-11-28)
-- [ ] Move frames between folders and roots: a drag onto a folder in
-      the tree, and Move to folder on the menu, carrying the sidecars,
-      the XMPs, the companion JPEG, the catalog row, the versions, and
-      the collections; never overwriting, and across drives a verified
-      copy with the source removed last, so an interrupted move leaves
-      each frame whole on one side (issue 99; a contributor's pull
-      request is expected). Whole folders follow: a sequence of frame
-      moves with the subfolders made first, and a name already at the
-      destination asks whether to merge
-
-### Merge: HDR, panorama, and focus stacks
-
+- [ ] Whole folders moved between roots, as frames are (§853): a
+      sequence of frame moves with the subfolders made first, and a
+      name already at the destination asks whether to merge (issue 99)
 - [ ] A focus stack's spill where one or two channels clip, and on
       X-Trans: the hold wants all three at once, about a fifth of a
       blown area, and fires on no X-Trans frame; tell the clip a

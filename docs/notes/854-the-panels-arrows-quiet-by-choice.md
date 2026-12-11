@@ -1,4 +1,4 @@
-# The panels' arrows quiet by choice (2026-12-10)
+# §854. The panels' arrows quiet by choice
 
 A panel put away by its own key (F6, F7, F8) leaves its arrow on the
 picture's edge, and a showing panel has one against its own edge;

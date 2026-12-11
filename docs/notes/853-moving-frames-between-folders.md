@@ -1,4 +1,4 @@
-# Moving frames between folders and roots (2026-12-09)
+# §853. Moving frames between folders and roots
 
 Frames can be moved between folders and roots from inside the library,
 carrying their `.gcd` sidecars, saved asides, XMPs, and camera companion

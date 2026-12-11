@@ -96,9 +96,13 @@ design note behind it.
 - **V** in Develop turns **Black & White** on and off ([pull request 533](https://github.com/jessolmstead/greycard/pull/533)).
 - An arrow by the file name, or **I**, folds the frame details and scopes away
   ([pull request 519](https://github.com/jessolmstead/greycard/pull/519)).
+- **Hide panel arrows until hovered** in Settings draws the panels' arrows only while the pointer is over them
+  ([§854](https://github.com/jessolmstead/greycard/blob/master/docs/notes/854-the-panels-arrows-quiet-by-choice.md)).
 
 ### Library
 
+- Frames move between folders and roots with their sidecars: drag them onto a folder in the tree, or choose **Move to folder...**
+  ([§853](https://github.com/jessolmstead/greycard/blob/master/docs/notes/853-moving-frames-between-folders.md)).
 - Resting the pointer on a picture in the grid or the filmstrip shows its capture data in a tooltip
   ([§842](https://github.com/jessolmstead/greycard/blob/master/docs/notes/842-a-pictures-capture-data-at-the-pointer.md)).
 - The filter bar wraps in a narrow window, so every color label stays in view beside the search field
@@ -124,7 +128,7 @@ design note behind it.
 - A Sony A7 V or a7R VI raw names its own lens: every full-frame lens read as a Sigma 24-70mm
   ([issue 455](https://github.com/jessolmstead/greycard/issues/455), [dnglab pull request 1021](https://github.com/dnglab/dnglab/pull/1021)).
 - An import to a network share starts sooner, and Stop ends its look over the destination at once
-  (issue 538).
+  ([issue 538](https://github.com/jessolmstead/greycard/issues/538)).
 - On a Mac, a backup, an import, or a merge to a network share no longer fails at the end of each
   copy ([issue 510](https://github.com/jessolmstead/greycard/issues/510)).
 

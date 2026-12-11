@@ -864,3 +864,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§850. Radius-specialized and fused GPU local-contrast box filters](notes/850-gpu-local-contrast-specialized-box.md) (2026-12-09)
 - [§851. A card out of memory steps down](notes/851-a-card-out-of-memory-steps-down.md) (2026-12-10)
 - [§852. The lens an export names from its own lens specification](notes/852-lens-model-from-lens-specification.md) (2026-12-10)
+- [§853. Moving frames between folders and roots](notes/853-moving-frames-between-folders.md) (2026-12-09)
+- [§854. The panels' arrows quiet by choice](notes/854-the-panels-arrows-quiet-by-choice.md) (2026-12-10)
