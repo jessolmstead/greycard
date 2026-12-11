@@ -1135,7 +1135,11 @@ pub fn land_with(
     let folder = to.parent().context(tr!("no folder to write in"))?;
     std::fs::create_dir_all(folder).with_context(|| tr!("making {}", folder.display()))?;
     let tmp = temporary_ending(to, how.ending);
-    let mut made = false;
+    // Removes the temporary on an error and on a panic's unwind alike.
+    let mut made = Temporary {
+        path: &tmp,
+        made: false,
+    };
     let result = (|| -> Result<(String, u64)> {
         // Made new, so a file or a link already at the name is an
         // error rather than something followed and cut short.
@@ -1144,7 +1148,7 @@ pub fn land_with(
             .create_new(true)
             .open(&tmp)
             .context(tr!("writing the copy"))?;
-        made = true;
+        made.made = true;
         let mut hasher = blake3::Hasher::new();
         let mut buf = vec![0u8; CHUNK];
         let mut bytes = 0u64;
@@ -1237,10 +1241,25 @@ pub fn land_with(
         }
         Ok((hash, bytes))
     })();
-    if result.is_err() && made {
-        let _ = std::fs::remove_file(&tmp);
+    if result.is_ok() {
+        made.made = false;
     }
     result
+}
+
+/// A temporary [`land_with`] made, removed when it drops still marked
+/// made: after an error, or while a panic unwinds through the copy.
+struct Temporary<'a> {
+    path: &'a Path,
+    made: bool,
+}
+
+impl Drop for Temporary<'_> {
+    fn drop(&mut self) {
+        if self.made {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
 }
 
 /// The hash of a file's last 64 KiB (all of it, when it is shorter)

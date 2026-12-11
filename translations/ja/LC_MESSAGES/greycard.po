@@ -2954,6 +2954,11 @@ msgstr "200% 以上で実際のピクセルを表示"
 msgid "One section open at a time"
 msgstr "一度に1つのセクションだけ開く"
 
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"
@@ -7578,6 +7583,10 @@ msgid "finishing the move... the window closes once it has landed"
 msgstr "{}を仕上げています... 完了するとウィンドウが閉じます"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "frames cannot be moved into an archive root"
 msgstr ""
 
@@ -7638,6 +7647,11 @@ msgstr[0] "{n}枚を読み込み中..."
 #, fuzzy
 msgid "the move could not be started; nothing was moved"
 msgstr "削除を開始できませんでした。何も削除されていません"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move stopped on an error"
+msgstr "ブラウザーでガイドを開きました"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
 #, fuzzy

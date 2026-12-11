@@ -38,7 +38,8 @@ pub struct MoveOptions<'a> {
     pub done: Option<&'a AtomicUsize>,
     /// Bytes written during cross-device copies.
     pub bytes: Option<&'a AtomicU64>,
-    /// Called at every chunk/sync during cross-device copies.
+    /// Called before each file of a frame is staged, and at every
+    /// chunk/sync during cross-device copies.
     pub beat: &'a dyn Fn(),
     /// Called immediately after each frame (raw + companions) lands at `dest`
     /// so the catalog can record it without waiting for the whole batch.
@@ -57,6 +58,10 @@ pub struct MoveOptions<'a> {
     /// destination path.
     #[cfg(test)]
     pub fail_rollback: Option<FailHook<'a>>,
+    /// Test hook: copy these source paths as if across drives, and rename
+    /// the rest.
+    #[cfg(test)]
+    pub copy_on: Option<&'a dyn Fn(&Path) -> bool>,
 }
 
 /// Callback invoked after each frame (raw + companions) lands at `dest`.
@@ -82,6 +87,8 @@ impl Default for MoveOptions<'_> {
             fail_remove: None,
             #[cfg(test)]
             fail_rollback: None,
+            #[cfg(test)]
+            copy_on: None,
         }
     }
 }
@@ -119,6 +126,9 @@ pub struct MoveResult {
     pub skipped: Vec<(PathBuf, String)>,
     /// Stopped early due to cancellation; remaining frames were untouched.
     pub canceled: bool,
+    /// Stopped on an error that ended the move outright (a panic): the
+    /// frame in hand may be split, so its folders need a fresh look.
+    pub failed: bool,
 }
 
 /// Move `chosen` frames (with `listed` as the window's file list, used to
@@ -144,17 +154,32 @@ pub fn move_to_folder_with(
     opts: &MoveOptions<'_>,
 ) -> MoveResult {
     let mut out = MoveResult::default();
+    move_into(chosen, listed, dest, apart, opts, &mut out);
+    out
+}
+
+/// [`move_to_folder_with`], writing what it does into `out` as it goes,
+/// so a caller that catches a panic still has every frame's outcome up
+/// to the one in hand.
+pub fn move_into(
+    chosen: &[PathBuf],
+    listed: &[PathBuf],
+    dest: &Path,
+    apart: bool,
+    opts: &MoveOptions<'_>,
+    out: &mut MoveResult,
+) {
     let Ok(dest_meta) = std::fs::metadata(dest) else {
         let why = tr!("{} does not exist", dest.display());
         out.skipped
             .extend(chosen.iter().cloned().map(|f| (f, why.clone())));
-        return out;
+        return;
     };
     if !dest_meta.is_dir() {
         let why = tr!("{} is not a folder", dest.display());
         out.skipped
             .extend(chosen.iter().cloned().map(|f| (f, why.clone())));
-        return out;
+        return;
     }
     let dest_canon = dunce::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
     let hidden = std::ffi::OsStr::new(greycard_edit::SIDECAR_FOLDER);
@@ -380,6 +405,7 @@ pub fn move_to_folder_with(
         }
 
         for (from, to) in &bundle {
+            (opts.beat)();
             if to.parent().is_some_and(|p| !p.exists())
                 && let Err(e) = greycard_edit::Sidecar::folder_under(dest)
             {
@@ -406,26 +432,74 @@ pub fn move_to_folder_with(
         }
 
         if let Some((failed_path, why)) = failure {
-            let stranded = rollback_landed(&landed, opts);
-            if stranded.is_empty() {
-                out.skipped.push((raw.clone(), why));
-            } else if landed.first().is_some_and(|(_, to, _)| occupied(to)) {
-                out.moved.push((raw.clone(), dest_raw.clone()));
-                arrived.push(dest_raw.clone());
-                dest_names.push(name.to_os_string());
-                if companions.contains(&failed_path) {
-                    out.companions_left.push((failed_path, why));
-                } else {
-                    out.sidecars_left.push((failed_path, why));
+            match rollback_landed(&landed, opts) {
+                Ok(stranded) => {
+                    out.skipped.push((raw.clone(), why));
+                    out.rollback_left.extend(stranded);
                 }
-                for (path, err) in stranded {
-                    if path != dest_raw {
-                        out.rollback_left.push((path, err));
+                Err((_, err)) => {
+                    // The renamed raw could not go back, so it is moved,
+                    // and everything that landed stays with it: its edit
+                    // is never split from it. What never left the source
+                    // is reported as left behind.
+                    tracing::warn!(
+                        "{}: rollback failed ({err}); the frame stays at {}",
+                        raw.display(),
+                        dest.display()
+                    );
+                    let mut frame_pairs = vec![(raw.clone(), dest_raw.clone())];
+                    out.moved.push((raw.clone(), dest_raw.clone()));
+                    arrived.push(dest_raw.clone());
+                    dest_names.push(name.to_os_string());
+                    let mut gcd_landed = false;
+                    for (from, to, how) in landed.iter().skip(1) {
+                        if *how == LandedBy::Copied
+                            && let Err(e) = remove_source(from, opts)
+                        {
+                            out.sources_left.push((from.clone(), e.to_string()));
+                        }
+                        if let Some(n) = to.file_name()
+                            && to.parent() == Some(dest)
+                        {
+                            dest_names.push(n.to_os_string());
+                        }
+                        if companions.contains(from) {
+                            arrived.push(to.clone());
+                            frame_pairs.push((from.clone(), to.clone()));
+                            out.companions.push((from.clone(), to.clone()));
+                        } else if Some(from) == primary_gcd.as_ref()
+                            || from
+                                .extension()
+                                .is_some_and(|x| x.eq_ignore_ascii_case("gcd"))
+                        {
+                            gcd_landed = true;
+                        }
+                        if let Some(p) = from.parent()
+                            && p.file_name() == Some(hidden)
+                        {
+                            touched_hidden.insert(p.to_path_buf());
+                        }
                     }
+                    if gcd_landed {
+                        out.sidecars += 1;
+                    }
+                    // The failed file first, so the status names it.
+                    let left = std::iter::once(&failed_path).chain(
+                        bundle
+                            .iter()
+                            .skip(landed.len())
+                            .map(|(from, _)| from)
+                            .filter(|from| **from != failed_path),
+                    );
+                    for from in left {
+                        if companions.contains(from) {
+                            out.companions_left.push((from.clone(), why.clone()));
+                        } else {
+                            out.sidecars_left.push((from.clone(), why.clone()));
+                        }
+                    }
+                    (opts.on_moved)(&frame_pairs);
                 }
-            } else {
-                out.skipped.push((raw.clone(), why));
-                out.rollback_left.extend(stranded);
             }
             bump();
             continue;
@@ -468,7 +542,9 @@ pub fn move_to_folder_with(
         }
 
         if let Some(why) = raw_remove_failed {
-            let stranded = rollback_landed(&landed, opts);
+            // Every entry here is a copy, so the raw's rollback never
+            // refuses: what fails to go is reported as stranded.
+            let stranded = rollback_landed(&landed, opts).unwrap_or_else(|raw| vec![raw]);
             out.skipped.push((
                 raw.clone(),
                 tr!("source could not be removed ({why})", why = why),
@@ -523,8 +599,6 @@ pub fn move_to_folder_with(
     for dir in touched_hidden {
         delete::remove_if_empty(&dir);
     }
-
-    out
 }
 
 /// How an individual file in a frame's bundle reached the destination.
@@ -643,48 +717,73 @@ fn remove_source(from: &Path, opts: &MoveOptions<'_>) -> std::io::Result<()> {
 /// Roll back everything already staged at the destination for a single frame,
 /// returning any destination files that could not be undone and therefore
 /// stayed stranded at the destination.
+///
+/// The raw (the first entry) goes back first. When it was renamed and cannot
+/// go back, nothing else is touched and the raw's failure is the error: the
+/// frame then stays at the destination with everything that landed beside
+/// it, so its sidecars are never split from it. A copied raw's source is
+/// still whole, so a copy that cannot be removed is only stranded.
 fn rollback_landed(
     landed: &[(PathBuf, PathBuf, LandedBy)],
     opts: &MoveOptions<'_>,
-) -> Vec<(PathBuf, String)> {
+) -> Result<Vec<(PathBuf, String)>, (PathBuf, String)> {
     let mut stranded = Vec::new();
-    for (from, to, how) in landed.iter().rev() {
-        #[cfg(test)]
-        if let Some(fail) = opts.fail_rollback
-            && let Some(msg) = fail(to)
-        {
-            tracing::warn!(
-                "{}: rollback to {} failed: {msg}",
-                to.display(),
-                from.display()
-            );
-            stranded.push((to.clone(), msg));
-            continue;
+    let Some((first, rest)) = landed.split_first() else {
+        return Ok(stranded);
+    };
+    if let Err(e) = undo_one(first, opts) {
+        if first.2 == LandedBy::Renamed {
+            return Err((first.1.clone(), e));
         }
-        #[cfg(not(test))]
-        let _ = opts;
-        match how {
-            LandedBy::Copied => {
-                if let Err(e) = std::fs::remove_file(to)
-                    && std::fs::symlink_metadata(to).is_ok()
-                {
-                    tracing::warn!("{}: rollback cleanup failed: {e}", to.display());
-                    stranded.push((to.clone(), e.to_string()));
-                }
+        stranded.push((first.1.clone(), e));
+    }
+    for entry in rest.iter().rev() {
+        if let Err(e) = undo_one(entry, opts) {
+            stranded.push((entry.1.clone(), e));
+        }
+    }
+    Ok(stranded)
+}
+
+/// Undo one landed file: remove a copy, or rename a moved file back.
+fn undo_one(
+    (from, to, how): &(PathBuf, PathBuf, LandedBy),
+    opts: &MoveOptions<'_>,
+) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(fail) = opts.fail_rollback
+        && let Some(msg) = fail(to)
+    {
+        tracing::warn!(
+            "{}: rollback to {} failed: {msg}",
+            to.display(),
+            from.display()
+        );
+        return Err(msg);
+    }
+    #[cfg(not(test))]
+    let _ = opts;
+    match how {
+        LandedBy::Copied => {
+            if let Err(e) = std::fs::remove_file(to)
+                && std::fs::symlink_metadata(to).is_ok()
+            {
+                tracing::warn!("{}: rollback cleanup failed: {e}", to.display());
+                return Err(e.to_string());
             }
-            LandedBy::Renamed => {
-                if let Err(e) = crate::import::rename_noreplace(to, from) {
-                    tracing::warn!(
-                        "{}: rollback to {} failed: {e}",
-                        to.display(),
-                        from.display()
-                    );
-                    stranded.push((to.clone(), e.to_string()));
-                }
+        }
+        LandedBy::Renamed => {
+            if let Err(e) = crate::import::rename_noreplace(to, from) {
+                tracing::warn!(
+                    "{}: rollback to {} failed: {e}",
+                    to.display(),
+                    from.display()
+                );
+                return Err(e.to_string());
             }
         }
     }
-    stranded
+    Ok(())
 }
 
 /// Stage a single file from `from` to `to`: atomic non-overwriting
@@ -705,7 +804,7 @@ fn stage_one(
         return Err(std::io::Error::other(msg));
     }
     #[cfg(test)]
-    if opts.force_copy {
+    if opts.force_copy || opts.copy_on.is_some_and(|copy| copy(from)) {
         return copy_verified(from, to, opts).map(|()| LandedBy::Copied);
     }
     match crate::import::rename_noreplace(from, to) {
@@ -1269,6 +1368,197 @@ mod tests {
         assert_eq!(res.rollback_left[0].0, dest_gcd);
         assert!(raw.exists());
         assert!(dest_gcd.exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn copied_raw_whose_rollback_fails_is_not_reported_moved() {
+        let root = scratch("copied-raw-stuck");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let raw = src.join("IMG_0050.CR3");
+        let gcd = Sidecar::path_in(&raw, Placement::Beside);
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(&gcd, b"gcd").unwrap();
+
+        let dest_raw = dst.join("IMG_0050.CR3");
+        let fail_gcd = |p: &Path| (p == gcd).then(|| "disk full".to_string());
+        let fail_rb = |p: &Path| (p == dest_raw).then(|| "drive unplugged".to_string());
+        let opts = MoveOptions {
+            force_copy: true,
+            fail_on: Some(&fail_gcd),
+            fail_rollback: Some(&fail_rb),
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        // The source was never removed, so the frame is still whole there:
+        // the stray copy is stranded, not moved.
+        assert!(res.moved.is_empty());
+        assert_eq!(res.skipped.len(), 1);
+        assert_eq!(res.rollback_left.len(), 1);
+        assert_eq!(res.rollback_left[0].0, dest_raw);
+        assert!(raw.exists() && gcd.exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn renamed_raw_whose_rollback_fails_keeps_its_sidecar_at_destination() {
+        let root = scratch("renamed-raw-stuck");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let raw = src.join("IMG_0060.CR3");
+        let gcd = Sidecar::path_in(&raw, Placement::Beside);
+        let xmp = src.join("IMG_0060.xmp");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(&gcd, b"gcd").unwrap();
+        std::fs::write(&xmp, b"xmp").unwrap();
+
+        let dest_raw = dst.join("IMG_0060.CR3");
+        let dest_gcd = Sidecar::path_in(&dest_raw, Placement::Beside);
+        let fail_xmp = |p: &Path| (p == xmp).then(|| "i/o error".to_string());
+        let fail_rb = |p: &Path| (p == dest_raw).then(|| "drive unplugged".to_string());
+        let seen = std::sync::Mutex::new(Vec::new());
+        let on_moved = |pairs: &[(PathBuf, PathBuf)]| seen.lock().unwrap().push(pairs.to_vec());
+        let opts = MoveOptions {
+            fail_on: Some(&fail_xmp),
+            fail_rollback: Some(&fail_rb),
+            on_moved: &on_moved,
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        // The raw is stuck at the destination, so its edit stays with it
+        // and only the XMP that never left is reported behind.
+        assert_eq!(res.moved, vec![(raw.clone(), dest_raw.clone())]);
+        assert_eq!(res.sidecars, 1);
+        assert!(res.skipped.is_empty());
+        assert!(res.rollback_left.is_empty());
+        assert_eq!(res.sidecars_left.len(), 1);
+        assert_eq!(res.sidecars_left[0].0, xmp);
+        assert!(dest_raw.exists() && !raw.exists());
+        assert_eq!(std::fs::read(&dest_gcd).unwrap(), b"gcd");
+        assert!(!gcd.exists());
+        assert!(xmp.exists());
+        assert_eq!(seen.lock().unwrap().len(), 1);
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn stuck_renamed_raw_finishes_its_copied_sidecars_and_reports_sources_left() {
+        let root = scratch("stuck-mixed");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let raw = src.join("IMG_0070.CR3");
+        let gcd = Sidecar::path_in(&raw, Placement::Beside);
+        let xmp = src.join("IMG_0070.xmp");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(&gcd, b"gcd").unwrap();
+        std::fs::write(&xmp, b"xmp").unwrap();
+
+        let dest_raw = dst.join("IMG_0070.CR3");
+        let dest_gcd = Sidecar::path_in(&dest_raw, Placement::Beside);
+        // The raw is renamed, the sidecar copied as if across drives, and
+        // the XMP fails; then the raw cannot go back and the copied
+        // sidecar's source cannot be removed.
+        let copy_gcd = |p: &Path| p == gcd;
+        let fail_xmp = |p: &Path| (p == xmp).then(|| "i/o error".to_string());
+        let fail_rb = |p: &Path| (p == dest_raw).then(|| "drive unplugged".to_string());
+        let fail_rm = |p: &Path| (p == gcd).then(|| "permission denied".to_string());
+        let opts = MoveOptions {
+            copy_on: Some(&copy_gcd),
+            fail_on: Some(&fail_xmp),
+            fail_rollback: Some(&fail_rb),
+            fail_remove: Some(&fail_rm),
+            ..MoveOptions::default()
+        };
+        let res = move_to_folder_with(
+            std::slice::from_ref(&raw),
+            std::slice::from_ref(&raw),
+            &dst,
+            false,
+            &opts,
+        );
+        assert_eq!(res.moved, vec![(raw.clone(), dest_raw.clone())]);
+        assert_eq!(res.sidecars, 1);
+        assert_eq!(
+            res.sources_left,
+            vec![(gcd.clone(), "permission denied".to_string())]
+        );
+        assert_eq!(res.sidecars_left.len(), 1);
+        assert_eq!(res.sidecars_left[0].0, xmp);
+        assert!(res.rollback_left.is_empty());
+        assert_eq!(std::fs::read(&dest_gcd).unwrap(), b"gcd");
+        assert!(gcd.exists() && xmp.exists() && !raw.exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn a_panic_mid_copy_keeps_earlier_outcomes_and_leaves_no_temporary() {
+        let root = scratch("panic-mid-copy");
+        let src = root.join("src");
+        let dst = root.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        std::fs::write(&a, b"src-a").unwrap();
+        std::fs::write(dst.join("A.CR3"), b"dst-a").unwrap();
+        std::fs::write(&b, vec![7u8; 4096]).unwrap();
+
+        // B's first beat is before it is staged, the second once a chunk
+        // is written to its temporary.
+        let beats = std::sync::atomic::AtomicUsize::new(0);
+        let beat = || {
+            if beats.fetch_add(1, Ordering::Relaxed) == 1 {
+                panic!("simulated panic mid-copy");
+            }
+        };
+        let opts = MoveOptions {
+            force_copy: true,
+            beat: &beat,
+            ..MoveOptions::default()
+        };
+        let mut out = MoveResult::default();
+        let list = vec![a.clone(), b.clone()];
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            move_into(&list, &list, &dst, false, &opts, &mut out);
+        }));
+        assert!(caught.is_err());
+        assert_eq!(out.skipped.len(), 1);
+        assert_eq!(out.skipped[0].0, a);
+        assert!(out.moved.is_empty());
+        assert!(b.exists());
+        let names: Vec<String> = std::fs::read_dir(&dst)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec!["A.CR3".to_string()], "no temporary left");
 
         greycard_core::testing::remove_dir_retry(&root);
     }

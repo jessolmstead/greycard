@@ -2943,6 +2943,11 @@ msgstr "在 200% 及以上显示实际像素"
 msgid "One section open at a time"
 msgstr "一次只展开一个部分"
 
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"
@@ -7440,6 +7445,10 @@ msgid "finishing the move... the window closes once it has landed"
 msgstr "正在完成 {}...导入完成后窗口会关闭"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "frames cannot be moved into an archive root"
 msgstr ""
 
@@ -7500,6 +7509,11 @@ msgstr[0] "正在导入 {n} 张照片..."
 #, fuzzy
 msgid "the move could not be started; nothing was moved"
 msgstr "无法开始移除；未移除任何内容"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move stopped on an error"
+msgstr "已在浏览器中打开指南"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
 #, fuzzy

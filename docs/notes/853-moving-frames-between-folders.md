@@ -70,3 +70,24 @@ roots, or a parent folder with subfolders).
 Left: moving whole folders (with destination merge prompt) is deferred
 to a follow-up PR; canceling a move mid-batch is currently wired to
 window close rather than a dedicated Cancel button on the status line.
+
+## After the review
+
+Before the release we tightened five things. A raw copied across
+drives whose copy cannot be removed again is reported as left at the
+destination, never as moved: its source was not touched. On one drive
+a rollback puts the raw back first, and when that fails the sidecars
+stay at the destination with it and the frame counts as moved, so an
+edit is never parted from its raw unsaid. Frames in an archive root
+are refused as sources, by drag and by **Move to folder...**: a move
+out would take them from the backup. **Move to folder...** asks before
+crossing drives, as a drop does. And a panic in the move's thread is
+caught: what was recorded before it is still reported, the status says
+the move stopped on an error, every folder touched is read again, a
+half-written temporary is removed as the panic unwinds, and the window
+can close. After a panic a frame leaves the list only when its file is
+not found; any other error, a share gone quiet among them, keeps it
+with its edits.
+
+Left: the catalog row of the frame in hand at a panic is not carried
+over, so the next pass finds it as a new file at the destination.

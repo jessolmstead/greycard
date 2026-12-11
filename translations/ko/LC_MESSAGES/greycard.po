@@ -2951,6 +2951,11 @@ msgstr "200% 이상에서 실제 픽셀 표시"
 msgid "One section open at a time"
 msgstr "한 번에 한 섹션만 열기"
 
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"
@@ -7570,6 +7575,10 @@ msgid "finishing the move... the window closes once it has landed"
 msgstr "{} 마무리 중... 완료되면 창이 닫힙니다"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "frames cannot be moved into an archive root"
 msgstr ""
 
@@ -7630,6 +7639,11 @@ msgstr[0] "사진 {n}장 가져오는 중..."
 #, fuzzy
 msgid "the move could not be started; nothing was moved"
 msgstr "제거를 시작할 수 없습니다. 아무것도 제거되지 않았습니다"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move stopped on an error"
+msgstr "브라우저에서 가이드를 열었습니다"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
 #, fuzzy

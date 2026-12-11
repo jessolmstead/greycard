@@ -124,6 +124,40 @@ pub(crate) fn close_asked(st: &mut State, app: &App) -> bool {
     true
 }
 
+/// Each of `roots` as written and resolved, resolved once for every
+/// path [`under`] is asked about.
+fn resolved(roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    roots
+        .iter()
+        .map(|r| {
+            let rc = dunce::canonicalize(r).unwrap_or_else(|_| r.clone());
+            (r.clone(), rc)
+        })
+        .collect()
+}
+
+/// Whether `path` lies under any of `roots` (from [`resolved`]), as
+/// written or resolved.
+fn under(path: &Path, roots: &[(PathBuf, PathBuf)]) -> bool {
+    let path_c = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    roots
+        .iter()
+        .any(|(r, rc)| path.starts_with(r) || path_c.starts_with(rc))
+}
+
+/// Check that none of `frames` sits in an archive root: an archive is a
+/// backup, so taking a frame out of it is refused as putting one in is.
+fn sources_allowed(st: &State, frames: &[PathBuf]) -> Result<(), String> {
+    let archives = resolved(st.views.library.roots.archives());
+    if archives.is_empty() {
+        return Ok(());
+    }
+    if frames.iter().any(|f| under(f, &archives)) {
+        return Err(tr!("frames cannot be moved out of an archive root"));
+    }
+    Ok(())
+}
+
 /// Check that `dest` is allowed as a move destination: never inside an
 /// archive root, and when library roots are configured, always inside one
 /// of the non-archive roots so moved frames stay in the library with their
@@ -131,11 +165,7 @@ pub(crate) fn close_asked(st: &mut State, app: &App) -> bool {
 fn dest_allowed(st: &State, dest: &Path) -> Result<(), String> {
     let dest_c = dunce::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
     let archives = st.views.library.roots.archives();
-    let in_archive = archives.iter().any(|r| {
-        let rc = dunce::canonicalize(r).unwrap_or_else(|_| r.clone());
-        dest.starts_with(r) || dest_c.starts_with(&rc)
-    });
-    if in_archive {
+    if under(dest, &resolved(archives)) {
         return Err(tr!("frames cannot be moved into an archive root"));
     }
     let roots = st.views.library.roots.list();
@@ -165,6 +195,10 @@ fn dest_is_offline(st: &State, dest: &Path) -> bool {
 
 /// Whether moving any of `frames` into `dest` crosses drives or filesystems.
 fn crosses_drives(frames: &[PathBuf], dest: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(cross) = tests::CROSS.with(std::cell::Cell::get) {
+        return cross;
+    }
     frames.iter().any(|f| {
         let parent = f
             .parent()
@@ -227,6 +261,10 @@ pub(crate) fn ask(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             .iter()
             .filter_map(|&i| st.files.get(i).cloned())
             .collect();
+        if let Err(why) = sources_allowed(&st, &frames) {
+            app.set_status(why.into());
+            return;
+        }
         let start = frames
             .first()
             .and_then(|f| f.parent())
@@ -251,16 +289,60 @@ pub(crate) fn ask(app: &App, state: &Rc<Shared>, _worker: &Rc<Worker>) {
             ) else {
                 return;
             };
-            match chosen {
-                Ok(Some(dest)) => start_move(&mut state.borrow_mut(), &app, &worker, frames, dest),
-                Ok(None) => app.set_status(tr!("move canceled").into()),
-                Err(e) => {
-                    tracing::warn!("file chooser: {e:#}");
-                    app.set_status(chooser::chooser_failed(&e).into());
-                }
-            }
+            picked(&mut state.borrow_mut(), &app, &worker, frames, chosen);
         });
     });
+}
+
+/// The folder chooser's answer for Move to folder...: a chosen folder
+/// goes through [`begin`], so it is checked and asked about as a drop is.
+fn picked(
+    st: &mut State,
+    app: &App,
+    worker: &Worker,
+    frames: Vec<PathBuf>,
+    chosen: anyhow::Result<Option<PathBuf>>,
+) {
+    match chosen {
+        Ok(Some(dest)) => begin(st, app, worker, frames, dest),
+        Ok(None) => app.set_status(tr!("move canceled").into()),
+        Err(e) => {
+            tracing::warn!("file chooser: {e:#}");
+            app.set_status(chooser::chooser_failed(&e).into());
+        }
+    }
+}
+
+/// Start moving `frames` into `dest` from a drop or the folder chooser:
+/// check the move, then ask first when it crosses drives.
+fn begin(st: &mut State, app: &App, worker: &Worker, frames: Vec<PathBuf>, dest: PathBuf) {
+    if let Err(why) = check(st, &frames, &dest) {
+        app.set_status(why.into());
+        return;
+    }
+    if crosses_drives(&frames, &dest) {
+        open_confirm(st, app, frames, dest);
+    } else {
+        start_move(st, app, worker, frames, dest);
+    }
+}
+
+/// Why moving `frames` into `dest` cannot start now, if it cannot.
+fn check(st: &State, frames: &[PathBuf], dest: &Path) -> Result<(), String> {
+    if st.sheets.deleting.is_some() {
+        return Err(tr!("a delete is still under way"));
+    }
+    if st.sheets.moving.is_some() {
+        return Err(tr!("a move is still under way"));
+    }
+    if dest_is_offline(st, dest) {
+        return Err(tr!("that folder is offline"));
+    }
+    dest_allowed(st, dest)?;
+    if frames.is_empty() {
+        return Err(tr!("no frame to move"));
+    }
+    sources_allowed(st, frames)
 }
 
 /// Resolve the files that dragging display row `source_row` would move:
@@ -296,32 +378,8 @@ pub(crate) fn drag_count(st: &State, source_row: i32) -> i32 {
 /// the destination and asks for confirmation before starting a cross-drive
 /// copy.
 fn handle_drop(st: &mut State, app: &App, worker: &Worker, source_row: i32, dest: PathBuf) {
-    if st.sheets.deleting.is_some() {
-        app.set_status(tr!("a delete is still under way").into());
-        return;
-    }
-    if st.sheets.moving.is_some() {
-        app.set_status(tr!("a move is still under way").into());
-        return;
-    }
-    if dest_is_offline(st, &dest) {
-        app.set_status(tr!("that folder is offline").into());
-        return;
-    }
-    if let Err(why) = dest_allowed(st, &dest) {
-        app.set_status(why.into());
-        return;
-    }
     let frames = drag_frames(st, source_row);
-    if frames.is_empty() {
-        app.set_status(tr!("no frame to move").into());
-        return;
-    }
-    if crosses_drives(&frames, &dest) {
-        open_confirm(st, app, frames, dest);
-    } else {
-        start_move(st, app, worker, frames, dest);
-    }
+    begin(st, app, worker, frames, dest);
 }
 
 /// Handle dropping a dragged frame (or selection) onto row `folder_row`
@@ -364,33 +422,64 @@ pub(crate) struct Job {
     cancel: Arc<AtomicBool>,
     done: Arc<AtomicUsize>,
     bytes: Arc<AtomicU64>,
+    /// Test hook: the move's beat, to panic mid-frame.
+    #[cfg(test)]
+    beat: Option<Box<dyn Fn()>>,
 }
 
 impl Job {
-    fn run_with(self, on_moved: move_frames::OnMoved<'_>) -> (PathBuf, MoveResult) {
+    /// Run the move, writing each frame's outcome into `out` as it goes.
+    fn run_into(&self, on_moved: move_frames::OnMoved<'_>, out: &mut MoveResult) {
+        #[cfg(test)]
+        let beat: &dyn Fn() = self.beat.as_deref().unwrap_or(&|| {});
+        #[cfg(not(test))]
+        let beat: &dyn Fn() = &|| {};
         #[allow(clippy::needless_update)]
         let opts = MoveOptions {
             far: self.far,
             cancel: Some(&self.cancel),
             done: Some(&self.done),
             bytes: Some(&self.bytes),
-            beat: &|| {},
+            beat,
             on_moved,
             ..MoveOptions::default()
         };
-        let res = move_frames::move_to_folder_with(
+        move_frames::move_into(
             &self.chosen,
             &self.listed,
             &self.dest,
             self.apart,
             &opts,
+            out,
         );
-        (self.dest, res)
     }
 
     #[cfg(test)]
     fn run(self) -> (PathBuf, MoveResult) {
-        self.run_with(&|_| {})
+        let mut out = MoveResult::default();
+        self.run_into(&|_| {}, &mut out);
+        (self.dest, out)
+    }
+
+    /// Run the move, and if it panics, keep every outcome written before
+    /// the panic and mark the result failed, so [`land`] still runs: it
+    /// reports what happened, asks for fresh looks at the folders, and
+    /// clears the in-flight guard that keeps the window from closing.
+    fn run_guarded(self, on_moved: move_frames::OnMoved<'_>) -> (PathBuf, MoveResult) {
+        let mut out = MoveResult::default();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.run_into(on_moved, &mut out);
+        }));
+        if let Err(panic) = caught {
+            let why = panic
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            tracing::error!("move to {}: stopped on a panic: {why}", self.dest.display());
+            out.failed = true;
+        }
+        (self.dest, out)
     }
 }
 
@@ -402,24 +491,8 @@ pub(crate) fn start_move(
     frames: Vec<PathBuf>,
     dest: PathBuf,
 ) {
-    if st.sheets.deleting.is_some() {
-        app.set_status(tr!("a delete is still under way").into());
-        return;
-    }
-    if st.sheets.moving.is_some() {
-        app.set_status(tr!("a move is still under way").into());
-        return;
-    }
-    if dest_is_offline(st, &dest) {
-        app.set_status(tr!("that folder is offline").into());
-        return;
-    }
-    if let Err(why) = dest_allowed(st, &dest) {
+    if let Err(why) = check(st, &frames, &dest) {
         app.set_status(why.into());
-        return;
-    }
-    if frames.is_empty() {
-        app.set_status(tr!("no frame to move").into());
         return;
     }
     // Flush any pending develop save for the currently open frame before
@@ -482,6 +555,8 @@ pub(crate) fn start_move(
         cancel,
         done,
         bytes,
+        #[cfg(test)]
+        beat: None,
     };
     if !send_off(app, job) {
         st.sheets.moving = None;
@@ -513,7 +588,7 @@ fn send_off(app: &App, job: Job) -> bool {
     let spawned = std::thread::Builder::new()
         .name("greycard move".into())
         .spawn(move || {
-            let (dest, result) = job.run_with(&|pairs| {
+            let (dest, result) = job.run_guarded(&|pairs| {
                 let pairs = pairs.to_vec();
                 let _ = slint::invoke_from_event_loop(move || {
                     let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
@@ -632,9 +707,9 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
     }
 
     let in_flight = st.sheets.moving.take();
-    let (dirty, recorded, closing) = match in_flight {
-        Some(m) => (m.dirty, m.recorded, m.closing),
-        None => (HashMap::new(), HashSet::new(), false),
+    let (planned, dirty, recorded, closing) = match in_flight {
+        Some(m) => (m.planned, m.dirty, m.recorded, m.closing),
+        None => (HashSet::new(), HashMap::new(), HashSet::new(), false),
     };
 
     for (path, why) in &result.skipped {
@@ -642,7 +717,9 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
     }
 
     let shown_dest = dunce::simplified(&dest).display().to_string();
-    let mut status = if result.moved.is_empty() {
+    let mut status = if result.failed {
+        tr!("the move stopped on an error")
+    } else if result.moved.is_empty() {
         if result.canceled {
             tr!("move canceled")
         } else {
@@ -699,7 +776,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
             why = why
         ));
     }
-    if result.canceled && !result.moved.is_empty() {
+    if result.canceled && !result.failed && !result.moved.is_empty() {
         status.push_str(&tr!("; stopped early"));
     }
     tracing::info!("move: {status}");
@@ -743,14 +820,6 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         }
     }
 
-    if result.moved.is_empty() {
-        app.set_status(status.into());
-        if closing {
-            let _ = slint::quit_event_loop();
-        }
-        return;
-    }
-
     // Tell the indexer about any moves not already recorded per-frame so
     // catalog rows keep their IDs (preserving versions, keywords, and looks),
     // then ask for folder passes on every touched folder so tree counts and
@@ -766,14 +835,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         if !unrecorded.is_empty() {
             indexer.moved(unrecorded);
         }
-        let mut folders: Vec<PathBuf> = Vec::new();
-        for (from, to) in &result.moved {
-            for dir in [from.parent(), to.parent()].into_iter().flatten() {
-                if !folders.iter().any(|f| f == dir) {
-                    folders.push(dir.to_path_buf());
-                }
-            }
-        }
+        let folders = rescan_folders(&planned, &dest, &result);
         if !folders.is_empty() {
             indexer.asker().changes(
                 folders
@@ -791,7 +853,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         .collect();
 
     if matched.is_empty() {
-        app.set_status(status.into());
+        app.set_status(status.clone().into());
     } else if dest_in_view(st, &dest) {
         let indices: Vec<usize> = matched.iter().map(|(i, _)| *i).collect();
         // Stacks are per-folder, so moved frames leave their old folder's stack.
@@ -801,15 +863,64 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         }
         crate::tree::loose_changed(st, app);
         let _ = rebuild_browser(st, app);
-        app.set_status(status.into());
+        app.set_status(status.clone().into());
     } else {
         let gone: Vec<usize> = matched.into_iter().map(|(i, _)| i).collect();
-        drop_files(st, app, worker, &gone, status);
+        drop_files(st, app, worker, &gone, status.clone());
+    }
+
+    // A move that stopped on an error may have taken the frame in hand
+    // from its folder without reporting it: the window lets go of any
+    // planned frame no longer where it was listed.
+    if result.failed {
+        let vanished: Vec<usize> = st
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| planned.contains(*f) && gone(f))
+            .map(|(i, _)| i)
+            .collect();
+        if !vanished.is_empty() {
+            drop_files(st, app, worker, &vanished, status);
+        }
     }
 
     if closing {
         let _ = slint::quit_event_loop();
     }
+}
+
+/// Whether `path` is surely not there: only a not-found answer counts,
+/// so a frame on a share that just dropped stays listed with its edits.
+fn gone(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The folders a landed move asks the indexer to look at again: those
+/// each moved frame left and reached, and after a move that stopped on an
+/// error, every planned frame's folder and the destination too, since the
+/// frame in hand may be split between them.
+fn rescan_folders(planned: &HashSet<PathBuf>, dest: &Path, result: &MoveResult) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = Vec::new();
+    let mut add = |dir: &Path| {
+        if !dir.as_os_str().is_empty() && !folders.iter().any(|f| f == dir) {
+            folders.push(dir.to_path_buf());
+        }
+    };
+    for (from, to) in &result.moved {
+        for dir in [from.parent(), to.parent()].into_iter().flatten() {
+            add(dir);
+        }
+    }
+    if result.failed {
+        let mut sources: Vec<&Path> = planned.iter().filter_map(|f| f.parent()).collect();
+        sources.sort();
+        for dir in sources {
+            add(dir);
+        }
+        add(dest);
+    }
+    folders
 }
 
 #[cfg(test)]
@@ -822,6 +933,8 @@ mod tests {
 
     thread_local! {
         pub(super) static SENT: RefCell<Vec<Job>> = const { RefCell::new(Vec::new()) };
+        /// Whether a move crosses drives, for tests that need one to.
+        pub(super) static CROSS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1270,6 +1383,257 @@ mod tests {
         }
         land_all(&mut state.borrow_mut(), &app, &worker);
         assert!(lib_b.join("A.CR3").exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn frames_in_an_archive_root_are_not_moved_out() {
+        let root = scratch("archive-source");
+        let lib = root.join("lib");
+        let archive = root.join("archive");
+        std::fs::create_dir_all(&lib).unwrap();
+        std::fs::create_dir_all(&archive).unwrap();
+
+        let a = archive.join("A.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+
+        let app = window(1);
+        let (state, worker) = state_for(&app, vec![a.clone()]);
+        {
+            let mut st = state.borrow_mut();
+            let _ = st.views.library.roots.add(&lib).unwrap();
+            let _ = st.views.library.roots.add(&archive).unwrap();
+            let archive_root = st.views.library.roots.list().last().unwrap().clone();
+            assert!(st.views.library.roots.set_archive(&archive_root, true));
+            let _ = rebuild_browser(&mut st, &app);
+
+            // Move to folder... lands here once a folder is chosen.
+            begin(&mut st, &app, &worker, vec![a.clone()], lib.clone());
+            assert!(st.sheets.moving.is_none());
+            assert_eq!(
+                app.get_status(),
+                "frames cannot be moved out of an archive root"
+            );
+
+            // A drop is refused the same way.
+            app.set_status("".into());
+            drop_on_root(&mut st, &app, &worker, 0, &lib.to_string_lossy());
+            assert!(st.sheets.moving.is_none());
+            assert!(st.sheets.move_confirm.is_none());
+            assert_eq!(
+                app.get_status(),
+                "frames cannot be moved out of an archive root"
+            );
+            st.current = Some(0);
+        }
+        // Move to folder... refuses before the chooser opens.
+        app.set_status("".into());
+        ask(&app, &state, &worker);
+        assert_eq!(
+            app.get_status(),
+            "frames cannot be moved out of an archive root"
+        );
+        assert!(SENT.with(|s| s.borrow().is_empty()));
+        assert!(a.exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn a_chosen_folder_on_another_drive_asks_first() {
+        let root = scratch("chosen-cross-drive");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+
+        let app = window(1);
+        let (state, worker) = state_for(&app, vec![a.clone()]);
+        CROSS.with(|c| c.set(Some(true)));
+        {
+            let mut st = state.borrow_mut();
+            begin(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+            assert!(app.get_move_confirm_open());
+            assert!(st.sheets.moving.is_none());
+            confirm_answered(&mut st, &app, &worker, true);
+            assert!(st.sheets.moving.is_some());
+        }
+        CROSS.with(|c| c.set(None));
+        land_all(&mut state.borrow_mut(), &app, &worker);
+        assert!(dst.join("A.CR3").exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn a_panicking_move_still_lands_and_frees_the_window_to_close() {
+        let root = scratch("panic-guard");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+        std::fs::write(&b, b"raw-b").unwrap();
+
+        let app = window(2);
+        let (state, worker) = state_for(&app, vec![a.clone(), b.clone()]);
+        start_move(
+            &mut state.borrow_mut(),
+            &app,
+            &worker,
+            vec![a.clone(), b.clone()],
+            dst.clone(),
+        );
+        let job = SENT.with(|s| s.borrow_mut().pop()).unwrap();
+        let (dest, res) = job.run_guarded(&|_| panic!("simulated move thread panic"));
+        assert_eq!(res.moved, vec![(a.clone(), dst.join("A.CR3"))]);
+        assert!(res.failed && !res.canceled);
+        land(&mut state.borrow_mut(), &app, &worker, dest, res);
+
+        assert_eq!(app.get_status(), "the move stopped on an error");
+        assert!(state.borrow().sheets.moving.is_none());
+        assert!(!close_asked(&mut state.borrow_mut(), &app));
+        assert_eq!(state.borrow().files, vec![b.clone()]);
+        assert!(b.exists());
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn a_panic_mid_frame_keeps_earlier_leftovers_and_rescans_every_folder() {
+        let root = scratch("panic-mid-frame");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        // A is taken at the destination, so it is left where it was; B's
+        // raw is renamed and the move panics on its sidecar.
+        let a = src.join("A.CR3");
+        let b = src.join("B.CR3");
+        let b_gcd = Sidecar::path_in(&b, Placement::Beside);
+        std::fs::write(&a, b"raw-a").unwrap();
+        std::fs::write(dst.join("A.CR3"), b"other-a").unwrap();
+        std::fs::write(&b, b"raw-b").unwrap();
+        std::fs::write(&b_gcd, b"gcd-b").unwrap();
+
+        let app = window(2);
+        let (state, worker) = state_for(&app, vec![a.clone(), b.clone()]);
+        start_move(
+            &mut state.borrow_mut(),
+            &app,
+            &worker,
+            vec![a.clone(), b.clone()],
+            dst.clone(),
+        );
+        let mut job = SENT.with(|s| s.borrow_mut().pop()).unwrap();
+        // B's first beat is before its raw, the second before its sidecar.
+        let beats = std::cell::Cell::new(0);
+        job.beat = Some(Box::new(move || {
+            beats.set(beats.get() + 1);
+            if beats.get() == 2 {
+                panic!("simulated panic mid-frame");
+            }
+        }));
+        let (dest, res) = job.run_guarded(&|_| {});
+        assert!(res.failed);
+        assert!(res.moved.is_empty());
+        assert_eq!(res.skipped.len(), 1);
+        assert_eq!(res.skipped[0].0, a);
+        assert!(dst.join("B.CR3").exists() && b_gcd.exists());
+
+        let planned: HashSet<PathBuf> = [a.clone(), b.clone()].into_iter().collect();
+        assert_eq!(
+            rescan_folders(&planned, &dest, &res),
+            vec![src.clone(), dst.clone()]
+        );
+
+        land(&mut state.borrow_mut(), &app, &worker, dest, res);
+        let status = app.get_status().to_string();
+        assert!(
+            status.starts_with("the move stopped on an error; 1 left where it was ("),
+            "got: {status}"
+        );
+        assert!(!status.contains("stopped early") && !status.contains("canceled"));
+        let st = state.borrow();
+        assert!(st.sheets.moving.is_none());
+        // B's raw left its folder unreported, so the window lets it go.
+        assert_eq!(st.files, vec![a.clone()]);
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn only_a_frame_not_found_counts_as_gone() {
+        let root = scratch("gone");
+        let here = root.join("A.CR3");
+        std::fs::write(&here, b"raw").unwrap();
+        assert!(!gone(&here));
+        assert!(gone(&root.join("B.CR3")));
+        // Errors other than not-found (a share that dropped answers with
+        // one) keep the frame: a file standing in for a folder, and an
+        // unreadable folder.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(!gone(&here.join("C.CR3")));
+            let shut = root.join("shut");
+            std::fs::create_dir_all(&shut).unwrap();
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let denied = std::fs::symlink_metadata(shut.join("D.CR3"));
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if let Err(e) = denied
+                && e.kind() == std::io::ErrorKind::PermissionDenied
+            {
+                std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+                let shut_gone = gone(&shut.join("D.CR3"));
+                std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o755)).unwrap();
+                assert!(!shut_gone);
+            }
+        }
+
+        greycard_core::testing::remove_dir_retry(&root);
+    }
+
+    #[test]
+    fn a_folder_picked_for_move_to_folder_goes_through_the_same_checks() {
+        let root = scratch("picked-folder");
+        let src = root.join("src");
+        let dst = root.join("dest");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        let a = src.join("A.CR3");
+        std::fs::write(&a, b"raw-a").unwrap();
+
+        let app = window(1);
+        let (state, worker) = state_for(&app, vec![a.clone()]);
+        let mut st = state.borrow_mut();
+        picked(&mut st, &app, &worker, vec![a.clone()], Ok(None));
+        assert_eq!(app.get_status(), "move canceled");
+
+        CROSS.with(|c| c.set(Some(true)));
+        picked(
+            &mut st,
+            &app,
+            &worker,
+            vec![a.clone()],
+            Ok(Some(dst.clone())),
+        );
+        CROSS.with(|c| c.set(None));
+        assert!(app.get_move_confirm_open());
+        assert!(st.sheets.moving.is_none());
+        confirm_answered(&mut st, &app, &worker, false);
+        assert!(SENT.with(|s| s.borrow().is_empty()));
+        assert!(a.exists());
+        drop(st);
 
         greycard_core::testing::remove_dir_retry(&root);
     }

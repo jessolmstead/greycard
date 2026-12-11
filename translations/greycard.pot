@@ -2944,7 +2944,6 @@ msgstr ""
 msgid "One section open at a time"
 msgstr ""
 
-#. Interface: the panels' edge arrows
 #. show only under the pointer
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Hide panel arrows until hovered"
@@ -7502,6 +7501,10 @@ msgid "finishing the move... the window closes once it has landed"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "frames cannot be moved into an archive root"
 msgstr ""
 
@@ -7553,6 +7556,10 @@ msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/move_frames.rs
 msgid "the move could not be started; nothing was moved"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+msgid "the move stopped on an error"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/move_frames.rs

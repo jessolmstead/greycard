@@ -2984,6 +2984,11 @@ msgstr "Mostra i pixel reali dal 200% in su"
 msgid "One section open at a time"
 msgstr "Una sezione aperta alla volta"
 
+#. show only under the pointer
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Hide panel arrows until hovered"
+msgstr ""
+
 #. their first order, after dragging them
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Reset section order"
@@ -7828,6 +7833,10 @@ msgid "finishing the move... the window closes once it has landed"
 msgstr "completamento di {}... la finestra si chiude quando è finito"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
+msgid "frames cannot be moved out of an archive root"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/move_frames.rs
 msgid "frames cannot be moved into an archive root"
 msgstr ""
 
@@ -7890,6 +7899,11 @@ msgstr[1] "importazione di {n} foto..."
 #, fuzzy
 msgid "the move could not be started; nothing was moved"
 msgstr "non è stato possibile avviare la rimozione; non è stato rimosso nulla"
+
+#: crates/greycard-ui/src/panel/move_frames.rs
+#, fuzzy
+msgid "the move stopped on an error"
+msgstr "la guida è aperta nel browser"
 
 #: crates/greycard-ui/src/panel/move_frames.rs
 #, fuzzy
