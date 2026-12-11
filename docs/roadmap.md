@@ -22,10 +22,6 @@ working, and what testers report against 0.14.0 is fixed.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] The viewport's own upload on a card out of memory: it has no
-      processor path and still ends the process; put the picture up
-      reduced (§851; built on a branch, the wording of a reduced
-      preview undecided)
 - [ ] By hand on Windows, before the cut: the installer given a
       folder on another drive installs there, greycard starts, an
       upgrade asks nothing, and the uninstall takes the folder and

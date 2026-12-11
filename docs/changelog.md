@@ -7,7 +7,8 @@ design note behind it.
 
 ### Develop
 
-- A graphics card out of memory no longer fails the develop with "the worker panicked": that picture is developed on the processor
+- A graphics card out of memory no longer fails the develop with "the worker panicked" or closes greycard: that picture is
+  developed on the processor, and shown smaller when the card has no room for it
   (issue 195, [§851](https://github.com/jessolmstead/greycard/blob/master/docs/notes/851-a-card-out-of-memory-steps-down.md)).
 - **Texture**, **Clarity**, and **Structure** run about twice as quick on the graphics card
   ([pull request 392](https://github.com/jessolmstead/greycard/pull/392),

@@ -335,6 +335,21 @@ pub struct Renderer {
     /// so a develop of the same frame again is not said again; none
     /// once a picture that fits went up.
     reduced_said: Option<((u32, u32), u32)>,
+    /// The last picture size the card had no room to put up, and the
+    /// while one as large goes up reduced at once ([`Self::upload`]).
+    shortage: greycard_gpu::Shortage,
+    /// The texels the card last had room for, after it had none for a
+    /// picture: while the shortage holds, a picture as large goes up no
+    /// larger than this, whatever its own size.
+    short_fit: u64,
+    /// The picture's own size and the factor it went up reduced by for
+    /// want of room, past what the device's side asks: what the planes
+    /// beside it are reduced by too ([`Self::source_factor`]).
+    stepped: Option<((u32, u32), u32)>,
+    /// A test's card that refuses an upload of this many texels or
+    /// more, its texture asked past the device's side; none at zero.
+    #[cfg(any(test, feature = "testing"))]
+    refuse_upload_from: u64,
     /// The source holds encoded sRGB bytes rather than the engine's
     /// linear picture: the camera's JPEG, shown through the monitor's
     /// table alone.
@@ -781,6 +796,11 @@ impl Renderer {
             full: (1, 1),
             most_side: device.limits().max_texture_dimension_2d.max(1),
             reduced_said: None,
+            shortage: Default::default(),
+            short_fit: u64::MAX,
+            stepped: None,
+            #[cfg(any(test, feature = "testing"))]
+            refuse_upload_from: 0,
             encoded: false,
             target: None,
             lut,
@@ -858,3 +878,9 @@ type HeldPlanes = (
 /// The display texture's format: plain bytes, encoded by the shader,
 /// because Slint's renderer shows every texture's bytes as they are.
 const TARGET_FORMAT: gpu::TextureFormat = gpu::TextureFormat::Rgba8Unorm;
+
+/// The shortest long side a developed picture is taken down to for want
+/// of the card's room: about a laptop screen's width, so a reduced
+/// picture still fills the window at fit. A card with no room even then
+/// keeps the picture it had up.
+pub const FLOOR_SIDE: u32 = 1024;
