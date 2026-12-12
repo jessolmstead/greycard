@@ -896,8 +896,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
-"compare · Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
+"· Enter develops"
 msgstr ""
 "1-5 sterren · P markeren · X afwijzen · U vlag verwijderen · 6-9 label · "
 "Space 1:1 · V vergelijken · Enter ontwikkelt"
@@ -1633,11 +1633,6 @@ msgstr "Demozaïek"
 msgid "excluded"
 msgstr "uitgesloten"
 
-#. Filter bar: the rating row
-#: crates/greycard-slint/ui/panel/filter.slint
-msgid "Stars"
-msgstr "Sterren"
-
 #. Filter bar: the rating's two modes
 #: crates/greycard-slint/ui/panel/filter.slint
 msgid "exactly"
@@ -1672,6 +1667,73 @@ msgstr "{} van {}"
 #: crates/greycard-slint/ui/panel/filter.slint
 msgid "Save..."
 msgstr "Bewaar..."
+
+#. The Library filter's tab: flags, stars, labels and the kind
+#: crates/greycard-slint/ui/panel/filter.slint
+msgid "Attribute"
+msgstr ""
+
+#. The Library filter's label, before its sections' toggles
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "Filters"
+msgstr "Filter"
+
+#. The Attribute section's Type menu: every file but a raw
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "Not raw"
+msgstr "Niet nu"
+
+#. The Attribute section: the file types' menu, to a screen reader
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "File type"
+msgstr "Bestand"
+
+#. The Attribute section's Type menu: every file type shown
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "All"
+msgstr "Alles"
+
+#. Filter bar: take every filter off
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "Clear the filter"
+msgstr "Uit het bestand"
+
+#. Named for a screen reader: the Metadata section's add button
+#: crates/greycard-slint/ui/panel/filter.slint
+msgid "Add column"
+msgstr ""
+
+#. A Metadata column's menu
+#: crates/greycard-slint/ui/panel/filter.slint
+#, fuzzy
+msgid "Remove column"
+msgstr "Uit {} verwijderen"
+
+#. A Metadata column's header: the menu of facets it can show
+#: crates/greycard-slint/ui/panel/filter.slint
+msgid "Column: {}"
+msgstr ""
+
+#. Spoken: a Library filter tab whose criteria apply while it is shut
+#: crates/greycard-slint/ui/panel/filter.slint
+msgid "in use"
+msgstr ""
+
+#. The saved filters' button: keep the filter on show under a name
+#: crates/greycard-slint/ui/widgets/filter-presets.slint
+#, fuzzy
+msgid "Save current filter..."
+msgstr "Naar deze map:"
+
+#. Named for a screen reader: the saved filters' dropdown
+#: crates/greycard-slint/ui/widgets/filter-presets.slint
+msgid "Saved filter"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/folders.slint
 msgid "FOLDERS"
@@ -3894,21 +3956,6 @@ msgstr "Camera"
 
 #. Filter bar: a facet's chip
 #: crates/greycard-ui/src/filter.rs
-msgid "Kind"
-msgstr "Soort"
-
-#. Filter bar: a facet's chip, the focal length
-#: crates/greycard-ui/src/filter.rs
-msgid "Focal"
-msgstr "Brandpunt"
-
-#. Filter bar: a facet's chip, the capture day
-#: crates/greycard-ui/src/filter.rs
-msgid "Day"
-msgstr "Dag"
-
-#. Filter bar: a facet's chip
-#: crates/greycard-ui/src/filter.rs
 msgid "Keyword"
 msgstr "Trefwoord"
 
@@ -3957,10 +4004,6 @@ msgid "lens {}"
 msgstr "lens {}"
 
 #: crates/greycard-ui/src/filter.rs
-msgid "kind {}"
-msgstr "soort {}"
-
-#: crates/greycard-ui/src/filter.rs
 msgid "style {}"
 msgstr "stijl {}"
 
@@ -3979,6 +4022,21 @@ msgstr "alle foto's"
 #: crates/greycard-ui/src/filter.rs
 msgid "{} or {last}"
 msgstr "{} of {last}"
+
+#: crates/greycard-ui/src/filter.rs
+#, fuzzy
+msgid "file type {}"
+msgstr "{} verwijderen?"
+
+#. Filter bar: a facet's chip, the capture day
+#: crates/greycard-ui/src/filter.rs
+msgid "Date"
+msgstr ""
+
+#. Filter bar: a facet's chip, the focal length
+#: crates/greycard-ui/src/filter.rs
+msgid "Focal length"
+msgstr ""
 
 #: crates/greycard-ui/src/import.rs crates/greycard-ui/src/move_frames.rs
 msgid "{} is not a folder"
@@ -5645,8 +5703,8 @@ msgstr "{file} is niet geïmporteerd: {why}."
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} was not imported: there is a preset called \"{name}\" already."
 msgstr ""
-"{file} is niet geïmporteerd: er is al een voorinstelling met de naam \"{name}"
-"\"."
+"{file} is niet geïmporteerd: er is al een voorinstelling met de naam "
+"\"{name}\"."
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be written into the list: {why}."
@@ -6279,6 +6337,25 @@ msgid "a smart collection is saved from a root's view, not a collection's"
 msgstr ""
 "een slimme verzameling sla je op vanuit de weergave van een bronmap, niet "
 "van een verzameling"
+
+#: crates/greycard-ui/src/panel/collections.rs
+#, fuzzy
+msgid "Name is already in use."
+msgstr "{name} staat al aan"
+
+#: crates/greycard-ui/src/panel/collections.rs
+#, fuzzy
+msgid "Save filter"
+msgstr "De filterbalk tonen"
+
+#: crates/greycard-ui/src/panel/collections.rs
+#, fuzzy
+msgid "Delete saved filter {}?"
+msgstr "het filter opgeslagen als {name}"
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Your photos will not be affected."
+msgstr ""
 
 #. Two lines that say nothing: the same line twice, or a
 #. pair crossing at the center. Keep the tool in hand
@@ -10035,6 +10112,136 @@ msgstr "Controleren..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "de releasepagina is geopend in de browser: {url}"
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+#, fuzzy
+msgid "January"
+msgstr "Handmatig"
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "February"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "March"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "April"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+#, fuzzy
+msgid "May"
+msgstr "Dag"
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "June"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "July"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "August"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "September"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "October"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "November"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "December"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Monday"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Tuesday"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Wednesday"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Thursday"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Friday"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+#, fuzzy
+msgid "Saturday"
+msgstr "Verzadiging"
+
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "Sunday"
+msgstr ""
+
+#. The Date column's day row: the day of the month, and its weekday
+#: crates/greycard-ui/src/panel/filter_columns.rs
+msgid "{day} - {weekday}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "No filter"
+msgstr "Filter"
+
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "Save as smart collection..."
+msgstr "Het filter opslaan als slimme verzameling"
+
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "Delete “{}”..."
+msgstr "Verwijderen..."
+
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "filter saved as {name}"
+msgstr "het filter opgeslagen als {name}"
+
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "deleted the saved filter {name}"
+msgstr "de versie {name} verwijderd"
+
+#. The saved filters' dropdown: a filter set that no saved one is
+#: crates/greycard-ui/src/panel/filter_presets.rs
+#, fuzzy
+msgid "Custom filter"
+msgstr "Aangepast"
+
+#~ msgid "Stars"
+#~ msgstr "Sterren"
+
+#~ msgid "Kind"
+#~ msgstr "Soort"
+
+#~ msgid "Focal"
+#~ msgstr "Brandpunt"
+
+#~ msgid "Day"
+#~ msgstr "Dag"
+
+#~ msgid "kind {}"
+#~ msgstr "soort {}"
 
 #~ msgid "Not part of the edit."
 #~ msgstr "Geen deel van de bewerking."

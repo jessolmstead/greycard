@@ -47,10 +47,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use greycard_library::{Change, FacetCount, GIVE_UP_AFTER, Library, Report};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::filter::{self, Facet};
-use crate::{App, FacetChip, FacetRange, FacetRow, Shared, State, tr};
+use crate::{App, FacetChip, FacetRow, Shared, State, tr};
 
 /// How often a long pass tells the window how far it has got, so a
 /// facet fills in and a frame the filter does not want goes, while
@@ -67,10 +67,11 @@ const BACKGROUND_EVERY: Duration = Duration::from_secs(2);
 /// many minutes.
 const WALK_LOG_EVERY: Duration = Duration::from_secs(60);
 
-/// The most chips a facet's row offers; the chips on are kept past
-/// it. A zoom's focal lengths or a day of ISOs can run to dozens,
-/// and the rest are a term away in the text field (`focal:70`).
-pub(crate) const CHIPS_A_FACET: usize = 12;
+/// Maximum number of values listed in a facet column (sorted by count when
+/// capped; active values are always kept). Columns scroll, so this only
+/// bounds folders with thousands of keywords; remaining values are still
+/// searchable in the text field (`keyword:dusk`).
+pub(crate) const CHIPS_A_FACET: usize = 200;
 
 /// How long the window's reads wait on a lock before keeping the
 /// last answer.
@@ -3595,8 +3596,8 @@ fn counts_in_hand(
 /// Every facet's chips, in [`Facet::ALL`]'s order: each value among
 /// the frames the filter's other tests leave, with its count — the
 /// rule the meta rows keep (`filter::Counts`). ISO and the focal
-/// length have no chips: the CULLING section's ranges stand for them
-/// ([`facet_ranges`]), and they are not counted here. The EXIF facets are
+/// length have no chips: their Metadata columns list the folder's
+/// values ([`folder_values`]), and they are not counted here. The EXIF facets are
 /// one `GROUP BY` each on the index: the tests the frames in hand
 /// answer pick the rows (`within`), and the index's own tests, less
 /// the facet's, are the query's filter. The keyword and the kind are
@@ -3705,6 +3706,7 @@ pub(crate) fn chips_of(
             count: c.count as i32,
             on: on.contains(&c.value),
             out: out.contains(&c.value),
+            ..Default::default()
         })
         .collect();
     for value in on.iter().chain(out) {
@@ -3715,6 +3717,7 @@ pub(crate) fn chips_of(
                 count: 0,
                 on: on.contains(value),
                 out: out.contains(value),
+                ..Default::default()
             });
         }
     }
@@ -3762,29 +3765,16 @@ pub(crate) fn facet_rows(st: &State) -> Vec<FacetRow> {
                 name: crate::i18n::text(filter::facet_caption(facet)).into(),
                 code: filter::facet_slot(facet) as i32,
                 chips: ModelRc::new(VecModel::from(chips)),
+                tree: false,
                 inert,
             })
         })
         .collect()
 }
 
-/// The rows split for the grid's header, which has two: camera and
-/// lens, whose chips are long, then the rest, which are short, the
-/// kind first among them as it is in [`Facet::ALL`].
-pub(crate) fn split_facet_rows(rows: &[FacetRow]) -> (Vec<FacetRow>, Vec<FacetRow>) {
-    let long = |row: &FacetRow| {
-        [Facet::Camera, Facet::Lens]
-            .iter()
-            .any(|f| filter::facet_slot(*f) as i32 == row.code)
-    };
-    (
-        rows.iter().filter(|r| long(r)).cloned().collect(),
-        rows.iter().filter(|r| !long(r)).cloned().collect(),
-    )
-}
-
-/// A ranged facet's values over the whole folder, as the index counts
-/// them: not narrowed by the rest of the filter, as a chip row is, so
+/// The ranged facets' values, and the capture days, over the whole
+/// folder, as the index counts them: not narrowed by the rest of the
+/// filter, as a chip row is, so
 /// the stops stay put while the filter changes and the range's own
 /// ends never take values off it. The frames behind a closed stack are
 /// left out, as the chips' counts leave them. None until the index has
@@ -3792,7 +3782,7 @@ pub(crate) fn split_facet_rows(rows: &[FacetRow]) -> (Vec<FacetRow>, Vec<FacetRo
 /// alone, so it is kept against them and read again only when they
 /// change (another folder, a frame indexed, a stack opened or closed);
 /// a read that fails keeps the last answer and asks again next time.
-fn folder_values(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
+pub(crate) fn folder_values(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
     use std::hash::{Hash, Hasher};
     let Some(lib) = &st.views.index_reader else {
         return Vec::new();
@@ -3816,7 +3806,11 @@ fn folder_values(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
         return values.clone();
     }
     let mut values = Vec::new();
-    for (facet, _) in filter::RANGED {
+    // The ranged facets' values, and every capture day for the Date
+    // column's years, months and days: all of them, not a chip row's
+    // most counted.
+    let facets = filter::RANGED.iter().map(|(f, _)| *f).chain([Facet::Date]);
+    for facet in facets {
         match lib.facet_counts(facet, Some(&within), &greycard_library::Filter::default()) {
             Ok(counts) => values.push((facet, counts)),
             Err(e) => {
@@ -3827,57 +3821,6 @@ fn folder_values(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
     }
     *kept = Some((key, values.clone()));
     values
-}
-
-/// A ranged facet's row: the values in order, as shown and as a term
-/// writes them, and the ends the filter's text puts them at.
-pub(crate) fn range_of(facet: Facet, counts: &[FacetCount], text: &str) -> FacetRange {
-    let mut values: Vec<(f64, &FacetCount)> = counts
-        .iter()
-        .filter_map(|c| c.value.parse::<f64>().ok().map(|v| (v, c)))
-        .collect();
-    values.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let numbers: Vec<f64> = values.iter().map(|(v, _)| *v).collect();
-    let shown: Vec<SharedString> = values
-        .iter()
-        .map(|(_, c)| filter::facet_chip_text(facet, &c.label).into())
-        .collect();
-    let keys: Vec<SharedString> = values
-        .iter()
-        .map(|(_, c)| c.value.as_str().into())
-        .collect();
-    let widest = shown
-        .iter()
-        .max_by_key(|s| s.chars().count())
-        .cloned()
-        .unwrap_or_default();
-    let (low, high, on) = filter::ranged(facet)
-        .map(|field| filter::range_ends(text, field, &numbers))
-        .unwrap_or((0, numbers.len().saturating_sub(1), false));
-    FacetRange {
-        name: crate::i18n::text(filter::facet_caption(facet)).into(),
-        code: filter::facet_slot(facet) as i32,
-        values: ModelRc::new(VecModel::from(shown)),
-        keys: ModelRc::new(VecModel::from(keys)),
-        widest,
-        low: low as i32,
-        high: high as i32,
-        on,
-    }
-}
-
-/// The CULLING section's ranges, in [`filter::RANGED`]'s order.
-pub(crate) fn facet_ranges(st: &State) -> Vec<FacetRange> {
-    let values = folder_values(st);
-    filter::RANGED
-        .iter()
-        .map(|(facet, _)| {
-            let counts = (values.iter().find(|(f, _)| f == facet))
-                .map(|(_, c)| c.as_slice())
-                .unwrap_or_default();
-            range_of(*facet, counts, &st.views.filter.text)
-        })
-        .collect()
 }
 
 /// What the facets' row says before its chips: the index's error, its

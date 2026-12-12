@@ -78,6 +78,13 @@ pub(crate) struct Views {
     /// first and how many.
     pub(crate) pictured: [(usize, usize); 2],
     pub(crate) filter: filter::Filter,
+    /// The Library filter's Metadata columns, left to right.
+    pub(crate) filter_columns: Vec<filter::Facet>,
+    /// The Date column's years and months shown open, by key ("2026",
+    /// "2026-04").
+    pub(crate) date_open: std::collections::HashSet<String>,
+    /// The filters saved under a name (`panel::filter_presets`).
+    pub(crate) filter_saved: crate::panel::filter_presets::Store,
     /// The library index's thread, which indexes the open folder and
     /// each frame after its sidecar is written; none in a test, or
     /// when the library could not be opened.
