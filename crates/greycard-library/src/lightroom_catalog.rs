@@ -1919,8 +1919,9 @@ fn write_frame(
     // A catalog silent on the rating (NULL: never rated in Lightroom)
     // leaves the first `.gcd` the camera's stars, as an open would lay
     // them; a 0 it states is a rating, and stays.
-    if !image.rated {
-        greycard_edit_io::on_disk::camera_stars_on_first(raw, &mut sidecar);
+    // No `.gcd` by this write's own find: not looked for again.
+    if !image.rated && found_at.is_none() {
+        greycard_edit_io::on_disk::camera_stars_on_new(raw, &mut sidecar);
     }
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
