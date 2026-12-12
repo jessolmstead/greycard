@@ -2311,6 +2311,18 @@ fn write_stacks(
 pub(crate) struct Near {
     pub(crate) catalog_dir: Option<PathBuf>,
     pub(crate) roots: Vec<PathBuf>,
+    /// The folders under the library's roots, each with its root, as
+    /// [`Near::walk`] found them: walked once, for every root of the
+    /// catalog that is looked for there.
+    under: std::cell::OnceCell<Vec<(PathBuf, PathBuf)>>,
+}
+
+/// How a walk under the library's roots ended ([`Near::walk`]).
+enum Walk {
+    /// Each root to its end.
+    Done,
+    /// Told to stop: the import is over.
+    Stopped,
 }
 
 /// How deep under a library's root a root's folder is looked for.
@@ -2336,7 +2348,47 @@ impl Near {
                 .ok()
                 .and_then(|p| p.parent().map(Path::to_path_buf)),
             roots: Vec::new(),
+            under: std::cell::OnceCell::new(),
         }
+    }
+
+    /// Every folder under the library's roots, each with its root:
+    /// the root itself, then its folders a level at a time, three deep,
+    /// in name order within a folder; those of a name starting with a
+    /// dot left out. `stop` ends the walk.
+    fn walk(&self, stop: &AtomicBool) -> (Vec<(PathBuf, PathBuf)>, Walk) {
+        let mut out: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for root in &self.roots {
+            if root.is_dir() {
+                out.push((root.clone(), root.clone()));
+            }
+            let mut level = vec![root.clone()];
+            for _ in 0..NEAR_DEPTH {
+                let mut next = Vec::new();
+                for dir in &level {
+                    if stop.load(Ordering::Relaxed) {
+                        return (out, Walk::Stopped);
+                    }
+                    let Ok(entries) = std::fs::read_dir(dir) else {
+                        continue;
+                    };
+                    let mut subs: Vec<PathBuf> = entries
+                        .flatten()
+                        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                        .map(|e| e.path())
+                        .filter(|p| {
+                            !p.file_name()
+                                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+                        })
+                        .collect();
+                    subs.sort();
+                    next.extend(subs);
+                }
+                out.extend(next.iter().map(|d| (d.clone(), root.clone())));
+                level = next;
+            }
+        }
+        (out, Walk::Done)
     }
 
     /// Every folder that may be the root named `name`, and how each was
@@ -2375,40 +2427,25 @@ impl Near {
                     .map(|d| (d, Found::BesideCatalog)),
             );
         }
-        for root in &self.roots {
-            if named(root) && root.is_dir() {
-                out.push((root.clone(), Found::UnderRoot(root.clone())));
-            }
-            let mut level = vec![root.clone()];
-            for _ in 0..NEAR_DEPTH {
-                let mut next = Vec::new();
-                for dir in &level {
-                    if stop.load(Ordering::Relaxed) {
-                        return out;
-                    }
-                    let Ok(entries) = std::fs::read_dir(dir) else {
-                        continue;
-                    };
-                    let mut subs: Vec<PathBuf> = entries
-                        .flatten()
-                        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                        .map(|e| e.path())
-                        .filter(|p| {
-                            !p.file_name()
-                                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
-                        })
-                        .collect();
-                    subs.sort();
-                    next.extend(subs);
+        // One walk for every root of the catalog looked for; one a stop
+        // cut short is not kept, the look being over.
+        let walked;
+        let under: &[(PathBuf, PathBuf)] = match self.under.get() {
+            Some(under) => under,
+            None => match self.walk(stop) {
+                (short, Walk::Stopped) => {
+                    walked = short;
+                    &walked
                 }
-                out.extend(
-                    next.iter()
-                        .filter(|d| named(d))
-                        .map(|d| (d.clone(), Found::UnderRoot(root.clone()))),
-                );
-                level = next;
-            }
-        }
+                (under, Walk::Done) => self.under.get_or_init(|| under),
+            },
+        };
+        out.extend(
+            under
+                .iter()
+                .filter(|(dir, _)| named(dir))
+                .map(|(dir, root)| (dir.clone(), Found::UnderRoot(root.clone()))),
+        );
         out.dedup_by(|a, b| a.0 == b.0);
         out
     }
