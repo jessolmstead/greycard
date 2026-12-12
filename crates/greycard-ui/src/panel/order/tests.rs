@@ -475,12 +475,19 @@ fn a_drag_past_the_panes_ends_scrolls_it_and_off_its_side_drops_nothing() {
         .next()
         .unwrap();
     let (at, size) = (view.absolute_position(), view.size());
+    // LIGHT's header for the off-the-side release height: NEGATIVE's
+    // folded header above it pushes it past this short window's view,
+    // where the panel does not build it, so scroll it into view to
+    // measure it, then back to the top for the drags below.
+    let (light_at, light_size) = crate::testing::header(&app, "LightSection");
+    let light_y = light_at.y + light_size.height / 2.0;
+    app.set_panel_scroll(0.0);
+    settle(&app);
     let look = header(&app, "LookSection");
-    let light = header(&app, "LightSection");
     drag_through(
         &app,
         look,
-        &[(look.0, look.1 + 12.0), (at.x - 60.0, light.1)],
+        &[(look.0, look.1 + 12.0), (at.x - 60.0, light_y)],
     );
     assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
     assert!(app.get_collapsed_look());
