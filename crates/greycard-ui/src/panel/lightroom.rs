@@ -88,6 +88,15 @@ pub(crate) enum Then {
     Write,
 }
 
+/// The library's passes in the background held while a dry run reads
+/// or a write runs, and let go when neither does: they walk the same
+/// folders, and over a share the two wait on one disk.
+fn hold_index(st: &State) {
+    if let Some(index) = &st.views.index {
+        index.hold(st.lightroom.reading || st.lightroom.thread.is_some());
+    }
+}
+
 /// The import's options as the sheet has them: the roots the user
 /// chose, the set as typed, the switches.
 fn options(st: &State, app: &App, write: bool) -> Option<lrcat::Options> {
@@ -152,6 +161,7 @@ pub(crate) fn dry_run(st: &mut State, app: &App) {
     st.lightroom.stop = Some(stop.clone());
     st.lightroom.generation += 1;
     st.lightroom.reading = true;
+    hold_index(st);
     let generation = st.lightroom.generation;
     // A look that missed a folder or a file is made again: Check is
     // what a user presses once the disk is mounted or the files are in.
@@ -276,6 +286,7 @@ pub(crate) fn cancel(st: &mut State, app: &App) {
     }
     st.lightroom.generation += 1;
     st.lightroom.reading = false;
+    hold_index(st);
     st.lightroom.then = Then::Nothing;
     app.set_lr_busy(false);
     app.set_lr_open(false);
@@ -295,6 +306,7 @@ pub(crate) fn landed(
             return;
         }
         st.lightroom.reading = false;
+        hold_index(&st);
         st.lightroom.stop = None;
         app.set_lr_busy(false);
         match read {
@@ -571,6 +583,7 @@ pub(crate) fn write(state: &Rc<Shared>, app: &App) {
             wrote(&state, &app, report, keys);
         });
     }));
+    hold_index(&st);
 }
 
 /// The options a write runs under, the window made ready for it. The
@@ -655,6 +668,7 @@ pub(crate) fn wrote(
     let line = {
         let mut st = state.borrow_mut();
         st.lightroom.thread = None;
+        hold_index(&st);
         match report {
             Ok(mut report) => {
                 // The write was given the report's folders as mappings;
