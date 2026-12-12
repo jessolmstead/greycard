@@ -1823,6 +1823,15 @@ fn write_frame(
     looked: Looked,
     written: &mut Written,
 ) -> Result<Done, String> {
+    // A catalog silent on the rating (NULL: never rated in Lightroom)
+    // leaves the first `.gcd` the camera's stars, as an open would lay
+    // them; a 0 it states is a rating, and stays. They are in the raw's
+    // pieces the read below brings in, kept for them
+    // ([`greycard_core::kept`]) rather than the raw opened again: kept
+    // where the look saw no sidecar, which is where they are asked for
+    // but for a sidecar gone since.
+    let may_want_stars = !image.rated && looked.unseen;
+    let mut kept = greycard_core::kept::Kept::for_rating();
     let FrameRead {
         starting,
         camera,
@@ -1835,13 +1844,22 @@ fn write_frame(
         // disk's seeks, readers side by side are slower than one; the
         // threads win on the sidecars' writes, a run of round trips.
         let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
-        FrameRead::of(raw)
+        if may_want_stars {
+            kept.keep(|| FrameRead::of(raw))
+        } else {
+            FrameRead::of(raw)
+        }
     };
+    // Held for the stars, not counted against a reader waiting on the
+    // buffers a file's length.
+    kept.set_aside();
     written.read += bytes;
-    // Started where a frame with no sidecar starts (§724), so a line
-    // nobody developed builds on the same start either way. Found once,
-    // for the load and for where the save goes ([`placement_for`]).
+    // Found once: for the load, for where the save goes
+    // ([`placement_for`]), and for whether the camera's stars are asked.
     let found_at = Sidecar::find(raw);
+    let wants_stars = !image.rated && found_at.is_none();
+    // Started where a frame with no sidecar starts (§724), so a line
+    // nobody developed builds on the same start either way.
     let found = found_at
         .as_deref()
         .map(|at| Sidecar::read(at, &starting))
@@ -1916,13 +1934,12 @@ fn write_frame(
         sidecar.lightroom = laid;
         changed = true;
     }
-    // A catalog silent on the rating (NULL: never rated in Lightroom)
-    // leaves the first `.gcd` the camera's stars, as an open would lay
-    // them; a 0 it states is a rating, and stays.
-    // No `.gcd` by this write's own find: not looked for again.
-    if !image.rated && found_at.is_none() {
-        greycard_edit_io::on_disk::camera_stars_on_new(raw, &mut sidecar);
+    // The camera's stars, from the raw's pieces kept. No `.gcd` by this
+    // write's own find: not looked for again.
+    if wants_stars {
+        kept.keep(|| greycard_edit_io::on_disk::camera_stars_on_new(raw, &mut sidecar));
     }
+    drop(kept);
     let label = greycard_edit::history::import_label("Lightroom");
     let turn = sidecar.turn;
     let mut tally = |cropped: Cropped, transformed: Transformed, turned: Turned| {
