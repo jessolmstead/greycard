@@ -5,6 +5,15 @@ design note behind it.
 
 ## 0.14.1
 
+Fixes for 0.14.0, and what was ready beside them. A graphics card out
+of memory no longer fails the develop, and a Mac catches a learned
+denoise that came back wrong. Texture, Clarity, Structure, Heal, and
+frames with many Fills develop quicker. Frames move between folders
+with their sidecars, GoPro `.GPR` raws open, a **Depth** mask selects
+by distance, the Windows installer asks where to install, and the AI
+models can be kept on another drive. Plus many fixes for network
+shares, and a dozen changes from contributors.
+
 ### Develop
 
 - On a Mac, a learned denoise whose answer comes back wrong in part of the picture is caught and run again, not shown as blocks of wrong pixels
