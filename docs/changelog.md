@@ -3,7 +3,7 @@
 What's new in each version, newest first. Each item links to the
 design note behind it.
 
-## 0.14.1
+## 0.14.1, 2026-12-12
 
 Fixes for 0.14.0, and what was ready beside them. A graphics card out
 of memory no longer fails the develop, and a Mac catches a learned
