@@ -1450,6 +1450,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     if app.get_zoom_text() != label {
                         app.set_zoom_text(label);
                     }
+                    // A develop with the learned denoiser in it is a
+                    // job while it is out.
+                    crate::jobs::denoise_seen(st, &app);
                     // The brush's size on the view, per unit of the width.
                     app.set_brush_scale(sw * zoom / app.window().scale_factor());
                     // A picture pixel's side on the view, for the color

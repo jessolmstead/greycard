@@ -402,6 +402,9 @@ fn add_checked(
     };
     tracing::info!("library: added {}", new.display());
     watch_then_walk(&mut st, app, vec![new.clone()]);
+    if st.views.index.is_some() {
+        crate::jobs::index_root_begun(&mut st, app, &new);
+    }
     recount(&mut st);
     show(&st, app);
     let refresh = matches!(st.views.view, View::Roots(None));

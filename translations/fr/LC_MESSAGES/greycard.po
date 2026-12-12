@@ -195,7 +195,7 @@ msgid "Show panel"
 msgstr "Afficher le panneau"
 
 #. Escape and the panel's Stop export are the same stop.
-#: crates/greycard-slint/ui/app.slint
+#: crates/greycard-slint/ui/app.slint crates/greycard-slint/ui/panel/jobs.slint
 msgid "Stop"
 msgstr "Arrêter"
 
@@ -893,8 +893,8 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/cull.slint
 msgid ""
-"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V "
-"compare · Enter develops"
+"1-5 stars · P pick · X reject · U unflag · 6-9 label · Space 1:1 · V compare "
+"· Enter develops"
 msgstr ""
 "1–5 étoiles · P retenue · X rejetée · U sans marque · 6–9 étiquette · Espace "
 "1:1 · V comparer · Entrée développer"
@@ -1981,6 +1981,7 @@ msgstr "Renommer"
 
 #. Snapshots: remove the snapshot
 #: crates/greycard-slint/ui/panel/history.slint
+#: crates/greycard-slint/ui/panel/jobs.slint
 msgid "Remove"
 msgstr "Retirer"
 
@@ -2087,6 +2088,7 @@ msgid "Compares every byte with the source (slower)."
 msgstr "La vérification compare chaque octet (plus lent)."
 
 #: crates/greycard-slint/ui/panel/import-sheet.slint
+#: crates/greycard-ui/src/panel/import.rs
 msgid "Import {n} frame"
 msgid_plural "Import {n} frames"
 msgstr[0] "Importer {n} photo"
@@ -2493,6 +2495,7 @@ msgid "Depth"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
+#: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Fit this camera's look"
 msgstr "Ajuster le rendu de cet appareil"
 
@@ -3462,6 +3465,33 @@ msgstr "Guide d'utilisation"
 msgid "Report a problem..."
 msgstr "Signaler un problème..."
 
+#. Jobs: the top bar's jobs button, and how many are running
+#: crates/greycard-slint/ui/panel/top-bar.slint
+#, fuzzy
+msgid "Jobs: {} running"
+msgstr "{}, en cours"
+
+#. The top bar's jobs button's card
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "Jobs"
+msgstr ""
+
+#. Jobs list: its title
+#: crates/greycard-slint/ui/panel/top-bar.slint
+msgid "JOBS"
+msgstr ""
+
+#. Jobs list: with no jobs on it
+#: crates/greycard-slint/ui/panel/top-bar.slint
+#, fuzzy
+msgid "Nothing running"
+msgstr "{}, en cours"
+
+#. Jobs list: take a failed job off the list
+#: crates/greycard-slint/ui/panel/jobs.slint
+msgid "Dismiss"
+msgstr ""
+
 #. The word over the stand-in picture while the frame develops
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "camera preview"
@@ -4141,6 +4171,106 @@ msgstr "{} (avec {})"
 #: crates/greycard-ui/src/import.rs
 msgid "the backup copy"
 msgstr "la copie de sauvegarde"
+
+#. Top bar: what the job running is doing, beside the ring
+#: crates/greycard-ui/src/capture.rs crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Exporting"
+msgstr "Exporter"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Importing"
+msgstr "Importer"
+
+#: crates/greycard-ui/src/jobs.rs
+msgid "Indexing"
+msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Denoising"
+msgstr "Réduction du bruit"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Writing catalog"
+msgstr "Importation du catalogue..."
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Merging"
+msgstr "Marge"
+
+#: crates/greycard-ui/src/jobs.rs
+msgid "Fitting look"
+msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+msgid "Archiving"
+msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Downloading model"
+msgstr "téléchargement de {name}"
+
+#. Top bar: jobs that ended failed, beside the ring
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "{n} failed"
+msgstr "{n} fichier"
+
+#. Top bar: jobs waiting for others before they begin
+#: crates/greycard-ui/src/capture.rs crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "{n} pending"
+msgstr "{n} section"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Export {n} frame {place}"
+msgid_plural "Export {n} frames {place}"
+msgstr[0] "Exporter {n} photo"
+msgstr[1] "Exporter {n} photos"
+
+#. Jobs list: a pass of the library's index over a folder, by its name
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Index {name}"
+msgstr "{name} créé"
+
+#. Jobs list: an index pass that failed, and why
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "not indexed: {e}"
+msgstr "ajout impossible : {e}"
+
+#. Jobs list: an index pass that is done
+#: crates/greycard-ui/src/jobs.rs
+msgid "indexed"
+msgstr ""
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Index the folder"
+msgstr "dans ce dossier"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "{done} of {total} files"
+msgstr "importation de {} sur {total} : {name}"
+
+#. Jobs list: the learned denoiser running on a frame, by its file's name
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "Denoise {name}"
+msgstr "absente de {name}"
+
+#: crates/greycard-ui/src/jobs.rs
+#, fuzzy
+msgid "not denoised: {e}"
+msgstr "pas de réduction du bruit : {why}"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Add a frame to the selection, or take it out"
@@ -5165,6 +5295,22 @@ msgstr "{name} est désormais une archive"
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "{name} is no longer an archive; nothing moved"
 msgstr "{name} n'est plus une archive ; rien n'a été déplacé"
+
+#. Jobs list: a copy to an archive, by how many frames and the archive's name
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+msgid "Back up {n} frame to {label}"
+msgid_plural "Back up {n} frames to {label}"
+msgstr[0] "sauvegarde de {n} photo vers {label}..."
+msgstr[1] "sauvegarde de {n} photos vers {label}..."
+
+#. Jobs list: a copy from an archive, by how many frames and the archive's name
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+msgid "Bring back {n} frame from {label}"
+msgid_plural "Bring back {n} frames from {label}"
+msgstr[0] "restauration de {n} photo vers {label}..."
+msgstr[1] "restauration de {n} photos vers {label}..."
 
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid "{n} copy"
@@ -6528,7 +6674,7 @@ msgid_plural "{n} rejects folders"
 msgstr[0] "{n} dossier de photos rejetées"
 msgstr[1] "{n} dossiers de photos rejetées"
 
-#: crates/greycard-ui/src/panel/delete.rs
+#: crates/greycard-ui/src/panel/delete.rs crates/greycard-ui/src/jobs.rs
 msgid "{n} folder"
 msgid_plural "{n} folders"
 msgstr[0] "{n} dossier"
@@ -7924,6 +8070,36 @@ msgstr[1] "{n} photos fusionnées dans {name}"
 msgid "{line}; {why}"
 msgstr "{line} ; {why}"
 
+#. Jobs list: a merge, by how many frames and what it makes
+#: crates/greycard-ui/src/panel/merge.rs
+#, fuzzy
+msgid "Merge {n} frame to HDR"
+msgid_plural "Merge {n} frames to HDR"
+msgstr[0] "Renvoyer {n} photo dans {}"
+msgstr[1] "Renvoyer {n} photos dans {}"
+
+#: crates/greycard-ui/src/panel/merge.rs
+#, fuzzy
+msgid "Merge {n} frame to a panorama"
+msgid_plural "Merge {n} frames to a panorama"
+msgstr[0] "{n} photo fusionnée dans {name}"
+msgstr[1] "{n} photos fusionnées dans {name}"
+
+#: crates/greycard-ui/src/panel/merge.rs
+#, fuzzy
+msgid "Merge {n} frame to a focus stack"
+msgid_plural "Merge {n} frames to a focus stack"
+msgstr[0] "Fusionner en empilement de mises au point"
+msgstr[1] "Fusionner en empilement de mises au point"
+
+#. Jobs list: a merged file made again from its frames
+#: crates/greycard-ui/src/panel/merge.rs
+#, fuzzy
+msgid "Merge {n} frame again"
+msgid_plural "Merge {n} frames again"
+msgstr[0] "{n} photo fusionnée dans {name}"
+msgstr[1] "{n} photos fusionnées dans {name}"
+
 #. Models list: a model's state
 #: crates/greycard-ui/src/panel/models.rs
 msgid "after the runtime"
@@ -8170,6 +8346,24 @@ msgstr[1] ""
 #: crates/greycard-ui/src/panel/move_frames.rs
 msgid "; stopped early"
 msgstr ""
+
+#. Jobs list: a model or runtime's download, by its name
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "Download {}"
+msgstr "Télécharger"
+
+#. Jobs list: a download that failed: the model's name, and why
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "{} did not download: {}"
+msgstr "non téléchargé"
+
+#. Jobs list: a download that is done, by the model's name
+#: crates/greycard-ui/src/panel/models.rs
+#, fuzzy
+msgid "{} downloaded"
+msgstr "non téléchargé"
 
 #: crates/greycard-ui/src/panel/parts.rs
 msgid "{label} is not on the People menu"
@@ -8438,8 +8632,8 @@ msgstr ""
 #: crates/greycard-ui/src/panel/retouch.rs
 msgid "Needs {need} GiB VRAM, {have} available. Use Patch."
 msgstr ""
-"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
-"« Correctif »."
+"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez « "
+"Correctif »."
 
 #. A card short of the generative remove by what greycard's own
 #. memory holds, even with other programs closed: its need and the
@@ -8448,8 +8642,8 @@ msgstr ""
 #, fuzzy
 msgid "Needs {need} GiB VRAM, {have} free; greycard holds the rest. Use Patch."
 msgstr ""
-"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez "
-"« Correctif »."
+"Nécessite {need} Gio de mémoire vidéo, {have} disponibles. Utilisez « "
+"Correctif »."
 
 #. A removal too large for the card whatever is closed or freed;
 #. Patch still works.
