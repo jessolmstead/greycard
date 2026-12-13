@@ -108,6 +108,10 @@ pub(crate) struct Cull {
     /// one is kept (`keep_pair`, which alone sets it). Never with a
     /// `set`.
     pub(crate) pair: Option<Pair>,
+    /// The scope last asked of the camera's picture on screen, and the
+    /// one the panel shows (`ask_scope`).
+    pub(crate) scope_asked: Option<cull::scope::Key>,
+    pub(crate) scope_shown: Option<cull::scope::Key>,
 }
 
 /// Two frames compared with one of them kept: by cell, not by row, so a
@@ -278,6 +282,8 @@ impl Cull {
             stack_of: None,
             set: None,
             pair: None,
+            scope_asked: None,
+            scope_shown: None,
         }
     }
 }
@@ -399,6 +405,8 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
         drop_placeholder(st, app);
         st.culling.hold = None;
         app.set_status("".into());
+        // The camera's scope, which no develop will replace.
+        app.set_scope_picture(slint::Image::default());
         return;
     };
     // The camera's picture is kept until the develop lands; only the
@@ -782,6 +790,9 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
         return;
     };
     let was = st.current;
+    // The zoom kept between frames, with the Settings switch: the
+    // view left noted before the frame changes.
+    crate::panel::viewport::leaving(st, app, cell);
     // Culling reaching a frame reads its whole sidecar, if it was
     // standing in from its row: the history panel and the keys want
     // it, and leaving the mode develops it. One under a root that is
@@ -913,7 +924,8 @@ pub(crate) fn keep_or_let_go(st: &mut State, app: &App, worker: &Worker) {
 
 /// The up and the down arrow with a frame kept. Down (`on` false) swaps
 /// the two; up keeps the one beside and brings in the next frame shown
-/// after it, or, at the last, the one kept before, as down does.
+/// after it but the kept one, or, with none after, the one kept before,
+/// as down does.
 pub(crate) fn move_kept(st: &mut State, app: &App, worker: &Worker, on: bool) {
     let Some(pair) = st
         .culling
@@ -926,8 +938,12 @@ pub(crate) fn move_kept(st: &mut State, app: &App, worker: &Worker, on: bool) {
     let Some(at) = row_of(st, pair.beside) else {
         return;
     };
-    let beside = match st.views.shown.get(at + 1) {
-        Some(&next) if on => next,
+    // The next is past the kept frame where that stands just after, or
+    // Up would only swap the two. With none after either, the kept one
+    // comes back, as Down brings it.
+    let next = cull::step_beside(&st.views.shown, at, 1, pair.kept);
+    let beside = match st.views.shown.get(next) {
+        Some(&next) if on && next != pair.beside => next,
         _ => pair.kept,
     };
     let Some(row) = row_of(st, beside) else {
@@ -1148,6 +1164,11 @@ pub(crate) fn loupe_plan(st: &State, c: usize) -> cull::Plan {
     loupe_plan_of(&st.files, &st.from_row, &st.cells, &st.views.library, c)
 }
 
+/// Whether `path` is under a root on a network mount.
+fn on_a_share(library: &crate::roots::Library, path: &Path) -> bool {
+    library.remote.iter().any(|(r, _)| path.starts_with(r))
+}
+
 /// [`loupe_plan`] with the state's fields borrowed apart.
 pub(crate) fn loupe_plan_of(
     files: &[PathBuf],
@@ -1163,7 +1184,7 @@ pub(crate) fn loupe_plan_of(
         return cull::source_for(true, false, None);
     };
     let offline = library.offline.iter().any(|r| path.starts_with(r));
-    let remote = library.remote.iter().any(|(r, _)| path.starts_with(r));
+    let remote = on_a_share(library, path);
     let key = from_row.get(file).and_then(|r| r.key.clone());
     cull::source_for(offline, remote, key)
 }
@@ -1206,6 +1227,9 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
         let dropped = hold.cache.keep(&window, &[cell]);
         hold.let_go(dropped);
         hold.textures.retain(|f, _| window.contains(f));
+        // Only the open frame's ask stands: one left for a frame passed
+        // would keep its own from being asked when it comes round again.
+        hold.full_asked.retain(|f| *f == cell);
     }
     if row.is_none() || !placeholder::worth_it(st.path_of(cell)) {
         // Nothing to stand in with, and nothing worth standing in
@@ -1284,6 +1308,83 @@ pub(crate) fn start_placeholder(st: &mut State, app: &App, cell: usize) {
     show_overlays(st, app, standing_in(st).is_some());
 }
 
+/// Whether `preview` is the camera's own JPEG, in the raw or beside it:
+/// not the local preview, a quick develop, nor the edit's picture,
+/// which are small by design and do not say so (`Preview::small`).
+fn of_the_camera(preview: &cull::Preview) -> bool {
+    matches!(
+        preview.origin(),
+        cull::Origin::Camera | cull::Origin::Companion
+    )
+}
+
+/// Whether the view on the open frame is at the zoom carried to it
+/// with the zoom kept between frames (`Develop::carried_stand_in`): a
+/// pan keeps it, another zoom does not.
+fn at_carried_zoom(st: &State) -> bool {
+    let open = st.current.and_then(|c| st.key_of(c));
+    st.develop
+        .carried_stand_in
+        .as_ref()
+        .is_some_and(|(k, zoom)| Some(k) == open.as_ref() && *zoom == st.develop.zoom)
+}
+
+/// With the zoom kept between frames, the camera's full-size JPEG of
+/// `cell`, whose screen-size copy stands in, asked for when the zoom
+/// carried draws that copy past its own pixels: the full one shows the
+/// zoom with the detail it has. Asked only once the screen-size copy is
+/// up, so a slow read or decode never holds that back, and by the
+/// loupe's plan as `ask_whole`'s is, so not of a file out of reach. Nor
+/// of one under a network mount, where the develop reads the raw over
+/// the share already: the stand-in keeps to its own pixels until that
+/// lands. Not for an edited frame, which stands in with its edit's
+/// picture, nor one held at its own size already.
+fn ask_full_stand_in(st: &mut State, cell: usize) {
+    if st.current != Some(cell)
+        || !at_carried_zoom(st)
+        || crate::edited::held_edited(st, cell)
+        || !loupe_plan(st, cell).file
+        || on_a_share(&st.views.library, st.path_of(cell))
+    {
+        return;
+    }
+    let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
+        return;
+    };
+    if !of_the_camera(preview) {
+        return;
+    }
+    // The copy's width on screen at the zoom carried, a small JPEG held
+    // to its own pixels.
+    let drawn = camera_stands_for(st, cell).unwrap_or(preview.source).0 as f32;
+    let wide = drawn * st.develop.zoom;
+    let wide = if preview.small() {
+        wide.min(preview.source.0 as f32)
+    } else {
+        wide
+    };
+    if wide <= preview.width as f32 {
+        return;
+    }
+    let whole = crop_stored(st, cell);
+    let path = st.path_of(cell).clone();
+    let version = st.cells[cell].version.clone();
+    let picture = companion_picture(&st.views.companions, &path);
+    let Some(hold) = st.culling.hold.as_mut() else {
+        return;
+    };
+    if hold.cache.has_own_size(cell) || hold.full_asked.contains(&cell) || !hold.wants_file(cell) {
+        return;
+    }
+    hold.full_asked.insert(cell);
+    st.culling.prefetch.push_front(
+        cull::Want::of_file(cell, path, 0)
+            .of_version(version)
+            .with_picture(picture)
+            .whole(whole),
+    );
+}
+
 /// A develop of `generation` is on the frame being drawn now: the
 /// camera's picture standing in for it comes down, unless the wait is
 /// for a frame chosen since, whose own develop is still to come.
@@ -1321,6 +1422,11 @@ pub(crate) fn standing_in(st: &State) -> Option<usize> {
 /// and the zoom chosen stays the develop's to land at. None while no
 /// camera picture stands in (the edit's picture is the frame's at its
 /// own scale), in Cull, where the camera's picture is the picture.
+/// None too for the open frame's full-size camera JPEG at the zoom
+/// carried to it with the zoom kept between frames, once every pixel of
+/// it is in hand: the develop lands on the same view and changes only
+/// the look. Never for a small JPEG (`Preview::small`), nor while only
+/// the screen-size copy is in.
 pub(crate) fn stand_in_most(st: &State) -> Option<f32> {
     if st.culling.cull.is_some() {
         return None;
@@ -1334,6 +1440,10 @@ pub(crate) fn stand_in_most(st: &State) -> Option<f32> {
     }
     let preview = hold.cache.best(file)?;
     if preview.edited {
+        return None;
+    }
+    let whole = preview.own_size() && !preview.small() && of_the_camera(preview);
+    if whole && Some(file) == st.current && at_carried_zoom(st) {
         return None;
     }
     let drawn = camera_stands_for(st, file).unwrap_or(preview.source);
@@ -1375,7 +1485,9 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
     Some(StoodView {
         generation,
         zoom: st.develop.zoom,
-        named: !st.develop.zoom_free,
+        // The zoom carried from the frame left is the develop's own
+        // already, however it was chosen there.
+        named: !st.develop.zoom_free || at_carried_zoom(st),
         at: (cx / iw as f32, cy / ih as f32),
         width: iw as f32,
         shows: if preview.edited {
@@ -1395,9 +1507,12 @@ pub(crate) fn stood_view(st: &State, generation: u64) -> Option<crate::owners::S
 ///
 /// Fitted, whatever the view was at: a file chosen opens fitted, and
 /// a magnified screen-size copy in between would be a blur that jumps
-/// twice. The one exception is the session's first open
-/// (`zoom_stands`), where the zoom is the command line's and stands
-/// into the develop, so `--zoom 1` opens at 1:1.
+/// twice. One exception is the session's first open (`zoom_stands`),
+/// where the zoom is the command line's and stands into the develop,
+/// so `--zoom 1` opens at 1:1. The other is the Settings switch to keep
+/// the zoom between frames: the view carried from the frame left
+/// (`viewport::leaving`) goes on the picture, and into the develop
+/// from it as a zoom chosen there does (`stood_view`).
 fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
     let Some(preview) = st.culling.hold.as_ref().and_then(|h| h.cache.best(cell)) else {
         return;
@@ -1424,12 +1539,19 @@ fn placeholder_arrived(st: &mut State, app: &App, cell: usize) {
     // `--snapshot-placeholder` with `--zoom` keeps the zoom on the
     // frame it steps to, for a capture of a stand-in zoomed in.
     let captured = st.launch.snapshot_placeholder && st.develop.zoom > 0.0;
-    if !st.launch.zoom_stands && !captured {
+    // With the zoom kept between frames, the view carried from the
+    // frame left, placed as the picture is laid out (`lay_out_current`).
+    if let Some(arriving) = crate::panel::viewport::arriving_for(st, cell) {
+        let (zoom, free) = (arriving.zoom, arriving.free);
+        st.develop.zoom = zoom;
+        st.develop.zoom_free = free;
+    } else if !st.launch.zoom_stands && !captured {
         st.develop.zoom = 0.0;
     }
     st.develop.image_size = (0, 0);
     say_placeholder(app, shown, small, local, (st.develop.zoom, own));
     show_overlays(st, app, true);
+    ask_full_stand_in(st, cell);
     app.window().request_redraw();
 }
 
@@ -1633,6 +1755,7 @@ pub(crate) fn size_opened(st: &mut State, app: &App) {
     };
     if standing_in(st) == Some(cell) {
         resize_standing(st, app, cell);
+        ask_full_stand_in(st, cell);
         return;
     }
     let waiting = edit_copy(st, cell).is_some() || camera_stands_for(st, cell).is_some();
@@ -1712,13 +1835,17 @@ fn lay_out_current(
     let carried = before
         .filter(|b| st.develop.zoom > 0.0 && st.develop.image_size != (0, 0) && *b != laid)
         .and_then(|b| crate::panel::viewport::carried_center(&b, &laid, st.develop.center));
-    if let Some(center) = carried {
+    // A frame arrived at with the zoom kept between frames: the place
+    // carried to it, the same spot of a frame of any size.
+    let arrived = crate::panel::viewport::take_arriving(st, &laid.of, full);
+    if let Some(center) = arrived.or(carried) {
         st.develop.image_size = size;
         st.develop.center = center;
     } else if size != st.develop.image_size {
         st.develop.image_size = size;
         st.develop.center = (full.0 / 2.0, full.1 / 2.0);
     }
+    st.develop.centered_in = size;
     Some((source, full))
 }
 
@@ -1910,7 +2037,8 @@ fn tile_views(
 /// the open said the frame's size: a zoom on it is taken into the new
 /// units, so the next draw neither re-centers it nor moves it. A named
 /// level stays that level, now of the develop's pixels, as it lands
-/// anyway (§697); a free zoom keeps its scale on screen.
+/// anyway (§697), as does the zoom carried from the frame left; a free
+/// zoom chosen here keeps its scale on screen.
 fn resize_standing(st: &mut State, app: &App, cell: usize) {
     let Some((_, full)) = standing_plane(st, app, cell, true) else {
         return;
@@ -1923,10 +2051,11 @@ fn resize_standing(st: &mut State, app: &App, cell: usize) {
     let (rx, ry) = (full.0 / iw as f32, full.1 / ih as f32);
     let (cx, cy) = st.develop.center;
     st.develop.center = (cx * rx, cy * ry);
-    if st.develop.zoom > 0.0 && st.develop.zoom_free {
+    if st.develop.zoom > 0.0 && st.develop.zoom_free && !at_carried_zoom(st) {
         st.develop.zoom /= rx;
     }
     st.develop.image_size = size;
+    st.develop.centered_in = size;
     app.window().request_redraw();
 }
 
@@ -2653,6 +2782,11 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         ready && !holding,
     );
     app.set_texture(slint::Image::try_from(texture).expect("the texture imports"));
+    // The scope of the picture just put up, after it: it never holds
+    // the picture back.
+    if !holding {
+        ask_scope(st, app, c);
+    }
     // The open frame's picture drawn in the loupe: past what the open
     // note guards (`open_note::shown`).
     if shown_now {
@@ -2660,6 +2794,96 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
         // And the frame to come back to, once it settles.
         crate::panel::startup::loupe_drew(st);
     }
+}
+
+/// The scope of the camera's picture the loupe shows of `c`, the open
+/// frame (in a compare, the chosen tile's, which the shot's lines over
+/// the scope describe), asked of the scopes' thread when it is not the
+/// one last asked: a frame, a copy of its picture, a scope, or an
+/// export space other than the last. Folded, or behind the grid,
+/// nothing is asked and nothing is made. Another frame's or another
+/// scope's picture comes down at once, so the one under the picture is
+/// never a frame before's.
+pub(crate) fn ask_scope(st: &mut State, app: &App, c: usize) {
+    // Turned and mirrored as the loupe draws it (`tile_views`).
+    let (turns, flip) = thumb_turns_of(&st.sidecars, &st.from_row, &st.cells, c, app, false);
+    let orient = Geometry {
+        turns,
+        flip,
+        ..Geometry::default()
+    }
+    .matrix();
+    let scope = st.develop.scope;
+    let Some(cull) = st.culling.cull.as_mut() else {
+        return;
+    };
+    if app.get_head_folded() || app.get_grid_open() {
+        if cull.scope_asked.take().is_some() {
+            st.culling.scope.forget();
+        }
+        return;
+    }
+    // Another frame's or another scope's picture comes down first,
+    // whether or not this frame has a picture to bin yet.
+    if cull
+        .scope_shown
+        .is_some_and(|k| (k.cell, k.scope) != (c, scope))
+    {
+        cull.scope_shown = None;
+        app.set_scope_picture(slint::Image::default());
+    }
+    // The copy the loupe draws: the window's, or at 1:1 the full one.
+    let Some(picture) = cull.cache.best(c) else {
+        // None yet, or none to come: nothing is waited for, so the
+        // last frame's, made late, is not taken for this one's.
+        if cull.scope_asked.take().is_some() {
+            st.culling.scope.forget();
+        }
+        return;
+    };
+    let key = cull::scope::Key {
+        cell: c,
+        picture: picture.id,
+        orient,
+        scope,
+        to_output: crate::panel::viewport::srgb_to_output(app),
+    };
+    if cull.scope_asked == Some(key) {
+        return;
+    }
+    cull.scope_asked = Some(key);
+    let picture = picture.clone();
+    st.culling.scope.ask(cull::scope::Job {
+        key,
+        picture,
+        asked: std::time::Instant::now(),
+    });
+}
+
+/// A scope of the camera's picture made: shown when it is the one last
+/// asked and the mode is still on, else let go.
+pub(crate) fn scope_landed(
+    app: &App,
+    key: cull::scope::Key,
+    bins: Vec<u32>,
+    asked: std::time::Instant,
+) {
+    let Some(state) = STATE.with(|s| s.borrow().clone()) else {
+        return;
+    };
+    let mut st = state.borrow_mut();
+    let Some(cull) = st.culling.cull.as_mut() else {
+        return;
+    };
+    if cull.scope_asked != Some(key) || app.get_head_folded() {
+        return;
+    }
+    tracing::debug!(
+        "cull scope: {:.1} ms after it was asked",
+        asked.elapsed().as_secs_f64() * 1e3
+    );
+    cull.scope_shown = Some(key);
+    app.set_scope_picture(crate::scope::draw(key.scope, &bins));
 }
 
 /// `thumb_turns` without the state, for a frame with the state's

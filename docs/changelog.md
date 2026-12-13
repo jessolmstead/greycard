@@ -7,6 +7,8 @@ design note behind it.
 
 ### Interface
 
+- Develop has an Effects tab (Shift+E) holding the Vignette, Grain, Bloom, Halation, Diffusion, and Lens blur, each with its own switch
+  ([§894](https://github.com/jessolmstead/greycard/blob/master/docs/notes/894-the-effects-tab.md)).
 - After a lost graphics card puts a run on the processor, a banner in the top bar says so and offers one restart on the GPU
   ([§887](https://github.com/jessolmstead/greycard/blob/master/docs/notes/887-the-gpu-offered-again-after-a-loss.md)).
 - A Jobs button in the top bar lists the running exports, imports, merges, backups, downloads, and index passes, with their progress and a Stop (issue 242)
@@ -30,9 +32,22 @@ design note behind it.
 - **Turn left** and **Turn right**, the frame's own quarter turn, move from the Crop tab to the frame's right-click menu
   ([§865](https://github.com/jessolmstead/greycard/blob/master/docs/notes/865-the-frames-turn-in-the-frame-menu.md)).
 - With the brush in hand, **Shift** and the scroll wheel change its feather, as **Shift+[** and **Shift+]** do.
+- With **Keep the zoom between frames** on in Settings, moving to another frame keeps the zoom and the spot, in Develop and in Cull (issue 540)
+  ([§902](https://github.com/jessolmstead/greycard/blob/master/docs/notes/902-the-zoom-kept-between-frames.md)).
+- Stepping through a shoot, the next frame's prefetch begins sooner after each step, so a steady walk waits less
+  ([§903](https://github.com/jessolmstead/greycard/blob/master/docs/notes/903-the-next-frame-of-a-walk-begun-sooner.md)).
 
 ### Develop
 
+- On Windows the editor starts where Direct3D falls back to its older shader compiler, where it quit at launch (issue 600)
+  ([§904](https://github.com/jessolmstead/greycard/blob/master/docs/notes/904-shaders-kept-to-what-fxc-compiles.md)).
+- Zoomed past 100%, the grain in the view is the export's own, where it was drawn finer than any exported pixel; it also draws quicker there (issue 597)
+  ([§899](https://github.com/jessolmstead/greycard/blob/master/docs/notes/899-the-grain-past-one-to-one.md)).
+- **Auto level** can no longer stop answering for the rest of a session after one search goes wrong (issue 596).
+- A panorama merged in Lightroom opens framed to its stitched area, without the smeared filler at its edges, and gets no automatic lens profile (issue 589)
+  ([§898](https://github.com/jessolmstead/greycard/blob/master/docs/notes/898-a-merged-dngs-mask-and-crop.md)).
+- The AMaZE demosaic on the GPU gives the same pixels every time on AMD graphics under Mesa, where two runs could differ slightly
+  ([§896](https://github.com/jessolmstead/greycard/blob/master/docs/notes/896-the-gpu-amaze-the-same-twice.md)).
 - Dragging a slider records one history step, a moment after it is let go, however long it is held still on the way
   ([§888](https://github.com/jessolmstead/greycard/blob/master/docs/notes/888-one-drag-one-step.md)).
 - The user guide has a reference for the `.gcp` preset format: every section, part, field, default, and range
@@ -40,7 +55,7 @@ design note behind it.
 - A new LENS BLUR section blurs by depth around a chosen focus, with Pick focus and Show focus, on the GPU where there is one
   ([§875](https://github.com/jessolmstead/greycard/blob/master/docs/notes/875-lens-blur-in-the-develop.md),
   [§877](https://github.com/jessolmstead/greycard/blob/master/docs/notes/877-lens-blur-on-the-gpu.md)).
-- A new EFFECTS section adds Bloom, Halation, and Diffusion: a lens's glow, a film's red fringe, and a mist filter's veil
+- Bloom, Halation, and Diffusion are new effects: a lens's glow, a film's red fringe, and a mist filter's veil
   ([§874](https://github.com/jessolmstead/greycard/blob/master/docs/notes/874-bloom-halation-and-diffusion.md)).
 - On integrated graphics that share the machine's memory, the generative remove keeps to half of it and no longer runs the machine out
   ([§871](https://github.com/jessolmstead/greycard/blob/master/docs/notes/871-the-generative-remove-on-any-unified-memory.md)).
@@ -50,6 +65,8 @@ design note behind it.
 
 ### Library
 
+- **Cull** shows the histogram and the other scopes of the camera's JPEG too, so the panel no longer jumps between **Camera JPEG** and **Developed** (issue 595)
+  ([§900](https://github.com/jessolmstead/greycard/blob/master/docs/notes/900-culls-scopes-of-the-camera-jpeg.md)).
 - The Library filter is laid out in sections and columns with a count beside every value, and Alt-click excludes one
   ([§893](https://github.com/jessolmstead/greycard/blob/master/docs/notes/893-the-library-filter-in-sections-and-columns.md)).
 - In Cull's compare, C or the pin keeps the open frame on the left while the arrows change the frame beside it (issue 507)
@@ -69,7 +86,9 @@ design note behind it.
 
 ### Camera match
 
-- The camera match reads a Ricoh GR's Image Control, so GR III, IIIx, and IV frames group by style; Standard, Positive Film, and Negative Film so far (issue 377)
+- A Fujifilm DR100 recipe with 20 or more frames gets its own named group and look; those frames leave the film simulation's own group
+  ([§901](https://github.com/jessolmstead/greycard/blob/master/docs/notes/901-fujifilm-recipe-groups.md)).
+- The camera match reads a Ricoh GR's Image Control, so GR III, IIIx, and IV frames group by style; the five color styles with the standard settings are fitted (issue 377)
   ([§891](https://github.com/jessolmstead/greycard/blob/master/docs/notes/891-the-ricoh-grs-image-control.md)).
 - Fujifilm DR200, DR400, and D-Range Priority frames are fitted with the lift the editor opens them with; refit looks made from such frames
   ([§890](https://github.com/jessolmstead/greycard/blob/master/docs/notes/890-camera-match-applies-a-frames-capture-lift.md)).
@@ -78,6 +97,8 @@ design note behind it.
 
 ### Export
 
+- A GPS position added to a frame's XMP sidecar by a geotagger, such as GeoSetter, goes into the export's GPS tags (issue 574)
+  ([§895](https://github.com/jessolmstead/greycard/blob/master/docs/notes/895-a-sidecars-position-in-the-export.md)).
 - `greycard export --filter` exports only the frames whose rating, flag, label, name, keywords, or kind pass a filter in the filter bar's syntax (issue 572)
   ([§884](https://github.com/jessolmstead/greycard/blob/master/docs/notes/884-export-filter-on-the-sidecars-meta.md)).
 - `greycard export --all --version-name NAME` exports the frames that have the version and leaves out the rest, exiting 2 (issue 548)

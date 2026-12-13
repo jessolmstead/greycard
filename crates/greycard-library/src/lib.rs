@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 32;
+pub const SCHEMA_VERSION: i32 = 34;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -281,9 +281,17 @@ macro_rules! taken_at {
 /// nothing: the style reader learned a Ricoh GR's Image Control, so
 /// every Ricoh DNG row with no maker is marked unread and the next pass
 /// reads its tags, as schema 21's step did for Leica's; a Pentax body
-/// of Ricoh's make reads as before, once more.
+/// of Ricoh's make reads as before, once more. Schema 32 adds nothing:
+/// a DNG with a transparency mask (a merged panorama's) now has a
+/// camera frame, so every DNG row has its maker's tags marked unread,
+/// and the next pass over its folder reads its head for the frame,
+/// once. Schema 33 adds `style_recipe`: a Fujifilm DR100 frame's
+/// deterministic non-neutral settings (`CameraStyle::recipe`, NULL for
+/// neutral frames, DR > 100%, D-Range Priority, and other makers), so
+/// every `.raf` row with `style_fixed = 0` has `style_read` zeroed and
+/// the next pass over its folder re-reads its maker note.
 ///
-/// Schema 32 adds `bracket` and `shot`: the frame's place in a
+/// Schema 34 adds `bracket` and `shot`: the frame's place in a
 /// sequence the camera shot (`greycard_core::decode::Sequence`), read
 /// from the maker note with the maker's tags; `bracket` is the kind
 /// (`focus`), and both are NULL for a frame that is not a shot of one,
@@ -461,10 +469,23 @@ const MIGRATIONS: &[(i32, &str)] = &[
         "UPDATE files SET style_read = 0 WHERE maker IS NULL AND make LIKE 'Ricoh%'
              AND lower(name) LIKE '%.dng';",
     ),
+    // A DNG with a transparency mask now has a camera frame: read every
+    // DNG row's head for it once, whatever a read before found.
+    (
+        31,
+        "UPDATE files SET style_read = 0, style_failed = NULL WHERE lower(name) LIKE '%.dng';",
+    ),
+    // Fujifilm DR100 frames with deterministic non-neutral tweaks now
+    // carry `style_recipe` (`COLUMNS_ADDED`); re-read the maker note on
+    // unfixed RAF rows without touching lift or already-fixed rows.
+    (
+        32,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
+    ),
     // An Olympus or OM System focus bracket's shots: the maker note
     // read again for the frame's place in the bracket.
     (
-        31,
+        33,
         "UPDATE files SET style_read = 0
              WHERE make LIKE 'OLYMPUS%' OR make LIKE 'OM Digital%';",
     ),
@@ -483,8 +504,9 @@ const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
     (23, "exif_unread", "INTEGER"),
     (24, "own_render", "INTEGER NOT NULL DEFAULT 0"),
     (28, "camera_words", "TEXT"),
-    (31, "bracket", "TEXT"),
-    (31, "shot", "INTEGER"),
+    (32, "style_recipe", "TEXT"),
+    (33, "bracket", "TEXT"),
+    (33, "shot", "INTEGER"),
 ];
 
 /// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
@@ -652,6 +674,7 @@ CREATE TABLE IF NOT EXISTS files (
     exif_unread   INTEGER,
     own_render    INTEGER NOT NULL DEFAULT 0,
     camera_words  TEXT,
+    style_recipe  TEXT,
     bracket       TEXT,
     shot          INTEGER
 );
@@ -748,7 +771,8 @@ const COLUMNS: &str = "files.id, files.path, files.size, files.mtime, files.hash
     files.rating, files.flag, files.label, files.keywords, files.missing_since, \
     files.maker, files.style, files.style_fixed, files.peripheral, files.edited, \
     files.turns, files.exported, files.mosaic, files.taken_at, files.shift, files.focus, \
-    files.camera_frame, files.lift, files.own_render, files.bracket, files.shot";
+    files.camera_frame, files.lift, files.own_render, files.style_recipe, files.bracket, \
+    files.shot";
 
 /// The columns [`RowMeta`] is read from, in the order `row_meta`
 /// reads them, after the path.
@@ -978,6 +1002,10 @@ pub struct StyleTags {
     /// The part of the picture the camera framed, where it framed less
     /// than the raw keeps: read from the maker note with the style.
     pub camera_frame: Option<greycard_core::raw::CameraFrame>,
+    /// Deterministic non-neutral settings on top of a fixed style at
+    /// DR100 (`CameraStyle::recipe`), `None` for neutral frames,
+    /// DR > 100%, D-Range Priority, and other makers.
+    pub recipe: Option<String>,
     /// The frame's place in a sequence the camera shot, a bracket's
     /// shot: read from the maker note with the style.
     pub sequence: Option<greycard_core::decode::Sequence>,
@@ -996,6 +1024,7 @@ impl StyleTags {
             fixed: style.is_fixed(),
             peripheral: style.peripheral_correction,
             camera_frame,
+            recipe: style.recipe.clone(),
             sequence,
         }
     }
@@ -1091,6 +1120,9 @@ impl Exif {
             // not for the exposure the panel shows.
             exposure_lift: None,
             pixels_per_site: None,
+            // The index does not keep it: what the picker lists is the
+            // same either way, and the develop reads it from the decode.
+            merged: false,
         }
     }
 }
@@ -1408,6 +1440,7 @@ pub struct StyleFrame {
     pub lens: Option<String>,
     pub fixed: bool,
     pub peripheral: Option<bool>,
+    pub recipe: Option<String>,
 }
 
 /// A file's path as the index keys it — its folder canonical, its
@@ -2806,7 +2839,7 @@ impl Library {
             return Ok(Vec::new());
         };
         let sql = format!(
-            "SELECT path, taken, lens, style_fixed, peripheral FROM files \
+            "SELECT path, taken, lens, style_fixed, peripheral, style_recipe FROM files \
              WHERE lower(coalesce(make, '')) = lower(?) \
              AND lower(coalesce(model, '')) = lower(?) AND style = ? \
              AND missing_since IS NULL{clause} ORDER BY taken, path"
@@ -2825,6 +2858,7 @@ impl Library {
                 lens: r.get(2)?,
                 fixed: r.get::<_, i64>(3)? != 0,
                 peripheral: r.get::<_, Option<i64>>(4)?.map(|v| v != 0),
+                recipe: r.get(5)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -3344,7 +3378,8 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                 fixed: row.get::<_, i64>(23)? != 0,
                 peripheral: row.get::<_, Option<i64>>(24)?.map(|v| v != 0),
                 camera_frame: camera_frame_of_column(row.get(32)?),
-                sequence: sequence_of_columns(row.get(35)?, row.get(36)?),
+                recipe: row.get(35)?,
+                sequence: sequence_of_columns(row.get(36)?, row.get(37)?),
             },
             mosaic: row
                 .get::<_, Option<String>>(28)?

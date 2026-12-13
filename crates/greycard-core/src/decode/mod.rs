@@ -19,6 +19,8 @@ pub mod rawler_backend;
 mod sequence;
 mod sparse;
 pub mod style;
+mod transparency;
+pub mod xmp_crop;
 
 pub(crate) use buffers::Filled;
 pub use buffers::{
@@ -447,10 +449,14 @@ pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
     )
 }
 
-/// The extensions of the raws [`camera_frame_path`] can find a frame in
-/// and [`sequence_path`] a shot in: Olympus's and OM System's. Another
-/// maker read later adds its own.
-const OLYMPUS_EXTENSIONS: [&str; 2] = ["orf", "ori"];
+/// The extensions of the raws [`sequence_path`] can find a shot in:
+/// Olympus's and OM System's. Another maker read later adds its own.
+const SEQUENCE_EXTENSIONS: [&str; 2] = ["orf", "ori"];
+
+/// The extensions of the raws [`camera_frame_path`] can find a frame in:
+/// Olympus's and OM System's, and a DNG with a transparency mask (a
+/// merged panorama's). Another maker read later adds its own.
+const FRAMED_EXTENSIONS: [&str; 3] = ["orf", "ori", "dng"];
 
 /// Whether the file at `path` may decode with a saturation level above
 /// its white ([`crate::raw::Levels::saturation`]), by its name alone: a
@@ -514,20 +520,18 @@ pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1"];
 /// find a frame in, by its name alone: what spares every other file a
 /// read of its head.
 pub fn may_have_camera_frame(path: &Path) -> bool {
-    is_olympus_raw(path)
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| FRAMED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Whether the file at `path` is of a kind [`sequence_path`] can find a
 /// shot in, by its name alone: what spares every other file a read of
 /// its head.
 pub fn may_have_sequence(path: &Path) -> bool {
-    is_olympus_raw(path)
-}
-
-fn is_olympus_raw(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| OLYMPUS_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| SEQUENCE_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Where the camera focused, read from the file's head with no decode,
@@ -570,6 +574,15 @@ pub fn focus_point_path(
 
 /// How much of a file's head [`focus_point_path`] reads at once.
 const FOCUS_HEAD: u64 = 128 << 10;
+
+/// [`camera_frame_path`]'s read of a file held in memory, guarded, with
+/// no check against the decoder's size: what the fuzz target reads.
+/// None where nothing will read.
+pub fn camera_frame_bytes(bytes: &[u8]) -> Option<crate::raw::CameraFrame> {
+    rawler_backend::guarded(|| None, || style::frame_stream(std::io::Cursor::new(bytes)))
+        .ok()
+        .flatten()
+}
 
 /// [`focus_point_path`] on a file's bytes in memory, unguarded.
 pub fn focus_point_bytes(bytes: &[u8]) -> Result<Option<(crate::raw::FocusPoint, Orientation)>> {

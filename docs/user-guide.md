@@ -143,7 +143,7 @@ SHA256SUMS` on a Mac).
    Library's culling loupe. You see the camera's own preview first;
    greycard's develop replaces it a moment later.
 3. **Edit** using the right tool strip in Develop: **Edit**, **Crop**,
-   **Masks**, **Retouch**, and **Info** at the bottom.
+   **Masks**, **Retouch**, **Effects**, and **Info** at the bottom.
 4. **Export** with **Export...** or **Ctrl+Shift+E**.
 
 Your edits are saved as you go, in a `.gcd` file beside each raw. Copy
@@ -188,7 +188,8 @@ Working with your photos:
 
 Editing:
 
-- [The Develop tab](guide/develop.md): every section of the panel
+- [The Develop tab](guide/develop.md): every section of the panel,
+  the Effects tab's too
 - [Crop and retouch](guide/crop-and-retouch.md)
 - [Masks](guide/masks.md)
 - [Scopes and color](guide/scopes-and-color.md)
@@ -312,6 +313,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+Shift+S | Sync the selected frames to the open one |
 | C or R | Crop, and Done; in Cull, keep the open frame on the left while comparing two, and let it go |
 | H or Q | Retouch: heal, clone, and fill, and back |
+| Shift+E | Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back |
 | W | White balance from a neutral patch: the pipette |
 | M | New mask with a Linear, placed by the next drag |
 | Shift+M | New mask with a Radial, placed by the next drag |
@@ -320,6 +322,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Ctrl+[ Ctrl+] | Brush opacity, less and more |
 | O | Show the mask; in the crop, the next guide over it |
 | Shift+O | In the crop, turn the golden spiral or the triangles |
+| \ | Show the frame as it was, and back |
 | Y | Show the Original beside the edit, and back |
 | Shift+Y | Side by side or split |
 | ↑ ↓ ← →, + − | Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer |

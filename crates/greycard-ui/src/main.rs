@@ -454,7 +454,7 @@ struct Cli {
     #[arg(long, value_name = "KEYS")]
     keys: Option<String>,
     /// Put this Crop-tab tool in hand once the picture is up, for a
-    /// snapshot: crop, level or guide; or retouch, the Retouch tab
+    /// snapshot: crop, level, or guide; or retouch or effects, that tab
     /// with no tool in hand
     #[arg(long, value_name = "NAME", value_parser = capture::Shown::tool)]
     tool: Option<capture::Shown>,
@@ -950,6 +950,18 @@ impl State {
                 drawn: None,
                 owed: None,
                 laid: None,
+                // The scopes come back as the previews do.
+                scope: {
+                    let app_weak = app.as_weak();
+                    cull::scope::Binner::new(move |key, bins, asked| {
+                        let app_weak = app_weak.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(app) = app_weak.upgrade() {
+                                crate::panel::cull::scope_landed(&app, key, bins, asked);
+                            }
+                        });
+                    })
+                },
             },
             views: owners::Views {
                 companions: HashMap::new(),
@@ -985,6 +997,7 @@ impl State {
                 index_tries: 0,
                 index_pass_ready: false,
                 facets_last: RefCell::new(Vec::new()),
+                narrowed: RefCell::default(),
                 library: roots::Library::default(),
                 collections: collections::Store::default(),
                 collections_held: Default::default(),
@@ -1051,6 +1064,12 @@ impl State {
                 laid: None,
                 zoom_back: None,
                 stood_view: None,
+                arriving: None,
+                places: HashMap::new(),
+                placed: None,
+                centered_in: (0, 0),
+                scrolled: None,
+                carried_stand_in: None,
                 zoom_free: false,
                 renderer: None,
                 gpu: None,

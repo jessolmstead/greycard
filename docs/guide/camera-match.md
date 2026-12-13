@@ -69,7 +69,7 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue *(a DR100 recipe of 20 or more frames with the same Color, Color Chrome, and Highlight/Shadow Tone settings gets its own named group and look)* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
@@ -271,9 +271,10 @@ show it as missing.
   mix them; a high held-out error on that group is the sign. Photo
   styles the camera writes that greycard has no name for (some newer
   ones, such as the Leica looks and the cine styles) are not fitted.
-- A GR's Image Controls are fixed so far only for Standard, Positive
-  Film, and Negative Film, the ones checked on real files; the others
-  are named but not fitted yet. A Custom slot or a user mode records
+- A GR's Image Controls are fitted for Standard, Vivid, Positive
+  Film, Retro, and Negative Film. The monotone styles, Bleach Bypass,
+  and Cross Processing are named but not fitted yet: greycard cannot
+  read their settings. A Custom slot or a user mode records
   its base Image Control and its own settings, so its frames group
   under the base, and a slot with any setting moved is not fixed.
 - Sony's Picture Profiles are not read, so a frame shot under one may

@@ -157,6 +157,10 @@ over a shoot you have edited. Each frame takes a moment to develop, as
 in Develop, and the camera's JPEG stands in until it does. greycard
 remembers the switch.
 
+The scopes at the top of the panel read whichever picture is on
+screen, so they stay in place as you switch
+([The histogram and the scopes](scopes-and-color.md#the-histogram-and-the-scopes)).
+
 Compare (**V**, and the **Compare** buttons) is the camera JPEG's
 alone, and is not offered while Developed is on: switch back to
 **Camera JPEG** to compare frames side by side.
@@ -174,6 +178,12 @@ They fill in once greycard has indexed the folder.
   does the same at 3:1. At 1:1 you always
   see the camera's full JPEG, even on an edited frame, and in compare
   every frame shows its own, versions of one frame excepted.
+- On the camera's JPEG the zoom stays as you move between frames, and
+  a frame of another size opens centered; **Developed** opens each
+  frame fitted. With **Settings > Interface > Keep the zoom between
+  frames** on, both keep the zoom, on the same spot of a frame of any
+  size, or where you left it on a frame you zoomed or panned on
+  earlier.
 - **Shift+J** paints the sharpest parts of each frame green, to see
   at a glance where the focus landed
   ([Focus peaking](scopes-and-color.md#focus-peaking)).

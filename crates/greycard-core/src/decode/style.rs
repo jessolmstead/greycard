@@ -279,6 +279,13 @@ pub struct CameraStyle {
     pub adaptive: Vec<Adaptive>,
     /// The camera's own vignetting correction, where the file says.
     pub peripheral_correction: Option<bool>,
+    /// Deterministic non-neutral settings on top of a fixed style when
+    /// dynamic range is at 100% (Fujifilm's Color, Color Chrome Effect,
+    /// Color Chrome FX Blue, Highlight Tone, and Shadow Tone): formatted
+    /// in canonical order for naming a recipe group, `None` for neutral
+    /// frames, frames with DR > 100% or D-Range Priority, unknown tag
+    /// values, and other makers.
+    pub recipe: Option<String>,
 }
 
 impl CameraStyle {
@@ -290,6 +297,7 @@ impl CameraStyle {
             base: None,
             adaptive: Vec::new(),
             peripheral_correction: None,
+            recipe: None,
         }
     }
 
@@ -840,12 +848,20 @@ fn leica<R: Read + Seek>(
 // (1, 3) High, (2, 4) Auto; the peripheral correction; and 0x0247 as 22
 // signed 16-bit words in the note's byte order, nine of them the
 // parameters [`RICOH_PARAMS`] names at their menu's -4 to +4 and 0 at
-// the style's default, two that read 0x8000 (does not apply) on a color
-// style, and the rest the same on every frame. The other styles' codes
-// follow the camera's menu and are not checked on files, so they are
-// named and never fixed ([`ricoh_style_name`]); nor are the
-// two words that read 0x8000, which we take for the monotone styles'
-// Toning and Filter Effect. `greycard info` with
+// the style's default, two that read 0x8000 (does not apply) on those
+// three styles, and the rest the same on every frame.
+//
+// A GR IIIx HDF's frames, one per Image Control in the menu's order,
+// twice, confirm all twelve codes. Vivid and Retro write 0x0247 in the
+// layout above, their parameters in range; the four monotone styles,
+// Bleach Bypass, HDR Tone, and Cross Processing write another we do not
+// read, so they are named and never fixed ([`ricoh_style_name`]). No
+// frame of that set was at a style's defaults, so that each parameter
+// reads 0 at Vivid's and Retro's default is taken from the other three
+// styles, not seen. Retro holds a value in word 8, which reads 0x8000
+// on the other color styles; what it sets is not known, so it is named
+// by its word, and any value but 0 or 0x8000 keeps the frame from
+// fixed. `greycard info` with
 // `GREYCARD_STYLE_DEBUG=1` prints the bytes all of this is read from
 // ([`style_debug_path`]).
 
@@ -875,9 +891,11 @@ const RICOH_DEBUG_ALSO: [u16; 15] = [
 
 /// The Image Control's parameters (0x0247): each one's word, its name
 /// as the camera's menu gives it, and whether it may read 0x8000 (does
-/// not apply). Words 7 and 8, 0x8000 on every color frame seen, are
-/// taken for Toning and Filter Effect, unchecked; in any other word
-/// 0x8000 has not been seen, and is not read.
+/// not apply). Words 7 and 8 read 0x8000 on Standard, Positive Film,
+/// Negative Film, and Vivid; Retro holds a value in word 8. What either
+/// sets is not known, so each is named by its word, and a value in it
+/// keeps the frame from fixed as any parameter's does. In any other
+/// word 0x8000 has not been seen, and is not read.
 const RICOH_PARAMS: [(usize, &str, bool); 11] = [
     (0, "Saturation", false),
     (1, "Hue", false),
@@ -886,8 +904,8 @@ const RICOH_PARAMS: [(usize, &str, bool); 11] = [
     (4, "Contrast (Highlight)", false),
     (5, "Contrast (Shadow)", false),
     (6, "Sharpness", false),
-    (7, "Toning", true),
-    (8, "Filter Effect", true),
+    (7, "Image Control word 7", true),
+    (8, "Image Control word 8", true),
     (9, "Shading", false),
     (10, "Clarity", false),
 ];
@@ -903,26 +921,26 @@ const RICOH_PARAMS_REST: [i64; 11] = [-1, -1, -1, -1, -1, -1, 8, 0, 8, 0, -1];
 const RICOH_PARAM_WORDS: usize = RICOH_PARAMS.len() + RICOH_PARAMS_REST.len();
 
 /// An Image Control code as the camera's menu names it, and whether we
-/// take it as rendering every frame the same way. Only the codes seen
-/// in a GR's own files are: Standard (256), Positive Film (262), and
-/// Negative Film (267). The others are named in the menu's order and
-/// not fixed, so a frame of one forms no fixed group until a file
-/// confirms its code: Vivid, the four monotone styles, Bleach Bypass,
-/// Retro, and Cross Processing. HDR Tone is never fixed: it maps each
-/// scene's tones its own way. A Custom slot writes its base style's
+/// take it as rendering every frame the same way. Every code is
+/// confirmed on a GR's own files. Those whose parameters we read are:
+/// Standard (256), Vivid (257), Positive Film (262), Retro (264), and
+/// Negative Film (267). The others write their parameters in a layout
+/// we do not read, so they are not fixed and form no group: the four
+/// monotone styles, Bleach Bypass, and Cross Processing. HDR Tone is
+/// never fixed either: it maps each scene's tones its own way. A Custom slot writes its base style's
 /// code and parameters, so its frames group with the base's. `None` for
 /// a code we have no name for.
 fn ricoh_style_name(code: i64) -> Option<(&'static str, bool)> {
     Some(match code {
         256 => ("Standard", true),
-        257 => ("Vivid", false),
+        257 => ("Vivid", true),
         258 => ("Monotone", false),
         259 => ("Soft Monotone", false),
         260 => ("Hard Monotone", false),
         261 => ("Hi-Contrast B&W", false),
         262 => ("Positive Film", true),
         263 => ("Bleach Bypass", false),
-        264 => ("Retro", false),
+        264 => ("Retro", true),
         265 => ("HDR Tone", false),
         266 => ("Cross Processing", false),
         267 => ("Negative Film", true),
@@ -2247,6 +2265,77 @@ pub(super) fn jpeg_exif(jpeg: &[u8]) -> Option<&[u8]> {
     None
 }
 
+/// Fujifilm `Color` (`0x1003`) saturation label on a color simulation
+/// (after exiv2's table); `None` for `0` (normal) or an unrecognized code.
+fn fujifilm_color_label(code: i64) -> Option<&'static str> {
+    Some(match code {
+        0x0080 => "+1",
+        0x0100 => "+2",
+        0x00c0 => "+3",
+        0x00e0 => "+4",
+        0x0180 => "-1",
+        0x0400 => "-2",
+        0x04c0 => "-3",
+        0x04e0 => "-4",
+        _ => return None,
+    })
+}
+
+/// Fujifilm `ColorChromeEffect` (`0x1048`) / `ColorChromeFXBlue` (`0x104e`)
+/// level label; `None` for `0` (Off) or an unrecognized code.
+fn fujifilm_chrome_label(code: i64) -> Option<&'static str> {
+    Some(match code {
+        32 => "Weak",
+        64 => "Strong",
+        _ => return None,
+    })
+}
+
+/// Fujifilm signed `HighlightTone` (`0x1041`) / `ShadowTone` (`0x1040`)
+/// label (steps of 8 = 0.5, negated: `-16` is `+1`, `8` is `-0.5`);
+/// `None` for `0` or an out-of-range / non-half-step value.
+fn fujifilm_tone_label(raw: i64) -> Option<String> {
+    if raw == 0 || raw % 8 != 0 || raw.abs() > 64 {
+        return None;
+    }
+    let halves = -raw / 8;
+    if halves % 2 == 0 {
+        Some(format!("{:+}", halves / 2))
+    } else {
+        let sign = if halves > 0 { '+' } else { '-' };
+        Some(format!("{sign}{}.5", halves.abs() / 2))
+    }
+}
+
+/// Canonical Fujifilm recipe suffix for a DR100 frame with deterministic
+/// non-neutral tweaks; `None` when neutral or any nonzero value is unknown.
+fn fujifilm_recipe(
+    is_color_sim: bool,
+    color: Option<i64>,
+    chrome: Option<i64>,
+    chrome_blue: Option<i64>,
+    highlight: Option<i64>,
+    shadow: Option<i64>,
+) -> Option<String> {
+    let mut parts = Vec::new();
+    if is_color_sim && let Some(code) = color.filter(|&v| v != 0) {
+        parts.push(format!("Color {}", fujifilm_color_label(code)?));
+    }
+    if let Some(code) = chrome.filter(|&v| v != 0) {
+        parts.push(format!("Chrome {}", fujifilm_chrome_label(code)?));
+    }
+    if let Some(code) = chrome_blue.filter(|&v| v != 0) {
+        parts.push(format!("Chrome Blue {}", fujifilm_chrome_label(code)?));
+    }
+    if let Some(raw) = highlight.filter(|&v| v != 0) {
+        parts.push(format!("Highlight {}", fujifilm_tone_label(raw)?));
+    }
+    if let Some(raw) = shadow.filter(|&v| v != 0) {
+        parts.push(format!("Shadow {}", fujifilm_tone_label(raw)?));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
 /// The settings in a Fujifilm maker note, `FUJIFILM` header and all.
 fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     let mut style = CameraStyle::bare(Maker::Fujifilm);
@@ -2278,6 +2367,7 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     // falls back to the Dynamic Range tags, as before.
     const DR: &str = "Dynamic Range";
     const DRP: &str = "D-Range Priority";
+    let mut dr_is_100 = false;
     if let Some((level, _)) = fujifilm_dr_priority(get) {
         if style.style_fixed
             && let Some(name) = style.style.take()
@@ -2296,7 +2386,7 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
         let setting = get(FUJI_DYNAMIC_RANGE_SETTING);
         let development = get(FUJI_DEVELOPMENT_DYNAMIC_RANGE);
         let auto = get(FUJI_AUTO_DYNAMIC_RANGE);
-        style.adaptive.push(match (setting, development, auto) {
+        let dr = match (setting, development, auto) {
             (Some(0), _, Some(100)) => Adaptive::known(DR, false),
             (Some(0), _, _) => Adaptive::known(DR, true),
             (Some(1) | None, Some(100), _) => Adaptive::known(DR, false),
@@ -2304,18 +2394,15 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
             (Some(256), _, _) => Adaptive::known(DR, false),
             (Some(512 | 513), _, _) => Adaptive::known(DR, true),
             _ => Adaptive::unknown(DR),
-        });
-
-        // D-Range Priority: 0 Auto, 1 Fixed (Weak or Strong), both a tone
-        // compression on top of the simulation. The GFX 100S II, which has
-        // the setting, leaves the tag out with it off, and older bodies
-        // never write it, so absence is taken as off. We come here with
-        // it on only for a level we do not know.
-        style.adaptive.push(match get(FUJI_D_RANGE_PRIORITY) {
+        };
+        let drp = match get(FUJI_D_RANGE_PRIORITY) {
             None => Adaptive::known(DRP, false),
             Some(0 | 1) => Adaptive::known(DRP, true),
             Some(_) => Adaptive::unknown(DRP),
-        });
+        };
+        dr_is_100 = !dr.on && !drp.on;
+        style.adaptive.push(dr);
+        style.adaptive.push(drp);
     }
 
     // Signed, in steps of 16 (or 8 on half-step bodies); nonzero is a
@@ -2325,10 +2412,12 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
             .and_then(|e| i32_at(&e.value, 0))
             .filter(|&v| v != 0)
     };
-    if tone(FUJI_HIGHLIGHT_TONE).is_some() {
+    let hl = tone(FUJI_HIGHLIGHT_TONE);
+    let sh = tone(FUJI_SHADOW_TONE);
+    if hl.is_some() {
         style.adaptive.push(Adaptive::known("Highlight Tone", true));
     }
-    if tone(FUJI_SHADOW_TONE).is_some() {
+    if sh.is_some() {
         style.adaptive.push(Adaptive::known("Shadow Tone", true));
     }
 
@@ -2337,18 +2426,25 @@ fn fujifilm_from_note(note: &[u8]) -> Result<CameraStyle> {
     // is present. Color Chrome Effect (0x1048) and Color Chrome FX Blue
     // (0x104e) are 0 Off, 32 Weak, 64 Strong (absent on older bodies);
     // any nonzero value alters the simulation's colors.
-    if is_color_sim && get(FUJI_COLOR).is_some_and(|v| v != 0) {
+    let color = get(FUJI_COLOR);
+    let chrome = get(FUJI_COLOR_CHROME_EFFECT);
+    let chrome_blue = get(FUJI_COLOR_CHROME_FX_BLUE);
+    if is_color_sim && color.is_some_and(|v| v != 0) {
         style.adaptive.push(Adaptive::known("Color", true));
     }
-    if get(FUJI_COLOR_CHROME_EFFECT).is_some_and(|v| v != 0) {
+    if chrome.is_some_and(|v| v != 0) {
         style
             .adaptive
             .push(Adaptive::known("Color Chrome Effect", true));
     }
-    if get(FUJI_COLOR_CHROME_FX_BLUE).is_some_and(|v| v != 0) {
+    if chrome_blue.is_some_and(|v| v != 0) {
         style
             .adaptive
             .push(Adaptive::known("Color Chrome FX Blue", true));
+    }
+
+    if dr_is_100 && style.group_key().is_some() {
+        style.recipe = fujifilm_recipe(is_color_sim, color, chrome, chrome_blue, hl, sh);
     }
 
     Ok(style)
@@ -3259,9 +3355,11 @@ pub(super) const OLYMPUS_CROP_HEIGHT: u16 = 0x0615;
 pub(super) const OLYMPUS_ASPECT_FRAME: u16 = 0x1113;
 
 /// The camera's frame of the raw read from `file`, in sensor samples:
-/// `None` for a maker whose frame is not read, a DNG (whose converter
-/// has said what it kept), a note that does not say, a frame that is
-/// the whole valid area, and one that does not lie inside it.
+/// `None` for a maker whose frame is not read, a note that does not
+/// say, a frame that is the whole valid area, and one that does not lie
+/// inside it. A DNG's is the frame its transparency mask asks for
+/// (`transparency::dng_frame`: a merged panorama's), none for one
+/// without a mask.
 pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFrame>> {
     // From the start, wherever a reader before this one left it.
     file.seek(SeekFrom::Start(0))?;
@@ -3273,7 +3371,7 @@ pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFr
     let mut tiff = Tiff::new(file)?;
     let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
     if find(&ifd0, TAG_DNG_VERSION).is_some() {
-        return Ok(None);
+        return Ok(super::transparency::dng_frame(&mut tiff, &ifd0, endian));
     }
     let make = find(&ifd0, TAG_MAKE)
         .and_then(|f| tiff.ascii(&f))
@@ -3330,6 +3428,22 @@ pub(crate) fn frame_stream(mut file: impl Read + Seek) -> Result<Option<CameraFr
             orientation,
         }),
     )
+}
+
+/// Whether the raw read from `file` is a DNG another program merged
+/// from several frames (`transparency::dng_merged`); false for every
+/// other file.
+pub(crate) fn merged_stream(mut file: impl Read + Seek) -> Result<bool> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut head = [0u8; 2];
+    if read_up_to(&mut file, &mut head)? < 2 || !(head == *b"II" || head == *b"MM") {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::Start(0))?;
+    let mut tiff = Tiff::new(file)?;
+    let (ifd0, endian) = tiff_ifd0(&mut tiff)?;
+    Ok(find(&ifd0, TAG_DNG_VERSION).is_some()
+        && super::transparency::dng_merged(&mut tiff, &ifd0, endian))
 }
 
 // The sensor behind a merged frame. A High Res Shot is a frame the
@@ -4245,6 +4359,101 @@ pub(crate) mod tests {
             drp.group_key().as_deref(),
             Some("Fujifilm Astia D-Range Priority Weak")
         );
+        assert_eq!(drp.recipe, None);
+    }
+
+    #[test]
+    fn fujifilm_recipe_formats_known_dr100_tweaks() {
+        // Neutral DR100 has no recipe.
+        let neutral = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0),
+            slong(FUJI_COLOR_CHROME_EFFECT, 0),
+            slong(FUJI_COLOR_CHROME_FX_BLUE, 0),
+            slong(FUJI_HIGHLIGHT_TONE, 0),
+            slong(FUJI_SHADOW_TONE, 0),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert!(neutral.is_fixed());
+        assert_eq!(neutral.recipe, None);
+
+        // Full X-H2 everyday recipe at DR100.
+        let xh2 = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_COLOR_CHROME_EFFECT, 32),
+            slong(FUJI_COLOR_CHROME_FX_BLUE, 32),
+            slong(FUJI_HIGHLIGHT_TONE, 8),
+            slong(FUJI_SHADOW_TONE, 8),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+            short(FUJI_AUTO_DYNAMIC_RANGE, 100),
+        ]);
+        assert!(!xh2.is_fixed());
+        assert_eq!(
+            xh2.recipe.as_deref(),
+            Some("Color +2, Chrome Weak, Chrome Blue Weak, Highlight -0.5, Shadow -0.5")
+        );
+
+        // X-Pro2 recipe (no Color Chrome tags) at Manual DR100.
+        let xpro2 = fuji(&[
+            short(FUJI_FILM_MODE, 0x200),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_HIGHLIGHT_TONE, 16),
+            slong(FUJI_SHADOW_TONE, -16),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 100),
+        ]);
+        assert_eq!(
+            xpro2.recipe.as_deref(),
+            Some("Color +2, Highlight -1, Shadow +1")
+        );
+
+        // Negative Color codes match exiv2/ExifTool (-2 = 0x400, -3 = 0x4c0,
+        // -4 = 0x4e0), while older bodies' plain Low (0x200) gets no recipe.
+        for (code, expected) in [
+            (0x0180, Some("Color -1")),
+            (0x0400, Some("Color -2")),
+            (0x04c0, Some("Color -3")),
+            (0x04e0, Some("Color -4")),
+            (0x0200, None),
+        ] {
+            let s = fuji(&[
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, code),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+            ]);
+            assert!(!s.is_fixed(), "color={code:#x}");
+            assert_eq!(s.recipe.as_deref(), expected, "color={code:#x}");
+        }
+
+        // Monochrome with Highlight/Shadow tweaks ignores Color (it names Acros).
+        let mono = fuji(&[
+            short(FUJI_COLOR, 0x501),
+            slong(FUJI_HIGHLIGHT_TONE, -16),
+            slong(FUJI_SHADOW_TONE, 16),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+        ]);
+        assert_eq!(mono.recipe.as_deref(), Some("Highlight +1, Shadow -1"));
+
+        // DR > 100% never gets a recipe.
+        let dr200 = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x100),
+            slong(FUJI_HIGHLIGHT_TONE, 8),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 200),
+        ]);
+        assert_eq!(dr200.recipe, None);
+
+        // Unknown nonzero code fails safe to None.
+        let unknown = fuji(&[
+            short(FUJI_FILM_MODE, 0x120),
+            short(FUJI_COLOR, 0x999),
+            short(FUJI_DYNAMIC_RANGE_SETTING, 256),
+        ]);
+        assert!(!unknown.is_fixed());
+        assert_eq!(unknown.recipe, None);
     }
 
     #[test]
@@ -6898,10 +7107,10 @@ pub(crate) mod tests {
             .unwrap()
     }
 
-    /// Each Image Control code is named. The three seen in a GR's files
-    /// group under "Ricoh" and the name, fixed in their plain state; the
-    /// others, not yet seen, and HDR Tone, which maps each scene its own
-    /// way, are not fixed and of no group.
+    /// Each Image Control code is named. The five whose parameters we
+    /// read group under "Ricoh" and the name, fixed in their plain state;
+    /// the others, whose parameters we do not read, and HDR Tone, which
+    /// maps each scene its own way, are not fixed and of no group.
     #[test]
     fn a_gr_names_its_image_control() {
         let names = [
@@ -6922,7 +7131,10 @@ pub(crate) mod tests {
             let s = gr_style(&gr_entries(256 + i as u16));
             assert_eq!((s.maker, s.style.as_deref()), (Maker::Ricoh, Some(name)));
             assert_eq!(s.peripheral_correction, Some(true), "{name}");
-            if !matches!(name, "Standard" | "Positive Film" | "Negative Film") {
+            if !matches!(
+                name,
+                "Standard" | "Vivid" | "Positive Film" | "Retro" | "Negative Film"
+            ) {
                 assert_eq!(s.group_key(), None, "{name}");
                 assert_eq!(
                     s.summary(),
@@ -7077,7 +7289,10 @@ pub(crate) mod tests {
             gr_params(&[(7, 0), (8, 2)]),
         ));
         let line = s.summary();
-        assert!(line.contains("not fixed: Filter Effect +2"), "{line}");
+        assert!(
+            line.contains("not fixed: Image Control word 8 +2"),
+            "{line}"
+        );
         let s = gr_style(&gr_with(
             gr_entries(256),
             RICOH_IMAGE_CONTROL_PARAMS,
@@ -7105,6 +7320,83 @@ pub(crate) mod tests {
         for v in [short, Some((LONG, 11, vec![0; 44])), None] {
             let s = gr_style(&gr_with(gr_entries(256), RICOH_IMAGE_CONTROL_PARAMS, v));
             assert_eq!(s.group_key(), None);
+        }
+    }
+
+    /// Vivid and Retro, whose parameters a GR IIIx HDF writes in the
+    /// layout we read, are fixed at zeros and not fixed with any word
+    /// moved, Retro's word 8 too (what it sets is not known), or with
+    /// either correction on or the white balance shifted. The styles
+    /// whose layout we do not read are never fixed, at zeros or in their
+    /// own layout.
+    #[test]
+    fn a_gr_vivid_or_retro_is_fixed_only_at_zeros() {
+        for (code, name) in [(257u16, "Vivid"), (264, "Retro")] {
+            let group = Some(format!("Ricoh {name}"));
+            let s = gr_style(&gr_entries(code));
+            assert!(s.is_fixed(), "{name}: {s:?}");
+            assert_eq!(s.group_key(), group);
+            for (i, word, _) in RICOH_PARAMS {
+                for step in [-4i16, 1, 4] {
+                    let s = gr_style(&gr_with(
+                        gr_entries(code),
+                        RICOH_IMAGE_CONTROL_PARAMS,
+                        gr_params(&[(i, step)]),
+                    ));
+                    assert!(!s.is_fixed(), "{name} {word} {step}");
+                    assert_eq!(s.group_key(), group, "{name} {word} {step}");
+                }
+            }
+            // Word 8 at 0, as a style it applies to may set it, reads as
+            // 0x8000 does; out of range, it is not read.
+            let zero = gr_params(&[(8, 0)]);
+            let s = gr_style(&gr_with(gr_entries(code), RICOH_IMAGE_CONTROL_PARAMS, zero));
+            assert!(s.is_fixed(), "{name}: {s:?}");
+            let wide = gr_params(&[(8, 5)]);
+            let s = gr_style(&gr_with(gr_entries(code), RICOH_IMAGE_CONTROL_PARAMS, wide));
+            assert_eq!(s.group_key(), None, "{name}");
+            let mut shifted = gr_entries(code);
+            for e in &mut shifted {
+                if e.0 == RICOH_COLOR_INFO {
+                    e.3[RICOH_WB_SHIFT_AB] = (-7i8) as u8;
+                }
+            }
+            let shadow = gr_with(
+                gr_entries(code),
+                RICOH_SHADOW_CORRECTION,
+                Some((BYTE, 2, vec![2, 4])),
+            );
+            let highlight = gr_with(
+                gr_entries(code),
+                RICOH_HIGHLIGHT_CORRECTION,
+                Some((UNDEFINED, 4, vec![1, 2, 0, 0])),
+            );
+            for entries in [shifted, shadow, highlight] {
+                let s = gr_style(&entries);
+                assert!(!s.is_fixed(), "{name}: {}", s.summary());
+                assert_eq!(s.group_key(), group, "{name}");
+            }
+        }
+        // Retro as a GR IIIx HDF wrote it with the owner's settings.
+        let retro = gr_params(&[(2, 2), (3, -3), (6, -3), (8, 1), (9, -3)]);
+        let s = gr_style(&gr_with(gr_entries(264), RICOH_IMAGE_CONTROL_PARAMS, retro));
+        assert_eq!(
+            s.summary(),
+            "Ricoh Retro, not fixed: High/Low Key +2, Contrast -3, Sharpness -3, \
+             Image Control word 8 +1, Shading -3; peripheral correction on"
+        );
+        // The unread layout: a word of the eleven that never change
+        // changed, as no frame of the layout we read has.
+        for code in [258u16, 259, 260, 261, 263, 265, 266] {
+            for params in [gr_params(&[]), gr_params(&[(11, 3)])] {
+                let s = gr_style(&gr_with(
+                    gr_entries(code),
+                    RICOH_IMAGE_CONTROL_PARAMS,
+                    params,
+                ));
+                assert!(!s.is_fixed(), "{code}");
+                assert_eq!(s.group_key(), None, "{code}");
+            }
         }
     }
 

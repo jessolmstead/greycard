@@ -1490,6 +1490,12 @@ pub fn stages(
             Skip::Unavailable("a panorama's lens was corrected when it was merged"),
         );
     }
+    // A merge another program made has no profile of its file's lens
+    // (`greycard_lens::picked_correction`): the switch says so, so the
+    // section asks for nothing it would not get.
+    if facts.identity.shot.merged && lens.chosen == greycard_edit::LensChoice::FromFile {
+        lens.profile = false;
+    }
     if !lens.is_identity(lenses.is_some()) {
         s.op(Stage::Lens(corrections(w, h, facts, &lens, lenses)));
     }
@@ -2636,12 +2642,31 @@ mod tests {
         edit.effects.bloom.amount = 0.4;
         brighter.effects.bloom.amount = 0.4;
         assert!((gain(&brighter) / gain(&edit) - 2.0).abs() < 1e-5);
-        edit.effects.enabled = false;
+        // An effect switched off is its Amount at zero: the step the
+        // Bloom's Amount at zero gives, and none with all three off.
+        let mut zero = edit.clone();
+        zero.effects.bloom.amount = 0.0;
+        let mut off = edit.clone();
+        off.effects.bloom.enabled = false;
+        for p in [Purpose::Viewport, export(), Purpose::Reduced] {
+            assert_eq!(
+                stages(&off, &p, &raw(0), None),
+                stages(&zero, &p, &raw(0), None)
+            );
+        }
+        off.effects.halation.enabled = false;
+        off.effects.diffusion.enabled = false;
+        let mut undehazed = plain.clone();
+        undehazed.detail.dehaze = 0.3;
         assert!(
-            !stages(&edit, &Purpose::Viewport, &raw(0), None)
+            !stages(&off, &Purpose::Viewport, &raw(0), None)
                 .steps
                 .iter()
                 .any(effects)
+        );
+        assert_eq!(
+            stages(&off, &Purpose::Viewport, &raw(0), None),
+            stages(&undehazed, &Purpose::Viewport, &raw(0), None)
         );
     }
 
@@ -3260,6 +3285,31 @@ mod tests {
             o,
             Stage::Lens(c) if c.len() == 1 && c[0].vignetting.is_none()
         )));
+
+        // A merge another program made: no lens step for the file's own
+        // lens, its section standing down whole; one picked by hand
+        // still corrects.
+        let merge = |mut f: Facts| {
+            f.identity.shot.merged = true;
+            f
+        };
+        let s = stages(
+            &edit,
+            &Purpose::Viewport,
+            &merge(with_shot(raw(0))),
+            Some(&db),
+        );
+        assert!(!s.ops().any(|o| matches!(o, Stage::Lens(_))), "{s:?}");
+        let s = stages(
+            &picked,
+            &Purpose::Viewport,
+            &merge(with_shot(raw(0))),
+            Some(&db),
+        );
+        assert!(
+            s.ops()
+                .any(|o| matches!(o, Stage::Lens(c) if c[0].distortion.is_some()))
+        );
     }
 
     /// An edit from before the chroma blend, its blend seeded low from
