@@ -6351,6 +6351,10 @@ msgid "failed: {message}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/deliver.rs
+msgid "failed: {message}; {why}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} found on {provider} in {seconds} s"
 msgstr ""
 
