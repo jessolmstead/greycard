@@ -222,10 +222,11 @@ can run first. So `bursts_in` reads the sequence itself, with
 - It does not keep what it read. The pass stays the one writer of the
   columns, and fills them at its next visit.
 - It opens only an `.orf` or an `.ori`
-  (`decode::may_have_sequence`), the names `sequence_path` itself
-  returns `None` for at once without opening. Rows of other makes are
-  marked unread too (a new file, another maker's step), and opening
-  every one of those on a share would cost reads that can say nothing.
+  (`decode::may_have_sequence`). For every other name, `sequence_path`
+  itself returns `None` at once, without opening the file. Rows of
+  other makes are marked unread too (a new file, another maker's
+  step), and opening every one of those on a share would cost reads
+  that can say nothing.
 - It calls `beat` after each read, as the preview reads do, so a run
   on a slow share is not taken for a stalled one.
 
@@ -512,7 +513,9 @@ DriveMode's value).
 - `a_shots_jpeg_shown_apart_neither_joins_nor_splits`: five shots,
   each after a JPEG of its stem that is alike and in the same second,
   make one stack of the five raws. A JPEG of another name between two
-  shots splits them, and so does a left shot's JPEG.
+  shots splits them. Two frames alike in one second, with a shot's
+  JPEG between them that is like neither, stack while the shot is a
+  shot; with the shot left out, its JPEG splits them.
 - The existing `a_burst_is_close_in_time_and_alike` and
   `a_frame_without_a_look_or_a_time_splits_or_stays_out` pass with
   their rules unchanged; their frames gain `shot: None` and `stem: None`.

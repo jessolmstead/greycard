@@ -454,10 +454,11 @@ pub struct Found {
 /// lacks made from the files on `threads` threads and kept, then
 /// [`group`]. A bracket's shots need no look, and none is made for
 /// them, nor for a frame beside a shot that [`group`] passes over. A
-/// frame `leave` says yes to (one already in a stack) is in
-/// none, and splits a run it stands in. `beat` is called after each
-/// preview read, from the reading threads, so a caller can tell a long
-/// run from one stuck on a file that stopped answering.
+/// frame `leave` says yes to (one already in a stack) is in none, and
+/// splits a run it stands in. `beat` is called after each sequence read
+/// of a row not read yet, on the calling thread, and after each preview
+/// read, from the reading threads, so a caller can tell a long run from
+/// one stuck on a file that stopped answering.
 pub fn bursts_in(
     lib: &mut Library,
     folder: &Path,
@@ -821,11 +822,25 @@ mod tests {
         // A JPEG of another name between two shots still splits them.
         frames[4].stem = Some("q".to_string());
         assert_eq!(grouped(&frames), [vec![1, 3], vec![5, 7, 9]]);
-        // A shot left out (already stacked) lends its JPEG no pass.
-        frames[4].stem = Some("p3".to_string());
-        frames[5].shot = None;
-        frames[5].look = None;
-        assert_eq!(grouped(&frames), [[1, 3], [7, 9]]);
+        // Two frames alike in one second with a shot's JPEG between
+        // them, unlike both; the shot itself in no run (no time). While
+        // it is a shot, its JPEG is passed over and the two stack.
+        let mut raw = named(shot(100, OM1, 3, 0, 1.0), "p3");
+        raw.taken = None;
+        let between = |raw: Frame| {
+            vec![
+                frame(100, 0, 1.0),
+                named(frame(100, 1, 1.0), "p3"),
+                frame(100, 0, 1.0),
+                raw,
+            ]
+        };
+        assert_eq!(grouped(&between(raw.clone())), [[0, 2]]);
+        // The shot left out (already stacked): its JPEG is a frame
+        // like any other, and splits the two.
+        raw.shot = None;
+        raw.look = None;
+        assert!(grouped(&between(raw)).is_empty());
     }
 
     #[test]
