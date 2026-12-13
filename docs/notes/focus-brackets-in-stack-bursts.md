@@ -221,6 +221,13 @@ can run first. So `bursts_in` reads the sequence itself, with
   much cheaper than the previews `bursts_in` already reads.
 - It does not keep what it read. The pass stays the one writer of the
   columns, and fills them at its next visit.
+- It opens only an `.orf` or an `.ori`
+  (`decode::may_have_sequence`), the names `sequence_path` itself
+  returns `None` for at once without opening. Rows of other makes are
+  marked unread too (a new file, another maker's step), and opening
+  every one of those on a share would cost reads that can say nothing.
+- It calls `beat` after each read, as the preview reads do, so a run
+  on a slow share is not taken for a stalled one.
 
 Falling back to today's rule for unread rows would be simpler. But a
 tester's first run after upgrading would then split brackets as before,
@@ -238,6 +245,9 @@ values:
         /// The camera's word that this is a shot of a bracket, and
         /// the body that shot it; none for every other frame.
         pub shot: Option<Shot>,
+        /// The name a raw and the camera's JPEG beside it share
+        /// (`pairs::stem_key`); none for any other file.
+        pub stem: Option<String>,
     }
 
     pub struct Shot {
@@ -274,6 +284,17 @@ So:
   the scan is linear, a burst of other frames on either side of a
   bracket is grouped by today's rule, and the bracket itself is
   grouped by its numbers.
+- **A shot's JPEG, shown apart.** With JPEGs shown as frames of their
+  own, a bracket shot raw and JPEG comes in name order as P1.JPG,
+  P1.ORF, P2.JPG, and so on, so a JPEG stands between every two
+  shots, and by the table above nothing would stack (where today's
+  rule at least stacks each pair by look). So a frame that is not a
+  shot but has the stem of a shot in the folder is passed over: it is
+  in no stack and splits no run, and `bursts_in` makes it no look. A
+  JPEG of another name still splits the run, and a shot left out
+  (already in a stack) is no shot, so its JPEG is not passed over
+  either. The JPEGs are not grouped into a bracket of their own: the
+  reader reads raws (see "Left for later").
 - **A bracket whose first shots were deleted** still makes a stack. A
   run can start at any number and needs two frames, as every run does.
 - **A frame with a shot but no time** is in no stack and splits none,
@@ -376,8 +397,10 @@ The changelog line, for the pull request's description:
   ISO, and flash. Exposure brackets feed the roadmap's bracket finder
   (§523).
 - Merge to Focus stack offered on a closed stack.
-- A JPEG-only focus bracket. The reader reads raws, so a body shooting
-  JPEG alone is grouped by today's rule. Olympus also writes its maker
+- A JPEG-only focus bracket, and the JPEGs of a raw+JPEG bracket shown
+  apart as a stack of their own. The reader reads raws, so a body
+  shooting JPEG alone is grouped by today's rule, and a raw's JPEG is
+  passed over. Olympus also writes its maker
   note into the JPEG, so this is a matter of reading the JPEG's Exif,
   not of the layout.
 - Two bodies of one model shooting brackets during the same seconds,
@@ -394,8 +417,10 @@ The changelog line, for the pull request's description:
 
 - `greycard-core`:
   - `decode/sequence.rs` and `decode/sequence/olympus.rs` (new).
-  - `decode/mod.rs`: `mod sequence`, `sequence_path`, and the
-    re-exports of `Sequence` and `Bracket`.
+  - `decode/mod.rs`: `mod sequence`, `sequence_path`,
+    `may_have_sequence` (with `may_have_camera_frame`, over the one
+    list of Olympus extensions), and the re-exports of `Sequence` and
+    `Bracket`.
   - `decode/rawler_backend.rs`: `IndexRead`, and `index_read_with`
     with its fallback.
   - `testing.rs`: `olympus_head_with`, `olympus_head` with an optional
@@ -484,11 +509,20 @@ DriveMode's value).
 - `a_shot_with_no_time_is_in_none`.
 - `same_second_shots_keep_the_order_given`: frames in one second, given
   in name order, keep the camera's order.
+- `a_shots_jpeg_shown_apart_neither_joins_nor_splits`: five shots,
+  each after a JPEG of its stem that is alike and in the same second,
+  make one stack of the five raws. A JPEG of another name between two
+  shots splits them, and so does a left shot's JPEG.
 - The existing `a_burst_is_close_in_time_and_alike` and
   `a_frame_without_a_look_or_a_time_splits_or_stays_out` pass with
-  their rules unchanged; their frames gain `shot: None`.
+  their rules unchanged; their frames gain `shot: None` and `stem: None`.
 
 **Library, index and `bursts_in`:**
+
+- `bursts_in_passes_over_a_brackets_jpegs`: five bracket heads and a
+  JPEG beside each, shown apart, all in one second and unread. The
+  raws make one stack, no look is made, and `beat` is called five
+  times: the JPEGs' heads are not read for a sequence.
 
 - `a_schema_31_library_reads_the_sequence_of_its_olympus_rows`. The
   setup indexes two bracket heads, a head with no DriveMode, and a TIFF

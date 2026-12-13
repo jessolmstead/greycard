@@ -438,15 +438,19 @@ pub fn camera_frame_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Ca
 /// `None` for any other file. Read from the maker note with no decode.
 pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
     let path = path.as_ref();
+    if !may_have_sequence(path) {
+        return Ok(None);
+    }
     rawler_backend::guarded(
         || rawler_backend::half_copy_at(path),
         || sequence::sequence_stream(std::io::BufReader::new(std::fs::File::open(path)?)),
     )
 }
 
-/// The extensions of the raws [`camera_frame_path`] can find a frame in:
-/// Olympus's and OM System's. Another maker read later adds its own.
-const FRAMED_EXTENSIONS: [&str; 2] = ["orf", "ori"];
+/// The extensions of the raws [`camera_frame_path`] can find a frame in
+/// and [`sequence_path`] a shot in: Olympus's and OM System's. Another
+/// maker read later adds its own.
+const OLYMPUS_EXTENSIONS: [&str; 2] = ["orf", "ori"];
 
 /// Whether the file at `path` may decode with a saturation level above
 /// its white ([`crate::raw::Levels::saturation`]), by its name alone: a
@@ -510,9 +514,20 @@ pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1"];
 /// find a frame in, by its name alone: what spares every other file a
 /// read of its head.
 pub fn may_have_camera_frame(path: &Path) -> bool {
+    is_olympus_raw(path)
+}
+
+/// Whether the file at `path` is of a kind [`sequence_path`] can find a
+/// shot in, by its name alone: what spares every other file a read of
+/// its head.
+pub fn may_have_sequence(path: &Path) -> bool {
+    is_olympus_raw(path)
+}
+
+fn is_olympus_raw(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .is_some_and(|e| FRAMED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+        .is_some_and(|e| OLYMPUS_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
 /// Where the camera focused, read from the file's head with no decode,

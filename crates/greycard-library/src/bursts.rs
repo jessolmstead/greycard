@@ -8,7 +8,10 @@
 //! index's `bracket` and `shot`) is grouped by its shot numbers alone:
 //! each shot joins the one before when the same body shot it and its
 //! number is the next, however far apart in time or look. A shot and a
-//! frame that is not one never join. Its previews are not read.
+//! frame that is not one never join. Its previews are not read. A
+//! frame that is not a shot but shares a shot's name (the camera's
+//! JPEG beside its raw, shown apart) is in no burst and splits no run:
+//! in name order it stands between every two shots.
 //!
 //! What a frame is judged by is its look ([`Look`]), made once from the
 //! camera's embedded preview (a picture's own pixels for a JPEG or a
@@ -27,6 +30,7 @@
 //! The rule for a bracket is the note's (focus brackets in Stack
 //! bursts); the rest is §473's.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -206,6 +210,9 @@ pub struct Frame {
     /// that shot it; none for every other frame, and for one the caller
     /// leaves out.
     pub shot: Option<Shot>,
+    /// The name a raw and the camera's JPEG beside it share
+    /// ([`crate::pairs::stem_key`]); none for any other file.
+    pub stem: Option<String>,
 }
 
 /// A frame's place in a bracket, as [`group`] takes it.
@@ -239,13 +246,19 @@ pub struct Burst {
 /// each frame is at most [`GAP_SECONDS`] after the last and near it by
 /// signature ([`near`]), or, for a bracket's shots, where each is the
 /// next shot of the last ([`Shot`]); two frames or more, a shot and a
-/// frame that is not one never in one run. Frames taken in the same
+/// frame that is not one never in one run. A frame that is not a shot
+/// but has a shot's stem is in none and splits none ([`beside_a_shot`]).
+/// Frames taken in the same
 /// second keep the order they were given in, which for a folder in
 /// name order is the camera's count. Each burst the top first: the
 /// sharpest frame of a burst, the first shot of a bracket.
 pub fn group(frames: &[Frame]) -> Vec<Burst> {
+    let stems = shot_stems(frames.iter().map(|f| (f.shot.is_some(), f.stem.as_deref())));
     let mut order: Vec<usize> = (0..frames.len())
-        .filter(|&i| frames[i].taken.is_some())
+        .filter(|&i| {
+            let f = &frames[i];
+            f.taken.is_some() && !beside_a_shot(f.shot.is_some(), f.stem.as_deref(), &stems)
+        })
         .collect();
     order.sort_by_key(|&i| frames[i].taken);
     let mut out = Vec::new();
@@ -276,6 +289,20 @@ pub fn group(frames: &[Frame]) -> Vec<Burst> {
     }
     close_run(frames, &mut run, &mut out);
     out
+}
+
+/// The stems of the shots among frames given as (is a shot, stem).
+fn shot_stems<'a>(frames: impl Iterator<Item = (bool, Option<&'a str>)>) -> HashSet<&'a str> {
+    frames
+        .filter_map(|(shot, stem)| stem.filter(|_| shot))
+        .collect()
+}
+
+/// Whether a frame that is not a shot has a shot's stem: the camera's
+/// JPEG of a bracket's raw, shown apart. It is in no burst, and the run
+/// it stands in goes on past it.
+fn beside_a_shot(shot: bool, stem: Option<&str>, stems: &HashSet<&str>) -> bool {
+    !shot && stem.is_some_and(|s| stems.contains(s))
 }
 
 /// A run of two or more made a burst, the top first: for a run that is
@@ -344,6 +371,7 @@ impl Row {
                 body: self.camera.clone().unwrap_or_default(),
                 sequence,
             }),
+            stem: crate::pairs::stem_key(&self.path),
         }
     }
 }
@@ -425,7 +453,8 @@ pub struct Found {
 /// The bursts of one folder of the index (canonical): the looks it
 /// lacks made from the files on `threads` threads and kept, then
 /// [`group`]. A bracket's shots need no look, and none is made for
-/// them. A frame `leave` says yes to (one already in a stack) is in
+/// them, nor for a frame beside a shot that [`group`] passes over. A
+/// frame `leave` says yes to (one already in a stack) is in
 /// none, and splits a run it stands in. `beat` is called after each
 /// preview read, from the reading threads, so a caller can tell a long
 /// run from one stuck on a file that stopped answering.
@@ -437,9 +466,28 @@ pub fn bursts_in(
     threads: usize,
 ) -> Result<Found> {
     let mut rows = lib.burst_rows(folder)?;
-    fill_unread_sequences(&mut rows, leave);
+    fill_unread_sequences(&mut rows, leave, beat);
+    let stems: Vec<Option<String>> = rows
+        .iter()
+        .map(|r| crate::pairs::stem_key(&r.path))
+        .collect();
+    let shots: Vec<bool> = rows
+        .iter()
+        .map(|r| r.sequence.is_some() && !leave(&r.path))
+        .collect();
+    let shot_stems = shot_stems(
+        shots
+            .iter()
+            .copied()
+            .zip(stems.iter().map(|s| s.as_deref())),
+    );
     let wanted: Vec<usize> = (0..rows.len())
-        .filter(|&i| rows[i].look.is_none() && rows[i].sequence.is_none() && !leave(&rows[i].path))
+        .filter(|&i| {
+            rows[i].look.is_none()
+                && rows[i].sequence.is_none()
+                && !leave(&rows[i].path)
+                && !beside_a_shot(shots[i], stems[i].as_deref(), &shot_stems)
+        })
         .collect();
     let made = read_looks(&rows, &wanted, beat, threads);
     let keep: Vec<(PathBuf, i64, Look)> = made
@@ -484,17 +532,22 @@ pub fn bursts_in(
 /// yet (a library from before it kept them, until a pass over the
 /// folder reads them), read from the file's head as the pass would and
 /// not kept: the pass stays the one writer of the columns. A file that
-/// will not say has none, at debug. Rows `leave` says yes to are not
-/// read.
-fn fill_unread_sequences(rows: &mut [Row], leave: &dyn Fn(&Path) -> bool) {
+/// will not say has none, at debug. Only a maker's raws that may say
+/// are opened (`greycard_core::decode::may_have_sequence`), and rows
+/// `leave` says yes to are not. `beat` is called after each read.
+fn fill_unread_sequences(rows: &mut [Row], leave: &dyn Fn(&Path) -> bool, beat: &dyn Fn()) {
     for row in rows.iter_mut() {
-        if row.style_read || leave(&row.path) || !greycard_core::decode::is_raw_path(&row.path) {
+        if row.style_read
+            || !greycard_core::decode::may_have_sequence(&row.path)
+            || leave(&row.path)
+        {
             continue;
         }
         row.sequence = greycard_core::decode::sequence_path(&row.path).unwrap_or_else(|e| {
             log::debug!("{}: its sequence: {e}", row.path.display());
             None
         });
+        beat();
     }
 }
 
@@ -613,6 +666,7 @@ mod tests {
                 focus,
             }),
             shot: None,
+            stem: None,
         }
     }
 
@@ -646,6 +700,7 @@ mod tests {
                 taken: Some(12),
                 look: None,
                 shot: None,
+                stem: None,
             },
             frame(13, 0, 1.0),
             frame(14, 0, 2.0),
@@ -749,6 +804,31 @@ mod tests {
     }
 
     #[test]
+    fn a_shots_jpeg_shown_apart_neither_joins_nor_splits() {
+        // P1.JPG, P1.ORF, P2.JPG, ... in name order, each JPEG alike
+        // and within the gap.
+        let named = |f: Frame, stem: &str| Frame {
+            stem: Some(stem.to_string()),
+            ..f
+        };
+        let mut frames = Vec::new();
+        for n in 1..=5u16 {
+            let stem = format!("p{n}");
+            frames.push(named(frame(100, 0, 9.0), &stem));
+            frames.push(named(shot(100, OM1, n, 0, 1.0), &stem));
+        }
+        assert_eq!(grouped(&frames), [[1, 3, 5, 7, 9]]);
+        // A JPEG of another name between two shots still splits them.
+        frames[4].stem = Some("q".to_string());
+        assert_eq!(grouped(&frames), [vec![1, 3], vec![5, 7, 9]]);
+        // A shot left out (already stacked) lends its JPEG no pass.
+        frames[4].stem = Some("p3".to_string());
+        frames[5].shot = None;
+        frames[5].look = None;
+        assert_eq!(grouped(&frames), [[1, 3], [7, 9]]);
+    }
+
+    #[test]
     fn two_bodies_shots_do_not_join() {
         let frames = vec![
             shot(100, OM1, 1, 0, 1.0),
@@ -779,6 +859,58 @@ mod tests {
             shot(102, OM1, 3, 0, 1.0),
         ];
         assert_eq!(grouped(&frames), [[0, 1, 2], [3, 4, 5]]);
+    }
+
+    /// A bracket shot raw and JPEG, the JPEGs shown apart: the raws one
+    /// burst, the JPEGs in none and never looked at, and only the raws'
+    /// heads read for their sequence, a beat after each.
+    #[test]
+    fn bursts_in_passes_over_a_brackets_jpegs() {
+        use greycard_core::testing::olympus_head_with;
+        let dir = crate::index::tests::scratch("bursts-bracket-jpegs");
+        let shoot = dir.join("shoot");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let (area, whole) = ([8, 8, 5184, 3888], [0, 0, 5183, 3887]);
+        for n in 1..=5u16 {
+            std::fs::write(
+                shoot.join(format!("P{n}.ORF")),
+                olympus_head_with(1, area, whole, Some(&[5, n, 64, 0, 4, 39])),
+            )
+            .unwrap();
+            scene(64, 48, 0.0)
+                .save(shoot.join(format!("P{n}.JPG")))
+                .unwrap();
+        }
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.set_jpegs_apart(true);
+        lib.index_tree(&shoot, &mut |_| {}).unwrap();
+        // Every frame in one second, its maker's tags unread.
+        lib.conn
+            .execute_batch(
+                "UPDATE files SET make = 'OM Digital Solutions', \
+                 camera = 'OM Digital Solutions OM-1', style_read = 0, \
+                 taken = '2026-12-09 10:00:00';",
+            )
+            .unwrap();
+        let beats = AtomicUsize::new(0);
+        let beat = || {
+            beats.fetch_add(1, Ordering::Relaxed);
+        };
+        let found = bursts_in(&mut lib, &shoot, &|_| false, &beat, 2).unwrap();
+        let names: Vec<Vec<String>> = found
+            .bursts
+            .iter()
+            .map(|b| {
+                b.iter()
+                    .map(|r| r.path.file_name().unwrap().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(names, [["P1.ORF", "P2.ORF", "P3.ORF", "P4.ORF", "P5.ORF"]]);
+        assert_eq!(found.looked, 0);
+        assert_eq!(beats.load(Ordering::Relaxed), 5);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// Five shots of a bracket far apart, whose heads hold no preview:

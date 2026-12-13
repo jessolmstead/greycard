@@ -82,7 +82,12 @@ mod tests {
         let path = dir.join("P1.ORF");
         std::fs::write(&path, bracket_head(4)).unwrap();
         let got = crate::decode::sequence_path(&path);
+        // The same head named as another maker's raw is not opened.
+        let other = dir.join("P1.CR3");
+        std::fs::write(&other, bracket_head(4)).unwrap();
+        let other = crate::decode::sequence_path(&other);
         crate::testing::remove_dir_retry(&dir);
+        assert_eq!(other.unwrap(), None);
         assert_eq!(
             got.unwrap(),
             Some(Sequence {
