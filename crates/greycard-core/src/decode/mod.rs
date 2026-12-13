@@ -16,6 +16,7 @@ mod focus;
 mod pef;
 mod rating;
 pub mod rawler_backend;
+mod sequence;
 mod sparse;
 pub mod style;
 
@@ -27,6 +28,7 @@ pub use buffers::{
 #[cfg(feature = "testing")]
 pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
 pub use rating::CameraRating;
+pub use sequence::{Bracket, Sequence};
 
 /// One line for the log on the buffers a file's length the readers
 /// hold ([`buffers`]): out, pooled, the peak, those the decoder kept,
@@ -429,6 +431,17 @@ pub fn camera_frame_path(path: impl AsRef<Path>) -> Result<Option<crate::raw::Ca
     };
     let size = stance_path_unmapped(path).ok().and_then(|s| s.size);
     Ok(frame.develops_at(size).then_some(frame))
+}
+
+/// What the camera says of the raw at `path`'s place in a sequence it
+/// shot ([`Sequence`]): an Olympus or OM System focus bracket's shot.
+/// `None` for any other file. Read from the maker note with no decode.
+pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
+    let path = path.as_ref();
+    rawler_backend::guarded(
+        || rawler_backend::half_copy_at(path),
+        || sequence::sequence_stream(std::io::BufReader::new(std::fs::File::open(path)?)),
+    )
 }
 
 /// The extensions of the raws [`camera_frame_path`] can find a frame in:
