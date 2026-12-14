@@ -19,11 +19,16 @@
 //! ([`Context::denoise_profiled`]), the local contrast
 //! ([`Context::local_contrast`]), the dehaze's block sums and apply
 //! ([`Context::dehaze_reduced`], [`Context::dehaze`]), its fit staying
-//! the reference's on the CPU, and the Bayer demosaics: AMaZE
+//! the reference's on the CPU, the effects' block sums and apply
+//! ([`Context::effects`]), their blur staying the reference's on the
+//! CPU, the lens blur and the depth's upsample it reads
+//! ([`Context::lens_blur_of`]), and the Bayer demosaics: AMaZE
 //! ([`Context::demosaic_amaze`]), RCD, VNG4, and their duals
 //! ([`Context::demosaic_rcd`], [`Context::demosaic_vng4`],
 //! [`Context::demosaic_rcd_dual`]), and Markesteijn's on X-Trans
-//! ([`Context::demosaic_markesteijn`]).
+//! ([`Context::demosaic_markesteijn`]); and the film simulation's
+//! per-pixel model, greycard-film's rather than greycard-core's
+//! ([`Context::film`]).
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -50,7 +55,14 @@ mod defringe;
 mod dehaze;
 mod demosaic;
 mod denoise;
+mod effects;
+mod film;
+/// What FXC will not compile, found without Windows: for the tests of
+/// every crate with shaders.
+#[cfg(any(test, feature = "testing"))]
+pub mod fxc;
 mod lens;
+mod lens_blur;
 mod local_contrast;
 mod memory;
 mod plumbing;
@@ -59,6 +71,8 @@ mod transfer;
 mod xtrans;
 
 pub use denoise::DenoiseTerms;
+pub use film::FilmTables;
+pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room};
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
@@ -353,6 +367,15 @@ pub struct Context {
     ca_xtrans: OnceLock<std::result::Result<ca_xtrans::Pipelines, String>>,
     local_contrast: local_contrast::Pipelines,
     dehaze: dehaze::Pipelines,
+    /// The effects' pipelines, built on their first use as the
+    /// defringe's are.
+    effects: OnceLock<std::result::Result<effects::Pipelines, String>>,
+    /// The lens blur's pipelines, built on their first use as the
+    /// defringe's are.
+    lens_blur: OnceLock<std::result::Result<lens_blur::Pipelines, String>>,
+    /// Whether a caller keeps the lens blur's planes between walks
+    /// ([`Context::keeps_lens_blur_planes`]).
+    lens_blur_keeps: AtomicBool,
     /// The demosaics' pipelines, built on their first use: AMaZE's is
     /// the largest shader here, and a device that cannot build them
     /// still runs every other op.
@@ -362,6 +385,9 @@ pub struct Context {
     /// use as the X-Trans CA's are.
     xtrans: OnceLock<std::result::Result<xtrans::Pipelines, String>>,
     denoise: OnceLock<std::result::Result<denoise::Pipelines, String>>,
+    /// The film's pipeline, built on its first use as the defringe's
+    /// is.
+    film: OnceLock<std::result::Result<film::Pipelines, String>>,
     /// At most this many rows a demosaic band, where not zero: for the
     /// tests ([`Context::limit_demosaic_bands`]).
     demosaic_rows: std::sync::atomic::AtomicUsize,
@@ -447,12 +473,12 @@ impl Context {
     fn build(device: wgpu::Device, queue: wgpu::Queue, info: wgpu::AdapterInfo) -> Result<Self> {
         let name = info.name;
         let max_dimension = device.limits().max_texture_dimension_2d;
-        // A discrete GPU's memory is its own, so the sharpen's and the
-        // local contrast's planes are kept there between runs; an
-        // integrated or unified-memory GPU (Apple's), a virtual one or
-        // the CPU shares the machine's: the local contrast's planes are
-        // made for a run, and the sharpen's kept only until the picture
-        // rests.
+        // A discrete GPU's memory is its own, so the sharpen's, the
+        // local contrast's, and the lens blur's planes are kept there
+        // between runs. An integrated or unified-memory GPU (Apple's), a
+        // virtual one, or the CPU shares the machine's: the local
+        // contrast's planes are made for a run, and the sharpen's and
+        // the lens blur's kept only until the picture rests.
         let keep = info.device_type == wgpu::DeviceType::DiscreteGpu;
         let sharpen = scoped(&device, "building the sharpen's pipelines", || {
             Ok(sharpen::Pipelines::new(&device, keep))
@@ -482,10 +508,14 @@ impl Context {
             ca_xtrans: OnceLock::new(),
             local_contrast,
             dehaze,
+            effects: OnceLock::new(),
+            lens_blur: OnceLock::new(),
+            lens_blur_keeps: AtomicBool::new(keep),
             demosaic: OnceLock::new(),
             amaze: OnceLock::new(),
             xtrans: OnceLock::new(),
             denoise: OnceLock::new(),
+            film: OnceLock::new(),
             demosaic_rows: std::sync::atomic::AtomicUsize::new(0),
             demosaic_frame_rows: std::sync::atomic::AtomicUsize::new(0),
             amaze_dual_tile_rows: std::sync::atomic::AtomicUsize::new(0),
@@ -685,7 +715,9 @@ impl Context {
     /// The picture on screen is the edit's at rest, no settle to come:
     /// a working set kept only through an interaction (the sharpen's,
     /// off a discrete GPU, 1.8 GB at 102 MP) is let go, the next
-    /// develop making it again.
+    /// develop making it again. A caller holding the lens blur's planes
+    /// lets them go then too, off a discrete GPU
+    /// ([`Context::keeps_lens_blur_planes`]).
     pub fn at_rest(&self) {
         if !self.sharpen.keeps() {
             self.sharpen.release();
@@ -710,6 +742,23 @@ impl Context {
     /// go.
     pub fn keep_local_contrast_planes(&self, keep: bool) {
         self.local_contrast.set_keeps(keep);
+    }
+
+    /// Whether a caller is to keep the lens blur's planes
+    /// ([`LensBlurPlanes`]) and its upload at rest: on a discrete GPU by
+    /// default, as the sharpen's working set; else kept through an
+    /// interaction, so an Amount drag blurs from them, and let go once
+    /// the picture rests ([`Context::at_rest`]). The caller holds them,
+    /// so the caller asks, and lets go when it tells the context the
+    /// picture rests.
+    pub fn keeps_lens_blur_planes(&self) -> bool {
+        self.lens_blur_keeps.load(Ordering::Relaxed)
+    }
+
+    /// Keep the lens blur's planes at rest or not, against the device's
+    /// default: for the tests.
+    pub fn keep_lens_blur_planes(&self, keep: bool) {
+        self.lens_blur_keeps.store(keep, Ordering::Relaxed);
     }
 
     pub fn device(&self) -> &wgpu::Device {
