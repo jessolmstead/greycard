@@ -18,7 +18,7 @@ use i_slint_backend_testing::{AccessibleRole, ElementHandle, ElementRoot};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::testing::{folder, settle, state_for, window};
-use crate::{App, FilterChip, HistoryRow, PresetRow};
+use crate::{App, FilterChip, FilterState, HistoryRow, PresetRow};
 
 /// The roles a hand works: what a screen reader offers to press, turn,
 /// move, or type into.
@@ -60,43 +60,44 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 36] = [
-    ("Cull", [50, 26, 13]),
+const LEAST: [(&str, [usize; 3]); 37] = [
+    ("Cull", [51, 25, 11]),
     ("the Crop tab", [54, 1, 1]),
-    ("the Develop tab", [75, 26, 14]),
+    ("the Develop tab", [77, 25, 12]),
+    ("the Effects tab", [47, 7, 3]),
     ("the Info tab", [35, 0, 0]),
-    ("the Lightroom sheet", [77, 26, 14]),
-    ("the Masks tab", [81, 16, 5]),
-    ("the RawTherapee sheet", [77, 26, 14]),
-    ("the Retouch tab", [44, 1, 1]),
-    ("the archive rejects sheet", [76, 26, 14]),
-    ("the archive sheet", [77, 26, 14]),
-    ("the collection sheet", [77, 26, 14]),
-    ("the delete sheet", [77, 26, 14]),
-    ("the export sheet", [82, 27, 26]),
-    ("the grid", [61, 26, 13]),
-    ("the import sheet", [80, 27, 15]),
-    ("the keys sheet", [76, 26, 14]),
-    ("the lightbox", [49, 26, 13]),
-    ("the look remove sheet", [77, 26, 14]),
-    ("the look rename sheet", [77, 26, 14]),
-    ("the match sheet", [77, 27, 15]),
-    ("the model sheet", [77, 26, 14]),
-    ("the overwrite sheet", [78, 26, 14]),
-    ("the preset group sheet", [77, 26, 14]),
-    ("the preset report", [76, 26, 14]),
-    ("the preset sheet", [79, 26, 14]),
-    ("the rejects sheet", [77, 26, 14]),
-    ("the root sheet", [77, 26, 14]),
-    ("the settings sheet, About", [81, 27, 14]),
-    ("the settings sheet, Editing", [76, 27, 16]),
-    ("the settings sheet, Export", [77, 26, 17]),
-    ("the settings sheet, Interface", [77, 28, 21]),
-    ("the settings sheet, Keys", [121, 26, 14]),
-    ("the settings sheet, Library", [76, 30, 18]),
-    ("the settings sheet, Models", [78, 26, 14]),
-    ("the sync sheet", [79, 26, 14]),
-    ("the time shift sheet", [78, 26, 15]),
+    ("the Lightroom sheet", [79, 25, 12]),
+    ("the Masks tab", [82, 16, 5]),
+    ("the RawTherapee sheet", [79, 25, 12]),
+    ("the Retouch tab", [45, 1, 1]),
+    ("the archive rejects sheet", [78, 25, 12]),
+    ("the archive sheet", [79, 25, 12]),
+    ("the collection sheet", [79, 25, 12]),
+    ("the delete sheet", [79, 25, 12]),
+    ("the export sheet", [84, 26, 22]),
+    ("the grid", [61, 25, 11]),
+    ("the import sheet", [82, 26, 13]),
+    ("the keys sheet", [78, 25, 12]),
+    ("the lightbox", [46, 25, 11]),
+    ("the look remove sheet", [79, 25, 12]),
+    ("the look rename sheet", [79, 25, 12]),
+    ("the match sheet", [79, 26, 13]),
+    ("the model sheet", [79, 25, 12]),
+    ("the overwrite sheet", [80, 25, 12]),
+    ("the preset group sheet", [79, 25, 12]),
+    ("the preset report", [78, 25, 12]),
+    ("the preset sheet", [81, 25, 12]),
+    ("the rejects sheet", [79, 25, 12]),
+    ("the root sheet", [79, 25, 12]),
+    ("the settings sheet, About", [83, 26, 12]),
+    ("the settings sheet, Editing", [78, 26, 14]),
+    ("the settings sheet, Export", [79, 25, 14]),
+    ("the settings sheet, Interface", [79, 28, 19]),
+    ("the settings sheet, Keys", [126, 25, 12]),
+    ("the settings sheet, Library", [78, 29, 16]),
+    ("the settings sheet, Models", [80, 25, 12]),
+    ("the sync sheet", [81, 25, 12]),
+    ("the time shift sheet", [80, 25, 13]),
 ];
 
 /// Controls left unnamed on purpose, by element id, each with why.
@@ -281,6 +282,11 @@ fn open_every_section(app: &App) {
     app.set_collapsed_sharpen(false);
     app.set_collapsed_vignette(false);
     app.set_collapsed_grain(false);
+    app.set_collapsed_bloom(false);
+    app.set_collapsed_halation(false);
+    app.set_collapsed_diffusion(false);
+    app.set_collapsed_lens_blur(false);
+    app.set_collapsed_film(false);
     app.set_collapsed_proof(false);
     app.set_collapsed_monitor(false);
     app.set_collapsed_crop(false);
@@ -405,7 +411,7 @@ fn walk() -> Vec<(String, Survey)> {
         places.push((name.to_string(), survey(app)));
     };
     let mut unwalked = Vec::new();
-    for tab in ["Develop", "Crop", "Masks", "Retouch", "Info"] {
+    for tab in ["Develop", "Crop", "Masks", "Retouch", "Effects", "Info"] {
         app.set_panel_tab(tab.into());
         look(&format!("the {tab} tab"), &app);
         unwalked.extend(missing_rows(&app, tab));
@@ -550,10 +556,15 @@ fn a_chip_held_out_says_excluded() {
         code: 0,
     };
     let (out, on) = ("Picked", "Rejected");
-    app.set_filter_flags(ModelRc::new(VecModel::from(vec![
-        chip(out, false, true),
-        chip(on, true, false),
-    ])));
+    app.global::<FilterState>()
+        .set_flags(ModelRc::new(VecModel::from(vec![
+            chip("Unflagged", false, false),
+            chip(out, false, true),
+            chip(on, true, false),
+        ])));
+    // The Attribute section open.
+    app.set_filter_attribute_open(true);
+    settle(&app);
     let held = found(&app, AccessibleRole::Button, out);
     assert!(!held.is_empty(), "the held-out chip {out:?}");
     for chip in held {
@@ -672,28 +683,15 @@ fn a_screen_reader_presses_a_mask_an_invert_and_the_proof_badge() {
 }
 
 /// The words of every item of the menu up now, and how many items have
-/// none: Slint draws a menu's items itself, each its words in a text.
+/// none: each row of a menu (`PopItem`, `PopSub`) says its words.
 fn menu_items(app: &App) -> (Vec<String>, usize) {
     settle(app);
     let mut words = Vec::new();
     let mut unnamed = 0;
-    for item in ElementHandle::find_by_element_type_name(app, "MenuItemBase") {
-        // A separator draws no press area and says nothing, rightly.
-        let pressable = item
-            .query_descendants()
-            .match_id("MenuItemBase::touch-area")
-            .find_first()
-            .is_some();
-        if !pressable {
-            continue;
-        }
-        let label = item
-            .query_descendants()
-            .match_id("MenuItemBase::label")
-            .find_first()
-            .and_then(|t| t.accessible_label())
-            .filter(|l| !l.trim().is_empty());
-        match label {
+    let rows = ElementHandle::find_by_element_type_name(app, "PopItem")
+        .chain(ElementHandle::find_by_element_type_name(app, "PopSub"));
+    for item in rows {
+        match item.accessible_label().filter(|l| !l.trim().is_empty()) {
             Some(l) => words.push(l.to_string()),
             None => unnamed += 1,
         }
@@ -710,10 +708,8 @@ fn center(e: &ElementHandle) -> (f32, f32) {
 /// words to say, and whatever else the open menu brings with a role
 /// has its name, as the walk asks of the window.
 ///
-/// Slint 1.19 gives a menu's items no role of their own (its
-/// `MenuItemBase` sets none, and `AccessibleRole` has no menu item),
-/// so a screen reader reads them as text; we cannot give them one
-/// from here.
+/// Slint 1.19's `AccessibleRole` has no menu item, so a menu's rows
+/// are list items in a list, a checked one said as checked.
 #[test]
 fn every_menu_item_has_a_name() {
     use slint::platform::{Key, PointerEventButton};
