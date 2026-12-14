@@ -314,7 +314,43 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
     true
 }
 
-/// Write the current file's sidecar once the panel has rested.
+/// A develop slider let go: the rest that records its drag starts
+/// over from the release, so a drag is one step however long it was
+/// held still, and a double-click's jump and reset still fall into
+/// one. Nothing when no save is due, so a click that moved nothing
+/// records nothing.
+pub(crate) fn slider_released(st: &mut State) {
+    if st.develop.save_timer.running() {
+        st.develop.save_timer.restart();
+    }
+}
+
+/// The slider held under the pointer is gone with what it showed (a
+/// tab or a frame left with it held, culling entered): no hold
+/// stands, so the rest records again. A target switched keeps it: the
+/// same slider is under the pointer, editing the new target.
+pub(crate) fn hold_dropped(app: &App) {
+    app.global::<crate::SliderHold>().set_held(false);
+}
+
+/// The window's left button let go, or its focus lost
+/// (`side_buttons`): any hold ends as its slider's release would, even
+/// a slider that went with a sheet or a tab and will never hear it.
+/// Ahead of Slint's own routing of the release, so a slider that does
+/// hear it finds the hold ended and does not release it again.
+pub(crate) fn hold_ends(app: &App) {
+    let hold = app.global::<crate::SliderHold>();
+    if hold.get_held() {
+        hold.set_held(false);
+        hold.invoke_released();
+    }
+}
+
+/// Write the current file's sidecar once the panel has rested. A
+/// slider still held keeps the timer going, so nothing is recorded
+/// mid-drag: its release starts the rest over ([`slider_released`]),
+/// and anything that saves a due change first (a frame left, an undo)
+/// still finds it due.
 pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     // The history's Reset to Original follows the panel at once, not
     // the step the timer records; and a wheel in hand is put down by
@@ -337,6 +373,10 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            if app.global::<crate::SliderHold>().get_held() {
+                st.develop.save_timer.restart();
+                return;
+            }
             // A shape waiting on its download's answer is no step yet:
             // declined it goes again (`mask::drop_fresh`), and an undo
             // must not bring it back. The answer saves what is left.
@@ -408,6 +448,8 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
         return false;
     }
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    // The stocks a first change named, on show.
+    crate::panel::film::show_stocks(app, &edit.film);
     panel_state(st, edit).is_some_and(|edit| st.line_mut(c).is_some_and(|mut l| l.record(edit)))
 }
 
@@ -730,6 +772,71 @@ fn read_roughness(shown: f32, base: f32) -> f32 {
     if shown == step(base) { base } else { shown }
 }
 
+/// A slider's value as the panel holds it, over `base`'s, on the steps
+/// it shows (`per` of them to one): `base`'s own where the panel shows
+/// the same step, so opening a frame records nothing, else the step.
+pub(crate) fn read_at(shown: f32, base: f32, per: f32) -> f32 {
+    let step = |r: f32| (r * per).round() / per;
+    let shown = step(shown);
+    if shown == step(base) { base } else { shown }
+}
+
+/// The effects as the panel holds them, over `base`'s, each slider on
+/// the steps it shows ([`read_at`]): a drag back to an Amount's zero is
+/// no op to the bit, and a value at its default writes nothing.
+fn read_effects(app: &App, base: &greycard_edit::Effects) -> greycard_edit::Effects {
+    use greycard_edit::effects::{Bloom, Diffusion, Halation};
+    // Amounts in hundredths, radii in tenths of a thousandth of the long
+    // edge, thresholds in hundredths of a stop, the Hue in degrees.
+    let (amount, radius, stops) = (100.0, 10_000.0, 100.0);
+    let (b, h, d) = (&base.bloom, &base.halation, &base.diffusion);
+    greycard_edit::Effects {
+        bloom: Bloom {
+            enabled: app.get_bloom_enabled(),
+            amount: read_at(app.get_bloom_amount(), b.amount, amount),
+            radius: read_at(app.get_bloom_radius(), b.radius, radius),
+            threshold: read_at(app.get_bloom_threshold(), b.threshold, stops),
+        },
+        halation: Halation {
+            enabled: app.get_halation_enabled(),
+            amount: read_at(app.get_halation_amount(), h.amount, amount),
+            radius: read_at(app.get_halation_radius(), h.radius, radius),
+            threshold: read_at(app.get_halation_threshold(), h.threshold, stops),
+            hue: read_at(app.get_halation_hue(), h.hue, 1.0),
+        },
+        diffusion: Diffusion {
+            enabled: app.get_diffusion_enabled(),
+            amount: read_at(app.get_diffusion_amount(), d.amount, amount),
+            radius: read_at(app.get_diffusion_radius(), d.radius, radius),
+        },
+    }
+}
+
+/// The lens blur as the panel holds it, over `base`'s, each slider on
+/// the hundredths it shows ([`read_at`]); the Focus Auto, or the
+/// disparity one less how far the slider says, never below a hundredth.
+fn read_lens_blur(app: &App, base: &greycard_edit::LensBlur) -> greycard_edit::LensBlur {
+    let per = 100.0;
+    let focus = if app.get_lens_blur_auto() {
+        None
+    } else {
+        let far = base.focus.map_or(0.5, |q| 1.0 - q);
+        let far = read_at(app.get_lens_blur_far(), far, per).clamp(0.0, 0.99);
+        Some(match base.focus {
+            Some(q) if (1.0 - q - far).abs() < 1e-6 => q,
+            _ => 1.0 - far,
+        })
+    };
+    greycard_edit::LensBlur {
+        enabled: app.get_lens_blur_enabled(),
+        amount: read_at(app.get_lens_blur_amount(), base.amount, per),
+        focus,
+        range: read_at(app.get_lens_blur_range(), base.range, per),
+        boost: read_at(app.get_lens_blur_boost(), base.boost, per),
+        shape: base.shape,
+    }
+}
+
 pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     let mut edit = base.clone();
     // A curve the panel holds in order that `base` has out of order,
@@ -879,6 +986,9 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         kind: greycard_edit::grain::Kind::from_name(app.get_grain_kind().as_str())
             .unwrap_or_default(),
     };
+    edit.effects = read_effects(app, &base.effects);
+    edit.lens_blur = read_lens_blur(app, &base.lens_blur);
+    edit.film = crate::panel::film::read(app, &base.film);
     edit.output_sharpen = greycard_edit::OutputSharpen {
         enabled: app.get_output_sharpen_enabled(),
         amount: app.get_output_sharpen_amount(),
@@ -1181,6 +1291,29 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_grain_size(edit.grain.size);
     app.set_grain_roughness(edit.grain.roughness);
     app.set_grain_kind(edit.grain.kind.name().into());
+    let fx = &edit.effects;
+    app.set_bloom_enabled(fx.bloom.enabled);
+    app.set_halation_enabled(fx.halation.enabled);
+    app.set_diffusion_enabled(fx.diffusion.enabled);
+    app.set_bloom_amount(fx.bloom.amount);
+    app.set_bloom_radius(fx.bloom.radius);
+    app.set_bloom_threshold(fx.bloom.threshold);
+    app.set_halation_amount(fx.halation.amount);
+    app.set_halation_radius(fx.halation.radius);
+    app.set_halation_threshold(fx.halation.threshold);
+    app.set_halation_hue(fx.halation.hue);
+    app.set_diffusion_amount(fx.diffusion.amount);
+    app.set_diffusion_radius(fx.diffusion.radius);
+    let lb = &edit.lens_blur;
+    app.set_lens_blur_enabled(lb.enabled);
+    app.set_lens_blur_amount(lb.amount);
+    app.set_lens_blur_auto(lb.focus.is_none());
+    if let Some(q) = lb.focus {
+        app.set_lens_blur_far(1.0 - q);
+    }
+    app.set_lens_blur_range(lb.range);
+    app.set_lens_blur_boost(lb.boost);
+    crate::panel::film::show(app, &edit.film);
     app.set_output_sharpen_enabled(edit.output_sharpen.enabled);
     app.set_output_sharpen_amount(edit.output_sharpen.amount);
     app.set_output_sharpen_radius(edit.output_sharpen.radius);
@@ -1275,7 +1408,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     crate::panel::parts_all::shown(st, edit, app);
     // The look as the panel now holds it, the baseline for the next
     // change (see `mask::look_edited`).
-    *st.develop.look_seen.borrow_mut() = Some((read_look(app), app.get_mask_opacity()));
+    *st.develop.look_seen.borrow_mut() = Some(read_look(app));
     // The headers' resets, by this edit against the frame's Original.
     crate::panel::section_reset::show_section_resets(st, app, edit, target);
 }
@@ -1376,6 +1509,23 @@ pub(crate) const FOLDS: &[Fold] = &[
         App::set_collapsed_vignette,
     ),
     ("grain", App::get_collapsed_grain, App::set_collapsed_grain),
+    ("bloom", App::get_collapsed_bloom, App::set_collapsed_bloom),
+    (
+        "halation",
+        App::get_collapsed_halation,
+        App::set_collapsed_halation,
+    ),
+    (
+        "diffusion",
+        App::get_collapsed_diffusion,
+        App::set_collapsed_diffusion,
+    ),
+    (
+        "lens-blur",
+        App::get_collapsed_lens_blur,
+        App::set_collapsed_lens_blur,
+    ),
+    ("film", App::get_collapsed_film, App::set_collapsed_film),
     ("proof", App::get_collapsed_proof, App::set_collapsed_proof),
     (
         "monitor",
@@ -1452,10 +1602,11 @@ fn set_folders_loupe(app: &App, folded: bool) {
 /// Sections that became several, by their old names: a settings file
 /// that folded one, and none of what it became, folds them all. The
 /// Crop tab's one GEOMETRY became three; FOLDERS's one fold became one
-/// for each view.
+/// for each view; EFFECTS became BLOOM, HALATION, and DIFFUSION.
 pub(crate) const WAS: &[(&str, &[&str])] = &[
     ("geometry", &["crop", "rotate", "perspective"]),
     ("folders", &["folders-library", "folders-loupe"]),
+    ("effects", &["bloom", "halation", "diffusion"]),
 ];
 
 /// Fold the sections the last run left folded.

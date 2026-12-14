@@ -975,11 +975,23 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // on the same place, when the develop's frame is laid out.
             st.develop.stood_view = crate::panel::cull::stood_view(&st, generation);
             // The picture held from the last file gives way, fitted,
-            // unless this frame was zoomed into since.
+            // unless this frame was zoomed into since, or the zoom is
+            // kept between frames, and the frame left's view carried to
+            // this one waits to be placed (`viewport::frame_on_show`).
             let held = st.develop.held.is_some();
             crate::panel::mask::held_let_go(&mut st);
             if held && st.develop.stood_view.is_none() {
-                st.develop.zoom = 0.0;
+                let open = st.current;
+                let carried = open
+                    .and_then(|c| crate::panel::viewport::arriving_for(&st, c))
+                    .map(|a| (a.zoom, a.free));
+                match carried {
+                    Some((zoom, free)) => {
+                        st.develop.zoom = zoom;
+                        st.develop.zoom_free = free;
+                    }
+                    None => st.develop.zoom = 0.0,
+                }
             }
             // A new source, or a fit view, is centered on the next
             // frame, by the render, which knows the frame's size (the
@@ -1111,6 +1123,29 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     name = name
                 ));
             }
+            // The lens blur without its depth: the model offered where
+            // it is not here, as the denoiser's is. Why, in the log.
+            let lens_blur = st.develop.edit.lens_blur.options().is_some();
+            if !original {
+                st.develop.lens_depth = fills.depth_given.clone();
+                st.develop.lens_depth_pending =
+                    lens_blur && fills.depth == crate::worker::DepthReport::Pending;
+            }
+            // Said only where the model is what is missing: a run that
+            // failed with it in the store is the log's alone.
+            if lens_blur && let crate::worker::DepthReport::Missing(why) = &fills.depth {
+                tracing::info!("lens blur: the depth map: {why}");
+                let model = &greycard_ai::DEPTH;
+                if !st.develop.store.as_ref().is_some_and(|s| s.have(model)) {
+                    without.push(tr!("Lens blur needs the Depth model"));
+                    if st.sheets.fetch.is_none()
+                        && !st.sheets.fetching
+                        && !st.sheets.declined.contains(&model.id)
+                    {
+                        offer_model(&mut st, app, model, false);
+                    }
+                }
+            }
             // Each Fill that did not run, signed at its row for as long
             // as the develops say so; the Original's develop is not the
             // edit's, and the rows keep what the edit's last said.
@@ -1216,6 +1251,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .filter(|_| !left && !original)
                     .and_then(|id| st.develop.edit.retouch.patches.iter().find(|p| p.id == *id))
                     .map(|p| filling_words(&p.name(), 0, fills.pending.len(), false));
+                // The lens blur's depth, made after this picture.
+                let depth_next = (lens_blur
+                    && fills.depth == crate::worker::DepthReport::Pending
+                    && !left
+                    && !original)
+                    .then(|| tr!("Making the depth map…"));
                 // A frame whose masks wait on a shape nothing has
                 // measured yet is read-only, and says so first (§724).
                 // So does a frame standing in under a sidecar that
@@ -1243,6 +1284,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         .chain(start.as_deref())
                         .chain(without.as_deref())
                         .chain(fills_next.as_deref())
+                        .chain(depth_next.as_deref())
                         .chain(filling.as_deref())
                         .collect();
                     let status = status.join("; ");
@@ -1950,6 +1992,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if exporting(&st, &set) {
                 let line = crate::panel::export_queue::progress_line(&st, &set, index, &name);
                 let (at, total) = crate::panel::export_queue::position(&st, &set, index);
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    st.work.jobs.progress(id, index, line.clone());
+                    st.work.jobs.show(app);
+                }
                 app.set_export_line(line.into());
                 app.set_export_fraction(share(at, total));
             }
@@ -1974,6 +2020,24 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let ran = !matches!(done, queue::Done::Canceled);
             let failed = matches!(done, queue::Done::Failed { .. });
+            // Its row on the jobs list: a frame further, the line as
+            // the frame's start said it.
+            if ran {
+                let mut st = state.borrow_mut();
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    if failed {
+                        st.work.jobs.mark_failed(id);
+                    }
+                    let line = st
+                        .work
+                        .jobs
+                        .get(id)
+                        .map(|j| j.line.clone())
+                        .unwrap_or_default();
+                    st.work.jobs.progress(id, index + 1, line);
+                    st.work.jobs.show(app);
+                }
+            }
             // Its state no longer held for it: recorded below, or not
             // to be.
             state
@@ -2084,6 +2148,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 if !queued {
                     ended(&mut st, app, &line, noted || !plain(&tally));
                 }
+            }
+            if let Some(id) = st.work.jobs.of_set(&set) {
+                st.work.jobs.finish(id, set.is_canceled(), line.clone());
+                st.work.jobs.show(app);
             }
             // The queue's entry: what is left of it kept, and the next
             // begun unless the set was stopped.
@@ -2310,35 +2378,86 @@ pub(crate) fn set_frames_of(st: &mut State, app: &App, frames: &[usize]) -> SetF
 
 /// The capture time's shift of the file at `source`, as an export
 /// carries it: the meta the window holds for a file it lists (read, or
-/// standing in from its row), and otherwise the sidecar beside it. The
-/// shift is the meta's and not the edit's, so it is taken as the set
-/// starts, a queued entry's included, rather than when it was queued.
+/// standing in from its row), and otherwise the sidecar beside it
+/// ([`sidecar_beside`]). The shift is the meta's and not the edit's, so
+/// it is taken as the set starts, a queued entry's included, rather
+/// than when it was queued.
 fn time_shift_of(st: &State, source: &Path) -> i64 {
     match st.file_by_path(source) {
         Some(f) => st.sidecars[f].meta.time_shift,
-        None => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map_or(0, |s| s.meta.time_shift),
+        None => sidecar_beside(st, source).meta.time_shift,
     }
 }
 
-/// The title, caption, keywords, location, stars, and label of the
-/// file at `source`, as an export carries them (`export::said_of`): the
-/// meta the window holds for a file it lists and has read, and
-/// otherwise the sidecar beside it, since a row standing in for an
-/// unread sidecar carries no title, caption, or location. Taken as the
-/// set starts, as the shift is.
-fn said_of(st: &State, source: &Path) -> greycard_render::export::Rights {
-    let read = |f: usize| st.from_row.get(f).is_none_or(|r| r.read);
+/// The sidecar of the file at `source` as an export reads it: the one
+/// the window holds for a file it lists and has read, and otherwise
+/// the one beside it ([`sidecar_beside`]), since a row standing in for
+/// an unread sidecar carries no records, title, caption, or location.
+/// Its meta gives the words an export carries (`export::said_of`), its
+/// records what an export over a file of ours compares, and both are
+/// taken as the set starts, as the shift is.
+fn frame_sidecar<'a>(st: &'a State, source: &Path) -> std::borrow::Cow<'a, greycard_edit::Sidecar> {
+    let read = |idx: usize| st.from_row.get(idx).is_none_or(|r| r.read);
     match st.file_by_path(source) {
-        Some(f) if read(f) => greycard_render::export::said_of(&st.sidecars[f].meta),
-        _ => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map(|s| greycard_render::export::said_of(&s.meta))
-            .unwrap_or_default(),
+        Some(idx) if read(idx) => std::borrow::Cow::Borrowed(&st.sidecars[idx]),
+        _ => std::borrow::Cow::Owned(sidecar_beside(st, source)),
     }
+}
+
+/// The sidecar of the file at `source`, read on the window's thread
+/// from what lies beside the file, never from the file itself: with
+/// sidecars on, the `.gcd` with what the XMP beside it says taken over
+/// its meta by the open's own rules (`on_disk::read_words`), nothing
+/// written; with them off, nothing, as the window reads nothing beside
+/// a frame then (`held::from_disk_knowing`). A frame never opened, a
+/// queued entry's from another folder above all, so carries the
+/// keywords another program put in its XMP.
+///
+/// What the file says inside it (the camera's stars, the words another
+/// program wrote into its packet) is the index row's where the window
+/// lists the frame and its row has them, and otherwise none: reading it
+/// would fetch the head of every unread frame with no `.gcd` on this
+/// thread, so such a frame's export carries none of it, as it did
+/// before it read the XMP. Under a root that is offline nothing is
+/// read, as the window reads no sidecar there, and the export carries
+/// no words.
+fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
+    use greycard_edit_io::on_disk::{CameraStars, Lift, read_words};
+    let fresh = st.window.fresh();
+    let inside = match st
+        .file_by_path(source)
+        .and_then(|f| st.from_row.get(f))
+        .map(|r| r.knows().stars)
+    {
+        Some(CameraStars::Given(inside)) => inside,
+        _ => Default::default(),
+    };
+    let offline = crate::rows::offline_root_of(st, source);
+    if let Some(root) = &offline {
+        tracing::info!(
+            "{}: its sidecar is not read for the export, {} being offline",
+            source.display(),
+            root.display()
+        );
+    }
+    match st.window.sidecars() {
+        Some(_) if offline.is_none() => read_words(source, fresh, inside),
+        _ => {
+            let knows = greycard_library::held::Knows {
+                lift: Lift::Left,
+                stars: CameraStars::Given(inside),
+            };
+            greycard_library::held::from_disk_knowing(source, None, fresh, |_, _| None, knows)
+                .sidecar
+        }
+    }
+}
+
+/// Whether the worker reads the position a geotagger put in the XMP
+/// beside the file at `source` (`queue::Frame::read_position`): when
+/// its sidecar would be read, with sidecars on and its root online.
+fn reads_position(st: &State, source: &Path) -> bool {
+    st.window.sidecars().is_some() && crate::rows::offline_root_of(st, source).is_none()
 }
 
 /// The version cell `c` is, as an export names it: none for the file's
@@ -2532,36 +2651,6 @@ pub(crate) fn set_stems(st: &State, frames: &SetFrames, pattern: &str) -> Vec<St
     stems
 }
 
-/// The sidecar of the file at `source` as an export reads it: the one
-/// the window holds for a file it lists and has read, and otherwise the
-/// one beside it, since a row standing in for an unread sidecar
-/// carries no records.
-fn with_frame_sidecar<R>(
-    st: &State,
-    source: &Path,
-    f: impl FnOnce(&greycard_edit::Sidecar) -> R,
-) -> Option<R> {
-    let read = |idx: usize| st.from_row.get(idx).is_none_or(|r| r.read);
-    match st.file_by_path(source) {
-        Some(idx) if read(idx) => Some(f(&st.sidecars[idx])),
-        _ => greycard_edit::Sidecar::load_as_file(source)
-            .ok()
-            .flatten()
-            .map(|s| f(&s)),
-    }
-}
-
-/// [`queue::ours`] of the frame of `source` and `version` for `out`.
-fn frame_ours(
-    st: &State,
-    source: &Path,
-    version: Option<&queue::Version>,
-    out: &Path,
-) -> Option<queue::Ours> {
-    let version = version.map(|v| v.id.as_str());
-    with_frame_sidecar(st, source, |s| queue::ours(s, version, out)).flatten()
-}
-
 /// Send `frames` to the worker as a set, into `folder`, or with none
 /// into `sub` under each file's folder or beside each file, each under
 /// its stem of `stems` ([`set_stems`]), and hold the set to cancel it.
@@ -2573,6 +2662,17 @@ pub(crate) fn start_set(
     on_exists: export::OnExists,
 ) -> Option<Arc<queue::Set>> {
     start_set_beside(st, app, set, on_exists, Vec::new())
+}
+
+/// [`queue::ours`] of the frame of `source` and `version` for `out`.
+fn frame_ours(
+    st: &State,
+    source: &Path,
+    version: Option<&queue::Version>,
+    out: &Path,
+) -> Option<queue::Ours> {
+    let version = version.map(|v| v.id.as_str());
+    queue::ours(&frame_sidecar(st, source), version, out)
 }
 
 /// [`start_set`], the files `beside` names written beside what is
@@ -2622,12 +2722,22 @@ fn start_set_beside(
         .zip(outs)
         .map(
             |((source, edit, turn, seed_blend, version), (out, moved_from))| {
+                // Read once: a frame the window never read is read
+                // from disk here.
+                let sidecar = frame_sidecar(st, &source);
                 let ours = (on_exists == export::OnExists::OverwriteIfChanged)
-                    .then(|| frame_ours(st, &source, version.as_ref(), &out))
+                    .then(|| {
+                        let version = version.as_ref().map(|v| v.id.as_str());
+                        queue::ours(&sidecar, version, &out)
+                    })
                     .flatten();
                 queue::Frame {
-                    time_shift: time_shift_of(st, &source),
-                    said: Box::new(said_of(st, &source)),
+                    time_shift: match st.file_by_path(&source) {
+                        Some(f) => st.sidecars[f].meta.time_shift,
+                        None => sidecar.meta.time_shift,
+                    },
+                    said: Box::new(greycard_render::export::said_of(&sidecar.meta)),
+                    read_position: reads_position(st, &source),
                     source,
                     edit,
                     version,
@@ -2664,6 +2774,12 @@ fn start_set_beside(
     app.set_export_running(true);
     app.set_export_stopping(false);
     st.work.exporting = Some(set.clone());
+    st.work.jobs.start(
+        crate::jobs::export_name(&set),
+        frames.len(),
+        crate::jobs::Of::Export(set.clone()),
+    );
+    st.work.jobs.show(app);
     st.work.export_held.extend(
         frames
             .iter()
@@ -2864,6 +2980,18 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
             .unwrap_or_else(|| file_name(path))
     })
     .unwrap_or_default()
+}
+
+/// The file [`name_example`] is of, by its name: the set's first
+/// frame. Empty with no frame.
+pub(crate) fn name_source(st: &State) -> String {
+    chosen_frames(st)
+        .first()
+        .copied()
+        .or(st.current)
+        .and_then(|c| st.path_at(c))
+        .map(|source| file_name(source))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -3073,7 +3201,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 crate::panel::export_queue::stop_look(&mut state.borrow_mut(), &app);
                 return;
             }
-            if let Some(set) = &state.borrow().work.exporting
+            let mut st = state.borrow_mut();
+            if let Some(set) = st.work.exporting.clone()
                 && !set.is_canceled()
             {
                 set.cancel();
@@ -3081,6 +3210,48 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // hand finishes.
                 app.set_export_stopping(true);
                 app.set_export_line(tr!("stopping the export after the frame in hand...").into());
+                if let Some(id) = st.work.jobs.of_set(&set) {
+                    st.work.jobs.stopping(id);
+                    st.work.jobs.show(&app);
+                }
+            }
+        });
+    }
+    // A job's row: its Stop is the work's own Stop.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_job_stopped(move |id| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let ours = {
+                let st = state.borrow();
+                st.work
+                    .exporting
+                    .as_ref()
+                    .is_some_and(|set| st.work.jobs.of_set(set) == Some(id))
+            };
+            if ours {
+                app.invoke_export_stop();
+                return;
+            }
+            let kind = state.borrow().work.jobs.kind(id);
+            match kind {
+                Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
+                Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
+                Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                _ => {}
+            }
+        });
+    }
+    // A failed job's ×: off the list, which keeps failures until then.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_job_dismissed(move |id| {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                st.work.jobs.dismiss(id);
+                st.work.jobs.show(&app);
             }
         });
     }
@@ -3108,6 +3279,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             },
         );
         app.on_export_name_refused(|pattern| export_name::refused(&pattern));
+    }
+    {
+        let state = state.clone();
+        app.on_export_name_source(move |_name, _index, _count| {
+            // As the Folder row: nothing while the state is lent out.
+            let Ok(st) = state.try_borrow() else {
+                return slint::SharedString::default();
+            };
+            name_source(&st).into()
+        });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());

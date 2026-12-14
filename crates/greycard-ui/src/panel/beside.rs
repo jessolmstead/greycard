@@ -449,22 +449,40 @@ pub(crate) fn landed(st: &mut State, app: &App, generation: u64, landed: &Landed
 /// frame's Original (`original::keep`), for this view and the backslash
 /// alike. A develop in memory goes up on the view's renderer to be
 /// kept, its texture the one kept; one on the GPU is kept as it is.
-/// With no GPU there is nothing to keep, and nothing is shown.
+/// With no GPU there is nothing to keep, and nothing is shown. A card
+/// with no room for it even reduced is taken as the card taking it back
+/// ([`card_took`]): nothing kept or shown, and not asked for again until
+/// Y is pressed again.
 fn keep(st: &mut State, app: &App, of: &Of, under: Edit, landed: &Landed) {
     let size = landed
         .full
         .unwrap_or((landed.image.width(), landed.image.height()));
-    let texture = match &landed.image {
-        Developed::Texture(texture) => Some((texture.clone(), landed.full)),
-        Developed::Halves(halves) => renderer(st).map(|r| {
-            r.upload_shared(halves);
+    let (texture, texture_size) = match &landed.image {
+        Developed::Texture(texture) => (texture.clone(), landed.full),
+        Developed::Halves(halves) => {
+            let Some(r) = renderer(st) else {
+                return;
+            };
+            let texture = r
+                .upload_shared(halves)
+                .then(|| r.developed().cloned())
+                .flatten();
+            let Some(texture) = texture else {
+                tracing::warn!(
+                    "before and after: no room on the card for the Original's {}x{} picture; none shown until Y again",
+                    halves.width,
+                    halves.height
+                );
+                card_took(st);
+                st.develop.beside.let_go = Some(of.clone());
+                let_image_go(app);
+                show_flags(st, app);
+                return;
+            };
             r.set_guide(&landed.guide);
             r.set_detail(landed.planes.as_ref());
-            (r.developed().cloned().expect("just up"), r.developed_size())
-        }),
-    };
-    let Some((texture, texture_size)) = texture else {
-        return;
+            (texture, r.developed_size())
+        }
     };
     if matches!(landed.image, Developed::Halves(_)) {
         st.develop.beside.up = Some(of.clone());
@@ -1115,6 +1133,37 @@ mod tests {
         crate::panel::original::let_go_for_card(&mut state.borrow_mut(), None, false);
         assert!(!in_hand_now(&state, &app));
         assert!(!kept_by_test(&state.borrow()), "its renderer let go");
+        frame(&state, &app, &worker);
+        assert!(waiting(&state).is_none(), "not asked again");
+        press(&app, "y");
+        press(&app, "y");
+        frame(&state, &app, &worker);
+        assert!(waiting(&state).is_some(), "Y asks again");
+    }
+
+    /// A card with no room for the Original even reduced: nothing kept
+    /// or shown, no bar, its renderer let go, and not asked for again
+    /// until Y is pressed again, as when the card takes it back.
+    #[test]
+    fn no_room_on_the_card_for_the_original_waits_for_y() {
+        let (app, state, worker) = developed_frame();
+        let Some(_unset) = on_a_device(&state) else {
+            return;
+        };
+        sharpened(&app, &state);
+        press(&app, "y");
+        frame(&state, &app, &worker);
+        let asked = waiting(&state).expect("asked");
+        renderer(&mut state.borrow_mut())
+            .expect("its renderer")
+            .refuse_uploads_from(Some(1));
+        deliver_picture(&app, asked);
+        assert!(!in_hand_now(&state, &app), "not kept");
+        assert!(!kept_by_test(&state.borrow()), "its renderer let go");
+        assert!(!app.get_beside_busy(), "no bar");
+        draw_a_frame(&state, &app);
+        assert!(!app.get_beside_ready() && !app.get_beside_busy());
+        assert_eq!(app.get_beside_texture().size().width, 0, "nothing shown");
         frame(&state, &app, &worker);
         assert!(waiting(&state).is_none(), "not asked again");
         press(&app, "y");

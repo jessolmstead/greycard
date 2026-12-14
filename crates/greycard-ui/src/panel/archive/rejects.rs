@@ -300,13 +300,26 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
     let (n, bytes) = look.copies();
     let with: Vec<&core::Reject> = look.with_copies().collect();
     let mut lines = Vec::new();
+    // The look in figures: the rejects here, their copies on the
+    // archive, and what those take.
+    app.set_archive_rejects_facts(crate::panel::tally(if n > 0 {
+        vec![
+            crate::panel::fact(
+                with.len(),
+                tr!("Reject here" | "Rejects here" % with.len()),
+                false,
+            ),
+            crate::panel::fact(n, tr!("Copy in archive" | "Copies in archive" % n), false),
+            crate::panel::fact(archive::size_words(bytes), String::new(), false),
+        ]
+    } else {
+        Vec::new()
+    }));
+    let mut copies = Vec::new();
     if n > 0 {
         lines.push(tr!(
-            "{n} reject here has {copies} on {label}, {size}:"
-                | "{n} rejects here have {copies} on {label}, {size}:" % with.len(),
-            copies = copies_word(n),
-            label = label,
-            size = archive::size_words(bytes)
+            "Backup copies of this folder's rejects on {label}:",
+            label = label
         ));
         const SHOWN: usize = 8;
         let mut shown = 0;
@@ -316,21 +329,24 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
                     lines.push(tr!("and {} more", n - SHOWN));
                     break 'all;
                 }
-                lines.push(format!(
-                    "{}: {}",
-                    file_name(&r.frame),
-                    dunce::simplified(c).display()
-                ));
+                copies.push(crate::PathLine {
+                    name: file_name(&r.frame).into(),
+                    path: dunce::simplified(c).display().to_string().into(),
+                });
                 shown += 1;
             }
         }
     } else {
         lines.push(tr!(
-            "No copy of the {n} reject in {dir} was found on {label}."
-                | "No copy of the {n} rejects in {dir} was found on {label}." % look.rejects.len(),
-            dir = dunce::simplified(&asked.dir).display(),
+            "The {n} reject in this folder has no backup copy on {label}."
+                | "The {n} rejects in this folder have no backup copy on {label}."
+                    % look.rejects.len(),
             label = label
         ));
+        copies.push(crate::PathLine {
+            name: "".into(),
+            path: dunce::simplified(&asked.dir).display().to_string().into(),
+        });
     }
     if !look.answered {
         lines.push(tr!(
@@ -340,7 +356,8 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
     }
     let mut named = Vec::new();
     let none = look.none_found();
-    if !none.is_empty() {
+    // With no copy at all, the line above has said it of every one.
+    if !none.is_empty() && n > 0 {
         named.push(tr!(
             "No copy found on {label}: {names}.",
             label = label,
@@ -373,6 +390,7 @@ fn fill(app: &App, asked: &Asked, look: &Look, offer: Offer) {
     );
     app.set_archive_rejects_title(tr!("Remove rejects from {label}", label = label).into());
     app.set_archive_rejects_text(lines.join("\n").into());
+    app.set_archive_rejects_copies(ModelRc::new(VecModel::from(copies)));
     app.set_archive_rejects_named(named.join("\n").into());
     app.set_archive_rejects_note(note.into());
     let some = n > 0;
@@ -772,6 +790,9 @@ fn landed_words(
             words
         }
         (_, Ran::Deleted(deletes)) => {
+            for frame in &deletes.deleted.frames {
+                crate::panel::saves::forget_path(st, frame);
+            }
             if let Some(indexer) = &st.views.index {
                 indexer.forget(deletes.deleted.frames.clone());
             }
@@ -1191,12 +1212,22 @@ mod tests {
         );
         c.sheet();
         assert_eq!(c.app.get_archive_rejects_title(), "Remove rejects from nas");
-        let text = c.app.get_archive_rejects_text();
+        let figures = crate::panel::told(&c.app.get_archive_rejects_facts());
         assert!(
-            text.starts_with("2 rejects here have 2 copies on nas"),
-            "{text}"
+            figures.starts_with("2 Rejects here, 2 Copies in archive, "),
+            "{figures}"
         );
-        assert!(text.contains(&format!("a.tif: {}", c.there.join("a.tif").display())));
+        assert_eq!(
+            c.app.get_archive_rejects_text(),
+            "Backup copies of this folder's rejects on nas:"
+        );
+        let there = c.there.join("a.tif").display().to_string();
+        assert!(
+            c.app
+                .get_archive_rejects_copies()
+                .iter()
+                .any(|l| l.name == "a.tif" && l.path == there.as_str())
+        );
         assert_eq!(c.app.get_archive_rejects_move(), "Move to rejects on nas");
         assert_eq!(c.app.get_archive_rejects_trash(), "Delete from nas");
         assert_eq!(c.app.get_archive_rejects_permanent(), "");
@@ -1272,11 +1303,12 @@ mod tests {
         let c = culled("queue");
         c.unplug();
         c.sheet();
-        let text = c.app.get_archive_rejects_text();
+        let figures = crate::panel::told(&c.app.get_archive_rejects_facts());
         assert!(
-            text.starts_with("2 rejects here have 2 copies on nas"),
-            "{text}"
+            figures.starts_with("2 Rejects here, 2 Copies in archive, "),
+            "{figures}"
         );
+        let text = c.app.get_archive_rejects_text();
         assert!(text.contains("nas isn't reachable"), "{text}");
 
         // No delete is offered from a look the archive did not answer,
@@ -1516,9 +1548,8 @@ mod tests {
         }
         c.sheet();
         assert!(
-            c.app
-                .get_archive_rejects_text()
-                .starts_with("2 rejects here have 2 copies on nas")
+            crate::panel::told(&c.app.get_archive_rejects_facts())
+                .starts_with("2 Rejects here, 2 Copies in archive, ")
         );
         c.app.invoke_archive_rejects_answered(0);
         c.state.borrow_mut().views.view = View::Roots(None);

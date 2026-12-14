@@ -149,6 +149,7 @@ fn the_vignette_place_choice_carries_the_field() {
         set(&app, true);
     }
     app.set_collapsed_vignette(false);
+    app.set_panel_tab("Effects".into());
     crate::testing::settle(&app);
     assert_eq!(app.get_vignette_place(), "Scene");
     let choice = || {
@@ -187,6 +188,211 @@ fn the_vignette_place_choice_carries_the_field() {
     );
 }
 
+/// The BLOOM, HALATION, and DIFFUSION sections' sliders and switches
+/// carry the edit's fields both ways, each switch its own effect's; a
+/// slider brought back to the step its value shows reads the edit's
+/// own value, so a drag back to an Amount's zero is no op to the bit;
+/// and every slider is drawn on the Effects tab, found by its element
+/// id, in the order the sections list them.
+#[test]
+fn the_effects_sliders_carry_the_sections() {
+    use greycard_edit::effects::{Bloom, Diffusion, Effects, Halation};
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_bloom(false);
+    app.set_collapsed_halation(false);
+    app.set_collapsed_diffusion(false);
+    app.set_panel_tab("Effects".into());
+    crate::testing::settle(&app);
+    let ids = [
+        "BloomSection::bloom-amount-slider",
+        "BloomSection::bloom-radius-slider",
+        "BloomSection::bloom-threshold-slider",
+        "HalationSection::halation-amount-slider",
+        "HalationSection::halation-radius-slider",
+        "HalationSection::halation-threshold-slider",
+        "HalationSection::halation-hue-slider",
+        "DiffusionSection::diffusion-amount-slider",
+        "DiffusionSection::diffusion-radius-slider",
+    ];
+    let mut last = f32::MIN;
+    for id in ids {
+        let e = ElementHandle::find_by_element_id(&app, id)
+            .next()
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        let y = e.absolute_position().y;
+        assert!(y > last, "{id} under the one before");
+        last = y;
+    }
+
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.effects = Effects {
+        bloom: Bloom {
+            enabled: true,
+            amount: 0.42,
+            radius: 0.0125,
+            threshold: -2.5,
+        },
+        halation: Halation {
+            enabled: false,
+            amount: 0.3,
+            radius: 0.0021,
+            threshold: 0.75,
+            hue: 20.0,
+        },
+        diffusion: Diffusion {
+            enabled: true,
+            amount: 0.55,
+            radius: 0.04,
+        },
+    };
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert!(app.get_bloom_enabled() && !app.get_halation_enabled());
+    assert!(app.get_diffusion_enabled());
+    assert_eq!(app.get_bloom_threshold(), -2.5);
+    assert_eq!(app.get_halation_threshold(), 0.75);
+    assert_eq!(app.get_halation_hue(), 20.0);
+    assert_eq!(app.get_diffusion_radius(), 0.04);
+    // The Threshold shows in stops, signed, and the Radius as a plain
+    // number, thousandths of the long edge.
+    crate::testing::settle(&app);
+    let said = |id: &str| {
+        let section = match id.split('-').next() {
+            Some("bloom") => "BloomSection",
+            Some("halation") => "HalationSection",
+            _ => "DiffusionSection",
+        };
+        ElementHandle::find_by_element_id(&app, &format!("{section}::{id}"))
+            .next()
+            .and_then(|e| e.accessible_value())
+            .map(|v| v.to_string())
+    };
+    assert_eq!(said("bloom-threshold-slider").as_deref(), Some("-2.5 EV"));
+    assert_eq!(
+        said("halation-threshold-slider").as_deref(),
+        Some("+0.75 EV")
+    );
+    assert_eq!(said("bloom-radius-slider").as_deref(), Some("12.5"));
+    assert_eq!(said("diffusion-amount-slider").as_deref(), Some("55%"));
+    assert_eq!(read_edit(&app, &edit, Some(0)).effects, edit.effects);
+    // Each switch is its own effect's.
+    app.set_diffusion_enabled(false);
+    let read = read_edit(&app, &edit, Some(0)).effects;
+    assert!(read.bloom.enabled && !read.halation.enabled && !read.diffusion.enabled);
+    app.set_halation_enabled(true);
+    let read = read_edit(&app, &edit, Some(0)).effects;
+    assert!(read.bloom.enabled && read.halation.enabled && !read.diffusion.enabled);
+    app.set_diffusion_enabled(true);
+    app.set_halation_enabled(false);
+
+    // A drag back to the zero's step, and to the Hue's degree.
+    app.set_bloom_amount(0.0004);
+    app.set_halation_hue(20.3);
+    let mut from = edit.clone();
+    from.effects.bloom.amount = 0.0;
+    let read = read_edit(&app, &from, Some(0));
+    assert_eq!(read.effects.bloom.amount, 0.0);
+    assert_eq!(read.effects.halation.hue, 20.0);
+    // A real move is the step it shows.
+    app.set_diffusion_amount(0.334);
+    assert_eq!(
+        read_edit(&app, &from, Some(0)).effects.diffusion.amount,
+        0.33
+    );
+    // The Threshold on its hundredths of a stop, the Radius on its tenths
+    // of a thousandth of the long edge.
+    app.set_bloom_threshold(-1.234);
+    app.set_bloom_radius(0.00612);
+    let read = read_edit(&app, &from, Some(0));
+    assert_eq!(read.effects.bloom.threshold, -1.23);
+    assert_eq!(read.effects.bloom.radius, 0.0061);
+}
+
+/// The LENS BLUR section's sliders carry the edit's fields both ways:
+/// the Focus shown far to near over the disparity the edit holds, or
+/// Auto, which a move of the slider leaves and its reset takes back; a
+/// slider brought back to the step its value shows reads the edit's
+/// own value; and every slider is drawn, found by its element id, in
+/// the order the section lists them.
+#[test]
+fn the_lens_blur_sliders_carry_the_section() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 4000.0));
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_collapsed_lens_blur(false);
+    app.set_panel_tab("Effects".into());
+    crate::testing::settle(&app);
+    let ids = [
+        "lens-blur-amount-slider",
+        "lens-blur-focus-slider",
+        "lens-blur-range-slider",
+        "lens-blur-boost-slider",
+    ];
+    let mut last = f32::MIN;
+    for id in ids {
+        let e = ElementHandle::find_by_element_id(&app, &format!("LensBlurSection::{id}"))
+            .next()
+            .unwrap_or_else(|| panic!("{id} is drawn"));
+        let y = e.absolute_position().y;
+        assert!(y > last, "{id} under the one before");
+        last = y;
+    }
+    let said = |id: &str| {
+        crate::testing::settle(&app);
+        ElementHandle::find_by_element_id(&app, &format!("LensBlurSection::{id}"))
+            .next()
+            .and_then(|e| e.accessible_value())
+            .map(|v| v.to_string())
+    };
+
+    // The default: off, Auto, and nothing read back but the default.
+    let plain = state.borrow().develop.edit.clone();
+    show_edit(&state.borrow(), &plain, &app, Some(0));
+    assert!(!app.get_lens_blur_enabled() && app.get_lens_blur_auto());
+    assert_eq!(said("lens-blur-focus-slider").as_deref(), Some("Auto"));
+    assert_eq!(read_edit(&app, &plain, Some(0)).lens_blur, plain.lens_blur);
+
+    let mut edit = plain.clone();
+    edit.lens_blur = greycard_edit::LensBlur {
+        enabled: true,
+        amount: 0.73,
+        focus: Some(0.374),
+        range: 0.2,
+        boost: 0.4,
+        ..Default::default()
+    };
+    show_edit(&state.borrow(), &edit, &app, Some(0));
+    assert!(app.get_lens_blur_enabled() && !app.get_lens_blur_auto());
+    assert_eq!(said("lens-blur-amount-slider").as_deref(), Some("73"));
+    assert_eq!(said("lens-blur-focus-slider").as_deref(), Some("63"));
+    assert_eq!(said("lens-blur-range-slider").as_deref(), Some("20"));
+    assert_eq!(read_edit(&app, &edit, Some(0)).lens_blur, edit.lens_blur);
+
+    // A move of the Focus is the step it shows, and leaves Auto.
+    app.set_lens_blur_far(0.204);
+    let read = read_edit(&app, &edit, Some(0)).lens_blur;
+    assert!((read.focus.unwrap() - 0.8).abs() < 1e-6, "{read:?}");
+    // Auto again, as the slider's reset sets it.
+    app.set_lens_blur_auto(true);
+    assert_eq!(read_edit(&app, &edit, Some(0)).lens_blur.focus, None);
+    // A drag of the Amount back to the step its value shows.
+    app.set_lens_blur_amount(0.7304);
+    assert_eq!(read_edit(&app, &edit, Some(0)).lens_blur.amount, 0.73);
+}
+
 /// One section open at a time: off, sections open side by side;
 /// on, opening one, by its header or by the settings' restore,
 /// folds the others of the tab and leaves the panes' alone.
@@ -217,9 +423,9 @@ fn one_section_open_folds_the_tabs_others() {
     );
 
     app.set_one_section(true);
-    app.set_collapsed_grain(false);
+    app.set_collapsed_sharpen(false);
     settle(&app);
-    assert!(!app.get_collapsed_grain());
+    assert!(!app.get_collapsed_sharpen());
     assert!(
         app.get_collapsed_light() && app.get_collapsed_color(),
         "on: the rest fold"
@@ -230,15 +436,15 @@ fn one_section_open_folds_the_tabs_others() {
     );
     app.set_collapsed_light(false);
     settle(&app);
-    assert!(!app.get_collapsed_light() && app.get_collapsed_grain());
+    assert!(!app.get_collapsed_light() && app.get_collapsed_sharpen());
     // Folding one opens nothing.
     app.set_collapsed_light(true);
     settle(&app);
-    assert!(read_folds(&app).iter().any(|f| f == "grain"));
+    assert!(read_folds(&app).iter().any(|f| f == "sharpen"));
 
     // METADATA opened in Library's right sidebar shares its fold with
     // the Develop Info tab's, not the Develop Edit tab's sections.
-    app.set_collapsed_grain(false);
+    app.set_collapsed_sharpen(false);
     settle(&app);
     assert!(app.get_collapsed_metadata());
     app.set_grid_open(true);
@@ -247,7 +453,7 @@ fn one_section_open_folds_the_tabs_others() {
     settle(&app);
     assert!(!app.get_collapsed_metadata());
     assert!(
-        !app.get_collapsed_grain(),
+        !app.get_collapsed_sharpen(),
         "Library's METADATA folded the panel"
     );
     // Back in Develop, an opening folds Develop's sections, not METADATA.
@@ -255,7 +461,7 @@ fn one_section_open_folds_the_tabs_others() {
     settle(&app);
     app.set_collapsed_light(false);
     settle(&app);
-    assert!(app.get_collapsed_grain() && !app.get_collapsed_metadata());
+    assert!(app.get_collapsed_sharpen() && !app.get_collapsed_metadata());
 }
 
 /// One section open at a time over a fold two tabs share: LIGHT
@@ -312,6 +518,63 @@ fn a_fold_two_tabs_share_folds_the_other_tabs_sections() {
     app.set_panel_tab("Develop".into());
     settle(&app);
     header("LightSection");
+    app.set_panel_tab("Masks".into());
+    settle(&app);
+    assert_eq!(open(), ["light"], "Masks shows one open");
+}
+
+/// One section open at a time over GRAIN, which the Effects tab and a
+/// mask share: GRAIN opened on the Effects tab folds the mask's LIGHT,
+/// unmade there, so the Masks tab shows one open; and LIGHT opened on
+/// Develop folds GRAIN, so Masks shows LIGHT alone.
+#[test]
+fn grain_shared_by_effects_and_a_mask_leaves_one_open() {
+    use crate::testing::{click, settle};
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    for (_, _, set) in FOLDS {
+        set(&app, true);
+    }
+    app.set_one_section(true);
+    settle(&app);
+    let header = |section: &str| {
+        let (at, size) = crate::testing::header(&app, section);
+        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        for _ in 0..6 {
+            settle(&app);
+        }
+    };
+    let open = || -> Vec<&str> {
+        FOLDS
+            .iter()
+            .filter(|(_, get, _)| !get(&app))
+            .map(|(n, _, _)| *n)
+            .collect()
+    };
+    app.set_adjustment_names(
+        std::rc::Rc::new(slint::VecModel::from(vec![
+            slint::SharedString::from("Global"),
+            "Mask 1".into(),
+        ]))
+        .into(),
+    );
+    app.set_target(1);
+    app.set_panel_tab("Masks".into());
+    settle(&app);
+    header("LightSection");
+    app.set_panel_tab("Effects".into());
+    settle(&app);
+    header("GrainSection");
+    assert_eq!(open(), ["grain"], "the Effects tab's GRAIN folds LIGHT");
+    app.set_panel_tab("Masks".into());
+    settle(&app);
+    assert_eq!(open(), ["grain"], "Masks shows one open");
+
+    app.set_panel_tab("Develop".into());
+    settle(&app);
+    header("LightSection");
+    assert_eq!(open(), ["light"], "Develop's LIGHT folds GRAIN");
     app.set_panel_tab("Masks".into());
     settle(&app);
     assert_eq!(open(), ["light"], "Masks shows one open");
@@ -520,10 +783,10 @@ fn sections_made_open_under_one_at_a_time_leave_one_open() {
     let (app, _state, _worker) = one_open_window(true, Vec::new());
     show_tab(&app, "Crop");
     app.set_collapsed_light(false);
-    app.set_collapsed_grain(false);
+    app.set_collapsed_sharpen(false);
     crate::testing::settle(&app);
     show_tab(&app, "Develop");
-    assert_eq!(open_folds(&app), ["adjustments", "grain"]);
+    assert_eq!(open_folds(&app), ["adjustments", "sharpen"]);
 }
 
 /// With the rule off, the same moves leave every section as it was.
@@ -538,10 +801,13 @@ fn sections_made_open_with_the_rule_off_stay_open() {
     choose_mask(&app, 1);
     assert_eq!(open_folds(&app), ["adjustments", "mask", "light"]);
     show_tab(&app, "Crop");
-    app.set_collapsed_grain(false);
+    app.set_collapsed_sharpen(false);
     crate::testing::settle(&app);
     show_tab(&app, "Develop");
-    assert_eq!(open_folds(&app), ["adjustments", "mask", "light", "grain"]);
+    assert_eq!(
+        open_folds(&app),
+        ["adjustments", "mask", "light", "sharpen"]
+    );
 }
 
 /// The sharpen's Threshold slider runs 0 to 200 percent in steps of
@@ -1039,6 +1305,22 @@ fn the_folders_folds_round_trip_through_the_settings() {
         app.get_collapsed_crop() && app.get_collapsed_rotate() && app.get_collapsed_perspective(),
         "GEOMETRY's fold folds its three"
     );
+    // EFFECTS, before it was BLOOM, HALATION, and DIFFUSION: its fold
+    // folds the three, and they open with it open.
+    show_folds(&app, &["effects".into()]);
+    assert!(
+        app.get_collapsed_bloom() && app.get_collapsed_halation() && app.get_collapsed_diffusion(),
+        "EFFECTS's fold folds its three"
+    );
+    show_folds(&app, &[]);
+    assert!(
+        !app.get_collapsed_bloom()
+            && !app.get_collapsed_halation()
+            && !app.get_collapsed_diffusion()
+    );
+    // One of them saved by name is its own fold, the old name aside.
+    show_folds(&app, &["effects".into(), "halation".into()]);
+    assert!(!app.get_collapsed_bloom() && app.get_collapsed_halation());
 
     // Read between a switch and its handler, as the start's
     // baseline is: each view's fold is still its own.
@@ -1160,7 +1442,7 @@ fn a_section_opened_at_the_foot_under_one_at_a_time_comes_into_view() {
     // head's kept time line taken, is the panel 1000 was before it.)
     for (w, h, name) in [
         (1500.0, 800.0, "DetailSection"),
-        (1683.0, 1014.0, "ColorSection"),
+        (1683.0, 1014.0, "MixerSection"),
     ] {
         let app = window(3);
         app.window().set_size(slint::LogicalSize::new(w, h));
@@ -1542,6 +1824,173 @@ fn crops_sections_fold_under_one_section_open() {
         click_header(&app, header);
         assert_eq!(crop_open(&app), [open], "{header} opened alone");
     }
+}
+
+/// The panel at rest on frame 0's Develop tab of a folder of `n`, the
+/// worker kept, and a pause past the rest that fires the save's timer.
+fn held_setup(n: usize) -> (App, Rc<Shared>, Rc<crate::worker::Worker>, impl Fn()) {
+    let app = window(n);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(n));
+    app.invoke_select(0);
+    app.set_panel_tab("Develop".into());
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(SAVE_MS + 100));
+        slint::platform::update_timers_and_animations();
+    };
+    rest();
+    (app, state, worker, rest)
+}
+
+/// Exposure pressed and dragged a little, and still held: where it was
+/// pressed.
+fn hold_exposure(app: &App) -> (f32, f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (x, y) = crate::testing::track_middle(app, "LightSection::exposure");
+    let at = |x: f32| slint::LogicalPosition::new(x, y);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+    app.window().dispatch_event(WindowEvent::PointerPressed {
+        position: at(x),
+        button: PointerEventButton::Left,
+    });
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: at(x + 30.0),
+    });
+    assert!(app.get_exposure() > 0.0, "the drag moved Exposure");
+    assert!(app.global::<crate::SliderHold>().get_held());
+    (x, y)
+}
+
+/// A drag of Exposure with a pause past the rest along it, then a
+/// release: no step at the pause, none at the release itself, and the
+/// drag's one step once the rest after the release has passed, where
+/// the slider was let go.
+#[test]
+fn a_slider_held_still_mid_drag_records_one_step() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    let (x, y) = hold_exposure(&app);
+    rest();
+    assert_eq!(states(), before, "nothing at a pause while held");
+    let at = slint::LogicalPosition::new(x + 60.0, y);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved { position: at });
+    app.window().dispatch_event(WindowEvent::PointerReleased {
+        position: at,
+        button: PointerEventButton::Left,
+    });
+    assert!(!app.global::<crate::SliderHold>().get_held());
+    assert_eq!(states(), before, "nothing at the release itself");
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step after the rest");
+    let kept = state.borrow().sidecars[0].current().look().light.exposure;
+    assert_eq!(kept, app.get_exposure(), "the step is where it was let go");
+}
+
+/// A double-click on Exposure's track away from the handle: the first
+/// press jumps the value, the double-click resets it, and the two are
+/// one step, as they were before a release counted.
+#[test]
+fn a_double_click_on_a_slider_s_track_is_one_step() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    // Exposure off its default first, so the reset is a change.
+    let (x, y) = crate::testing::track_middle(&app, "LightSection::exposure");
+    crate::testing::drag(&app, &[(x, y), (x + 10.0, y), (x + 60.0, y)]);
+    rest();
+    assert!(app.get_exposure() > 0.0, "the drag moved Exposure");
+    let before = states();
+    // Looked up again: the drag's step may have moved the panel.
+    let (x, y) = crate::testing::track_middle(&app, "LightSection::exposure");
+    crate::testing::click(&app, x - 60.0, y);
+    crate::testing::click(&app, x - 60.0, y);
+    assert_eq!(app.get_exposure(), 0.0, "the double-click reset Exposure");
+    rest();
+    assert_eq!(states(), before + 1, "the jump and the reset are one step");
+    let kept = state.borrow().sidecars[0].current().look().light.exposure;
+    assert_eq!(kept, 0.0);
+}
+
+/// Exposure held mid-drag as the tab switches (a tool's key pressed
+/// over the drag): the slider has gone with its tab, so the hold ends
+/// with it, and the drag is recorded after the rest, not held over
+/// until the next slider's press.
+#[test]
+fn a_slider_s_hold_ends_with_its_tab() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    hold_exposure(&app);
+    app.set_panel_tab("Crop".into());
+    app.invoke_tab_changed("Crop".into());
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the hold ended with the tab"
+    );
+    rest();
+    assert_eq!(states(), before + 1, "the drag recorded after the rest");
+}
+
+/// Exposure held mid-drag as the frame changes: the hold was the last
+/// frame's, and ends with it; that frame keeps the drag as its step.
+#[test]
+fn a_slider_s_hold_ends_with_its_frame() {
+    let (app, state, _worker, rest) = held_setup(2);
+    let states = |i: usize| state.borrow().sidecars[i].states();
+    let before = states(0);
+    hold_exposure(&app);
+    app.invoke_select(1);
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the hold ended with the frame"
+    );
+    rest();
+    assert_eq!(states(0), before + 1, "the last frame kept the drag");
+}
+
+/// The window's left release, heard ahead of Slint (`side_buttons`),
+/// ends a hold whose slider never hears it, as a slider gone with a
+/// sheet closed under the drag never does; the drag is one step after
+/// the rest. A slider that does hear the release afterwards finds the
+/// hold ended, and starts no rest of its own.
+#[test]
+fn the_window_s_release_ends_a_hold_its_slider_never_hears() {
+    use slint::platform::{PointerEventButton, WindowEvent as SlintEvent};
+    use slint::winit_030::winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    let (app, state, _worker, rest) = held_setup(1);
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    let (x, y) = hold_exposure(&app);
+    let release = WindowEvent::MouseInput {
+        device_id: DeviceId::dummy(),
+        state: ElementState::Released,
+        button: MouseButton::Left,
+    };
+    crate::panel::side_buttons::SideButtons::default().event(&app, &release);
+    assert!(
+        !app.global::<crate::SliderHold>().get_held(),
+        "the window's release ended the hold"
+    );
+    rest();
+    assert_eq!(states(), before + 1, "the drag's one step after the rest");
+    // The slider's own release, late: no second hold to end.
+    let released = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = released.clone();
+    app.global::<crate::SliderHold>()
+        .on_released(move || count.set(count.get() + 1));
+    app.window().dispatch_event(SlintEvent::PointerReleased {
+        position: slint::LogicalPosition::new(x + 30.0, y),
+        button: PointerEventButton::Left,
+    });
+    assert_eq!(released.get(), 0, "the slider released nothing again");
+    rest();
+    assert_eq!(states(), before + 1);
 }
 
 /// The Negative section reads and writes its edit: the film type,

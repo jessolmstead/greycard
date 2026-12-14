@@ -1193,7 +1193,7 @@ fn a_portraits_cell_shows_its_name_whole_and_a_landscapes_is_its_picture() {
 
 /// The strip and the grid make cells for the rows on screen and a
 /// margin, however long the list: five thousand frames are a strip
-/// of a screen's width and a grid of seven rows, and no more rows
+/// of a screen's width and a grid of eight rows, and no more rows
 /// than those carry a picture.
 #[test]
 fn five_thousand_frames_make_cells_for_the_screen_alone() {
@@ -1206,24 +1206,24 @@ fn five_thousand_frames_make_cells_for_the_screen_alone() {
     assert_eq!(app.get_cells_made() as usize, strip, "the grid is closed");
     assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 0);
     press(&app, "g");
-    // Six columns beside the left pane; three rows on screen at
-    // the top and most of a fourth, as the layout test has it, a
-    // fifth's part as it scrolls; and cells for a row either side.
-    assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 4 * 6);
+    // Six columns beside the left pane; under the header with its
+    // filter's sections shut, four rows on screen at the top and part
+    // of a fifth; and cells for a row either side.
+    assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 5 * 6);
     let grid = app.get_grid_cells().row_count();
-    assert_eq!(grid, 7 * 6);
+    assert_eq!(grid, 8 * 6);
     assert_eq!(app.get_cells_made() as usize, strip + grid);
-    assert_eq!(cell_rows(app.get_grid_cells()), (0..42).collect::<Vec<_>>());
+    assert_eq!(cell_rows(app.get_grid_cells()), (0..48).collect::<Vec<_>>());
     // What carries a picture is what has a cell.
     let rows = app.get_thumbs();
     let pictured = (0..5000)
         .filter(|&r| rows.row_data(r).unwrap().image.size().width > 0)
         .count();
-    assert_eq!(pictured, 42, "the grid's cells take in the strip's");
+    assert_eq!(pictured, 48, "the grid's cells take in the strip's");
     let st = state.borrow();
     assert_eq!(
         st.views.thumb_shown.iter().filter(|s| s.is_some()).count(),
-        42
+        48
     );
 }
 
@@ -1312,7 +1312,7 @@ fn a_far_frame_made_current_is_revealed_with_a_cell() {
         app.get_thumbs().row_data(4321).unwrap().image.size().width,
         2
     );
-    assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 5 * 6);
+    assert_eq!(cells_on_screen(&app, "GridSheet::cell"), 6 * 6);
     // The strip, out of the grid.
     press(&app, "g");
     app.set_selected(3210);
@@ -1881,7 +1881,7 @@ fn a_key_in_the_develop_view_puts_the_badge_up_for_a_moment() {
             st.sidecars[i].meta.flag = flag;
         }
     }
-    app.invoke_filter_flag_toggled(1, false);
+    app.global::<FilterState>().invoke_flag_toggled(1, false);
     assert_eq!(state.borrow().views.shown, vec![1, 3]);
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_meta_key("x".into());
@@ -2735,12 +2735,12 @@ fn ctrl_a_chooses_every_frame_shown_and_leaves_the_current_one() {
     // Back to the grid, where the filter bar is.
     press(&app, Key::Escape);
     assert!(app.get_grid_open());
-    app.set_filter_focus(true);
+    app.global::<FilterState>().set_focus(true);
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
     press(&app, "x");
     press_ctrl(&app, "a");
     press(&app, "y");
-    assert_eq!(app.get_filter_text(), "y");
+    assert_eq!(app.global::<FilterState>().get_text(), "y");
     assert_eq!(app.get_set_count(), 1);
     // And the keys sheet lists it.
     let rows = crate::keys::rows("Ctrl+A", false);
@@ -2785,7 +2785,7 @@ fn home_and_end_in_the_filter_field_are_the_fields() {
     let e = ends.clone();
     app.on_step_end(move |end, _| e.borrow_mut().push(end));
     // The field takes the focus as the filter key sends it there.
-    app.set_filter_focus(true);
+    app.global::<FilterState>().set_focus(true);
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(1));
     press(&app, "a");
     press(&app, Key::Home);
@@ -2801,7 +2801,7 @@ fn home_and_end_in_the_filter_field_are_the_fields() {
     } else {
         "bac"
     };
-    assert_eq!(app.get_filter_text(), typed);
+    assert_eq!(app.global::<FilterState>().get_text(), typed);
 }
 
 /// The strip's marks for the set and the current frame, five
