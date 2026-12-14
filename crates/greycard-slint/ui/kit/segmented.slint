@@ -9,6 +9,12 @@ import { TipArea } from "tip.slint";
 export component Segmented inherits Rectangle {
     in property <[string]> options;
     in property <[string]> labels;
+    /// How many options a row holds, for a list too long or too large
+    /// for one: the options fill rows of that many, top to bottom, the
+    /// last row sharing the width among what is left. None for one row.
+    in property <int> per-row: 0;
+    /// How tall each option is.
+    in property <length> option-height: Theme.input-height - (root.padded ? 6px : 0px);
     in-out property <string> current;
     in property <bool> enabled: true;
     /// Whether a click makes its option current itself; false for a
@@ -20,6 +26,14 @@ export component Segmented inherits Rectangle {
     /// Why each option cannot be chosen, by index: one with words is
     /// greyed, takes no click, and says them in place of its tip.
     in property <[string]> why-not;
+    /// Which options lose something that cannot be had back (a file
+    /// written over), by index: one of them current is ringed and
+    /// worded in the warning red, as a `Toggle` that is `destructive`.
+    in property <[bool]> destructive;
+    /// A color shown in place of an option's words, by index: for a
+    /// choice among colors. A transparent one, or none, keeps the
+    /// words; the words are still what a screen reader says.
+    in property <[color]> swatches;
     // Whether the options are all the same width, or each just wide
     // enough for its label.
     in property <bool> equal-width: false;
@@ -47,7 +61,9 @@ export component Segmented inherits Rectangle {
     callback selected(string);
     /// Whether it has the keys.
     out property <bool> focused: root.keys-here;
-    height: Theme.control-height;
+    property <int> per: root.per-row > 0 ? root.per-row : max(1, root.options.length);
+    property <int> rows: max(1, ceil(root.options.length / root.per));
+    height: root.rows * root.option-height + (root.rows - 1) * 2px + (root.padded ? 6px : 0px);
     border-radius: root.rounded ? Theme.radius-md : 0px;
     background: Theme.base;
     // With the keys and no option of its own to ring (`at` below), the
@@ -98,6 +114,10 @@ export component Segmented inherits Rectangle {
     }
     // Whether its scope has the keys.
     property <bool> keys-here: false;
+    /// A picture before every option's words: what the row's choices
+    /// are for (the brush's, on its Add, Subtract and Erase).
+    in property <image> icon;
+    property <length> icon-room: root.icon.width > 0 ? 12px + Theme.space-1 : 0px;
     // Under the options, whose clicks are their own: an option's
     // TipArea takes the press, so a click never reaches this scope
     // and never gives it the keys (`focus-on-click` aside). Only a
@@ -135,62 +155,90 @@ export component Segmented inherits Rectangle {
         accessible-label: root.name;
         accessible-value: root.spoken;
     }
-    HorizontalLayout {
+    VerticalLayout {
         padding: root.padded ? 3px : 0px;
         spacing: 2px;
-        for option[i] in root.options: seg := Rectangle {
-            property <bool> on: option == root.current;
-            property <bool> usable: root.why-not[i] == "";
-            border-radius: root.rounded ? Theme.radius-sm : 0px;
-            background: on ? Theme.raised : (t.has-hover && root.enabled && usable ? Theme.hover : transparent);
-            animate background { duration: Theme.quick; }
-            // The keys' ring, on the option they move from.
-            border-width: root.keys-here && i == root.at ? 2px : 0;
-            border-color: Theme.focus-ring;
-            // Each option a radio button, named by its words; its key,
-            // for automation, the option itself.
-            accessible-role: radio-button;
-            accessible-label: label.text;
-            accessible-id: option;
-            accessible-checkable: true;
-            accessible-checked: on;
-            accessible-action-default => {
-                if (root.enabled && usable) { root.pick(i); }
-            }
-            // As wide as its words at their heavier weight, chosen or
-            // not: choosing an option moves none of the others.
-            property <length> words-width: max(label.preferred-width, heavy.preferred-width);
-            min-width: root.equal-width ? 0px : words-width + 2 * root.label-margin;
-            preferred-width: root.equal-width ? 0px : words-width + 2 * root.label-margin;
-            heavy := Text {
-                visible: false;
-                accessible-role: none;
-                text: label.text;
-                font-size: Theme.font-xs;
-                font-weight: Theme.weight-medium;
-            }
-            label := Text {
-                // Said once, by its radio button.
-                accessible-role: none;
-                text: i < root.labels.length ? root.labels[i] : option;
-                color: !usable ? Theme.text-muted : on ? Theme.text : Theme.text-secondary;
-                font-size: Theme.font-xs;
-                font-weight: on ? Theme.weight-medium : Theme.weight-regular;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-                // Only an equal-width option can be narrower than its
-                // words: a long one (a profile's description) is cut.
-                overflow: elide;
-            }
-            t := TipArea {
-                enabled: root.enabled;
-                words: usable ? root.tips[i] : root.why-not[i];
-                mouse-cursor: usable ? MouseCursor.pointer : MouseCursor.default;
-                clicked => {
-                    if (!usable) { return; }
-                    Typing.close-all();
-                    if (root.picks) { root.current = option; }
-                    root.selected(option);
+        for r in root.rows: HorizontalLayout {
+            spacing: 2px;
+            for k in min(root.per, root.options.length - r * root.per): seg := Rectangle {
+                property <int> i: r * root.per + k;
+                property <string> option: root.options[i];
+                property <bool> on: option == root.current;
+                property <bool> usable: root.why-not[i] == "";
+                property <bool> dire: on && i < root.destructive.length && root.destructive[i];
+                border-radius: root.rounded ? Theme.radius-sm : 0px;
+                background: on ? Theme.raised : (t.has-hover && root.enabled && usable ? Theme.hover : transparent);
+                animate background { duration: Theme.quick; }
+                // The keys' ring, on the option they move from.
+                border-width: root.keys-here && i == root.at ? 2px : dire ? 1.5px : 0;
+                border-color: root.keys-here && i == root.at ? Theme.focus-ring : Theme.warn-red;
+                // Each option a radio button, named by its words; its key,
+                // for automation, the option itself.
+                accessible-role: radio-button;
+                accessible-label: label.text;
+                accessible-id: option;
+                accessible-checkable: true;
+                accessible-checked: on;
+                accessible-action-default => {
+                    if (root.enabled && usable) { root.pick(i); }
+                }
+                property <bool> chip: i < root.swatches.length && root.swatches[i].alpha > 0;
+                // As wide as its words at their heavier weight, chosen or
+                // not: choosing an option moves none of the others.
+                property <length> words-width: max(label.preferred-width, heavy.preferred-width) + root.icon-room;
+                min-width: root.equal-width ? 0px : chip ? 32px : words-width + 2 * root.label-margin;
+                preferred-width: root.equal-width ? 0px : chip ? 32px : words-width + 2 * root.label-margin;
+                heavy := Text {
+                    visible: false;
+                    accessible-role: none;
+                    text: label.text;
+                    font-size: Theme.font-xs;
+                    font-weight: Theme.weight-medium;
+                }
+                if chip: Rectangle {
+                    x: 5px;
+                    y: 4px;
+                    width: parent.width - 10px;
+                    height: parent.height - 8px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    background: root.swatches[i];
+                }
+                if root.icon.width > 0 && !chip: Image {
+                    source: root.icon;
+                    colorize: label.color;
+                    width: 12px;
+                    height: 12px;
+                    x: max(0px, (parent.width - root.icon-room - min(label.preferred-width, parent.width - root.icon-room)) / 2);
+                    y: (parent.height - self.height) / 2;
+                }
+                label := Text {
+                    visible: !chip;
+                    x: root.icon-room;
+                    width: parent.width - root.icon-room;
+                    // Said once, by its radio button.
+                    accessible-role: none;
+                    text: i < root.labels.length ? root.labels[i] : option;
+                    color: !usable ? Theme.text-muted : dire ? Theme.warn-red : on ? Theme.text : Theme.text-secondary;
+                    font-size: Theme.font-xs;
+                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    // Only an equal-width option can be narrower than its
+                    // words: a long one (a profile's description) is cut.
+                    overflow: elide;
+                }
+                t := TipArea {
+                    enabled: root.enabled;
+                    words: usable ? root.tips[i] : root.why-not[i];
+                    mouse-cursor: usable ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => {
+                        if (!usable) { return; }
+                        Typing.close-all();
+                        if (root.picks) { root.current = option; }
+                        root.selected(option);
+                    }
                 }
             }
         }

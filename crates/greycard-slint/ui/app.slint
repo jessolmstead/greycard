@@ -5,15 +5,16 @@
 // sections, bars and sheets are in panel/, one file a section, each
 // bound to the properties and callbacks below that it uses.
 
+import { PopMenu, PopItem, PopLine } from "kit/menu.slint";
 import { Palette } from "std-widgets.slint";
 import { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
+import { Tips, EdgeArrow, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
-export { Typing, TypedNumber, SliderKeys, ButtonKeys, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FilterChip, FacetRow, FacetRange, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry } from "structs.slint";
+export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow } from "structs.slint";
 import { CullSection } from "panel/cull.slint";
 import { BesidePane } from "panel/beside.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
@@ -22,8 +23,13 @@ import { PresetsSection, PresetWords } from "panel/presets.slint";
 export { PresetWords }
 import { WhiteBalanceSection, ColorSection, MixerSection, BlackWhiteSection, GradingSection, TintSection } from "panel/color.slint";
 import { CurvesSection } from "panel/curve.slint";
-import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, DemosaicSection, NegativeSection } from "panel/edit.slint";
+import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, SharpenSection, VignetteSection, GrainSection, BloomSection, HalationSection, DiffusionSection, LensBlurSection, FilmSection, DemosaicSection, NegativeSection } from "panel/edit.slint";
 export { DetailWords, NoiseWords } from "panel/edit.slint";
+export { FilterPresetState, FilterState } from "stores/filters.slint";
+import { MenuOption } from "kit/dropdown.slint";
+export { MenuOption } from "kit/dropdown.slint";
+export { MenuState } from "kit/menu.slint";
+import { MenuState } from "kit/menu.slint";
 import { LensSection } from "panel/lens.slint";
 import { ProofSection, MonitorSection } from "panel/display.slint";
 import { CropSection, RotateSection, PerspectiveSection } from "panel/crop.slint";
@@ -147,8 +153,11 @@ export component App inherits Window {
     callback mat-key();
     /// The effective zoom in words: "Fit", or a percentage.
     in property <string> zoom-text: @tr("zoom" => "Fit");
-    /// Set to open the Fit button's menu of zooms, for a capture of it.
     in-out property <bool> zoom-menu-shown: false;
+    callback zoom-fill();
+    in property <string> zoom-mode: "fit";
+    in property <float> zoom-level: 1;
+    callback zoom-at(float, float, float);
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
     /// Ctrl+Q: a close asked, as the window's close button asks it
@@ -978,6 +987,13 @@ export component App inherits Window {
     in property <int> compare: 1;
     in-out property <string> compare-text: "1";
     callback compare-changed(int);
+    /// Whether a frame is kept on the left of the compare; asked for
+    /// and let go by C and the pin, and with one kept, the two frames
+    /// swapped (false), or the one beside kept and the next brought in
+    /// (true).
+    in property <bool> frame-kept: false;
+    callback keep-asked();
+    callback kept-moved(bool);
     /// The compared frames on the view: each one's box, its name, and
     /// whether it is the selection.
     in property <[CompareTile]> compare-tiles: [];
@@ -1070,42 +1086,6 @@ export component App inherits Window {
     /// settings.
     in-out property <bool> cull-move-on: false;
     callback cull-move-on-changed();
-    /// The browser's filter on the meta: the rating chips and the
-    /// reading they are in, the flag chips, the label chips and a
-    /// word looked for in the file name and the keywords. It applies
-    /// to the strip, the grid and the arrows, in and out of culling.
-    /// Rust owns every decision here; the chips are what it says.
-    in-out property <[FilterChip]> filter-stars: [];
-    in-out property <[FilterChip]> filter-flags: [];
-    in-out property <[FilterChip]> filter-labels: [];
-    in-out property <bool> filter-exact: false;
-    in-out property <string> filter-text: "";
-    /// How many frames the filter shows, and how many there are.
-    in-out property <int> filter-shown: 0;
-    in-out property <int> filter-total: 0;
-    /// Whether the filter asks anything of a frame at all.
-    in-out property <bool> filter-on: false;
-    /// A key has asked for the filter's text field; the bar on
-    /// screen answers it and puts it back to false.
-    in-out property <bool> filter-focus: false;
-    /// The facets counted for the folder, a row a facet: the EXIF's
-    /// from the library index, the keyword's and the kind's from the
-    /// frames in hand; and what to say while there are none.
-    in property <[FacetRow]> filter-facets: [];
-    /// The same rows split for the grid's header: camera and lens, then
-    /// the others.
-    in property <[FacetRow]> filter-facets-long: [];
-    in property <[FacetRow]> filter-facets-short: [];
-    in property <string> filter-facet-note: "";
-    callback filter-facet-toggled(int, string, bool);
-    /// The CULLING section's ISO and focal length, each a range over
-    /// the folder's values, which have no chips anywhere; an end moved
-    /// (the facet's code, which end, both ends' keys) and the whole
-    /// range asked for again.
-    in property <FacetRange> filter-iso-range;
-    in property <FacetRange> filter-focal-range;
-    callback filter-range-moved(int, int, string, string);
-    callback filter-range-reset(int);
     /// The library's roots, in the left pane with the grid: each with
     /// its file count, the all-roots view, and whether the folder open
     /// can be added with a press.
@@ -1190,7 +1170,8 @@ export component App inherits Window {
     /// frame, from its row to before another's.
     in property <bool> collection-reorder: false;
     callback collection-moved(int, int);
-    /// The filter bar's Save...: the filter kept as a smart collection.
+    /// The filter kept as a smart collection, its name asked for: the
+    /// saved filters' menu offers it (`FilterPresetState`).
     callback filter-save-smart();
     /// The collection sheet: a name asked for, or a delete.
     in-out property <bool> collection-sheet-open: false;
@@ -1202,6 +1183,10 @@ export component App inherits Window {
     /// The field's hint: a collection's name, or a version's.
     in property <string> collection-sheet-placeholder: @tr("Name, or Set/Name");
     callback collection-sheet-done();
+    /// Why the name typed in the sheet will not do (a saved filter's
+    /// taken), Rust's from `collection-sheet-edited`; empty when it will.
+    in property <string> collection-sheet-error;
+    callback collection-sheet-edited(string);
     // The archive roots (`panel::archive`, notes §197, §216).
     /// The grid header's Back up or Bring back: its words, empty for
     /// none, and its choices by name.
@@ -1225,6 +1210,7 @@ export component App inherits Window {
     in property <string> archive-title: "";
     in property <string> archive-text: "";
     in property <string> archive-named: "";
+    in property <[Fact]> archive-facts;
     in-out property <string> archive-dest: "";
     in property <string> archive-dest-note: "";
     in property <int> archive-rejects: -1;
@@ -1246,6 +1232,8 @@ export component App inherits Window {
     in-out property <bool> archive-rejects-open: false;
     in property <string> archive-rejects-title: "";
     in property <string> archive-rejects-text: "";
+    in property <[Fact]> archive-rejects-facts;
+    in property <[PathLine]> archive-rejects-copies;
     in property <string> archive-rejects-named: "";
     in property <string> archive-rejects-note: "";
     in property <string> archive-rejects-move: "";
@@ -1361,12 +1349,6 @@ export component App inherits Window {
     in-out property <string> root-sheet-name;
     callback root-sheet-done();
     in-out property <bool> collapsed-culling: false;
-    callback filter-star-picked(int);
-    callback filter-flag-toggled(int, bool);
-    callback filter-label-toggled(int, bool);
-    callback filter-exact-toggled();
-    callback filter-text-edited(string);
-    callback filter-cleared();
     /// The filter bar's Sort menu: the view's order as Rust says it,
     /// an entry picked by its place, and a way up picked.
     in property <SortMenu> sort-menu;
@@ -1402,6 +1384,8 @@ export component App inherits Window {
     in-out property <bool> delete-open: false;
     in property <string> delete-title: "";
     in property <string> delete-text: "";
+    in property <[Fact]> delete-facts;
+    in property <string> delete-place: "";
     in property <string> delete-note: "";
     in property <bool> delete-trash: true;
     in property <bool> delete-permanent: false;
@@ -1473,6 +1457,9 @@ export component App inherits Window {
     // spiral or the triangles are turned, which each reads modulo its
     // own ways. A view's, kept in the settings file, never the edit's.
     in-out property <string> crop-overlay: "Thirds";
+    /// The crop panel's Guides and Aspect lists, opened for a capture.
+    in-out property <bool> crop-guides-shown: false;
+    in-out property <bool> crop-aspects-shown: false;
     in-out property <int> crop-overlay-turn: 0;
     // Chosen from the CROP section's list: kept in the file.
     callback crop-overlay-chosen();
@@ -1490,11 +1477,12 @@ export component App inherits Window {
     // Rust's, from the start (`startup::show_unopened`).
     in-out property <[string]> adjustment-names;
     in-out property <int> target: 0;
-    // Which tab the panel shows: Develop, Crop, Masks, Retouch, Info, or Cull.
+    // Which tab the panel shows: Develop, Crop, Masks, Retouch, Effects,
+    // Info, or Cull.
     in-out property <string> panel-tab: "Develop";
     /// The export queue's view, whose frames are not to be edited: the
     /// develop tabs, presets, snapshots, and history are hidden, and
-    /// Develop tool keys (C/R, W, M, H/Q) are ignored. Every other edit
+    /// Develop tool keys (C/R, W, M, H/Q, Shift+E) are ignored. Every other edit
     /// is refused in Rust, at one gate.
     in property <bool> frozen: false;
     /// The export queue's view is writing a frame: one running bar for
@@ -1518,6 +1506,7 @@ export component App inherits Window {
     in property <[string]> develop-order;
     in property <[string]> crop-order;
     in property <[string]> retouch-order;
+    in property <[string]> effects-order;
     /// A section of `view` dragged from its index to before the one at
     /// the second (the order's length for the end).
     callback section-moved(string, int, int, int);
@@ -1593,9 +1582,9 @@ export component App inherits Window {
     property <bool> mask-name-wanted: false;
     // One section open at a time is a tab's, over its folds, and a
     // fold on two tabs opened on one leaves the other's sections
-    // unmade and open: so it folds them. Light through Detail, the
-    // white balance, and Grain are Develop's and a mask's; METADATA
-    // Develop's and Cull's.
+    // unmade and open: so it folds them. Light through Detail and the
+    // white balance are Develop's and a mask's; Grain the Effects tab's
+    // and a mask's; METADATA Develop's and Cull's.
     function alone-with-masks() {
         if (root.shown-tab == "Masks") {
             root.collapsed-look = true;
@@ -1607,11 +1596,27 @@ export component App inherits Window {
             root.collapsed-sharpen = true;
             root.collapsed-output-sharpen = true;
             root.collapsed-vignette = true;
+            root.collapsed-bloom = true;
+            root.collapsed-halation = true;
+            root.collapsed-diffusion = true;
+            root.collapsed-lens-blur = true;
+            root.collapsed-film = true;
             root.collapsed-proof = true;
             root.collapsed-monitor = true;
             root.collapsed-demosaic = true;
         } else if (root.shown-tab == "Develop") {
             root.collapsed-mask = true;
+            root.collapsed-grain = true;
+        } else if (root.shown-tab == "Effects") {
+            root.collapsed-mask = true;
+            root.collapsed-wb = true;
+            root.collapsed-light = true;
+            root.collapsed-color = true;
+            root.collapsed-curves = true;
+            root.collapsed-mixer = true;
+            root.collapsed-grading = true;
+            root.collapsed-tint = true;
+            root.collapsed-detail = true;
         }
     }
     // MASK made open with a mask chosen or made is what the user asked
@@ -1648,6 +1653,10 @@ export component App inherits Window {
             root.collapsed-output-sharpen = true;
             root.collapsed-vignette = true;
             root.collapsed-grain = true;
+            root.collapsed-bloom = true;
+            root.collapsed-halation = true;
+            root.collapsed-diffusion = true;
+            root.collapsed-lens-blur = true;
             root.collapsed-proof = true;
             root.collapsed-monitor = true;
             root.collapsed-demosaic = true;
@@ -1705,6 +1714,27 @@ export component App inherits Window {
     in-out property <bool> lens-enabled: true;
     in-out property <bool> vignette-enabled: true;
     in-out property <bool> grain-enabled: true;
+    in-out property <bool> bloom-enabled: true;
+    in-out property <bool> halation-enabled: true;
+    in-out property <bool> diffusion-enabled: true;
+    in-out property <bool> lens-blur-enabled: false;
+    // The film simulation (`greycard_edit::Film`): its section shows only
+    // where the film data is on this machine; `film-acting` while it
+    // prints the picture, which takes the display curve's and the look's
+    // place, so those rest.
+    in property <bool> film-available: false;
+    in property <bool> film-known: true;
+    in-out property <bool> film-enabled: false;
+    property <bool> film-acting: root.film-available && root.film-enabled && root.film-known;
+    in-out property <string> film-negative;
+    in-out property <string> film-paper;
+    in property <string> film-negative-name;
+    in property <string> film-paper-name;
+    in property <[MenuOption]> film-negatives;
+    in property <[MenuOption]> film-papers;
+    in-out property <float> film-exposure: 0;
+    in-out property <bool> film-halation: true;
+    in-out property <bool> film-grain: true;
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -1727,6 +1757,11 @@ export component App inherits Window {
     in-out property <bool> collapsed-sharpen: false;
     in-out property <bool> collapsed-vignette: false;
     in-out property <bool> collapsed-grain: false;
+    in-out property <bool> collapsed-bloom: false;
+    in-out property <bool> collapsed-halation: false;
+    in-out property <bool> collapsed-diffusion: false;
+    in-out property <bool> collapsed-lens-blur: false;
+    in-out property <bool> collapsed-film: false;
     in-out property <bool> collapsed-proof: false;
     in-out property <bool> collapsed-monitor: false;
     in-out property <bool> collapsed-crop: false;
@@ -1771,7 +1806,7 @@ export component App inherits Window {
     in property <string> preset-report-title: "";
     in property <[string]> preset-report-refusals: [];
     in property <[string]> preset-report-lines: [];
-    in property <string> preset-report-note: "";
+    in property <[PartLine]> preset-report-part: [];
     callback preset-save-open();
     in-out property <bool> preset-open: false;
     in-out property <string> preset-name: "";
@@ -1986,6 +2021,7 @@ export component App inherits Window {
     }
     /// Paint the capture sharpening's blend mask over the picture.
     in-out property <bool> show-sharpen-mask: false;
+    in-out property <bool> show-focus: false;
     /// Paint where the output sharpen acts over the picture.
     in-out property <bool> show-output-sharpen-mask: false;
     in-out property <string> placing: "";
@@ -2148,6 +2184,20 @@ export component App inherits Window {
     in-out property <float> grain-size: 0.5;
     in-out property <float> grain-roughness: 0.5;
     in-out property <string> grain-kind: "Cubic";
+    in-out property <float> bloom-amount: 0;
+    in-out property <float> bloom-radius: 0.008;
+    in-out property <float> bloom-threshold: 0;
+    in-out property <float> halation-amount: 0;
+    in-out property <float> halation-radius: 0.005;
+    in-out property <float> halation-threshold: 0;
+    in-out property <float> halation-hue: 39;
+    in-out property <float> diffusion-amount: 0;
+    in-out property <float> diffusion-radius: 0.015;
+    in-out property <float> lens-blur-amount: 0.5;
+    in-out property <float> lens-blur-far: 0.5;
+    in-out property <bool> lens-blur-auto: true;
+    in-out property <float> lens-blur-range: 0.1;
+    in-out property <float> lens-blur-boost: 0.25;
     in-out property <float> output-sharpen-amount: 0;
     in-out property <float> output-sharpen-radius: 1;
     in-out property <float> output-sharpen-threshold: 0.01;
@@ -2203,6 +2253,7 @@ export component App inherits Window {
     in-out property <string> aspect-custom: "65:24";
     in-out property <[string]> aspect-labels: [];
     in-out property <[string]> aspect-keys: [];
+    in-out property <[float]> aspect-shapes: [];
     pure callback aspect-index-of(string) -> int;
     callback custom-accepted();
     in-out property <bool> portrait: false;
@@ -2245,6 +2296,10 @@ export component App inherits Window {
     in property <length> crop-top;
     in property <length> crop-width;
     in property <length> crop-height;
+    in property <float> nav-crop-x: 0;
+    in property <float> nav-crop-y: 0;
+    in property <float> nav-crop-w: 1;
+    in property <float> nav-crop-h: 1;
     callback crop-toggled();
     callback crop-pressed(int);
     callback crop-dragged(int, length, length);
@@ -2252,6 +2307,11 @@ export component App inherits Window {
     callback crop-draw-pressed(length, length);
     callback crop-draw-dragged(length, length);
     callback crop-draw-released();
+    /// A drag outside the crop turning the picture
+    /// (`Viewport.crop-turn-pressed`).
+    callback crop-turn-pressed(length, length);
+    callback crop-turn-dragged(length, length, bool);
+    callback crop-turn-released();
     callback geometry-changed();
     /// A change of the geometry over (`CropSection::geometry-settled`).
     callback geometry-settled();
@@ -2894,6 +2954,10 @@ export component App inherits Window {
     /// off, the view past 100% is smooth.
     in-out property <bool> actual-pixels: false;
     callback actual-pixels-changed();
+    /// The Settings sheet's switch: a frame chosen keeps the zoom of
+    /// the frame left, in Develop and Cull's loupe (`viewport::leaving`).
+    in-out property <bool> keep-zoom: false;
+    callback keep-zoom-changed();
     /// A develop is on its way.
     in property <bool> busy;
     in property <bool> can-undo;
@@ -2927,6 +2991,21 @@ export component App inherits Window {
     /// Escape, and the card's Stop all end it.
     out property <bool> export-under-way: root.export-running || root.export-queue-busy;
     callback export-stop();
+    /// The jobs list behind the top bar's jobs button: Rust's rows, the
+    /// count running, a failure among them, the share of the running
+    /// work done (-1 for none), the words beside the ring, and whether
+    /// there are any jobs at all. `jobs-shown` opens the list.
+    in property <[JobRow]> jobs;
+    in property <int> jobs-running;
+    in property <bool> jobs-failed;
+    in property <float> jobs-share: -1;
+    in property <string> jobs-label;
+    in property <string> jobs-label-more;
+    in property <bool> jobs-any;
+    in-out property <bool> jobs-shown;
+    /// A row's Stop, the × of a pass not yet begun, and a failed row's ×.
+    callback job-stopped(int);
+    callback job-dismissed(int);
     /// The export queue: sets waiting to be exported later, counted at
     /// the export sheet's foot, run in order by Export the queue.
     in property <int> export-queue-sets: 0;
@@ -3029,6 +3108,9 @@ export component App inherits Window {
     in property <string> fetch-no: @tr("Not now");
     in property <bool> fetch-no-default: false;
     callback fetch-answered(bool);
+    /// A page to read about what is offered, and its opening.
+    in property <string> fetch-link: "";
+    callback fetch-link-opened(string);
     // The Settings sheet's Models category: a line a model, the Fetch
     // all button's words and whether it can be pressed, and a note.
     in property <[ModelLine]> models-lines: [];
@@ -3094,6 +3176,7 @@ export component App inherits Window {
     in-out property <string> export-name: "{name}";
     pure callback export-name-example(string, string, string, string, int, int, int) -> string;
     pure callback export-name-refused(string) -> bool;
+    pure callback export-name-source(string, int, int) -> string;
     callback export-sheet-opened();
     /// A frame the sheet would export has an Output sharpen that acts.
     in-out property <bool> export-output-sharpened: false;
@@ -3169,7 +3252,10 @@ export component App inherits Window {
     in-out property <int> import-preset-index: 0;
     in-out property <string> import-preset: "";
     in property <string> import-note: "";
+    in property <[Fact]> import-facts;
     in property <string> import-preview: "";
+    in property <string> import-preview-note: "";
+    in property <Renamed> import-renamed;
     /// A word on the folders: the backup on the destination's drive.
     in property <string> import-folders-note: "";
     in property <int> import-count: 0;
@@ -3199,6 +3285,7 @@ export component App inherits Window {
     in-out property <string> import-mode: "Copy";
     in property <string> import-place: "";
     in property <string> import-place-note: "";
+    in property <[Fact]> import-place-facts;
     changed import-mode => { root.import-pattern-changed(); }
     // The Lightroom catalog import: a catalog chosen, its roots and
     // its set asked, the dry run's summary shown with the rest under
@@ -3208,7 +3295,6 @@ export component App inherits Window {
     in-out property <bool> lr-open: false;
     in property <int> lr-step: 0;
     in property <string> lr-title: "";
-    in property <string> lr-subtitle: "";
     in property <string> lr-note: "";
     in property <[LightroomRoot]> lr-roots: [];
     in-out property <string> lr-set: "";
@@ -3219,6 +3305,7 @@ export component App inherits Window {
     in property <string> lr-warning: "";
     in property <string> lr-remedy: "";
     in property <string> lr-summary: "";
+    in property <[Fact]> lr-facts;
     in property <string> lr-done: "";
     in property <[ReportLine]> lr-details: [];
     in property <bool> lr-busy: false;
@@ -3438,6 +3525,20 @@ export component App inherits Window {
     /// grid and in culling's section.
     in-out property <bool> filter-bar: true;
     callback filter-bar-changed();
+    /// Which of the grid's filter sections are open (Text, Attribute,
+    /// Metadata), kept in the settings; a toggle of one.
+    in-out property <bool> filter-text-open: false;
+    in-out property <bool> filter-attribute-open: false;
+    in-out property <bool> filter-metadata-open: false;
+    callback filter-tabs-changed();
+    /// The CULLING section's own, shut at every launch. Its Metadata
+    /// opened has the columns counted, as the grid's does.
+    in-out property <bool> cull-filter-text-open: false;
+    in-out property <bool> cull-filter-attribute-open: false;
+    in-out property <bool> cull-filter-metadata-open: false;
+    changed cull-filter-metadata-open => {
+        if (self.cull-filter-metadata-open) { root.filter-tabs-changed(); }
+    }
     callback update-check-now();
     in property <string> update-note: "";
     in property <bool> update-checking: false;
@@ -3445,6 +3546,15 @@ export component App inherits Window {
     in property <string> update-url: "";
     callback update-open();
     callback update-dismissed();
+    /// The top bar's banner: the ops on the CPU after a lost GPU.
+    in property <bool> gpu-banner: false;
+    /// The GPU lost again in the run the retry started: the banner
+    /// offers no retry.
+    in property <bool> gpu-retry-failed: false;
+    /// Attempt to Re-Enable GPU (`gpu_lost::offer_gpu_again`).
+    callback gpu-again();
+    /// The banner dismissed for this run.
+    callback gpu-banner-dismissed();
     /// Whether a viewport tool is in hand: a shape being placed, a
     /// dropper, a perspective guide, the level, the crop's Draw. Escape
     /// puts each down.
@@ -3496,15 +3606,12 @@ export component App inherits Window {
     /// parent, which lets that one go by; for the frame menu, a
     /// zero-sized corner, it reaches nothing. Its release goes to
     /// whatever is under the pointer, which ignores a release it had no
-    /// press for. Slint 1.19 does not say whether a ContextMenuArea's
-    /// menu is open, so it is read two ways. Off the keys: Slint's own
-    /// menu takes the focus from them while it is up and gives it back
+    /// press for. It is read two ways. Off the keys: a menu (`PopMenu`)
+    /// takes the focus from them while it is up and gives it back
     /// when it closes, however it closes. And from Slint's own list of
     /// the window's popups, set before each of the window's events is
     /// dispatched (`panel::side_buttons`), for a menu opened while a
     /// text box or a slider had the focus, which the keys never lost.
-    /// A native menu (macOS, Windows) takes neither the focus nor the
-    /// click, and holds the event loop while it is up.
     in-out property <bool> menu-up: false;
     pure function menu-shown() -> bool {
         return root.menu-up;
@@ -3516,16 +3623,21 @@ export component App inherits Window {
     /// every press go by as the closing click, and the keys had no
     /// focus to take, so the window looked frozen until Escape.
     function menu-done() {
+        menu-refocus.opened = MenuState.opened;
         menu-refocus.running = true;
     }
     // After the pick's own turn: the activation runs before the
     // popups close, and their closing moves the focus once more, so
     // a focus given back in the handler itself is taken again.
     menu-refocus := Timer {
+        // The menus opened as of the pick: one opened since keeps the
+        // keys it took.
+        property <int> opened;
         interval: 1ms;
         running: false;
         triggered => {
             self.running = false;
+            if (MenuState.opened != self.opened) { return; }
             if (root.menu-up || !keys.has-focus) { keys.focus(); }
         }
     }
@@ -3625,8 +3737,10 @@ export component App inherits Window {
         root.right-most = max(334px, root.width / 3);
         root.strip-photo-most = max(root.strip-photo-default,
             root.height / 3 - root.strip-pad - root.strip-cell-rest - root.strip-foot);
-        // And the rows a menu fed from a list shows.
+        // And the rows a menu fed from a list shows, and the room
+        // for a submenu.
         MenuFit.window-height = root.height;
+        MenuFit.window-width = root.width;
     }
     init => {
         root.ceilings();
@@ -3666,6 +3780,7 @@ export component App inherits Window {
         : root.workspace == "develop"
             ? (root.panel-tab == "Crop" ? "crop" : root.panel-tab == "Masks" ? "masks"
                 : root.panel-tab == "Retouch" ? "remove"
+                : root.panel-tab == "Effects" ? "effects"
                 : root.panel-tab == "Info" ? "info" : "edit")
             : root.fold-view == "cull" ? "cull" : "info";
     /// Select a tool on the right strip, or collapse the right sidebar if already active.
@@ -3684,7 +3799,8 @@ export component App inherits Window {
         }
         if (root.workspace == "develop") {
             root.tab-chosen(id == "crop" ? "Crop" : id == "masks" ? "Masks"
-                : id == "remove" ? "Retouch" : id == "info" ? "Info" : "Develop");
+                : id == "remove" ? "Retouch" : id == "effects" ? "Effects"
+                : id == "info" ? "Info" : "Develop");
         }
     }
     /// The strips and the top bar go with the panes Tab puts away, and
@@ -4263,6 +4379,19 @@ export component App inherits Window {
                 root.compare-changed(root.compare == 1 ? 2 : root.compare == 2 || root.compare == 3 ? 4 : 1);
                 return accept;
             }
+            // C in Cull keeps the open frame on the left of two, or lets
+            // it go; with one kept, Down swaps it with the frame beside
+            // it and Up keeps that one and brings in the next:
+            // Lightroom's Compare keys. Held, one press.
+            if (root.culling && !root.grid-open && !root.sheet-open() && chord == "C") {
+                if (!e.repeat) { root.keep-asked(); }
+                return accept;
+            }
+            if (root.culling && !root.grid-open && !root.sheet-open() && root.frame-kept
+                && (chord == "Down" || chord == "Up")) {
+                if (!e.repeat) { root.kept-moved(chord == "Up"); }
+                return accept;
+            }
             // Undo and redo move the frame under the sheet, and a sheet
             // reads that frame: a sync would carry the undone state.
             // Under a sheet they are nobody's. Ctrl+Y, redo's second
@@ -4488,7 +4617,7 @@ export component App inherits Window {
                 && (chord == "{" || chord == "}" || chord == "Ctrl+[" || chord == "Ctrl+]")) {
                 let by = chord == "}" || chord == "Ctrl+]" ? 0.05 : -0.05;
                 if (chord == "{" || chord == "}") {
-                    root.brush-feather = max(0, min(1, round((root.brush-feather + by) * 100) / 100));
+                    root.brush-feather = BrushFeather.stepped(root.brush-feather, by > 0 ? 1 : -1);
                 } else {
                     root.brush-flow = max(0, min(1, round((root.brush-flow + by) * 100) / 100));
                 }
@@ -4528,6 +4657,11 @@ export component App inherits Window {
             // H (or Q): Retouch panel, or collapse the right sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "H") {
                 if (!e.repeat && root.selected >= 0) { root.tool-chosen("remove"); }
+                return accept;
+            }
+            // Shift+E: Effects panel, or collapse the right sidebar if active.
+            if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+E") {
+                if (!e.repeat && root.selected >= 0) { root.tool-chosen("effects"); }
                 return accept;
             }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
@@ -4763,6 +4897,9 @@ export component App inherits Window {
                 crop-draw-pressed(a, b) => { root.hold-crop(); root.crop-draw-pressed(a, b); }
                 crop-draw-dragged(a, b) => { root.crop-draw-dragged(a, b); }
                 crop-draw-released => { root.crop-held = false; root.crop-draw-released(); root.aspect-settle(); }
+                crop-turn-pressed(a, b) => { root.crop-turn-pressed(a, b); }
+                crop-turn-dragged(a, b, c) => { root.crop-turn-dragged(a, b, c); }
+                crop-turn-released => { root.crop-turn-released(); }
                 crop-done => { if (root.crop-mode) { root.crop-in-or-out(); } }
                 crop-draw-armed <=> root.crop-draw-armed;
                 level-end(a, b, c, d) => { root.level-end(a, b, c, d); }
@@ -4822,6 +4959,7 @@ export component App inherits Window {
                         // read it underneath Library's Info card.
                         visible: !root.grid-open;
                         culling <=> root.culling;
+                        jpeg-scopes: !root.grid-open;
                         folded <=> root.head-folded;
                         file-name: root.file-name;
                         file-companion: root.file-companion;
@@ -5048,32 +5186,15 @@ export component App inherits Window {
                                     cull-leave => { root.cull-leave(); }
                                     compare-text <=> root.compare-text;
                                     compare-changed(a) => { root.compare-changed(a); }
+                                    frame-kept: root.frame-kept;
+                                    keep-asked => { root.keep-asked(); }
                                     move-on <=> root.cull-move-on;
                                     move-on-changed => { root.cull-move-on-changed(); }
-                                    filter-stars <=> root.filter-stars;
-                                    filter-flags <=> root.filter-flags;
-                                    filter-labels <=> root.filter-labels;
-                                    filter-exact <=> root.filter-exact;
-                                    filter-text <=> root.filter-text;
-                                    filter-shown <=> root.filter-shown;
-                                    filter-total <=> root.filter-total;
-                                    filter-on <=> root.filter-on;
                                     filter-bar: root.filter-bar;
-                                    filter-focus <=> root.filter-focus;
-                                    filter-facets: root.filter-facets;
-                                    filter-facet-note: root.filter-facet-note;
-                                    filter-facet-toggled(a, b, x) => { root.filter-facet-toggled(a, b, x); }
-                                    filter-iso-range: root.filter-iso-range;
-                                    filter-focal-range: root.filter-focal-range;
-                                    filter-range-moved(c, e, l, h) => { root.filter-range-moved(c, e, l, h); }
-                                    filter-range-reset(c) => { root.filter-range-reset(c); }
+                                    filter-text-open <=> root.cull-filter-text-open;
+                                    filter-attribute-open <=> root.cull-filter-attribute-open;
+                                    filter-metadata-open <=> root.cull-filter-metadata-open;
                                     collapsed-culling <=> root.collapsed-culling;
-                                    filter-star-picked(a) => { root.filter-star-picked(a); }
-                                    filter-flag-toggled(a, x) => { root.filter-flag-toggled(a, x); }
-                                    filter-label-toggled(a, x) => { root.filter-label-toggled(a, x); }
-                                    filter-exact-toggled => { root.filter-exact-toggled(); }
-                                    filter-text-edited(a) => { root.filter-text-edited(a); }
-                                    filter-cleared => { root.filter-cleared(); }
                                     sort-menu: root.sort-menu;
                                     sort-picked(a) => { root.sort-picked(a); }
                                     sort-turned(a) => { root.sort-turned(a); }
@@ -5246,6 +5367,8 @@ export component App inherits Window {
                                     reset-live: root.section-resets.look;
                                     reset-clicked => { root.section-reset(section); }
                                     collapsed-look <=> root.collapsed-look;
+                                    // A film's print takes the look's place.
+                                    superseded: root.film-acting;
                                     look-name <=> root.look-name;
                                     look-strength <=> root.look-strength;
                                     look-rows: root.look-rows;
@@ -5405,7 +5528,7 @@ export component App inherits Window {
                                     light-enabled <=> root.light-enabled;
                                     display-curve <=> root.display-curve;
                                     show-display-curve: root.target == 0 && root.raw-input;
-                                    display-curve-inert: root.camera-tone-curve && root.camera-profile-has-curve;
+                                    display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-acting;
                                     collapsed-light <=> root.collapsed-light;
                                     opened-alone => { root.alone-with-masks(); }
                                     target-name <=> root.target-name;
@@ -5416,6 +5539,30 @@ export component App inherits Window {
                                     highlight-fill <=> root.highlight-fill;
                                     highlight-fill-takes: root.highlight-fill-takes;
                                     show-highlight-fill: root.target == 0 && root.highlight-fill-shown;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                // The film: in the display curve's place, a
+                                // raw's, where its data is here.
+                                if section == "film" && root.shown-tab == "Develop" && root.film-available && root.raw-input: FilmSection {
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.film;
+                                    reset-clicked => { root.section-reset(section); }
+                                    film-enabled <=> root.film-enabled;
+                                    collapsed-film <=> root.collapsed-film;
+                                    film-negative <=> root.film-negative;
+                                    film-paper <=> root.film-paper;
+                                    film-negative-name: root.film-negative-name;
+                                    film-paper-name: root.film-paper-name;
+                                    film-negatives: root.film-negatives;
+                                    film-papers: root.film-papers;
+                                    film-exposure <=> root.film-exposure;
+                                    film-halation <=> root.film-halation;
+                                    film-grain <=> root.film-grain;
                                     develop-changed => { root.develop-changed(); }
                                 }
                                 if section == "color" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
@@ -5784,24 +5931,6 @@ export component App inherits Window {
                                     show-output-sharpen-mask <=> root.show-output-sharpen-mask;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "vignette" && root.shown-tab == "Develop": VignetteSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.vignette;
-                                    reset-clicked => { root.section-reset(section); }
-                                    vignette-enabled <=> root.vignette-enabled;
-                                    collapsed-vignette <=> root.collapsed-vignette;
-                                    vignette-amount <=> root.vignette-amount;
-                                    vignette-midpoint <=> root.vignette-midpoint;
-                                    vignette-feather <=> root.vignette-feather;
-                                    vignette-roundness <=> root.vignette-roundness;
-                                    vignette-place <=> root.vignette-place;
-                                    view-changed => { root.view-changed(); }
-                                }
                                 // The chosen mask's own Grain: its Amount added to
                                 // the picture's, a look control put on at the output.
                                 if section == "grain" && root.shown-tab == "Masks" && root.target > 0: GrainSection {
@@ -5819,24 +5948,6 @@ export component App inherits Window {
                                     local: true;
                                     grain-enabled <=> root.local-grain-enabled;
                                     local-amount <=> root.local-grain-amount;
-                                    view-changed => { root.view-changed(); }
-                                }
-                                if section == "grain" && root.shown-tab == "Develop": GrainSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.grain;
-                                    reset-clicked => { root.section-reset(section); }
-                                    opened-alone => { root.alone-with-masks(); }
-                                    grain-enabled <=> root.grain-enabled;
-                                    collapsed-grain <=> root.collapsed-grain;
-                                    grain-amount <=> root.grain-amount;
-                                    grain-size <=> root.grain-size;
-                                    grain-roughness <=> root.grain-roughness;
-                                    grain-kind <=> root.grain-kind;
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "proof" && root.shown-tab == "Develop": ProofSection {
@@ -5932,6 +6043,7 @@ export component App inherits Window {
                                     aspect-custom <=> root.aspect-custom;
                                     aspect-labels <=> root.aspect-labels;
                                     aspect-keys <=> root.aspect-keys;
+                                    aspect-shapes: root.aspect-shapes;
                                     aspect-index-of(name) => { return root.aspect-index-of(name); }
                                     custom-accepted => { root.custom-accepted(); }
                                     aspect-typing <=> root.aspect-typing;
@@ -5943,6 +6055,8 @@ export component App inherits Window {
                                     past-edge-toggled => { root.past-edge-toggled(); }
                                     crop-draw-armed <=> root.crop-draw-armed;
                                     crop-overlay <=> root.crop-overlay;
+                                    guides-shown <=> root.crop-guides-shown;
+                                    aspects-shown <=> root.crop-aspects-shown;
                                     crop-overlay-chosen => { root.crop-overlay-chosen(); }
                                     crop-clicked => { root.crop-in-or-out(); }
                                     crop-toggled => { root.crop-toggled(); }
@@ -5959,7 +6073,6 @@ export component App inherits Window {
                                     has-reset: true;
                                     reset-live: root.section-resets.rotate;
                                     reset-clicked => { root.section-reset(section); }
-                                    frame-turned(a) => { root.frame-turned(a); }
                                     crop-mode <=> root.crop-mode;
                                     level-mode <=> root.level-mode;
                                     guide-mode <=> root.guide-mode;
@@ -6059,6 +6172,143 @@ export component App inherits Window {
                                 }
                             }
                         }
+                        // The Effects tab: the looks laid over a developed
+                        // picture, in an order of their own (`panel::order`).
+                        // Its Grain is the picture's; a mask's stays on Masks.
+                        if root.shown-tab == "Effects": effects-stack := SectionStack {
+                            view: "effects";
+                            count: root.effects-order.length;
+                            movable: true;
+                            viewport-x: panel-view.absolute-position.x;
+                            viewport-y: panel-view.absolute-position.y;
+                            viewport-width: panel-view.width;
+                            viewport-height: panel-view.visible-height;
+                            started => { keys.focus(); }
+                            moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
+                            scroll-by(d) => {
+                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                    min(0px, panel-view.visible-height - panel-view.content-height), 0px);
+                            }
+                            for section[i] in root.effects-order: SectionSlot {
+                                index: i;
+                                drag: effects-stack.state;
+                                consider(at, top) => { effects-stack.consider(at, top); }
+                                if section == "vignette": VignetteSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.vignette;
+                                    reset-clicked => { root.section-reset(section); }
+                                    vignette-enabled <=> root.vignette-enabled;
+                                    collapsed-vignette <=> root.collapsed-vignette;
+                                    vignette-amount <=> root.vignette-amount;
+                                    vignette-midpoint <=> root.vignette-midpoint;
+                                    vignette-feather <=> root.vignette-feather;
+                                    vignette-roundness <=> root.vignette-roundness;
+                                    vignette-place <=> root.vignette-place;
+                                    view-changed => { root.view-changed(); }
+                                }
+                                if section == "grain": GrainSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.grain;
+                                    reset-clicked => { root.section-reset(section); }
+                                    // Its fold is a mask's Grain's too.
+                                    opened-alone => { root.alone-with-masks(); }
+                                    grain-enabled <=> root.grain-enabled;
+                                    collapsed-grain <=> root.collapsed-grain;
+                                    grain-amount <=> root.grain-amount;
+                                    grain-size <=> root.grain-size;
+                                    grain-roughness <=> root.grain-roughness;
+                                    grain-kind <=> root.grain-kind;
+                                    view-changed => { root.view-changed(); }
+                                }
+                                // Bloom, Halation, and Diffusion: one develop
+                                // op, after the Detail section and before the
+                                // sharpen, each effect a section with its own
+                                // switch.
+                                if section == "bloom": BloomSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.bloom;
+                                    reset-clicked => { root.section-reset(section); }
+                                    bloom-enabled <=> root.bloom-enabled;
+                                    collapsed-bloom <=> root.collapsed-bloom;
+                                    bloom-amount <=> root.bloom-amount;
+                                    bloom-radius <=> root.bloom-radius;
+                                    bloom-threshold <=> root.bloom-threshold;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "halation": HalationSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.halation;
+                                    reset-clicked => { root.section-reset(section); }
+                                    halation-enabled <=> root.halation-enabled;
+                                    collapsed-halation <=> root.collapsed-halation;
+                                    halation-amount <=> root.halation-amount;
+                                    halation-radius <=> root.halation-radius;
+                                    halation-threshold <=> root.halation-threshold;
+                                    halation-hue <=> root.halation-hue;
+                                    hue-circle: root.hue-circle;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "diffusion": DiffusionSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.diffusion;
+                                    reset-clicked => { root.section-reset(section); }
+                                    diffusion-enabled <=> root.diffusion-enabled;
+                                    collapsed-diffusion <=> root.collapsed-diffusion;
+                                    diffusion-amount <=> root.diffusion-amount;
+                                    diffusion-radius <=> root.diffusion-radius;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                // The lens blur: a develop op, after the
+                                // retouch and before the Detail section.
+                                if section == "lens-blur": LensBlurSection {
+                                    reorderable: effects-stack.movable;
+                                    reorder-started => { effects-stack.start(i); }
+                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
+                                    reorder-ended(commit) => { return effects-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.lens-blur;
+                                    reset-clicked => { root.section-reset(section); }
+                                    lens-blur-enabled <=> root.lens-blur-enabled;
+                                    collapsed-lens-blur <=> root.collapsed-lens-blur;
+                                    lens-blur-amount <=> root.lens-blur-amount;
+                                    lens-blur-far <=> root.lens-blur-far;
+                                    lens-blur-auto <=> root.lens-blur-auto;
+                                    lens-blur-range <=> root.lens-blur-range;
+                                    lens-blur-boost <=> root.lens-blur-boost;
+                                    show-focus <=> root.show-focus;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    develop-changed => { root.develop-changed(); }
+                                    view-changed => { root.view-changed(); }
+                                }
+                            }
+                        }
                         if root.shown-tab == "Info": VerticalLayout {
                             spacing: Theme.space-2;
                             if root.file-name != "": develop-card := PhotoCard {
@@ -6103,59 +6353,7 @@ export component App inherits Window {
                         padding-left: Theme.space-2;
                         padding-right: Theme.space-2;
                         spacing: Theme.space-2;
-                        // A click fits; the chevron or a right-click
-                        // offers the zooms, each about the view's
-                        // center, as the keys' are.
-                        fit-button := PanelButton {
-                            text: @tr("zoom" => "Fit");
-                            icon: @image-url("icons/maximize.svg");
-                            has-menu: true;
-                            clicked => { root.reset-view(); }
-                            // The keys first, as the other menus do, so the
-                            // window's keys have the focus back when it
-                            // closes.
-                            menu(x, y) => {
-                                keys.focus();
-                                zoom-menu.show({ x: x, y: y });
-                            }
-                            property <bool> asked: root.zoom-menu-shown;
-                            changed asked => {
-                                if (self.asked) {
-                                    root.zoom-menu-shown = false;
-                                    keys.focus();
-                                    zoom-menu.show({ x: self.width - self.chevron-w, y: self.height });
-                                }
-                            }
-                            zoom-menu := ContextMenuArea {
-                                width: 0px;
-                                height: 0px;
-                                enabled: false;
-                                Menu {
-                                    MenuItem {
-                                        title: @tr("zoom" => "Fit");
-                                        activated => { root.reset-view(); root.menu-done(); }
-                                    }
-                                    for z in [{ level: 0.25, title: "25%" }, { level: 1.0 / 3, title: "33%" },
-                                              { level: 0.5, title: "50%" }, { level: 1, title: "100%" },
-                                              { level: 2, title: "200%" }, { level: 4, title: "400%" }]: MenuItem {
-                                        title: z.title;
-                                        activated => {
-                                            root.zoom-to(z.level, root.view-width * 1phx / 2, root.view-height * 1phx / 2);
-                                            root.menu-done();
-                                        }
-                                    }
-                                    MenuSeparator { }
-                                    // The key beside it where there is one:
-                                    // a Mac's is the green button.
-                                    MenuItem {
-                                        // View menu
-                                        title: Platform.os == OperatingSystemType.macos ? @tr("Full screen") : @tr("Full screen (F11)");
-                                        activated => { root.full-screen-toggled(); root.menu-done(); }
-                                    }
-                                }
-                            }
-                        }
-                        PanelButton {
+                        export-button := PanelButton {
                             // File menu
                             text: root.export-under-way ? @tr("Stop export") : @tr("Export...");
                             icon: @image-url("icons/image-down.svg");
@@ -6435,40 +6633,17 @@ export component App inherits Window {
         bar-drag(a, b, c, d) => { return root.bar-drag(a, b, c, d); }
         bar-awake <=> root.grid-bar-awake;
         loupe-asked => { root.show-loupe(); }
-        filter-stars <=> root.filter-stars;
-        filter-flags <=> root.filter-flags;
-        filter-labels <=> root.filter-labels;
-        filter-exact <=> root.filter-exact;
-        filter-text <=> root.filter-text;
-        filter-shown <=> root.filter-shown;
-        filter-total <=> root.filter-total;
-        filter-on <=> root.filter-on;
         filter-bar: root.filter-bar;
-        filter-focus <=> root.filter-focus;
-        filter-facets-long: root.filter-facets-long;
-        filter-facets-short: root.filter-facets-short;
-        filter-facet-note: root.filter-facet-note;
-        filter-facet-toggled(a, b, x) => { root.filter-facet-toggled(a, b, x); }
-        filter-iso-range: root.filter-iso-range;
-        filter-focal-range: root.filter-focal-range;
-        filter-range-moved(c, e, l, h) => { root.filter-range-moved(c, e, l, h); }
-        filter-range-reset(c) => { root.filter-range-reset(c); }
-        filter-star-picked(a) => { root.filter-star-picked(a); }
-        filter-flag-toggled(a, x) => { root.filter-flag-toggled(a, x); }
-        filter-label-toggled(a, x) => { root.filter-label-toggled(a, x); }
-        filter-exact-toggled => { root.filter-exact-toggled(); }
-        filter-text-edited(a) => { root.filter-text-edited(a); }
-        filter-save-smart => { root.filter-save-smart(); }
-        // No Save... over a collection: its list is no place a filter
-        // can be kept over.
-        filter-can-save: root.collection-open == "";
+        filter-text-open <=> root.filter-text-open;
+        filter-attribute-open <=> root.filter-attribute-open;
+        filter-metadata-open <=> root.filter-metadata-open;
+        filter-tabs-changed => { root.filter-tabs-changed(); }
         reorder: root.collection-reorder;
         frame-moved(a, b) => { root.collection-moved(a, b); }
         drag-count(r) => { return root.frame-drag-count(r); }
         frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
         frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
         frame-drag-ended => { root.frame-drag-ended(); }
-        filter-cleared => { root.filter-cleared(); }
         sort-menu: root.sort-menu;
         sort-shown <=> root.sort-menu-shown;
         sort-picked(a) => { root.sort-picked(a); }
@@ -6587,17 +6762,29 @@ export component App inherits Window {
             padding-left: Theme.space-1;
             padding-right: Theme.space-1;
             navigator-section := NavigatorSection {
-                zoom-text: root.zoom-text;
                 collapsed-navigator <=> root.collapsed-navigator;
                 navigator: root.navigator;
-                reserve: root.selected >= 0 && !root.culling;
+                reserve: root.selected >= 0;
                 nav-partial: root.nav-partial;
                 nav-left: root.nav-left;
                 nav-top: root.nav-top;
                 nav-width: root.nav-width;
                 nav-height: root.nav-height;
+                crop-preview: root.crop-mode;
+                crop-x: root.nav-crop-x;
+                crop-y: root.nav-crop-y;
+                crop-w: root.nav-crop-w;
+                crop-h: root.nav-crop-h;
                 navigate(a, b) => { root.navigate(a, b); }
                 focus-keys => { keys.focus(); }
+                fit-asked => { root.reset-view(); }
+                fill-asked => { root.zoom-fill(); }
+                level-asked(z) => { root.zoom-to(z, root.view-width * 1phx / 2, root.view-height * 1phx / 2); }
+                menu-done => { root.menu-done(); }
+                levels-shown <=> root.zoom-menu-shown;
+                zoom-mode: root.zoom-mode;
+                zoom-level: root.zoom-level;
+                zoom-at(x, y, z) => { root.zoom-at(x, y, z); }
             }
         }
         // The lists share the pane's remaining height (see
@@ -6711,27 +6898,22 @@ export component App inherits Window {
                             if (root.import-running) {
                                 root.import-stop();
                             } else {
-                                import-menu.show({ x: 0, y: self.height });
+                                import-menu.open(0, self.height);
                             }
                         }
-                        import-menu := ContextMenuArea {
-                            width: 0px;
-                            height: 0px;
-                            enabled: false;
-                            Menu {
-                                // The sheets take the focus themselves:
-                                // no `menu-done`, whose timer would take
-                                // it back.
-                                MenuItem {
-                                    // File menu, under Import
-                                    title: @tr("From a card or folder...");
-                                    activated => { root.import-asked(); }
-                                }
-                                MenuItem {
-                                    // File menu, under Import
-                                    title: @tr("A Lightroom catalog...");
-                                    activated => { root.lr-asked(); }
-                                }
+                        import-menu := PopMenu {
+                            // The sheets take the focus themselves:
+                            // no `menu-done`, whose timer would take
+                            // it back.
+                            PopItem {
+                                // File menu, under Import
+                                text: @tr("From a card or folder...");
+                                activated => { root.import-asked(); }
+                            }
+                            PopItem {
+                                // File menu, under Import
+                                text: @tr("A Lightroom catalog...");
+                                activated => { root.lr-asked(); }
                             }
                         }
                     }
@@ -7201,9 +7383,24 @@ export component App inherits Window {
         visible: !root.chrome-away;
         width: root.width;
         height: root.top-h;
+        jobs: root.jobs;
+        jobs-running: root.jobs-running;
+        jobs-failed: root.jobs-failed;
+        jobs-share: root.jobs-share;
+        jobs-label: root.jobs-label;
+        jobs-label-more: root.jobs-label-more;
+        jobs-any: root.jobs-any;
+        jobs-shown <=> root.jobs-shown;
+        job-stopped(id) => { root.job-stopped(id); }
+        job-dismissed(id) => { root.job-dismissed(id); }
         update-version: root.update-version;
         update-open => { root.update-open(); }
         update-dismissed => { root.update-dismissed(); }
+        gpu-banner: root.gpu-banner;
+        gpu-retry-failed: root.gpu-retry-failed;
+        // The button pressed goes with the banner: the keys come back here.
+        gpu-again => { root.gpu-again(); keys.focus(); }
+        gpu-banner-dismissed => { root.gpu-banner-dismissed(); keys.focus(); }
         help-asked: root.help-menu-shown;
         help-taken => { root.help-menu-shown = false; }
         help-opened => { keys.focus(); }
@@ -7297,6 +7494,8 @@ export component App inherits Window {
         fetch-no: root.fetch-no;
         fetch-no-default: root.fetch-no-default;
         fetch-answered(a) => { root.fetch-answered(a); }
+        fetch-link: root.fetch-link;
+        fetch-link-opened(u) => { root.fetch-link-opened(u); }
     }
 
     // The move-rejects sheet: how many and where, until answered.
@@ -7314,6 +7513,8 @@ export component App inherits Window {
     if root.delete-open: DeleteSheet {
         delete-title: root.delete-title;
         delete-text: root.delete-text;
+        delete-facts: root.delete-facts;
+        delete-place: root.delete-place;
         delete-note: root.delete-note;
         delete-trash: root.delete-trash;
         delete-permanent: root.delete-permanent;
@@ -7404,6 +7605,7 @@ export component App inherits Window {
     if root.archive-open: ArchiveSheet {
         title: root.archive-title;
         text: root.archive-text;
+        facts: root.archive-facts;
         named: root.archive-named;
         dest <=> root.archive-dest;
         dest-note: root.archive-dest-note;
@@ -7423,6 +7625,8 @@ export component App inherits Window {
     if root.archive-rejects-open: ArchiveRejectsSheet {
         title: root.archive-rejects-title;
         text: root.archive-rejects-text;
+        facts: root.archive-rejects-facts;
+        copies: root.archive-rejects-copies;
         named: root.archive-rejects-named;
         note: root.archive-rejects-note;
         move-text: root.archive-rejects-move;
@@ -7480,7 +7684,7 @@ export component App inherits Window {
         report-title: root.preset-report-title;
         report-refusals: root.preset-report-refusals;
         report-lines: root.preset-report-lines;
-        report-note: root.preset-report-note;
+        report-part: root.preset-report-part;
     }
 
     // The Lightroom catalog import's sheet.
@@ -7488,7 +7692,6 @@ export component App inherits Window {
         lr-open <=> root.lr-open;
         lr-step: root.lr-step;
         lr-title: root.lr-title;
-        lr-subtitle: root.lr-subtitle;
         lr-note: root.lr-note;
         lr-roots: root.lr-roots;
         lr-set <=> root.lr-set;
@@ -7499,6 +7702,7 @@ export component App inherits Window {
         lr-warning: root.lr-warning;
         lr-remedy: root.lr-remedy;
         lr-summary: root.lr-summary;
+        lr-facts: root.lr-facts;
         lr-done: root.lr-done;
         lr-details: root.lr-details;
         lr-busy: root.lr-busy;
@@ -7570,6 +7774,8 @@ export component App inherits Window {
         verb: root.collection-sheet-verb;
         name <=> root.collection-sheet-name;
         placeholder: root.collection-sheet-placeholder;
+        error: root.collection-sheet-error;
+        edited(t) => { root.collection-sheet-edited(t); }
         done => { root.collection-sheet-done(); }
     }
     // The group sheet: the collection sheet's card, asking a preset
@@ -7654,6 +7860,7 @@ export component App inherits Window {
         export-name <=> root.export-name;
         export-name-example(a, b, c, d, e, f, g) => { return root.export-name-example(a, b, c, d, e, f, g); }
         export-name-refused(a) => { return root.export-name-refused(a); }
+        export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
         sheet-opened => { root.export-sheet-opened(); }
         output-sharpened: root.export-output-sharpened;
         export-metadata <=> root.export-metadata;
@@ -7695,7 +7902,10 @@ export component App inherits Window {
         import-preset-index <=> root.import-preset-index;
         import-preset <=> root.import-preset;
         import-note: root.import-note;
+        import-facts: root.import-facts;
         import-preview: root.import-preview;
+        import-preview-note: root.import-preview-note;
+        import-renamed: root.import-renamed;
         import-folders-note: root.import-folders-note;
         import-count: root.import-count;
         import-ready: root.import-ready;
@@ -7703,6 +7913,7 @@ export component App inherits Window {
         import-mode <=> root.import-mode;
         import-place: root.import-place;
         import-place-note: root.import-place-note;
+        import-place-facts: root.import-place-facts;
         import-choose(w) => { root.import-choose(w); }
         import-backup-cleared => { root.import-backup-cleared(); }
         import-started => { root.import-started(); }
@@ -7736,6 +7947,8 @@ export component App inherits Window {
         canvas-changed => { root.canvas-changed(); }
         actual-pixels <=> root.actual-pixels;
         actual-pixels-changed => { root.actual-pixels-changed(); }
+        keep-zoom <=> root.keep-zoom;
+        keep-zoom-changed => { root.keep-zoom-changed(); }
         display-profile <=> root.display-profile;
         display-monitor <=> root.display-monitor;
         display-file: root.display-file;
@@ -7920,6 +8133,8 @@ export component App inherits Window {
             if (!root.sync-open) { root.menu-done(); }
         }
         meta(k, v) => { root.menu-meta(k, v); root.menu-done(); }
+        // The frame's own turn, over the selection as [ and ] have it.
+        turn(by) => { root.frame-turned(by); root.menu-done(); }
         // The sheet takes the focus itself: no `menu-done` when it
         // opens, whose timer would take it back.
         time-shift => {

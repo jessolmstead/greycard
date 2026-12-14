@@ -90,6 +90,10 @@ export component Toggle inherits Rectangle {
     in-out property <bool> checked: false;
     in property <bool> enabled: true;
     in property <bool> follows: false;
+    /// On, it loses something that cannot be had back (work written
+    /// over): the switch is ringed in the warning red, and filled with
+    /// it once on, its label red with it.
+    in property <bool> destructive: false;
     callback toggled();
     // To a screen reader a switch named by its label, on or off, and
     // whether it takes a hand; the label's Text says nothing itself,
@@ -151,7 +155,8 @@ export component Toggle inherits Rectangle {
         width: root.label == "" ? 0 : min(self.preferred-width, root.room);
         visible: self.width > 0;
         text: root.label;
-        color: root.enabled ? Theme.text : Theme.text-muted;
+        color: !root.enabled ? Theme.text-muted
+            : root.destructive && root.checked ? Theme.warn-red : Theme.text;
         font-size: Theme.font-sm;
         vertical-alignment: center;
         wrap: root.on-column ? word-wrap : no-wrap;
@@ -173,10 +178,10 @@ export component Toggle inherits Rectangle {
         height: 18px;
         border-radius: 9px;
         background: !root.enabled ? Theme.border
-            : root.checked ? (root.active ? Theme.accent-hover : Theme.fill)
+            : root.checked ? (root.destructive ? Theme.warn-red : root.active ? Theme.accent-hover : Theme.fill)
             : (root.active ? Theme.hover : Theme.border-strong);
-        border-width: fs.has-focus ? 2px : 0;
-        border-color: Theme.focus-ring;
+        border-width: fs.has-focus ? 2px : root.destructive && root.enabled ? 1.5px : 0;
+        border-color: fs.has-focus ? Theme.focus-ring : Theme.warn-red;
         animate background { duration: Theme.quick; }
         Rectangle {
             x: root.checked ? parent.width - self.width - 2px : 2px;

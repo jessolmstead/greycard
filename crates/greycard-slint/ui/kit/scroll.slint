@@ -248,6 +248,18 @@ export component ScrollPane {
     // no such input (Slint revealing an item that took the focus, an
     // owner's own scroll, the content changing height) leaves it.
     out property <int> user-scrolls: 0;
+    /// Whether a view scrolled to its foot stays there as the content
+    /// under it gets taller (a sheet's row opening more rows): what
+    /// opened is in view, not below the edge.
+    in property <bool> follows-foot: false;
+    property <length> last-max-y: 0px;
+    changed max-y => {
+        if (root.follows-foot && self.last-max-y > 0px && self.max-y > self.last-max-y
+            && flick.content-y <= 1px - self.last-max-y) {
+            flick.content-y = -self.max-y;
+        }
+        self.last-max-y = self.max-y;
+    }
     property <bool> past-y: flick.content-y < -root.max-y || flick.content-y > 0px;
     property <bool> past-x: flick.content-x < -root.max-x || flick.content-x > 0px;
     changed past-y => {
