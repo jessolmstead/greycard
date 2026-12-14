@@ -1259,10 +1259,19 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .then(|| tr!("Making the depth map…"));
                 // A frame whose masks wait on a shape nothing has
                 // measured yet is read-only, and says so first (§724).
-                let read_only = st
-                    .current
-                    .filter(|&c| st.line(c).is_some_and(|l| l.current_waits()))
-                    .map(|c| crate::panel::browser::read_only_words(&st, c));
+                // So does a frame standing in under a sidecar that
+                // could not be read: its warning stands over the
+                // picture it developed under the default edit.
+                let read_only = st.current.and_then(|c| {
+                    st.from_row
+                        .get(st.file_of(c))
+                        .and_then(|r| r.unread.clone())
+                        .or_else(|| {
+                            st.line(c)
+                                .is_some_and(|l| l.current_waits())
+                                .then(|| crate::panel::browser::read_only_words(&st, c))
+                        })
+                });
                 // Said once when a refused turn left the same words.
                 let said = said.filter(|s| Some(s.text()) != read_only.as_deref());
                 let fades = matches!(said, Some(crate::panel::plate::Said::Done(_)));
@@ -1421,7 +1430,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 return;
             }
             if generation == st.develop.generation {
-                app.set_status(tr!("failed: {message}", message = message).into());
+                // A frame standing in under an unreadable sidecar
+                // keeps its warning beside the failure.
+                let unread = st.current.and_then(|c| {
+                    st.from_row
+                        .get(st.file_of(c))
+                        .and_then(|r| r.unread.clone())
+                });
+                app.set_status(
+                    match unread {
+                        Some(why) => tr!("failed: {message}; {why}", message = message, why = why),
+                        None => tr!("failed: {message}", message = message),
+                    }
+                    .into(),
+                );
                 crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
                 // No Original comes over a develop that failed.
@@ -1944,7 +1966,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.set_busy(true);
                 let edit = st.develop.edit.clone();
                 crate::panel::browser::walked_to(&mut st, i);
-                let job = crate::panel::browser::open_job(&mut st, i, edit);
+                let job = crate::panel::browser::open_job(&mut st, app, i, edit);
                 WORKER.with(|w| {
                     if let Some(w) = &*w.borrow() {
                         w.send(job);
@@ -2225,10 +2247,13 @@ fn develop_for(st: &mut State, app: &App, arrived: impl Fn(&greycard_ai::Model) 
         app.set_status(tr!("developing...").into());
         app.set_busy(true);
         let turn = current_turn(st);
+        // As the panel has it for a develop: a model arriving while
+        // a dropper is out must not put the converted picture, or
+        // the defringe-on one, up under it.
         WORKER.with(|w| {
             if let Some(w) = &*w.borrow() {
                 w.send(Job::Develop {
-                    edit: st.develop.edit.clone(),
+                    edit: crate::panel::edit::edit_to_develop(app, &st.develop.edit),
                     generation: st.develop.generation,
                     turn,
                     of: crate::panel::edit::develop_of(st),
