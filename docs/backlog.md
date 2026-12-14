@@ -11,6 +11,16 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
+      Tone, and Cross Processing keep their settings in a layout we
+      do not read; a Vivid and a Retro frame at the camera's
+      defaults, to see every setting read 0 there, and what Retro's
+      eighth setting is; the white balance shift's direction; a GR
+      IV checked on files
+- [ ] A recipe group for a Ricoh custom slot, as Fujifilm's (PR
+      580): a tester's everyday look is Negative Film with five
+      parameters moved, and fits no look of its own today (issue
+      377). Shadow Correction Auto stays out of any fixed group
 - [ ] Lightroom creative profiles (`.xmp` looks) read with their table,
       by a clean-room decoder from someone who has not read the DNG
       SDK's source, each fact's source written down; until then `.cube`
@@ -62,6 +72,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] A mosaic that is neither 2x2 Bayer nor X-Trans (a Fuji S1000FS
+      DNG's 4x2 RGBGBGRG) developed with the bilinear demosaic, the
+      Bayer-only steps skipped: it is read and then refused today
+      (issue 556)
 - [ ] A JPEG's lens found from its own tags and shown with its
       corrections off, so an old camera's uncorrected JPEG is two
       clicks from corrected, not a search (issue 343)
@@ -91,6 +105,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       or an LCP (issue 386)
 - [ ] A lens named by hand for a frame whose file names none, a
       manual lens, written as the export's LensModel (issue 343)
+- [ ] The Library's Lens filter and `lens:` matching a lens set by
+      hand in the edit, marked apart from the recorded one (issue
+      604)
 - [ ] PEF past the K-1 and K-3 Mark III: an older body, and a Pentax
       camera style reader (issue 197)
 - [ ] A learned denoiser's answer the same fresh and from its disk
@@ -176,6 +193,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Develop tools and film
 
+- [ ] The film's folded table for OkLCh into sRGB: ΔE up to 1.7
+      between nodes at 33³ on the compression's creases, 0.27 at
+      65³ (§886). Before that path is offered, a larger table for
+      it, a smoother chroma limit, or no fold there
 - [ ] The perspective in a paste, as a check of its own, for a tripod
       series of one subject: a paste never carries it today, nor the
       quarter turns and the flip (issue 553)
@@ -236,15 +257,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       by the Parts mask, and the red pupil goes dark and neutral
 - [ ] A plain blur: a Gaussian blur slider in a mask and in Develop,
       for softening a background by hand (a tester, email)
-- [ ] Lens blur: a blur by depth with a chosen focus distance and
-      aperture, highlights opening into the lens's discs, over the
-      Depth mask's map; asked for by a tester for portraits, in
-      Develop or under a mask (email, 2026-11-29)
-- [ ] Bloom: a soft glow around the highlights
-- [ ] Halation: the red glow film gives a bright edge, as an effect
-      of its own beside the grain
-- [ ] Diffusion: a mist filter's veil, the highlights spread wide and
-      the contrast eased, apart from Bloom's tight glow
 - [ ] Light leaks: warm light spilled in from an edge, its place,
       color, and strength chosen, made in the program and not from
       scanned overlays
@@ -254,16 +266,23 @@ Requests nobody has agreed to yet. A line here is not a promise.
       export, the picture scaled inside it or the canvas grown
       (a mat asked again, issue 222); and the typeface of the
       export's text chosen (issue 222)
-- [ ] The effects as one section beside Grain (Bloom, Halation,
-      Diffusion, Light leaks, Film burn), each in a mask as Grain is
-      (§752), and drawn at the picture's scale so an export of any
-      size matches the view
+- [ ] The effects (§874) each in a mask as Grain is (§752), and
+      Light leaks and Film burn in the EFFECTS section when built
+- [ ] Bloom on a lamp smaller than a reduced develop's pixel: the
+      preview blooms it far less than the export (§874); gather
+      before the Threshold, or leave it
+- [ ] Lens blur's leftovers (§875): the Subject matte for hair; the
+      depth made from the filled picture; under a mask; blades; a
+      command-line export telling an open window's grid
+- [ ] The LENS BLUR section's words are provisional, and Pick
+      focus's hint gives no instruction as the other droppers do:
+      signed off before 0.15.0 ships (§875)
+- [ ] The EFFECTS section's look and words are provisional: judged
+      in the app before 0.15.0 ships (§874)
 - [ ] SHARPEN's Radius past 2, to 3 (discussion 194)
 - [ ] A crop held to a longest side in pixels, to judge what
       resolution a tight crop leaves, as RawTherapee has (discussion
       194)
-- [ ] Turn the picture by dragging on it in the Crop tab, as Lightroom
-      does (discussion 59)
 - [ ] Saturation in the shadows or the highlights alone, with the
       hue held (pixls, 2026-10-24)
 - [ ] A default preset applied to every frame on its first open, so
@@ -297,8 +316,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       for darktable's tone equalizer, with more bands than Light's
       three (reddit, 2026-11-23); a per-band equalizer preferred to
       the curve (discussion 59, 2026-11-30)
-- [ ] A relight: directional light placed over the Depth mask's map
-      (pixls 61420, 2026-11-28)
 - [ ] A color harmonizer: hues pulled toward a chosen harmony, as
       darktable's (discussion 147, 2026-11-28)
 - [ ] The state of every section as the default for new edits: each
@@ -336,6 +353,37 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Library, sidecars, culling, and search
 
+- [ ] digiKam's pick labels (accepted, pending, rejected) read as
+      flags, and its color labels and keyword tree
+      (`digiKam:TagsList`, `lr:hierarchicalSubject`) read and
+      written back, exports included (issue 610)
+- [ ] A version's tile captioned with the photo's name beside the
+      version's own, so it can be told apart in a collection
+      (discussion 599)
+- [ ] The camera's style on the Info card, a line under camera and
+      lens (issue 616)
+- [ ] A catalog import's Write, and the index pass after it, stopped
+      from the window; a word before a root far larger than the
+      catalog is added, since the library lists every picture under
+      it (a 57,000-frame catalog listed 377,000; Facebook,
+      2026-12-13)
+- [ ] Edits kept outside the photo folder, in a store of our own,
+      for a shoot folder never written to (issue 605)
+- [ ] An edit not saved kept in a journal of our own across a quit;
+      today it is lost with a line in the log (issue 605)
+- [ ] A reset of everything on a frame, its history, snapshots,
+      versions, export records, and rating, behind a confirmation;
+      today that takes deleting the sidecar (issue 603)
+- [ ] The filter's Keyword and File type columns are still counted
+      on the window's thread, 13 to 43 ms at 100,000 frames (§906)
+- [ ] An `Indexer` dropped without `stop()` leaves its two threads
+      waiting on each other with the library open. No product path
+      does it; a `Drop` that stops would make it impossible
+- [ ] Keywords, title, and caption read from a JPEG's or TIFF's older
+      IPTC block and from an XMP packet split across segments, where
+      only the one packet is read (§868); and IPTC keywords written on
+      export for the programs that read nothing else (issue 382,
+      2026-12-11)
 - [ ] A count on a root's row while it is walked, which needs words
       (issue 552, §860)
 - [ ] A filter term for a version's name, `version:` for contains and
@@ -490,9 +538,11 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Export and interop with other apps
 
-- [ ] `export --all --version-name` skipping the frames without that
-      version, named on stderr and told by the exit code, where it
-      stops at the first today (issue 548)
+- [ ] Lightroom catalogs older than Classic 15.2 imported, Lightroom
+      6's first; today any schema but the two tested is refused,
+      and it waits on a catalog to read (issue 613)
+- [ ] A preview of the border and the watermark before the export,
+      in the Export menu or over the picture (discussion 606)
 - [ ] A resolution field in the export menu, for those who want
       another figure than the 300 every export says (issue 555)
 - [ ] An export into the frame's own folder named without
@@ -520,9 +570,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       process boundary rather than in-process code, so a plugin's
       license and crashes stay its own
 - [ ] A `{lens}` token and other EXIF fields in an export's and an
-      import's names, the camera's model alone, the last digits of
-      the camera's file name, and the file's date chosen over the
-      capture date (issue 382)
+      import's names, the camera's model alone, and the file's date
+      chosen over the capture date (issue 382; the camera's number
+      is `{num}`, §876)
 - [ ] A counter in an import's names that starts again at each
       capture day and is kept between imports, so two cameras' frames
       of one day never share a name (issue 382, 2026-12-06)
@@ -535,9 +585,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       off, so a stand-in profile's name goes out as the lens; and a
       source's LensMake is kept beside a LensModel we fill, where
       they may disagree (§737). The owner's call
-- [ ] A `{total}` token in the import's and the export's Name, for
-      "3 of 40", and renaming files already in the library by a
-      pattern (discussion 59)
+- [ ] Renaming files already in the library by a pattern
+      (discussion 59)
 - [ ] An export color space "as shot": the camera's setting for a raw,
       the file's own profile for a picture (a pixls tester,
       2026-11-22)
@@ -571,9 +620,17 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Edit in handing a raw-taking app its files as a list in a
       temporary file, as DxO PureRAW expects, removed once every result
       is back (issue 208)
+- [ ] `greycard export --filter`: an unreadable filter's error names
+      `--filter`, and the refused term is quoted (§884)
 
 ### Speed and memory
 
+- [ ] A card that loses its device at every start remembered (issue
+      490: a 4 GB GTX 1650 lost 8 s into each start on 66 MP
+      frames, so the window closes and opens again on the CPU every
+      time): after a loss at start, the next starts go straight to
+      the CPU's ops until the driver or the card changes, with a
+      way back in Settings
 - [ ] A setting for how much memory greycard may use, as darktable has,
       and less held while browsing on a 16 GB laptop (pixls, 2026-12-08)
 - [ ] The fp16 denoisers on WebGPU, measured 2026-11-01 on an RTX
@@ -586,9 +643,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The develop's base kept on disk, so a frame left and opened
       again on a small card is quick without its neighbors' bases
       held in memory (discussion 59, 2026-11-04)
-- [ ] A single frame's sidecar and XMP written off the window's thread,
-      as a batch is, so a slow network share does not stall editing
-      (issue 470)
 
 ### Platforms, packaging, and code health
 
@@ -642,6 +696,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### The interface
 
+- [ ] The camera's JPEG shown in Develop on a key, as the Original
+      is on the backslash (pixls, 2026-12-13)
 - [ ] A press beside a slider's handle scrubbing the value from where it
       is, not jumping to the press; tried on a touchpad before deciding
       (pixls, 2026-12-07)
@@ -660,9 +716,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Default folds: a set of sections folded by default; and the
       scopes folded away on a small screen, their space to the panel
       (the sections' order is dragged since §689). Asked by a tester
-      beyond it: a section hidden outright, named layouts of sections
-      for a kind of work, and the header's metadata and histogram
-      folded as a section is
+      beyond it: a section hidden outright, and named layouts of
+      sections for a kind of work
 - [ ] Sections switched off in Settings: a list of the Develop
       panel's sections, each shown or hidden, so the panel stays short
       as more are added (a tone equalizer, a color harmonizer). A
@@ -754,8 +809,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The download progress shown where it cannot be missed while a
       dialog has the window greyed out (discussion 51, 2026-10-28)
 - [ ] The status area clear of the picture, or dismissable; the scroll
-      bars at their hovered size always; the Export sheet's text crisp
-      at 1080p (discussion 51, 2026-10-29)
+      bars at their hovered size always (asked again, discussion
+      602); the Export sheet's text crisp at 1080p (discussion 51,
+      2026-10-29)
 - [ ] A preset dragged onto a group's header or into its rows moves it
       there, beside the right-click's Move to group: a drag past a
       threshold so a click still applies, a drop on a folded header
@@ -778,10 +834,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
       for the denoiser's to go after an export (pixls)
 - [ ] The pick, reject, and unflag keys rebindable in Settings >
       Keys, their Shift forms following (discussion 59, 2026-11-28)
-- [ ] A key for each of the panel's tabs, and one that opens the
-      next section in Develop (issue 535)
-- [ ] Other long jobs shown where a running export's card is
-      (issue 242)
+- [ ] A key for each of the panel's tabs, one that opens the next
+      section in Develop, and one that jumps to a section by name,
+      such as Light or Curves (issue 535)
+- [ ] The grid's subfolder tiles sized to their labels, not half a
+      cell tall (discussion 602)
+- [ ] A setting for a double-click in the grid to open Develop, not
+      Cull (discussion 602)
+- [ ] A text size apart from the interface's Scale, and less room
+      around the controls at 1080p (discussion 602)
+- [ ] The jobs list: a backup's Stop shows "stopping"; one row a job, so
+      a Stop cannot land on the row below a finished one; a change pass
+      on a root's own path leaves that root's waiting row alone (§883)
 - [ ] The strip's and the panes' show and hide buttons hidden until
       the pointer nears them, as a preference (discussion 89,
       2026-11-10)
@@ -809,8 +873,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A clearer name for the Lens section's From the file, which
       reads as the raw's own corrections (issue 189). The owner's
       wording
-- [ ] Focus peaking with an absolute floor, so a frame with nothing
-      sharp paints nothing (issue 513)
 
 ## Leftovers
 
@@ -1044,6 +1106,40 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Develop tools and film
 
+- [ ] The Film section before a release (§911): the grey match and
+      the pack's read off the window's thread (`panel/film.rs`
+      `base_for`, `stages::same_develop` from `develops_alike`),
+      neither waiting on the models' lock, and a failed match kept
+- [ ] The film's render stopped by a newer edit, and kept off the
+      reduced pool or given a cheap proxy there: a grid picture of
+      a film frame is a whole print today (§911)
+- [ ] A film carried by a preset to a machine with no pack: shown
+      or flagged, and the develop's key told of the pack, so a pack
+      installed later is not hidden by a cached picture (§911)
+- [ ] `film-acting` in the panel follows the stage: a JPEG carrying
+      a film, or a pair whose match failed, shows the Look as
+      superseded while it still renders (§911)
+- [ ] The film's tests that need the pack pass over themselves in
+      CI unseen; run them on the made pack. The section's spoken
+      names and its keyboard walk are untested, and it has no guide
+      text. Untested with masks, soft proof, and HDR output (§911)
+- [ ] A base missing from a preset or a hand-written sidecar is
+      matched at each develop and not written back (§911)
+- [ ] The film on the GPU, what §909 left: the spatial passes
+      (halation, diffusion, grain, glare, unsharp mask), the unfolded
+      path for an encoded output with glare, and the tables held by
+      the model's parts in the engine
+- [ ] The film shader reads cell 0 for a NaN coordinate where the
+      reference returns NaN; unreachable while the scene's entry
+      turns a NaN pixel black (§909)
+- [ ] The film's grey match probes with the output's encoding off;
+      a folded render with it on lands grey slightly off (§905)
+- [ ] A `GreyFit` does not say which exposure it moves, so one
+      matched for a print and applied to a scan goes unnoticed; the
+      scanned clamp's direction and the match under the print's
+      exposure compensation are untested (§905)
+- [ ] The film meter's test values are worked by hand, not taken
+      from a run of upstream (§905)
 - [ ] Texture after its looser edge guard (§841): halos at a hard edge
       are 0.32 stops at +100 against 0.12 before, and a denoised deep
       shadow is doubled as before; a shadow fade like Clarity's would
@@ -1065,6 +1161,45 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Library, sidecars, culling, and search
 
+- [ ] A focus bracket's run (§910) is still split by a picture of
+      another name beside a shot, and by a camera HEIF or TIFF of
+      the same name: only the same-name JPEG is passed over
+- [ ] On a slow share the list's read still reads sidecars for
+      files with no row, with no time limit, and waits on the disk
+      before the index's rows show: rows first, the disk after
+      (issue 615; the folders' and the open frame's looks are bound)
+- [ ] A list read resolves each new folder's mount by reading the
+      mount table again, a few hundred ms at launch on a big library
+- [ ] A pass set aside for saying nothing keeps reading while new
+      passes start on the same mount, several walks on one slow
+      share at once (issue 615)
+- [ ] "isn't reachable" is said of a root whose pass was only set
+      aside as slow; it wants words of its own (issue 615)
+- [ ] A sidecar deleted by hand on a share, of a frame the index
+      has one on record for, is refused until a pass clears the
+      row, a marks-only frame now among them; a pass takes a
+      share's stale "not found" for gone, with no listing check
+- [ ] The sidecar joins in `archive.rs` and `sync.rs`
+      (`save_unchecked`) read and merge on their own, past
+      `rows::take`'s guard: to be read against a sidecar out of reach
+- [ ] A rename over a sidecar another program briefly holds is
+      retried on Windows only; a Mac on a share may want the same
+      for EBUSY, EACCES, and EPERM, once a log shows it (issue 605)
+- [ ] The fallback from F_FULLFSYNC to fsync covers three error
+      codes; a share that refuses with another fails the save at
+      its flush (issue 605)
+- [ ] A sidecar deleted on a network share still refuses its frame
+      until a restart; only a local disk is sure enough of "gone"
+      to open it as new (issue 603)
+- [ ] A staged sidecar write left by a crash (`.NAME.gcd.PID-N.tmp`)
+      is never cleaned up, and holds its frame refused once the
+      sidecar is deleted; removing it wants a per-platform check
+      that the process is dead (issue 603)
+- [ ] The scan clears a row's marks on a stat I/O error, the watcher
+      ignores a `.gcd` deleted, and a refused frame on screen is not
+      read again after the launch pass (issue 603's review)
+- [ ] A rating joined by time lets a machine whose clock runs ahead
+      win with its older rating (issue 603's review)
 - [ ] A Lightroom root at the path the catalog names is taken on one sampled file being there,
       with no check of sizes; the guess's size check would turn down another library at a
       reused drive letter (issue 497's review)
@@ -1146,6 +1281,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Merge: HDR, panorama, and focus stacks
 
+- [ ] A masked DNG, the rest (§898): the outside painted white or
+      left transparent, not only framed out; a turned crop in the
+      file's packet honored (the camera frame has no angle); a DNG's
+      DefaultUserCrop through the same frame; a frame under a tenth
+      of the picture ignored; whether Lightroom's HDR merges carry a
+      mask, which would cost them the automatic lens profile;
+      rawler's own full-size mask decode at every open (about 1.8 s
+      on a 110 MP panorama) skipped or reused; and the lens panel's
+      "no profile for" on a merged frame, where a profile exists
+      and is not applied by itself, which needs its own words
 - [ ] A merge of camera-framed frames opens at the sensor's aspect:
       a merged DNG carries no maker note (§681)
 - [ ] A focus stack's glow round a bright unclipped object, and the
@@ -1182,6 +1327,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Export and interop with other apps
 
+- [ ] A Lightroom import cannot be stopped once it writes: the stop
+      is read during the look and once before the write, and Cancel
+      does nothing after (PR 578's review)
 - [ ] An export's encode and write timed in the log beside the
       develop's stages: about a second a frame at 45 MP is unsaid
       (issue 425)
@@ -1200,6 +1348,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Speed and memory
 
+- [ ] The sooner prefetch counts its 0.2 s wait from a quick small
+      frame's develop, short for a much larger neighbor (§903)
 - [ ] A sidecar of many snapshots or versions still costs a whole
       edit each at read, as its history did before §757; no cap, since
       a user can have many of either
@@ -1254,6 +1404,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Platforms, packaging, and code health
 
+- [ ] On one Windows PC `dxcompiler.dll` sat beside the editor and
+      FXC still compiled the shaders; nothing in the log says which
+      compiler loaded or why DXC did not (issue 600)
+- [ ] The FXC guard accepts a component write whose index is not
+      its counted loop's own counter (§904)
+- [ ] A display shader that fails to compile ends the run in a
+      panic: the viewport's pipeline is made outside an error
+      scope. A clean stop with a message wants words (§904)
+- [ ] The Windows on ARM package ships no `dxcompiler.dll`, so it
+      compiles with FXC always; untried there (§904)
 - [ ] A Mac window closed full screen with no folder to reopen comes
       back windowed: the open dialog and the full-screen restore
       fire together
@@ -1342,6 +1502,27 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### The interface
 
+- [ ] The Navigator's zooms (§913): Fill is no mode. Space, Z, and a
+      click on the picture go back to Fit with Fill chosen, and a
+      resize or full screen at Fill overwrites the custom level
+- [ ] The Navigator's zooms (§913): a second press during a glide
+      reads the zoom in between, so Space twice from Fit ends at 1:1
+- [ ] The Navigator's zooms (§913): Space from Fit jumps with no
+      glide when the raw has a focus point
+- [ ] The Navigator's zooms (§913): the level's label disagrees with
+      its menu, 6% reading 6.3% and 66% reading 66.7%
+- [ ] The Navigator's zooms (§913): the chevron menus do not open
+      from the keyboard, and `zoom-text` is computed and never shown
+- [ ] In-window menus (§907): the test of a pick under an open submenu
+      checks only that the menus shut, not the flag
+- [ ] In-window menus (§907): a parent menu's row lights only after the
+      250 ms rest while a submenu is open, and the wheel does not scroll it
+- [ ] In-window menus (§907): no test of a dropdown at the window's bottom
+      edge, of a resize, or of a scale change with a menu open
+- [ ] In-window menus (§907): a menu opened from inside another popover
+      would draw offset by that popover's place; none is today
+- [ ] In-window menus (§907): Esc closes every level where the system's
+      menus close one; `MenuState.cards` is not cleared when menus shut
 - [ ] Find a lens's matches brought into the panel's view when they
       open: with the field near the panel's foot they are cut off
       until the panel is scrolled (found by pull request 529's tests)
@@ -1400,3 +1581,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       header carries a copy of `Section`'s (§699)
 - [ ] The clipping warning under focus peaking reads the picture
       before the output sharpen (§663)
+- [ ] Focus peaking measured once on the full-size picture, against
+      the frame's own noise, and shown at any zoom: at Fit a blurred
+      frame still paints, ISO 3200 speckles, and a soft-lit face
+      paints thinly (§881; issue 513)
+- [ ] While the camera's picture stands in, the pointer maps by the
+      raw center, under half a pixel off the drawn one (§881)

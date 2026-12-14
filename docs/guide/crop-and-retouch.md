@@ -25,15 +25,16 @@ arrow in a section's header puts back that section alone.
 2. Adjust the crop:
    - Drag a corner or an edge to resize it.
    - Drag inside the rectangle to move it.
-   - Drag anywhere outside the rectangle to draw a new crop from that
-     point.
+   - Drag anywhere outside the rectangle to turn the picture about the
+     crop's center, as the **Angle** slider does; hold **Shift** to
+     turn it finer.
    - Click **Draw**, then drag anywhere on the picture, inside the
      crop too, to draw a new one from where you press. This is the way
      to start over when the crop already fills the frame. Draw lets go
      after the one drag, or when you press Esc.
-   - Hold **Alt** as you drag inside the rectangle to draw a new crop
-     the same way. Some desktops keep Alt and a drag for moving
-     windows; use **Draw** there.
+   - Hold **Alt** as you drag, inside the rectangle or outside it,
+     to draw a new crop the same way. Some desktops keep Alt and a
+     drag for moving windows; use **Draw** there.
 3. Click **Done**, press Esc, or switch to another tab. The picture
    shows cropped. With **Draw**, **Level**, or a guide in hand, the
    first Esc puts it down and the next leaves the crop.
@@ -104,10 +105,10 @@ for its name, "Rotate left: part of the edit" and so on):
 
 These are part of the edit, and **Reset all** undoes them.
 
-The **Turn left** and **Turn right** buttons under the row are
-different. They fix a frame the
-camera recorded the wrong way up. They are not part of the edit:
-**Reset all** leaves them. They act on every selected frame. The **[** and **]** keys do the same.
+A frame the camera recorded the wrong way up is fixed somewhere
+else: right-click it and choose **Turn left** or **Turn right**, or
+press **[** or **]**. That turn is not part of the edit: **Reset all**
+leaves it, and it acts on every selected frame.
 
 ### Perspective
 

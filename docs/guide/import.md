@@ -46,7 +46,7 @@ or **Add in place**. The sheet always opens on **Copy**.
 | *(preview)* | What the first frame will be called and where it will go, for example "IMG_0001.CR3 becomes ~/Pictures/2026-09-24/IMG_0001.CR3". |
 | **Preset** | A develop preset laid on every imported frame. **None** leaves them unedited. |
 | **Backup** | A second folder that gets a copy of every file. **Clear** goes back to "None: one copy only". |
-| **Verify against the card** | Compares frames already in **To** with the card byte for byte. Off by default. See [Verification](#verification). |
+| **Verify against original** | Compares frames already in **To** with the source byte for byte. Off by default. See [Verification](#verification). |
 
 The button at the bottom says how many frames it will import, such as
 **Import 214 frames**. It stays off until there is a source with
@@ -80,8 +80,10 @@ them:
 | `{hours}` `{mins}` `{secs}` | The capture time's hour, minute and second, each two digits |
 | `{ms}` | The capture time's milliseconds, three digits; `000` when not recorded |
 | `{name}` | The camera's file name, without its extension |
+| `{num}` | The last number in the camera's file name, `0042` of `IMG_0042`; nothing for a name with no digits |
 | `{camera}` | The camera model, or "Unknown camera" |
 | `{seq}` | The frame's place in this import, `0001`, `0002`, … |
+| `{total}` | The number of new frames planned for this import, without leading zeroes |
 | `{seq:N}` `{date:FMT}` | The count from `N`, and the day by `%Y`, `%y`, `%m`, and `%d` and the time by `%H`, `%M`, and `%S`, as an [export's Name](export.md#the-files-name) takes them |
 | `{folder}` | The frame's folder under **From**, such as `ceremony` or `reception/late`; nothing for a frame directly in **From** |
 
@@ -91,8 +93,24 @@ source's subfolders as they are, and `{date}/{folder}` puts them
 under the day. In **Name**, its `/` becomes `_`. For a frame directly
 in **From**, `{folder}` is empty and takes a `-`, `_`, space, `.` or
 `/` beside it with it, so `{folder}-{name}` gives `IMG_0001.CR3`
-there. The extension is always kept, so a pattern like `{date}-{seq}`
-gives `2026-09-24-0001.CR3`.
+there. `{date}-{num}` names `IMG_0042.CR3` `2026-09-24-0042.CR3`,
+and an empty `{num}` takes its separator with it the same way, so a
+file with no digits in its name is `2026-09-24`. The extension is
+always kept, so a pattern like `{date}-{seq}` gives
+`2026-09-24-0001.CR3`.
+
+When **Name** or **Folders** uses `{total}`, the example shows `[total]`
+where the count will go and says it will be checked when import starts.
+The background import checks for frames already there first and shows
+its progress; **Stop import** can stop the check. A raw and its JPEG
+count as one frame. The total stays fixed for that attempt, even if a
+later error or stop leaves fewer frames copied. A retry counts the new
+frames remaining then. If the duplicate result changes while copying,
+the import stops rather than use a misleading total.
+
+`{seq}` still counts every scanned frame, including ones already there.
+On a partly imported card, it can have gaps or be larger than `{total}`.
+For a wholly new set, `{seq} of {total}` numbers the set in order.
 
 If a pattern has a typo, such as an unknown token, the preview says
 "Not a pattern" and the import button stays off.
@@ -138,12 +156,12 @@ appears under its name once the two match. So a stopped import, a full
 disk or a failing card never leaves a half-written frame behind. The
 backup copy is checked the same way.
 
-**Verify against the card** is about frames that are already in
-**To**, as when you import the same card twice. Normally greycard
+**Verify against original** is about frames that are already
+in **To**, as when you import the same card twice. Normally greycard
 recognizes them by their size and the start and end of the file, which
-is quick. With **Verify** on, it compares every byte instead, which
-reads the whole card again. Turn it on if you suspect an earlier copy
-was damaged.
+is quick. With it on, greycard compares every byte with the file in
+**From** instead, which reads the whole card again. Turn it on if you
+suspect an earlier copy was damaged.
 
 ## Frames already there, and names already taken
 
@@ -159,8 +177,10 @@ was damaged.
 
 The import runs in the background. Its progress shows under
 **Import...** in the left pane (the button becomes **Stop import**),
-and on the status line in the loupe. **Stop import**, or **Esc** when
-nothing else is using it, finishes the frame in hand and stops. If you
+on the status line in the loupe, and as a job on the jobs list at the
+right of the top bar. **Stop import**, the square on its row in the
+jobs list, or **Esc** when nothing else is using it, finishes the
+frame in hand and stops. If you
 close the window during an import, greycard waits for the frame in
 hand before it closes.
 
@@ -215,7 +235,7 @@ greycard-ui --import /media/me/EOS_DIGITAL/DCIM --to ~/Pictures/shoots --subfold
 | `--name PATTERN` | The new file names, as **Name** takes them. `{name}` without it |
 | `--backup DIR` | A second, checked copy of every file |
 | `--preset NAME` | A develop preset laid on every imported frame |
-| `--verify` | The sheet's **Verify against the card** |
+| `--verify` | The sheet's **Verify against original** |
 
 The command line checks the same things the sheet does before it
 copies anything. It prints the summary line when it's done, and exits
@@ -341,8 +361,9 @@ and says so when a catalog is from another version.
    summary says that Lightroom's newest changes may be missing, and
    what to do. **Back** goes back to the folders.
 5. **Write** writes it. It stays off until at least one of the
-   catalog's files is found. The sheet stays up while it writes, and
-   the button in the left pane reads **Importing the catalog...**.
+   catalog's files is found. The sheet stays up while it writes, the
+   button in the left pane reads **Importing the catalog...**, and the
+   write is a job on the jobs list at the right of the top bar.
    When it is done, the sheet says what was written in one line, such
    as "Wrote 1,198 sidecars; 42 frames not found.", with the rest
    under **Details**, and the grid, the folders, and the collections

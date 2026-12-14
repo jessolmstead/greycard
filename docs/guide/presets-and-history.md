@@ -6,10 +6,18 @@ to give one edit to many frames at once.
 
 ## The navigator
 
-**NAVIGATOR** shows the whole frame. When you are zoomed in, a
-rectangle marks the part in view. Click or drag in it to move the view.
-The section's heading shows the zoom. It stays at the top of the left
+**NAVIGATOR** shows the whole frame, in Develop and in Cull. When you
+are zoomed in, a rectangle marks the part in view. Click or drag in it
+to move the view, and double-click to go back to fit (or fill). At fit or
+fill, a click zooms to your own zoom about that spot. While a raw
+develops, it shows the camera's preview, as the view does. While you
+crop, it shows the picture cut to the crop as you drag, and a click
+lands where it falls inside the crop. It stays at the top of the left
 pane, in sight however far the lists under it scroll.
+
+The row under its heading holds the zooms: **FIT** or **FILL**,
+**100%**, and your own zoom, with the one the view is at lit. See
+[Moving around the picture](develop.md#moving-around-the-picture).
 
 ## Presets
 
@@ -177,10 +185,43 @@ film preset you removed, open **Settings...** and press **Restore**
 under **PRESETS**. It puts back only the missing built-in presets and
 leaves yours alone.
 
+### The preset file
+
 Presets are kept as `.gcp` files in a `greycard/presets` folder under
 your configuration folder (`~/.config` on Linux, `~/Library/Application
 Support` on a Mac, `%APPDATA%` on Windows). Copy that folder to take
 them to another machine.
+
+Each preset file is plain JSON, one preset per file. You can open it in a
+text editor; keep a copy before changing it by hand. For example, this
+shortened preset carries only the exposure slider:
+
+```json
+{
+  "version": 10,
+  "name": "Lift exposure",
+  "sections": [],
+  "parts": ["light.exposure"],
+  "edit": {
+    "version": 10,
+    "light": { "exposure": 0.5 }
+  }
+}
+```
+
+`version` identifies the edit schema, `name` is the name shown in the
+list, and `edit` holds the settings. `sections` names the whole
+sections to apply; `parts`, when present, names individual controls.
+Here `parts` selects exposure, so the other Light sliders are left
+alone. A whole `light` section would apply its other settings too.
+`masks`, when present, says whether carried masks replace the frame's
+or join them; without it they replace them.
+
+The JSON can be read outside greycard, but its settings describe
+greycard's own controls, not a universal preset format. Other editors'
+controls work differently and need a translation. The
+[preset format reference](preset-format.md) describes the fields,
+including local adjustments and masks.
 
 A preset that carries single sliders, or whose masks are added to a
 frame's, needs greycard 0.6 or later. An older version reads it as its
@@ -216,6 +257,11 @@ never dropped as the history grows.
 The bottom row, "Original", is the edit the frame started with. On a
 version, the section's head names the version, and the history is
 that version's own.
+
+A step is recorded once the controls have rested for a moment. A
+drag of a slider is one step however long you hold it still along the
+way: nothing is recorded while you hold it, and the step comes a
+moment after you let it go.
 
 Each step is named for what it did:
 

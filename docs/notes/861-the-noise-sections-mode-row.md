@@ -30,9 +30,13 @@ that tier alone on its row, and the row above leaves it. Try again sits
 under the row in every mode, since it is what brings Learned back.
 
 On a merge of ours, the learned tier is the one the frames are denoised
-at when it is made again, the window's and never the edit's (§541), so
-Learned there shows that tier and the button that makes it, and the
-mode reads it from that tier.
+at when it is made again, the window's and never the edit's (§541). It
+acts on the frames and not on this develop, so there the mode reads the
+profiled switch first: a merge with profiled denoise on says Profiled
+and shows Strength, whatever tier the row holds. The tier row and the
+button that makes the merge again show in every mode, under the mode's
+own controls, as they did before the mode row; Profiled leaves the
+row's tier held and Off clears it.
 
 ## History
 

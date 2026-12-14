@@ -156,7 +156,7 @@ Click **Brush** and paint. While a brush is chosen, the button reads
 | Setting | Does |
 |---|---|
 | **Size** | the brush's radius, as a share of the picture's width; the scroll wheel changes it too, one step a click, and a touchpad scroll by as many steps as the same distance on a wheel |
-| **Feather** | how much of the radius fades |
+| **Feather** | how much of the radius fades; Shift and the scroll wheel change it too, the same way |
 | **Opacity** | the most one stroke lays down, however often it passes over a spot; lift and stroke again to build up |
 | **Add**, **Subtract**, **Erase** | add to the mask by the opacity, take from it by the opacity, or clear what the brush itself did, completely, under the brush |
 
@@ -174,8 +174,9 @@ Shift+click goes on from the last end. A Shift drag still moves the
 picture.
 
 With the brush in hand, **[** and **]** make it smaller or bigger,
-**Shift+[** and **Shift+]** take the feather down or up by 0.05, and
-**Ctrl+[** and **Ctrl+]** the opacity.
+**Shift+[** and **Shift+]** take the feather down or up by 0.05, as
+does Shift with a click of the wheel, and **Ctrl+[** and **Ctrl+]**
+the opacity.
 
 ### Subject and Background
 
@@ -406,12 +407,12 @@ before its own detail is applied.
 ### Grain in a mask
 
 The mask's **GRAIN** has one slider, **Amount**, in the same units
-as the Develop tab's [Grain](develop.md#grain) Amount. It adds to or
+as the Effects tab's [Grain](develop.md#grain) Amount. It adds to or
 takes from the picture's Amount under the mask: with the picture at
 40%, +40 grains at 80% inside the mask, and -100 takes all the grain
-away, so a face stays clean in a grainy frame. With the Develop tab's
+away, so a face stays clean in a grainy frame. With the Effects tab's
 Grain off or at 0%, +50 grains at 50% inside the mask alone. The
-grain's **Size** and kind are always the Develop tab's.
+grain's **Size** and kind are always the Effects tab's.
 
 It is the picture's one grain, only stronger or weaker: across a
 feathered edge it fades in and out, with no seam and no second
