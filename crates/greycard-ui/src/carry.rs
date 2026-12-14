@@ -440,7 +440,7 @@ fn split_at(heights: &[usize]) -> usize {
 
 /// greycard-edit's section and part titles, which the sheet shows
 /// through `text`, marked here for the catalog.
-const _MARK_SECTIONS: [&str; 26] = [
+const _MARK_SECTIONS: [&str; 27] = [
     // Sync sheet: a section of the edit
     crate::marked::tr!("Light"),
     crate::marked::tr!("Display curve"),
@@ -454,6 +454,7 @@ const _MARK_SECTIONS: [&str; 26] = [
     crate::marked::tr!("Color mixer"),
     crate::marked::tr!("Color"),
     crate::marked::tr!("Black and white"),
+    crate::marked::tr!("Negative"),
     crate::marked::tr!("Color grading"),
     crate::marked::tr!("Color tint"),
     crate::marked::tr!("Look"),

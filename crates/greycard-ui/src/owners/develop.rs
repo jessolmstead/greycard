@@ -90,6 +90,12 @@ pub(crate) struct Develop {
     pub(crate) shown_white: Option<greycard_edit::WhiteShift>,
     /// Holds a develop back until the sliders rest.
     pub(crate) debounce: slint::Timer,
+    /// The next develop goes at once rather than after the sliders'
+    /// rest: a dropper in hand reads the develop its own edit asks
+    /// for, so the pick a moment later must not read the picture on
+    /// screen. Set where the dropper is taken up, spent where the
+    /// develop is asked for (`panel::edit`).
+    pub(crate) send_now: bool,
     /// Holds a sidecar write back until the sliders rest.
     pub(crate) save_timer: slint::Timer,
     /// The image the viewport shows, in pixels, for fit and zoom.

@@ -29,6 +29,9 @@ pub enum Section {
     /// The film simulation, in the display curve's place.
     Film,
     WhiteBalance,
+    /// The film negative's conversion into a positive, after the
+    /// lens and before the tone tools.
+    Negative,
     Noise,
     /// The Detail section: Texture, Clarity, Structure, and Dehaze.
     Detail,
@@ -72,6 +75,7 @@ impl Section {
     /// In the panel's order.
     pub const ALL: &[Section] = &[
         Section::Look,
+        Section::Negative,
         Section::WhiteBalance,
         Section::Light,
         Section::DisplayCurve,
@@ -106,6 +110,7 @@ impl Section {
             Section::DisplayCurve => "display-curve",
             Section::Film => "film",
             Section::WhiteBalance => "white-balance",
+            Section::Negative => "negative",
             Section::Noise => "noise",
             Section::Detail => "detail",
             Section::OutputSharpen => "output-sharpen",
@@ -138,6 +143,7 @@ impl Section {
             Section::DisplayCurve => "Display curve",
             Section::Film => "Film",
             Section::WhiteBalance => "White balance",
+            Section::Negative => "Negative",
             Section::Noise => "Noise",
             Section::Detail => "Detail",
             Section::OutputSharpen => "Output sharpen",
@@ -169,11 +175,14 @@ impl Section {
 
     /// Whether a preset saved without a say carries it: the look and
     /// the finish, not what is one picture's own (its white, its lens,
-    /// its demosaic, its crop) nor its masks.
+    /// its demosaic, its crop) nor its masks. The Negative section is
+    /// one picture's own too: the film base is one roll's, not a look
+    /// to carry from picture to picture.
     pub fn by_default(self) -> bool {
         !matches!(
             self,
             Section::WhiteBalance
+                | Section::Negative
                 | Section::Lens
                 | Section::Demosaic
                 | Section::Camera
@@ -217,6 +226,12 @@ impl Section {
             // frame laid on prints as the one it came from.
             Section::Film => onto.film = from.film.clone(),
             Section::WhiteBalance => onto.white_balance = from.white_balance.clone(),
+            // The whole conversion: base, base source, film type,
+            // exposure, balance, and the black and white points.
+            // Copying a base from a Portra roll onto an HP5 roll is
+            // the user's choice at sync time, and the sync sheet
+            // shows the section name so it can be unticked.
+            Section::Negative => onto.negative = from.negative.clone(),
             // The profiled denoiser only: `learned` and
             // `learned_strength` are the file's own, defaulted from
             // its ISO (`Noise::blend_for_iso`), not a look to carry
@@ -289,6 +304,7 @@ impl Section {
             Section::DisplayCurve => a.display_curve == b.display_curve,
             Section::Film => a.film == b.film,
             Section::WhiteBalance => a.white_balance == b.white_balance,
+            Section::Negative => a.negative == b.negative,
             // As `copy`: the learned tier and its blend are not part
             // of what a preset carries or compares.
             Section::Noise => {
@@ -2780,6 +2796,7 @@ mod tests {
             none,
             vec![
                 Section::Look,
+                Section::Negative,
                 Section::WhiteBalance,
                 Section::DisplayCurve,
                 Section::Film,
