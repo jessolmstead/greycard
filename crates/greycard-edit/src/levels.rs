@@ -38,14 +38,16 @@ pub struct Level {
 /// moved it to 17; upstream then took 17 (own_render) on
 /// 2026-12-03, so the rebase onto 1ecc28f moved it to 18; and
 /// upstream took 18 (geometry.past_edge), so the rebase onto
-/// c9c9423 moved it to 19, the next free number. An edit with
+/// c9c9423 moved it to 19; and upstream then took 19 (effects),
+/// 20 (lens_blur) and 21 (film), so the rebase onto 9375c16
+/// moved it to 22, the next free number. An edit with
 /// the section on holds it, even at the section's defaults: a build
 /// that does not know the section would read the frame as a
 /// positive and drop the section on a write. Except for a slide:
 /// Slide adds no stage, so a slide frame with the section on
 /// renders exactly as with it off, and an older build shows the
 /// same picture — it holds nothing (see the level's comment).
-pub const NEGATIVE_LEVEL: u32 = 19;
+pub const NEGATIVE_LEVEL: u32 = 22;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -115,6 +117,34 @@ pub const LEVELS: &[Level] = &[
         level: 18,
         name: "geometry.past_edge",
         holds: |e| e.geometry.past_edge,
+    },
+    // 2026-12-11: the effects (Bloom, Halation, Diffusion) with an
+    // Amount over zero, on or off. A build at 18 draws the frame without
+    // them and would drop them. With every Amount at zero they hold no
+    // level, though they are written: what a build at 18 drops of them
+    // shows nowhere.
+    Level {
+        level: 19,
+        name: "effects",
+        holds: |e| e.effects.has_amount(),
+    },
+    // 2026-12-12: the lens blur away from its default with an Amount
+    // over zero, on or off. A build at 19 draws the frame without it
+    // and would drop it. At no Amount it holds no level, though it is
+    // written: what a build at 19 drops of it shows nowhere.
+    Level {
+        level: 20,
+        name: "lens_blur",
+        holds: |e| !e.lens_blur.is_default() && e.lens_blur.has_amount(),
+    },
+    // 2026-12-13: the film simulation away from its default, on or off.
+    // A build at 20 draws the frame without it and would drop it, the
+    // recorded stocks and exposure base with it, which a later switch-on
+    // would then match again under that build's defaults.
+    Level {
+        level: 21,
+        name: "film",
+        holds: |e| !e.film.is_default(),
     },
     // The Negative section, on and converting: a build without it
     // reads the frame as a positive and would drop the section on
@@ -259,6 +289,57 @@ mod tests {
         assert!((LEVELS[0].holds)(&rough));
     }
 
+    /// Effects with an Amount over zero hold level 19, switched off or
+    /// not; an inert radius with every Amount at zero holds none, so an
+    /// older build still writes the file.
+    #[test]
+    fn effects_with_an_amount_hold_level_19_on_or_off() {
+        let mut edit = Edit::default();
+        edit.effects.bloom.radius = 0.01;
+        edit.effects.halation.hue = 10.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.effects.diffusion.amount = 0.2;
+        assert_eq!(write_floor([&edit]), 19);
+        assert!((LEVELS[8].holds)(&edit));
+        edit.effects.diffusion.enabled = false;
+        assert_eq!(write_floor([&edit]), 19);
+    }
+
+    /// A lens blur away from its default with an Amount holds level 20,
+    /// switched off or not; one at no Amount, or at its default (off),
+    /// holds none.
+    #[test]
+    fn a_lens_blur_holds_level_20_on_or_off() {
+        let mut edit = Edit::default();
+        edit.lens_blur.amount = 0.0;
+        edit.lens_blur.range = 0.3;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.lens_blur = Default::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.lens_blur.enabled = true;
+        assert_eq!(write_floor([&edit]), 20);
+        assert!((LEVELS[9].holds)(&edit));
+        edit.lens_blur.boost = 0.9;
+        edit.lens_blur.enabled = false;
+        assert_eq!(write_floor([&edit]), 20);
+    }
+
+    /// A film away from its default holds level 21, switched off or
+    /// not; at its default (off) it holds none.
+    #[test]
+    fn a_film_holds_level_21_on_or_off() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.film.enabled = true;
+        assert_eq!(write_floor([&edit]), 21);
+        assert!((LEVELS[10].holds)(&edit));
+        edit.film.negative = "kodak_portra_400".into();
+        edit.film.enabled = false;
+        assert_eq!(write_floor([&edit]), 21);
+        edit.film = Default::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+    }
+
     /// An edit with a Depth shape, switched off or not, holds level 12,
     /// and with a Roughness besides still 12; one without holds less.
     #[test]
@@ -381,13 +462,13 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(write_floor([&edit]), NEGATIVE_LEVEL);
-        assert!((LEVELS[8].holds)(&edit));
+        assert!((LEVELS[11].holds)(&edit));
         edit.negative.base = [0.72, 0.41, 0.26];
         edit.negative.base_source = crate::BaseSource::Sampled;
         assert_eq!(write_floor([&edit]), NEGATIVE_LEVEL);
         edit.negative.enabled = false;
         assert_eq!(write_floor([&edit]), VERSION);
-        assert!(!(LEVELS[8].holds)(&edit));
+        assert!(!(LEVELS[11].holds)(&edit));
     }
 
     /// A slide with the section on holds nothing, while a black
@@ -401,12 +482,12 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(write_floor([&slide]), VERSION);
-        assert!(!(LEVELS[8].holds)(&slide));
+        assert!(!(LEVELS[11].holds)(&slide));
         let mono = Edit {
             negative: crate::Negative::on(crate::FilmType::BlackWhiteNegative),
             ..Default::default()
         };
         assert_eq!(write_floor([&mono]), NEGATIVE_LEVEL);
-        assert!((LEVELS[8].holds)(&mono));
+        assert!((LEVELS[11].holds)(&mono));
     }
 }

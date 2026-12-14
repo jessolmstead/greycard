@@ -24,10 +24,11 @@
 //!   retouching, and vignette come along.
 //!
 //! Either way the rest of the look comes along: white balance, light,
-//! the display curve, the negative's conversion into a positive (the
-//! tool demosaics but does not invert, so a negative handed to it
-//! comes back a negative still to convert), color, the curves, the mixer, black and white,
-//! grading, tint, the look table, the camera profile (the DNG keeps the
+//! the display curve, the film simulation, the negative's conversion
+//! into a positive (the tool demosaics but does not invert, so a
+//! negative handed to it comes back a negative still to convert),
+//! color, the curves, the mixer, black and white, grading, tint, the
+//! look table, the camera profile (the DNG keeps the
 //! camera's model and matrices, so the raw's DCP still fits), detail,
 //! grain, and output sharpening, and the exposure lift the camera's
 //! setting asks for (a Fujifilm DR200 or DR400 frame).
@@ -51,6 +52,7 @@ fn takes(s: Section) -> Takes {
         Section::WhiteBalance
         | Section::Light
         | Section::DisplayCurve
+        | Section::Film
         | Section::Negative
         | Section::Color
         | Section::Curves
@@ -62,6 +64,10 @@ fn takes(s: Section) -> Takes {
         | Section::Camera
         | Section::Detail
         | Section::Grain
+        | Section::Bloom
+        | Section::Halation
+        | Section::Diffusion
+        | Section::LensBlur
         | Section::OutputSharpen => Takes::Always,
         Section::Lens | Section::Vignette | Section::Crop | Section::Adjustments => {
             Takes::Uncorrected

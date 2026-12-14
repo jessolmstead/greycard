@@ -20,6 +20,8 @@ pub mod bw;
 pub mod camera;
 pub mod color;
 pub mod curve;
+pub mod effects;
+pub mod film;
 pub mod geometry;
 pub mod grading;
 pub mod grain;
@@ -27,6 +29,7 @@ pub mod history;
 pub mod kept;
 pub mod key;
 pub mod lens;
+pub mod lens_blur;
 pub mod levels;
 pub mod look;
 pub mod mask;
@@ -62,11 +65,14 @@ pub use bw::BlackWhite;
 pub use camera::Camera;
 pub use color::Color;
 pub use curve::{CurveLut, Curves, Parametric};
+pub use effects::Effects;
+pub use film::Film;
 pub use geometry::Geometry;
 pub use grading::Grading;
 pub use grain::{Grain, LocalGrain};
 pub use history::{describe, describe_step};
 pub use lens::{Lens, LensChoice};
+pub use lens_blur::LensBlur;
 pub use look::LookLut;
 pub use mask::Mask;
 pub use meta::Meta;
@@ -94,9 +100,9 @@ pub use sections::{
     Tone, WhiteBalance,
 };
 pub use sidecar::{
-    Asides, Bytes, Checked, CopyIs, FileStat, Floors, NotSaved, OnDisk, Placement, SIDECAR_FOLDER,
-    Saved, Settled, Sidecar, Staged, aside_at, asides_among, asides_of, replace_synced,
-    write_synced,
+    Asides, Bytes, Checked, CopyIs, FileStat, Floors, Listing, NotSaved, OnDisk, Placement,
+    SIDECAR_FOLDER, STAGED, Saved, Settled, Sidecar, Staged, aside_at, asides_among, asides_of,
+    looked_not_there, replace_synced, write_synced,
 };
 #[cfg(feature = "testing")]
 pub use sidecar::{changed_reads, synced_writes};
