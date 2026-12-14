@@ -2,7 +2,7 @@
 // browser's filter, the compare view and the two ways out.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { FilterChip, FacetRow, FacetRange, SortMenu } from "../structs.slint";
+import { SortMenu } from "../structs.slint";
 import { Section, PanelButton, Segmented, Toggle } from "../controls.slint";
 import { FilterBar } from "filter.slint";
 
@@ -18,34 +18,21 @@ export component CullSection inherits Section {
     callback cull-leave();
     in-out property <string> compare-text;
     callback compare-changed(int);
+    /// Whether a frame is kept on the left of the compare, and the pin
+    /// that keeps the open one or lets it go.
+    in property <bool> frame-kept;
+    callback keep-asked();
     in-out property <bool> move-on;
     callback move-on-changed();
-    in-out property <[FilterChip]> filter-stars;
-    in-out property <[FilterChip]> filter-flags;
-    in-out property <[FilterChip]> filter-labels;
-    in-out property <bool> filter-exact;
-    in-out property <string> filter-text;
-    in-out property <int> filter-shown;
-    in-out property <int> filter-total;
-    in-out property <bool> filter-on;
-    in-out property <bool> filter-focus;
     /// Whether the filter bar is shown here; off, the filter set
     /// still applies.
     in property <bool> filter-bar: true;
-    in property <[FacetRow]> filter-facets;
-    in property <string> filter-facet-note;
-    callback filter-facet-toggled(int, string, bool);
-    in property <FacetRange> filter-iso-range;
-    in property <FacetRange> filter-focal-range;
-    callback filter-range-moved(int, int, string, string);
-    callback filter-range-reset(int);
+    /// Which of the bar's sections are open here: apart from the
+    /// grid's, and shut at every launch.
+    in-out property <bool> filter-text-open;
+    in-out property <bool> filter-attribute-open;
+    in-out property <bool> filter-metadata-open;
     in-out property <bool> collapsed-culling;
-    callback filter-star-picked(int);
-    callback filter-flag-toggled(int, bool);
-    callback filter-label-toggled(int, bool);
-    callback filter-exact-toggled();
-    callback filter-text-edited(string);
-    callback filter-cleared();
     /// The bar's Sort menu, and its two picks.
     in property <SortMenu> sort-menu;
     callback sort-picked(int);
@@ -124,10 +111,9 @@ export component CullSection inherits Section {
         }
     }
     Rectangle { height: Theme.space-1; }
-    // The same filter the grid's header holds,
-    // a group of chips to a row: the panel,
-    // 280px at its narrowest, could not hold
-    // the header's one row.
+    // The same filter the grid's header holds, its
+    // sections stacked: the panel, 280px at its
+    // narrowest, could not hold the header's rows.
     if root.filter-bar: Text {
         // Culling section: the row with the filter bar's toggle
         text: @tr("Show");
@@ -138,28 +124,9 @@ export component CullSection inherits Section {
     if root.filter-bar: FilterBar {
         stacked: true;
         takes-focus: !root.grid-open;
-        wanted <=> root.filter-focus;
-        stars: root.filter-stars;
-        flags: root.filter-flags;
-        labels: root.filter-labels;
-        facets: root.filter-facets;
-        facet-note: root.filter-facet-note;
-        facet-toggled(c, k, x) => { root.filter-facet-toggled(c, k, x); }
-        iso-range: root.filter-iso-range;
-        focal-range: root.filter-focal-range;
-        range-moved(c, e, l, h) => { root.filter-range-moved(c, e, l, h); }
-        range-reset(c) => { root.filter-range-reset(c); }
-        exact: root.filter-exact;
-        shown: root.filter-shown;
-        total: root.filter-total;
-        on: root.filter-on;
-        text <=> root.filter-text;
-        star-picked(i) => { root.filter-star-picked(i); }
-        flag-toggled(i, x) => { root.filter-flag-toggled(i, x); }
-        label-toggled(i, x) => { root.filter-label-toggled(i, x); }
-        exact-toggled => { root.filter-exact-toggled(); }
-        text-edited(t) => { root.filter-text-edited(t); }
-        cleared => { root.filter-cleared(); }
+        text-open <=> root.filter-text-open;
+        attribute-open <=> root.filter-attribute-open;
+        metadata-open <=> root.filter-metadata-open;
         released => { root.focus-keys(); }
         sort: root.sort-menu;
         sort-picked(i) => { root.sort-picked(i); }
@@ -178,6 +145,16 @@ export component CullSection inherits Section {
             options: root.compare-text == "3" ? ["1", "2", "3", "4"] : ["1", "2", "4"];
             current <=> root.compare-text;
             selected(c) => { root.compare-changed(c == "2" ? 2 : c == "3" ? 3 : c == "4" ? 4 : 1); }
+        }
+        keep-button := PanelButton {
+            width: self.height;
+            icon: @image-url("../icons/pin.svg");
+            words: @tr("Keep this frame on the left");
+            primary: root.frame-kept;
+            // A toggle to a screen reader, said on while a frame is kept.
+            accessible-checkable: true;
+            accessible-checked: root.frame-kept;
+            clicked => { root.focus-keys(); root.keep-asked(); }
         }
     }
     Rectangle { height: Theme.space-1; }

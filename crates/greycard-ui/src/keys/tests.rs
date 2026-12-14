@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::testing::{press, window};
 use slint::Model;
 use slint::platform::WindowEvent;
@@ -2011,7 +2012,7 @@ fn an_aspect_change_leaves_another_box_its_keys() {
     });
     assert_eq!(app.global::<crate::Typing>().get_boxes(), 1);
     type_text(&app, "b");
-    assert_eq!(app.get_filter_text(), "ab");
+    assert_eq!(app.global::<FilterState>().get_text(), "ab");
 }
 
 /// Each of the panel's text boxes keeps the keys while the pointer
@@ -2083,7 +2084,7 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     slint::platform::update_timers_and_animations();
     over_the_picture(&app);
     type_text(&app, "5");
-    assert_eq!(app.get_filter_text(), "5");
+    assert_eq!(app.global::<FilterState>().get_text(), "5");
     keys_back(&app, "the filter");
 }
 
@@ -2101,15 +2102,19 @@ fn a_press_on_the_picture_ends_a_text_boxs_typing() {
         position: slint::LogicalPosition::new(700.0, 400.0),
     });
     type_text(&app, "ab");
-    assert_eq!(app.get_filter_text(), "ab", "the typing goes on");
+    assert_eq!(
+        app.global::<FilterState>().get_text(),
+        "ab",
+        "the typing goes on"
+    );
     // Cleared, so the frame is in view again to be rated.
     press(&app, Key::Backspace);
     press(&app, Key::Backspace);
-    assert_eq!(app.get_filter_text(), "");
+    assert_eq!(app.global::<FilterState>().get_text(), "");
     click(&app, 700.0, 400.0);
     assert_eq!(app.global::<crate::Typing>().get_boxes(), 0);
     press(&app, "2");
-    assert_eq!(app.get_filter_text(), "");
+    assert_eq!(app.global::<FilterState>().get_text(), "");
     assert_eq!(state.borrow().sidecars[0].meta.rating, 2, "rated");
 }
 

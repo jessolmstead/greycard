@@ -2,10 +2,10 @@
 // location, typed in the window and written to every frame chosen, as
 // a rating key writes its stars (`panel/words.rs`).
 
-import { LineEdit } from "std-widgets.slint";
+
 import { Theme } from "../theme.slint";
 import { KeywordChip, FrameTexts, FrameMarks } from "../structs.slint";
-import { Section, Typing, Folds } from "../controls.slint";
+import { Section, Typing, Folds, TextField } from "../controls.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
 // every frame. One that only some of the frames carry is dimmed, and
@@ -72,7 +72,7 @@ component WordChip inherits Rectangle {
 // frames say and gives the keys back, so the next 1 to 5 is a rating
 // again. One line: a line feed pasted is a space (Slint's own), and a
 // caption read from a file keeps its lines until it is typed over.
-component WordField inherits LineEdit {
+component WordField inherits TextField {
     /// What the frames chosen say, which Esc puts back.
     in property <string> shown;
     in property <bool> mixed;
@@ -167,7 +167,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.title;
         shown: root.frame-texts.title;
         mixed: root.frame-texts-mixed.title;
-        accessible-label: @tr("Frame title");
+        name: @tr("Frame title");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(0, t); }
         focus-keys => { root.focus-keys(); }
@@ -180,7 +180,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.caption;
         shown: root.frame-texts.caption;
         mixed: root.frame-texts-mixed.caption;
-        accessible-label: @tr("Caption");
+        name: @tr("Caption");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(1, t); }
         focus-keys => { root.focus-keys(); }
@@ -213,10 +213,10 @@ export component MetaSection inherits Section {
             }
         }
     }
-    keyword-field := LineEdit {
+    keyword-field := TextField {
         text <=> root.keyword-text;
         // Metadata: the keyword field's hint
-        accessible-label: @tr("Add keywords");
+        name: @tr("Add keywords");
         enabled: root.frame-meta-on;
         placeholder-text: @tr("Add keywords");
         edited(t) => { root.keyword-typed(t); }
@@ -342,7 +342,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.sublocation;
         shown: root.frame-texts.sublocation;
         mixed: root.frame-texts-mixed.sublocation;
-        accessible-label: @tr("Sublocation");
+        name: @tr("Sublocation");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(2, t); }
         focus-keys => { root.focus-keys(); }
@@ -355,7 +355,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.city;
         shown: root.frame-texts.city;
         mixed: root.frame-texts-mixed.city;
-        accessible-label: @tr("City");
+        name: @tr("City");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(3, t); }
         focus-keys => { root.focus-keys(); }
@@ -368,7 +368,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.state;
         shown: root.frame-texts.state;
         mixed: root.frame-texts-mixed.state;
-        accessible-label: @tr("State/Province");
+        name: @tr("State/Province");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(4, t); }
         focus-keys => { root.focus-keys(); }
@@ -381,7 +381,7 @@ export component MetaSection inherits Section {
         dirty <=> root.texts-dirty.country;
         shown: root.frame-texts.country;
         mixed: root.frame-texts-mixed.country;
-        accessible-label: @tr("Country");
+        name: @tr("Country");
         enabled: root.frame-meta-on;
         sent(t) => { root.text-edited(5, t); }
         focus-keys => { root.focus-keys(); }
