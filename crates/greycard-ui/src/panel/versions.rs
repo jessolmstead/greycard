@@ -357,8 +357,8 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
     let title = match keys.len() {
         1 => tr!(
             "Delete the version {name} of {file}?",
-            name = st.version_name(*first).unwrap_or_default(),
-            file = file_name(st.path_of(*first))
+            name = super::name_mark(st.version_name(*first).unwrap_or_default()),
+            file = super::name_mark(file_name(st.path_of(*first)))
         ),
         n => tr!("Delete {n} version?" | "Delete {n} versions?" % n),
     };
@@ -369,7 +369,9 @@ pub(crate) fn ask_delete(st: &mut State, app: &App, cells: &[usize]) {
     };
     app.set_delete_title(title.into());
     app.set_delete_text(text.into());
-    app.set_delete_note(tr!("Its edit, history and snapshots go with it.").into());
+    app.set_delete_facts(super::tally(Vec::new()));
+    app.set_delete_place("".into());
+    app.set_delete_note(tr!("Also deletes edit, history, and snapshots.").into());
     app.set_delete_archive("".into());
     app.set_delete_trash(true);
     app.set_delete_permanent(false);
@@ -571,6 +573,7 @@ pub(crate) fn fit_compare(st: &mut State, app: &App, path: &Path, was: Option<us
     let changed = was.unwrap_or(cull.compare) != up;
     cull.compare = up;
     cull.anchor = first;
+    cull.keep_pair(app, None);
     cull.note = note;
     cull.versions_of = (up > 1).then(|| path.to_path_buf());
     cull.stack_of = None;

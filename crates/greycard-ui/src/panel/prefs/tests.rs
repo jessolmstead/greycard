@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::SortMenu;
 use greycard_edit::Placement;
 use slint::Model;
@@ -790,45 +791,57 @@ fn the_start_view_row_takes_the_loupe_or_the_library() {
 fn the_filter_bar_switch_hides_the_bar_in_the_grid_and_in_culling() {
     let app = crate::testing::window(3);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
-    app.set_filter_on(true);
+    app.global::<FilterState>().set_on(true);
     const TIP: &str = "the test's own tip";
     const SORT: &str = "SortButton::root";
     app.set_sort_menu(SortMenu {
         tip: TIP.into(),
         ..Default::default()
     });
-    // "Save..." is the grid's bar's alone; the Sort button is the
-    // bar's, and the header's top row's while the bar is away.
+    // The saved filters are the bar's, gone with it; the Sort button
+    // is the bar's, and the header's top row's while the bar is away.
     app.set_grid_open(true);
-    let grid_on = crate::testing::count_id(&app, "FilterBar::save-button");
+    let grid_on = crate::testing::count_id(&app, "FilterPresets::preset-drop");
     assert_eq!(grid_on, 1);
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (bar_sort, _) = crate::testing::by_id(&app, SORT);
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 0);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        0
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1, "Sort stays");
     assert_eq!(crate::testing::label_of(&app, SORT), TIP);
     let (row_sort, _) = crate::testing::by_id(&app, SORT);
     assert!(row_sort.y < bar_sort.y, "on the top row: {row_sort:?}");
-    assert!(app.get_filter_on(), "the filter still applies");
+    assert!(
+        app.global::<FilterState>().get_on(),
+        "the filter still applies"
+    );
     app.set_filter_bar(true);
     app.invoke_filter_bar_changed();
-    assert_eq!(crate::testing::count_id(&app, "FilterBar::save-button"), 1);
+    assert_eq!(
+        crate::testing::count_id(&app, "FilterPresets::preset-drop"),
+        1
+    );
     assert_eq!(crate::testing::count_id(&app, SORT), 1);
     // Culling's section, with its "Show" over a stacked bar.
     app.set_grid_open(false);
     app.set_panel_tab(crate::panel::cull::CULL_TAB.into());
-    let cull_on = crate::testing::count_id(&app, "FilterBar::stars-caption");
-    assert!(cull_on >= 1, "the stacked bar's Stars");
+    let cull_on = crate::testing::count_id(&app, "FilterBar::stacked-text-tab");
+    assert!(cull_on >= 1, "the stacked bar's Text tab");
     app.set_filter_bar(false);
     app.invoke_filter_bar_changed();
     assert_eq!(
-        crate::testing::count_id(&app, "FilterBar::stars-caption"),
+        crate::testing::count_id(&app, "FilterBar::stacked-text-tab"),
         cull_on - 1
     );
-    assert!(app.get_filter_on(), "the filter still applies");
+    assert!(
+        app.global::<FilterState>().get_on(),
+        "the filter still applies"
+    );
     // The filter key, with no bar to send it to, opens nothing.
     app.invoke_filter_asked();
     assert!(!app.get_grid_open());
@@ -1755,33 +1768,33 @@ fn the_export_rows_are_the_export_sheets_own() {
     assert_eq!(kept().shared.export.format, "TIFF 8-bit");
     app.set_export_open(false);
     open_export(&app);
-    // ProPhoto and the grey spaces are the same choice, on a row of
-    // their own.
+    // ProPhoto and the grey spaces are the same choice, on its
+    // second row.
     let more = [crate::export::Space::ProPhotoRgb]
         .into_iter()
         .chain(crate::export::Space::GREY);
     for space in more {
-        click_row(&app, "more-space-row", space.name());
+        click_row(&app, "space-row", space.name());
         assert_eq!(kept().shared.export.space, space.name());
-        assert_eq!(row_shows(&app, "space-row"), "");
+        assert_eq!(row_shows(&app, "space-row"), space.name());
     }
     app.set_settings_open(false);
     app.set_export_open(true);
-    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "ProPhoto RGB");
+    crate::testing::click_segment(&app, "ExportSheet::space-row", "ProPhoto RGB");
     assert_eq!(kept().shared.export.space, "ProPhoto RGB");
     // Edit in hands a ProPhoto picture over as ProPhoto.
     let edit_in = crate::panel::edit_in::settings_for(&app);
     assert_eq!(edit_in.space, crate::export::Space::ProPhotoRgb);
-    crate::testing::click_segment(&app, "ExportSheet::more-space-row", "Gray Gamma 2.2");
+    crate::testing::click_segment(&app, "ExportSheet::space-row", "Gray Gamma 2.2");
     assert_eq!(kept().shared.export.space, "Gray Gamma 2.2");
     // Edit in hands over color, which reads back as it was.
     let edit_in = crate::panel::edit_in::settings_for(&app);
     assert_eq!(edit_in.space, crate::export::Space::Srgb);
     crate::testing::click_segment(&app, "ExportSheet::space-row", "sRGB");
     assert_eq!(kept().shared.export.space, "sRGB");
-    // The keys reach a row that holds no current option: from the row
-    // above into the one below, along it, and back. An arrow on the way
-    // moves whatever else has the keys, and the color row's within it.
+    // The keys reach the choice's second row: along the first into it,
+    // along it, and back. An arrow on the way moves whatever else has
+    // the keys, and the color choice's within it.
     use crate::testing::press;
     use slint::platform::Key;
     let space = || app.get_export_space();
@@ -1795,7 +1808,14 @@ fn the_export_rows_are_the_export_sheets_own() {
     assert!(round("ProPhoto RGB"));
     press(&app, Key::RightArrow);
     assert_eq!(space(), "Gray Gamma 2.2");
-    assert!(round("sRGB"));
+    // The row's end: one more moves nothing, and Left goes back along
+    // both rows to the first.
+    press(&app, Key::RightArrow);
+    assert_eq!(space(), "Gray Gamma 2.2");
+    for _ in 0..5 {
+        press(&app, Key::LeftArrow);
+    }
+    assert_eq!(space(), "sRGB");
 }
 
 /// The sheet's text field `id`: clicked into, emptied, `text`

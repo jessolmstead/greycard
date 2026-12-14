@@ -30,9 +30,9 @@ use crate::panel::viewport::{
 use crate::render::{Renderer, View};
 use crate::worker::{Job, WhiteBase, Worker};
 use crate::{
-    App, Cli, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display, export,
-    files, filter, finder, finish, grid, install_callbacks, instance, log, render, report, scope,
-    settings, sheet, tr, worker,
+    App, Cli, FilterState, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display,
+    export, files, filter, finder, finish, grid, install_callbacks, instance, log, render, report,
+    scope, settings, sheet, tr, worker,
 };
 // What the import also lays at its landing, off the window, in the
 // library.
@@ -461,6 +461,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         tracing::warn!("the window's app id was not set: {e}");
     }
     let app = App::new()?;
+    crate::panel::wire_globals(&app);
     // The language, now that a component exists and before the window
     // shows.
     crate::panel::prefs::start_language(&app, &remembered.language);
@@ -501,6 +502,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // moment the user sees. What it lists is held, and an open shows
     // that without walking the directory again.
     let warming = !cfg!(test) && crate::panel::assets::warm_profiles(&app);
+    // The film data read, on a thread nothing waits for: its section
+    // shows once it is.
+    if !cfg!(test) {
+        crate::panel::film::install(&app);
+    }
     // The Settings sheet's scale row: the setting, and the one this
     // window started at, which a change is told it waits for.
     {
@@ -638,7 +644,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_one_section(remembered.one_section);
     app.set_quiet_arrows(remembered.quiet_arrows);
     app.set_filter_bar(remembered.filter_bar);
+    let (text_open, attribute_open, metadata_open) =
+        crate::panel::filter_columns::tabs_from(&remembered.filter_tabs);
+    app.set_filter_text_open(text_open);
+    app.set_filter_attribute_open(attribute_open);
+    app.set_filter_metadata_open(metadata_open);
     app.set_actual_pixels(remembered.actual_pixels);
+    app.set_keep_zoom(remembered.keep_zoom);
     app.set_camera_profiles_all(remembered.profiles_all_cameras);
     if remembered.curve_mode == PARAMETRIC {
         app.set_curve_mode(PARAMETRIC.into());
@@ -688,7 +700,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_strip_hidden(cli.hide_panels || remembered.hide_strip);
     let (filter, facets_wanted) = opening_filter(&cli, &remembered);
     let filtering = !filter.is_empty();
-    app.set_filter_text(filter.text.clone().into());
+    app.global::<FilterState>()
+        .set_text(filter.text.clone().into());
     app.set_reject_count(0);
 
     let preset_store = preset::Store::user();
@@ -882,6 +895,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.views.jpegs_apart = jpegs_apart;
         st.views.sort = sort;
         st.views.filter = filter;
+        st.views.filter_columns =
+            crate::panel::filter_columns::columns_from(&remembered.filter_columns);
         st.views.recent = recent;
         st.views.tree = tree;
         st.develop.zoom = zoom;
@@ -1151,6 +1166,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The pane's entry from what the last check found, and this
     // launch's check if a day has gone.
     crate::update::start(&app, state.borrow().window.batch, &remembered.update);
+    // Ops on the CPU for a lost GPU: the top bar says so, with the GPU
+    // to ask for again unless the ask already failed once (`gpu_lost`).
+    crate::gpu_lost::offer_gpu_again(
+        &app,
+        crate::gpu_lost::offer(cli.cpu_ops, cli.after_device_loss, cli.gpu_retried),
+    );
 
     // Frames drawn, said in the log on a timer from launch: a report
     // of a GPU or memory kept busy by an idle window names the cause.
@@ -1377,6 +1398,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             at.elapsed().as_secs_f64() * 1e3
                         );
                     }
+                    crate::panel::viewport::glide_step(st, &app);
                     let Landing {
                         pending,
                         loupe,
@@ -1444,10 +1466,12 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     crate::panel::mask::tool_down(st, &app);
                     // The readout, from the one place the zoom is settled
                     // per frame, so it cannot go stale.
-                    let label = zoom_label(st.develop.zoom);
+                    let label =
+                        zoom_label(st.develop.zoom_glide.map_or(st.develop.zoom, |g| g.asked));
                     if app.get_zoom_text() != label {
                         app.set_zoom_text(label);
                     }
+                    crate::panel::viewport::show_zoom_mode(st, &app, vw, vh);
                     // The brush's size on the view, per unit of the width.
                     app.set_brush_scale(sw * zoom / app.window().scale_factor());
                     // A picture pixel's side on the view, for the color
@@ -1667,6 +1691,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // until it is, the curve editor takes no histogram
                     // of it.
                     let own = crate::panel::viewport::own_develop(st).is_some();
+                    // Show focus: what lies in the lens blur's focus range,
+                    // after the masks.
+                    let focus_shown =
+                        crate::panel::lens_blur::focus_shown(st, &app, &edit, &mut locals);
                     let Some(renderer) = st.develop.renderer.as_mut() else {
                         return;
                     };
@@ -1697,6 +1725,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                             lag,
                         },
                     );
+                    if focus_shown.is_some() {
+                        view.show_mask = focus_shown;
+                    }
                     if lit_shape.is_some() {
                         view.show_mask = lit_shape;
                     }
@@ -1834,6 +1865,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         #[cfg(not(target_os = "macos"))]
                         let image = buffer();
                         app.set_navigator(image);
+                        if let Some(hold) = st.culling.hold.as_mut() {
+                            hold.nav_shown = None;
+                        }
                     }
                     if in_flight {
                         // The bins arrive a frame later; have that frame.
@@ -2261,8 +2295,10 @@ pub(crate) fn look_shown(
     tone: Option<&greycard_render::profile_tone::ProfileTone>,
     kind: greycard_render::finish::Source,
 ) -> Option<greycard_core::lut::Look> {
+    // A film's print takes the look's place.
     look.filter(|l| {
-        tone.is_none() || !kind.is_scene() || greycard_edit::look::over_profile_curve(l)
+        !kind.is_film()
+            && (tone.is_none() || !kind.is_scene() || greycard_edit::look::over_profile_curve(l))
     })
 }
 
@@ -2396,7 +2432,7 @@ pub(crate) fn save_at_quit(
     // A batch of sidecars out is waited for while it moves; one that
     // has stopped (a share that stopped answering) is left, its files
     // not yet renamed keeping their old sidecars.
-    crate::panel::saves::finish(st, Some(wait));
+    crate::panel::saves::finish_leaving(st, wait);
     crate::sidecars::retry_leaving(st, wait);
     for p in &st.work.unsaved.edits {
         tracing::warn!(
@@ -2660,6 +2696,9 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
                 let edit = read_edit(&app, &st.develop.edit, st.develop.target);
                 save_edit(&mut st, edit);
             }
+            // Its write, and any other still out, waited for while it
+            // moves: the process ends with this hook.
+            crate::panel::saves::finish(&mut st, Some(crate::sync::QUIT_WRITE_WAIT));
             at_exit.write(&app, &st, true);
             // The frame chosen, should the timer not have
             // kept it yet.
@@ -2733,7 +2772,10 @@ fn merged(
         start_folder,
         start_view,
         filter_bar,
+        filter_columns,
+        filter_tabs,
         actual_pixels,
+        keep_zoom,
         grid_wheel,
         folder_tree_subfolders,
         profiles_all_cameras,
@@ -2809,7 +2851,10 @@ fn merged(
     settings.start_folder = start_folder;
     settings.start_view = start_view;
     settings.filter_bar = filter_bar;
+    settings.filter_columns = filter_columns;
+    settings.filter_tabs = filter_tabs;
     settings.actual_pixels = actual_pixels;
+    settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.profiles_all_cameras = profiles_all_cameras;
@@ -3013,6 +3058,7 @@ pub(crate) fn develop_view(app: &App, edit: &Edit, d: Drawn) -> View {
         pixel: 1.0,
         blocks: app.get_actual_pixels(),
         center: d.center,
+        on_grid: true,
         light,
         mixer,
         color,
@@ -3130,6 +3176,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         mat: false,
         // Written as the switch is flipped; the caller keeps the file's.
         actual_pixels: false,
+        // Written as the switch is flipped; the caller keeps the file's.
+        keep_zoom: false,
         collapsed: read_folds(app),
         section_orders: crate::panel::order::read(app),
         shares: crate::panel::shares::read(app),
@@ -3186,6 +3234,9 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         start_folder: String::new(),
         start_view: settings::START_VIEWS[0].into(),
         filter_bar: true,
+        // Written as they are chosen; the caller keeps the file's.
+        filter_columns: Vec::new(),
+        filter_tabs: Vec::new(),
         // Written as the tree's switch is flipped.
         folder_tree_subfolders: false,
         // Written as the profile list's switch is flipped.
@@ -3624,8 +3675,12 @@ mod tests {
             "a general one"
         );
         assert!(
-            look_shown(fitted, Some(&tone), Source::Display).is_some(),
+            look_shown(fitted.clone(), Some(&tone), Source::Display).is_some(),
             "a picture"
+        );
+        assert!(
+            look_shown(fitted, None, Source::Film).is_none(),
+            "a film's print"
         );
     }
 
@@ -3672,11 +3727,11 @@ mod tests {
         }
     }
 
-    /// The last session's filter, as a build with ISO and focal chips
-    /// kept it in the settings file, opens a folder as the ranges'
-    /// terms, the held-out values dropped; over a named file, nothing.
+    /// The last session's filter with ISO and focal picks opens a
+    /// folder with the same picks, the held-out values dropped; over a
+    /// named file, nothing.
     #[test]
-    fn an_older_builds_kept_iso_chips_open_as_the_ranges_terms() {
+    fn kept_iso_picks_open_as_the_same_picks() {
         let dir = crate::testing::scratch_dir("startup-kept-chips");
         let file = dir.join("settings.json");
         std::fs::write(
@@ -3693,7 +3748,8 @@ mod tests {
             |path: &Path| Cli::try_parse_from(["greycard-ui".as_ref(), path.as_os_str()]).unwrap();
         let (filter, wanted) = opening_filter(&cli(&dir), &remembered);
         assert!(wanted.is_empty());
-        assert_eq!(filter.text, "harbor iso>=200 iso<=3200");
+        assert_eq!(filter.text, "harbor");
+        assert_eq!(filter.chosen(filter::Facet::Iso), ["3200", "200"]);
         assert_eq!(filter.chosen(filter::Facet::Lens), ["RF 50"]);
         assert!(filter.held_out(filter::Facet::Iso).is_empty());
         assert!(filter.held_out(filter::Facet::Focal).is_empty());

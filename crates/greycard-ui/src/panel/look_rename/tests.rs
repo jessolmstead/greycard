@@ -16,7 +16,7 @@ fn a_rename_writes_no_newer_build_s_sidecar() {
     std::fs::create_dir_all(&dir).unwrap();
     let raw = dir.join("IMG_0001.CR3");
     let path = greycard_edit::Sidecar::path_for(&raw);
-    let newer = r#"{"floors": {"read": 10, "write": 20}, "current": {"version": 20, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 23}, "current": {"version": 23, "look_lut": {"lut": "Neon", "strength": 1.0}}}"#;
     std::fs::write(&path, newer).unwrap();
     let frame = JobFrame {
         path: raw,
@@ -507,19 +507,22 @@ fn the_sheet_renames_a_look_and_everything_of_the_folder_that_names_it() {
     click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     slint::platform::update_timers_and_animations();
     assert!(app.get_look_rename_open());
-    assert_eq!(app.get_look_rename_title(), "Rename the look Neon");
+    assert_eq!(
+        crate::panel::unmarked(app.get_look_rename_title()),
+        "Rename the look Neon"
+    );
     assert_eq!(app.get_look_rename_name(), "Neon");
     assert!(!app.get_look_rename_ready());
     let uses = app.get_look_rename_uses();
     assert!(
-        uses.starts_with("2 pictures in this folder name it;")
+        uses.starts_with("2 pictures in this folder use it;")
             && uses.contains("Reading the edits of 2 more pictures")
-            && uses.contains("1 preset names it"),
+            && uses.contains("1 preset uses it"),
         "{uses}"
     );
     assert!(
         app.get_look_rename_note()
-            .starts_with("Edits in other folders that name Neon will show it as missing")
+            .starts_with("Edits in other folders that use Neon will show it as missing")
     );
 
     // A name taken is refused and Return does nothing.
@@ -542,7 +545,7 @@ fn the_sheet_renames_a_look_and_everything_of_the_folder_that_names_it() {
     counted(&mut state.borrow_mut(), &app, generation, found);
     assert!(
         app.get_look_rename_uses()
-            .starts_with("3 pictures in this folder name it;")
+            .starts_with("3 pictures in this folder use it;")
     );
     for _ in 0.."Mono".len() {
         press(&app, Key::Backspace);

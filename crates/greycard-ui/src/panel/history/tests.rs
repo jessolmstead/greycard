@@ -1,4 +1,5 @@
 use super::*;
+use crate::FilterState;
 use crate::worker::Outcome;
 use greycard_edit::{Exported, Sidecar};
 use std::path::PathBuf;
@@ -47,7 +48,7 @@ fn undo_in_develop_takes_back_a_mark_and_brings_the_frame_back() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     // The rejects hidden.
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     assert_eq!(state.borrow().views.shown, vec![0, 1, 2]);
 
     app.invoke_meta_key("x".into());
@@ -163,7 +164,7 @@ fn undo_in_the_library_takes_back_a_mark() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(1);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().views.shown, vec![0, 2]);
     app.invoke_undo();
@@ -353,7 +354,7 @@ fn the_undo_after_a_mark_s_steps_the_frame_it_went_to() {
         app.set_exposure(0.5);
         save(&app, &state);
     }
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
@@ -379,7 +380,7 @@ fn a_mark_s_undo_with_a_tool_or_the_crop_up_moves_as_a_click_does() {
         app.invoke_new_mask();
         save(&app, &state);
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1));
         if crop {
@@ -493,7 +494,7 @@ fn the_mark_that_moved_the_window_is_undone_and_no_older_one() {
     app.invoke_select(2);
     app.invoke_meta_key("2".into());
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
 
@@ -540,7 +541,7 @@ fn a_redo_follows_an_undo_that_moved_the_window() {
     app.invoke_select(0);
     app.invoke_meta_key("p".into());
     // The picks alone shown.
-    app.invoke_filter_flag_toggled(1, false);
+    app.global::<FilterState>().invoke_flag_toggled(1, false);
     assert_eq!(state.borrow().views.shown, vec![0, 1]);
     app.invoke_undo();
     assert_eq!(state.borrow().sidecars[0].meta.flag, Flag::None);
@@ -670,7 +671,7 @@ fn a_carry_ends_when_cull_steps_off_the_frame() {
     let app = crate::testing::window(3);
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     crate::testing::cull_toggled(&app);
@@ -705,7 +706,7 @@ fn a_carried_selection_reject_goes_whole_in_a_share_or_not_at_all() {
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         app.invoke_step(1, true);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(2));
         for &f in later {
@@ -737,7 +738,7 @@ fn a_reject_in_the_grid_that_moved_the_window_is_undone_in_develop() {
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
     app.invoke_select(0);
     app.set_grid_open(true);
-    app.invoke_filter_flag_toggled(2, true);
+    app.global::<FilterState>().invoke_flag_toggled(2, true);
     app.invoke_meta_key("x".into());
     assert_eq!(state.borrow().current, Some(1));
     app.set_grid_open(false);
@@ -757,7 +758,7 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
         let app = crate::testing::window(3);
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
-        app.invoke_filter_flag_toggled(2, true);
+        app.global::<FilterState>().invoke_flag_toggled(2, true);
         crate::testing::cull_toggled(&app);
         app.invoke_meta_key("x".into());
         assert_eq!(state.borrow().current, Some(1), "{moved_on}");

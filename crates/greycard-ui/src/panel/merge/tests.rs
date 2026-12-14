@@ -152,6 +152,20 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     assert_eq!(app.get_status(), "merged 3 frames into IMG_0-HDR.dng");
     assert!(out.is_file());
     assert!(!with_queue(|q| q.running));
+    // Its row on the jobs list, ended with the same line.
+    let rows: Vec<(String, String, String)> = app
+        .get_jobs()
+        .iter()
+        .map(|r| (r.name.to_string(), r.phase.to_string(), r.line.to_string()))
+        .collect();
+    assert_eq!(
+        rows,
+        [(
+            "Merge 3 frames to HDR".to_string(),
+            "done".to_string(),
+            "Merged 3 frames into IMG_0-HDR.dng".to_string()
+        )]
+    );
 
     // Its edit: the reference's, less the exposure.
     let sidecar = Sidecar::load_as_file(&out)
@@ -272,8 +286,8 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
         std::fs::read_to_string(Path::new(greycard_slint::PANEL_DIR).join("frame-menu.slint"))
             .unwrap();
     let item = menu
-        .split("MenuItem {")
-        .zip(menu.split("MenuItem {").skip(1))
+        .split("PopItem {")
+        .zip(menu.split("PopItem {").skip(1))
         .find(|(_, body)| body.contains("root.merge-focus()"))
         .map(|(guard, _)| guard.rsplit('\n').next().unwrap().to_string())
         .expect("the item");
@@ -957,20 +971,15 @@ fn the_row_is_offered_on_a_merge_it_can_make_again() {
     r.app.set_collapsed_noise(false);
     r.open(&r.out);
     assert!(r.app.get_merge_again_shown());
-    // The recipe ran no tier: the section is not in its learned mode,
-    // and the row waits for it.
-    crate::testing::by_id(&r.app, "NoiseSection::mode-choice");
-    assert_eq!(crate::testing::count_id(&r.app, row), 0);
-    r.app.set_merge_again_tier("balanced".into());
+    // On the panel, below the mode row, whatever the mode: the recipe
+    // ran no tier.
     crate::testing::settle(&r.app);
-    // On the panel, below the mode row.
     // In the panel's own terms: each lookup scrolls it its own way.
     let (at, _) = crate::testing::by_id(&r.app, row);
     let at = at.y - r.app.get_panel_scroll();
     let (mode, _) = crate::testing::by_id(&r.app, "NoiseSection::mode-choice");
     let mode = mode.y - r.app.get_panel_scroll();
     assert!(at > mode, "{at} under {mode}");
-    r.app.set_merge_again_tier("off".into());
 
     r.open(&r.old);
     assert!(!r.app.get_merge_again_shown());
@@ -989,6 +998,123 @@ fn the_row_is_offered_on_a_merge_it_can_make_again() {
     assert!(r.app.get_merge_again_shown());
     let _ = &r.root;
     r.done();
+}
+
+/// A window on its Develop tab, tall enough that the panel, which
+/// builds only what it shows, builds the Noise section open, as on a
+/// merge the row is offered on.
+fn merge_noise() -> (App, Rc<crate::Shared>, Rc<Worker>) {
+    let app = window(1);
+    let (state, worker) = state_for(&app, crate::testing::folder(1));
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 6000.0));
+    app.set_panel_tab("Develop".into());
+    app.set_raw_input(true);
+    app.set_collapsed_noise(false);
+    app.set_merge_again_shown(true);
+    crate::testing::settle(&app);
+    (app, state, worker)
+}
+
+/// The Noise section's mode, as its row says it.
+fn noise_mode(app: &App) -> String {
+    crate::testing::all_by_id(app, "NoiseSection::mode-choice")
+        .first()
+        .expect("the mode row")
+        .query_descendants()
+        .match_id("Segmented::seg")
+        .find_all()
+        .into_iter()
+        .find(|s| s.accessible_checked() == Some(true))
+        .and_then(|s| crate::testing::key_of(&s))
+        .unwrap_or_default()
+}
+
+/// On a merge the frames' tier acts on no develop of it, and the
+/// profiled denoise still does: with it on, the section says
+/// Profiled and shows its Strength, whatever tier the row holds; off,
+/// a tier held is Learned, and none is Off.
+#[test]
+fn a_merge_says_its_profiled_denoise_and_keeps_its_strength() {
+    let (app, _state, _worker) = merge_noise();
+    let strength = "NoiseSection::strength-slider";
+    let shown = |denoise: bool, tier: &str| {
+        app.set_denoise(denoise);
+        app.set_merge_again_tier(tier.into());
+        crate::testing::settle(&app);
+        (noise_mode(&app), crate::testing::count_id(&app, strength))
+    };
+    assert_eq!(shown(true, "off"), ("profiled".into(), 1));
+    assert_eq!(shown(false, "off"), ("off".into(), 0));
+    assert_eq!(shown(true, "balanced"), ("profiled".into(), 1));
+    assert_eq!(shown(false, "balanced"), ("learned".into(), 0));
+    // Profiled picked from Learned turns it on, its strength shown.
+    crate::testing::click_segment(&app, "NoiseSection::mode-choice", "profiled");
+    crate::testing::settle(&app);
+    assert!(app.get_denoise());
+    assert_eq!(noise_mode(&app), "profiled");
+    assert_eq!(crate::testing::count_id(&app, strength), 1);
+}
+
+/// On a merge whose recipe ran no tier, the row and its button are
+/// there in every mode, under the mode's controls: the frames' tier
+/// is chosen there, whichever denoiser runs on the file, and only Off
+/// clears it.
+#[test]
+fn the_row_is_there_in_every_mode_on_a_merge() {
+    let (app, _state, _worker) = merge_noise();
+    let button = "NoiseSection::merge-again-button";
+    let row = "NoiseSection::again-tier-choice";
+    // The tiers as startup lists them, off left to the mode row.
+    app.set_denoise_tiers(slint::ModelRc::new(slint::VecModel::from(
+        Learned::ALL
+            .iter()
+            .filter(|t| t.tier().is_some())
+            .map(|t| slint::SharedString::from(t.name()))
+            .collect::<Vec<_>>(),
+    )));
+    app.set_denoise(false);
+    app.set_merge_again_tier("off".into());
+    crate::testing::settle(&app);
+    let pick = |mode: &str| {
+        crate::testing::click_segment(&app, "NoiseSection::mode-choice", mode);
+        crate::testing::settle(&app);
+        assert_eq!(noise_mode(&app), mode, "picked");
+        app.get_merge_again_tier().to_string()
+    };
+    // Every move between the three, each read back as picked: Learned
+    // takes the last tier, Profiled leaves the frames' tier held, and
+    // Off clears it.
+    assert_eq!(pick("profiled"), "off");
+    assert_eq!(pick("learned"), "balanced");
+    assert_eq!(pick("off"), "off");
+    assert_eq!(pick("learned"), "balanced");
+    assert_eq!(pick("profiled"), "balanced");
+    assert_eq!(pick("off"), "off");
+    // A tier chosen on the row in Profiled survives Learned and back.
+    pick("profiled");
+    crate::testing::click_segment(&app, row, "best");
+    crate::testing::settle(&app);
+    assert_eq!(noise_mode(&app), "profiled");
+    assert_eq!(pick("learned"), "best");
+    assert_eq!(pick("profiled"), "best");
+    pick("off");
+    for mode in ["off", "profiled", "learned", "off"] {
+        if noise_mode(&app) != mode {
+            pick(mode);
+        }
+        assert_eq!(noise_mode(&app), mode);
+        assert_eq!(crate::testing::count_id(&app, button), 1, "in {mode}");
+        assert_eq!(crate::testing::count_id(&app, row), 1, "in {mode}");
+        let under = |id: &str| crate::testing::by_id(&app, id).0.y - app.get_panel_scroll();
+        assert!(
+            under(button) > under("NoiseSection::mode-choice"),
+            "in {mode}"
+        );
+        if mode == "profiled" {
+            assert!(under(button) > under("NoiseSection::strength-slider"));
+        }
+    }
 }
 
 /// Pressed, the row makes the open merge again with its frames

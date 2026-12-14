@@ -24,7 +24,8 @@ use crate::worker::Worker;
 use crate::{App, SectionResets, Shared, State};
 
 /// The sections with a reset in their header, by the names their order
-/// keeps them under: Develop's, then the Crop tab's. Not the Masks
+/// keeps them under: Develop's and the Effects tab's, then the Crop
+/// tab's. Not the Masks
 /// tab's mask section (its shapes are the mask), Retouch (a reset would
 /// take every stroke and fill at a click), nor the panel's sections
 /// that are no part of the edit (the proof, the monitor, the metadata).
@@ -33,6 +34,7 @@ pub(crate) const SECTIONS: &[&str] = &[
     "white-balance",
     "camera",
     "light",
+    "film",
     "color",
     "curves",
     "mixer",
@@ -47,6 +49,10 @@ pub(crate) const SECTIONS: &[&str] = &[
     "output-sharpen",
     "vignette",
     "grain",
+    "bloom",
+    "halation",
+    "diffusion",
+    "lens-blur",
     "demosaic",
     "crop",
     "rotate",
@@ -109,6 +115,7 @@ pub(crate) fn reset_section(
             edit.light = original.light;
             edit.display_curve = original.display_curve;
         }
+        "film" => edit.film = original.film.clone(),
         "color" => edit.color = original.color,
         "curves" => edit.curves = original.curves.clone(),
         "mixer" => edit.mixer = original.mixer,
@@ -125,6 +132,10 @@ pub(crate) fn reset_section(
         "output-sharpen" => edit.output_sharpen = original.output_sharpen,
         "vignette" => edit.vignette = original.vignette,
         "grain" => edit.grain = original.grain,
+        "bloom" => edit.effects.bloom = original.effects.bloom,
+        "halation" => edit.effects.halation = original.effects.halation,
+        "diffusion" => edit.effects.diffusion = original.effects.diffusion,
+        "lens-blur" => edit.lens_blur = original.lens_blur,
         "demosaic" => {
             edit.demosaic = original.demosaic;
             edit.highlight_fill = original.highlight_fill.clone();
@@ -194,6 +205,7 @@ pub(crate) fn section_at_reset(
         "white-balance" => edit.white_balance == original.white_balance,
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
+        "film" => edit.film == original.film,
         "color" => edit.color == original.color,
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,
@@ -208,6 +220,10 @@ pub(crate) fn section_at_reset(
         "output-sharpen" => edit.output_sharpen == original.output_sharpen,
         "vignette" => edit.vignette == original.vignette,
         "grain" => edit.grain == original.grain,
+        "bloom" => edit.effects.bloom == original.effects.bloom,
+        "halation" => edit.effects.halation == original.effects.halation,
+        "diffusion" => edit.effects.diffusion == original.effects.diffusion,
+        "lens-blur" => edit.lens_blur == original.lens_blur,
         "demosaic" => {
             edit.demosaic == original.demosaic && edit.highlight_fill == original.highlight_fill
         }
@@ -235,6 +251,7 @@ fn field<'a>(live: &'a mut SectionResets, name: &str) -> Option<&'a mut bool> {
         "white-balance" => &mut live.white_balance,
         "camera" => &mut live.camera,
         "light" => &mut live.light,
+        "film" => &mut live.film,
         "color" => &mut live.color,
         "curves" => &mut live.curves,
         "mixer" => &mut live.mixer,
@@ -249,6 +266,10 @@ fn field<'a>(live: &'a mut SectionResets, name: &str) -> Option<&'a mut bool> {
         "output-sharpen" => &mut live.output_sharpen,
         "vignette" => &mut live.vignette,
         "grain" => &mut live.grain,
+        "bloom" => &mut live.bloom,
+        "halation" => &mut live.halation,
+        "diffusion" => &mut live.diffusion,
+        "lens-blur" => &mut live.lens_blur,
         "demosaic" => &mut live.demosaic,
         "crop" => &mut live.crop,
         "rotate" => &mut live.rotate,
