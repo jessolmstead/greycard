@@ -1582,14 +1582,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 st.develop.debounce.stop();
             }
             let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-            drop(st);
             if send_now {
+                drop(st);
                 send_develop(state, worker, app_weak);
             } else {
-                state.borrow_mut().develop.debounce.start(
+                // The timer's callback is FnMut, so it clones its
+                // captures for the send rather than moving them out;
+                // starting it on `st` keeps the borrow off the
+                // clones the closure takes.
+                st.develop.debounce.start(
                     slint::TimerMode::SingleShot,
                     std::time::Duration::from_millis(DEBOUNCE_MS),
-                    move || send_develop(state, worker, app_weak),
+                    move || send_develop(state.clone(), worker.clone(), app_weak.clone()),
                 );
             }
         });
