@@ -1054,6 +1054,7 @@ impl State {
                 shown_white: None,
                 debounce: slint::Timer::default(),
                 live: None,
+                send_now: false,
                 save_timer: slint::Timer::default(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),

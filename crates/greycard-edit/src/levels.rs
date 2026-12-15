@@ -30,6 +30,13 @@ pub struct Level {
     pub holds: fn(&Edit) -> bool,
 }
 
+/// The Negative section's level. An edit with the section on and
+/// converting holds it, even at the section's defaults: a build that
+/// does not know the section would read the frame as a positive and
+/// drop the section on a write. A slide holds nothing: Slide adds no
+/// stage, so an older build shows the identical picture.
+pub const NEGATIVE_LEVEL: u32 = 24;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -126,6 +133,24 @@ pub const LEVELS: &[Level] = &[
         level: 21,
         name: "film",
         holds: |e| !e.film.is_default(),
+    },
+    // The Negative section, on and converting: a build without it
+    // reads the frame as a positive and would drop the section on
+    // a write, so the level is held whenever the section is on,
+    // even at its defaults. A section off, even with a base kept
+    // for when it goes back on, holds nothing: the picture is the
+    // positive either way. A slide holds nothing either: Slide
+    // adds no stage, so the list is the off list step for step and
+    // an older build shows the identical picture — the level test
+    // is "would an older build show a different picture", and for
+    // a slide the answer is no.
+    Level {
+        level: NEGATIVE_LEVEL,
+        name: "negative",
+        holds: |e| {
+            e.negative.enabled
+                && !matches!(e.negative.film_type.known(), crate::NegativeKind::Slide)
+        },
     },
 ];
 
@@ -242,7 +267,11 @@ mod tests {
         let mut all: Vec<u32> = states.iter().chain(&files).copied().collect();
         all.sort_unstable();
         all.dedup();
-        let want: Vec<u32> = (VERSION + 1..=KNOWN).collect();
+        // 22 and 23 are handed out to work not yet merged; the
+        // Negative section takes 24, so the run skips them here.
+        let want: Vec<u32> = (VERSION + 1..=KNOWN)
+            .filter(|l| ![22, 23].contains(l))
+            .collect();
         assert_eq!(all, want, "none skipped, the highest known");
         assert_eq!(write_floor(&[Edit::default()]), VERSION);
         let mut rough = Edit::default();
@@ -409,5 +438,63 @@ mod tests {
         edit.geometry.angle = 5.0;
         edit.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
         assert_eq!(write_floor([&edit]), 13);
+    }
+
+    /// An edit with the Negative section on holds its level, even
+    /// at the section's defaults: an older build would show the
+    /// negative as a negative. Off, it holds nothing, even with a
+    /// base kept for when it goes back on. A slide on holds nothing
+    /// either: Slide adds no stage, so an older build shows the
+    /// identical picture.
+    #[test]
+    fn a_negative_on_holds_its_level_and_a_negative_off_holds_none() {
+        let mut edit = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::ColorNegative),
+            ..Default::default()
+        };
+        assert_eq!(write_floor([&edit]), NEGATIVE_LEVEL);
+        assert!((LEVELS
+            .iter()
+            .find(|l| l.name == "negative")
+            .unwrap()
+            .holds)(&edit));
+        edit.negative.base = [0.72, 0.41, 0.26];
+        edit.negative.base_source = crate::BaseSource::Sampled;
+        assert_eq!(write_floor([&edit]), NEGATIVE_LEVEL);
+        edit.negative.enabled = false;
+        assert_eq!(write_floor([&edit]), VERSION);
+        assert!(!(LEVELS
+            .iter()
+            .find(|l| l.name == "negative")
+            .unwrap()
+            .holds)(&edit));
+    }
+
+    /// A slide with the section on holds nothing, while a black
+    /// and white negative on holds the level: the slide's stage
+    /// list is the off list step for step, the mono conversion is
+    /// not.
+    #[test]
+    fn a_slide_on_holds_no_level_and_a_mono_negative_on_holds_it() {
+        let slide = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::Slide),
+            ..Default::default()
+        };
+        assert_eq!(write_floor([&slide]), VERSION);
+        assert!(!(LEVELS
+            .iter()
+            .find(|l| l.name == "negative")
+            .unwrap()
+            .holds)(&slide));
+        let mono = Edit {
+            negative: crate::Negative::on(crate::NegativeKind::BlackWhiteNegative),
+            ..Default::default()
+        };
+        assert_eq!(write_floor([&mono]), NEGATIVE_LEVEL);
+        assert!((LEVELS
+            .iter()
+            .find(|l| l.name == "negative")
+            .unwrap()
+            .holds)(&mono));
     }
 }
