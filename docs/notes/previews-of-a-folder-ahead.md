@@ -5,21 +5,28 @@ thumbnails: for the frames scrolled past in the grid or the strip, and
 while culling for those within a long reach of the one shown. A shoot
 on a NAS is only ready to cull offline, or quickly over a slow link,
 after the user has scrolled through all of it while the share was
-there. Asked for in issue N: make the previews of a whole folder at
+there. Asked for in issue 639: make the previews of a whole folder at
 once, before the drive goes away.
 
 `Previews::make_folder` walks the folder (and its folders below, when
-asked), in name order, skipping hidden files such as a Mac's `._`
-files on a share, and makes each frame's preview with
+asked, passing over hidden folders and links), lists each one as the
+window lists it, with `greycard_library::files::list_files`, and makes
+each frame's preview, in name order, with
 `Previews::make_now`. That reads the file's head for its key, as a
 thumbnail's lookup would, and reads the whole file only when no
 preview is kept under that key, so a second run over the same folder
 reads 64 KB a frame and makes nothing.
 
-A frame is what the grid shows as one: a camera JPEG beside a raw of
+A frame is what the grid shows as one, and the listing is the
+window's so there is one rule for it: a camera JPEG beside a raw of
 the same name is left to the raw, unless the Settings keep them as
-separate frames. Making its preview as well would double the cache a
-paired shoot takes and add nothing the grid or the cull would show.
+separate frames (passed in as `apart`, not kept on the shared
+`Previews`, so two runs never cross); a TIFF or a PNG beside a raw is
+a frame of its own; only regular files are listed, since a named pipe
+with a raw's name would hang its read; and a HEIF in PQ or HLG, which
+the window leaves out, is left out here too. Making a paired JPEG's
+preview as well would double the cache a shoot takes and add nothing
+the grid or the cull would show.
 
 The preview alone does not fill the grid offline. A cell is drawn from
 a thumbnail at one of the made sizes (`made::MADE`), and the cached
@@ -32,7 +39,10 @@ after the thumbnails were evicted, has them made from the kept preview:
 the share is not read beyond the head. The thumbnails go to their own
 class in the cache, under the same key and recipe the pool would use,
 so the pool finds them as its own. With the thumbnails' cap at 0 none
-are made.
+are made. Each is encoded before the cache's lock is taken, as the
+preview is, and only the write, the rename and the count are under
+it: the grid's lookups take the same lock, and a run must not hold
+them up.
 
 It does not go through the owed list or the thumbnails' pool:
 
@@ -49,6 +59,28 @@ The run ends at once when the cache passes `ROOM` of the previews'
 cap, the same rule the pool keeps, so a folder larger than the cap
 does not evict the previews it has just made. A stop is read between
 files. A file changed while it was made is not kept, as before.
+
+Just after a launch the cache is still being counted on a thread of
+its own, and until it is, no room can be told. A run then waits for
+the count, saying so on its row and hearing its Stop, rather than end
+at once as though the cache were full; a cache that is off ends it at
+once, said as such. The estimate says the room is not known yet,
+rather than that nothing fits.
+
+A share can go away mid-run. Each file left would then fail in turn,
+or, as a CIFS share pulled from the network does, its read hangs in
+the system for minutes until the system gives up on the share, where
+no stop reaches it. So each file's work, the folder's listing and the
+estimate's head reads run on a thread of their own, watched: the run
+hears its Stop every tenth of a second, and once a file has taken
+three seconds (as the launch gives a share), it asks the folder to list
+itself on a further thread, given three seconds too. A folder that does
+not answer ends the run, with its own line; one that does lets a slow
+file go on, asked again three seconds on. A file that fails at once
+has the folder asked the same way. A thread left behind ends when the
+system wakes it, its answer dropped. Should the run itself not land
+after a Stop, the row ends five seconds later all the same, saying the
+folder does not answer, and a new run may begin.
 
 Before it starts, a sheet can say what the run would take:
 `Previews::estimate_folder` counts the frames, finds those whose

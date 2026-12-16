@@ -209,7 +209,8 @@ fn a_run_is_a_row_on_the_jobs_list_that_stops() {
         bytes: 500_000,
         ..AheadCount::default()
     };
-    progress(&mut state.borrow_mut(), &app, &c);
+    let run = state.borrow().sheets.local_previews.run;
+    progress(&mut state.borrow_mut(), &app, run, &c);
     assert_eq!(row(&app).line, "2 of 4: 1 made, 1 kept already");
     assert_eq!(row(&app).progress, 0.5);
 
@@ -232,7 +233,7 @@ fn a_run_is_a_row_on_the_jobs_list_that_stops() {
     assert_eq!(row(&app).phase, "stopping");
 
     c.stopped = true;
-    landed(&mut state.borrow_mut(), &app, &c);
+    landed(&mut state.borrow_mut(), &app, run, &c);
     assert_eq!(row(&app).phase, "stopped");
     assert_eq!(row(&app).line, "1 made (500 KB), 1 kept already; stopped");
     assert!(state.borrow().sheets.local_previews.running.is_none());
@@ -266,11 +267,116 @@ fn a_run_says_when_the_cache_filled_or_a_frame_failed() {
         failed: 1,
         ..AheadCount::default()
     };
-    landed(&mut state.borrow_mut(), &app, &failed);
+    let run = state.borrow().sheets.local_previews.run;
+    landed(&mut state.borrow_mut(), &app, run, &failed);
     let row = app.get_jobs().row_data(0).expect("a row");
     assert_eq!(row.phase, "failed");
     assert_eq!(
         row.line,
         "2 made (1.0 MB), 0 kept already; 1 could not be read"
+    );
+}
+
+/// A folder that can no longer be read says so and offers nothing to
+/// press; a cache not counted yet says the room is not known, and does
+/// not say nothing fits.
+#[test]
+fn the_note_says_when_the_share_is_gone_or_the_cache_not_counted() {
+    let gone = Estimate {
+        gone: true,
+        ..Estimate::default()
+    };
+    let (_, note, start) = words(Some(&gone), false);
+    assert_eq!(
+        note,
+        "The folder can no longer be read. Is the share still there?"
+    );
+    assert_eq!(start, "");
+
+    let mut counting = count(4, 0, 4);
+    counting.room_left = None;
+    counting.cache_counting = true;
+    let (facts, note, start) = words(Some(&counting), true);
+    assert!(
+        note.starts_with("The cache is still being counted"),
+        "{note}"
+    );
+    assert!(!facts[3].warn, "not said to be too large");
+    assert_eq!(start, "Make 4 previews");
+}
+
+/// A run waiting for the cache's count says so on its row; one that
+/// ends on a folder gone, or with the cache off, says that.
+#[test]
+fn a_run_says_when_it_waits_or_the_folder_went() {
+    let (app, state) = window();
+    app.invoke_folder_tree_make_previews(1);
+    app.invoke_local_previews_answered(true);
+    let run = state.borrow().sheets.local_previews.run;
+    let waiting = AheadCount {
+        total: 4,
+        waiting: true,
+        ..AheadCount::default()
+    };
+    progress(&mut state.borrow_mut(), &app, run, &waiting);
+    let row = |app: &App| app.get_jobs().row_data(0).expect("a row");
+    assert_eq!(row(&app).line, "Waiting for the cache to be counted");
+
+    let gone = AheadCount {
+        total: 4,
+        done: 1,
+        made: 1,
+        bytes: 500_000,
+        gone: true,
+        ..AheadCount::default()
+    };
+    landed(&mut state.borrow_mut(), &app, run, &gone);
+    assert_eq!(row(&app).phase, "stopped");
+    assert_eq!(
+        row(&app).line,
+        "1 made (500 KB), 0 kept already; stopped: the folder can no longer be read"
+    );
+
+    let off = AheadCount {
+        off: true,
+        ..AheadCount::default()
+    };
+    assert_eq!(
+        end_line(&off),
+        "The previews' cache is off in Settings; nothing was made."
+    );
+}
+
+/// A run told to stop that does not land (its read hangs on a share
+/// gone away) has its row ended all the same, and a new run may begin;
+/// when the hung run wakes and lands, it lands nowhere.
+#[test]
+fn a_stopped_run_that_hangs_is_let_go() {
+    let (app, state) = window();
+    app.invoke_folder_tree_make_previews(1);
+    app.invoke_local_previews_answered(true);
+    let run = state.borrow().sheets.local_previews.run;
+    let id = app.get_jobs().row_data(0).expect("a row").id;
+    app.invoke_job_stopped(id);
+    no_answer(&mut state.borrow_mut(), &app, run);
+    let row = app.get_jobs().row_data(0).expect("a row");
+    assert_eq!(row.phase, "stopped");
+    assert_eq!(row.line, "Stopped: the folder does not answer");
+    assert!(state.borrow().sheets.local_previews.running.is_none());
+
+    app.invoke_folder_tree_make_previews(0);
+    app.invoke_local_previews_answered(true);
+    assert!(
+        state.borrow().sheets.local_previews.running.is_some(),
+        "a new run"
+    );
+    let late = AheadCount {
+        stopped: true,
+        ..AheadCount::default()
+    };
+    landed(&mut state.borrow_mut(), &app, run, &late);
+    assert!(
+        state.borrow().sheets.local_previews.running.is_some(),
+        "the late landing ended nothing"
     );
 }

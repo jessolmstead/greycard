@@ -23,6 +23,12 @@ use crate::{App, Fact, Shared, State, tr};
 #[cfg(not(test))]
 const BEAT: Duration = Duration::from_millis(150);
 
+/// How long a run told to stop is waited on before its row ends all
+/// the same: a file read on a share gone away can hang in the system,
+/// where no stop reaches it, until the system gives up on the share.
+#[cfg(not(test))]
+const STOP_WAIT: Duration = Duration::from_secs(5);
+
 /// The sheet and the run, as they stand.
 #[derive(Debug, Default)]
 pub(crate) struct LocalPreviews {
@@ -30,6 +36,9 @@ pub(crate) struct LocalPreviews {
     asked: Option<Asked>,
     /// The run under way: its stop.
     running: Option<Arc<AtomicBool>>,
+    /// Counted up at each run begun, so a run whose row was ended
+    /// while it hung (`no_answer`) lands nowhere when it wakes.
+    run: u64,
     /// Counted up at each count begun, so a count of a folder or a
     /// switch since left lands nowhere.
     token: u64,
@@ -171,6 +180,13 @@ fn words(est: Option<&Estimate>, counted: bool) -> (Vec<Fact>, String, String) {
             e.fits < e.to_make,
         ),
     ];
+    if e.gone {
+        return (
+            facts,
+            tr!("The folder can no longer be read. Is the share still there?"),
+            String::new(),
+        );
+    }
     if !counted {
         let note = tr!(
             // Sheet: the count under way, by frames looked at
@@ -189,6 +205,10 @@ fn words(est: Option<&Estimate>, counted: bool) -> (Vec<Fact>, String, String) {
             "Every preview is kept; {n} frame is owed its thumbnails, made from it."
                 | "Every preview is kept; {n} frames are owed their thumbnails, made from them."
                     % e.thumbs_owed
+        )
+    } else if e.cache_counting {
+        tr!(
+            "The cache is still being counted after the start, so the room left is not known yet; the run waits for the count."
         )
     } else if e.room_left == Some(0) {
         tr!("The previews' cache is full, or off in Settings: nothing would be kept.")
@@ -247,6 +267,8 @@ pub(crate) fn answered(st: &mut State, app: &App, worker: &Worker, ok: bool) {
     }
     let stop = Arc::new(AtomicBool::new(false));
     st.sheets.local_previews.running = Some(stop.clone());
+    st.sheets.local_previews.run += 1;
+    let run = st.sheets.local_previews.run;
     let name = a
         .folder
         .file_name()
@@ -261,23 +283,71 @@ pub(crate) fn answered(st: &mut State, app: &App, worker: &Worker, ok: bool) {
     );
     st.work.jobs.show(app);
     let apart = st.views.jpegs_apart;
-    spawn_run(st, worker, a.folder, a.below, apart, stop);
+    spawn_run(st, worker, a.folder, a.below, apart, stop, run);
 }
 
-/// The run's row's Stop.
+/// The run's row's Stop: heard between files, and a run that has not
+/// landed [`STOP_WAIT`] later is let go (`no_answer`).
 pub(crate) fn stop(st: &mut State, app: &App) {
-    if let Some(stop) = &st.sheets.local_previews.running {
-        stop.store(true, Ordering::Relaxed);
-        if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Previews) {
-            st.work.jobs.stopping(id);
-            st.work.jobs.show(app);
-        }
+    let Some(stop) = &st.sheets.local_previews.running else {
+        return;
+    };
+    stop.store(true, Ordering::Relaxed);
+    if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Previews) {
+        st.work.jobs.stopping(id);
+        st.work.jobs.show(app);
+    }
+    let run = st.sheets.local_previews.run;
+    wait_on_stop(st, run);
+}
+
+#[cfg(not(test))]
+fn wait_on_stop(st: &State, run: u64) {
+    let app = st.window.app.clone();
+    slint::Timer::single_shot(STOP_WAIT, move || {
+        let (Some(app), Some(state)) = (app.upgrade(), crate::STATE.with(|s| s.borrow().clone()))
+        else {
+            return;
+        };
+        if let Ok(mut st) = state.try_borrow_mut() {
+            no_answer(&mut st, &app, run);
+        };
+    });
+}
+
+#[cfg(test)]
+fn wait_on_stop(_st: &State, _run: u64) {}
+
+/// Run `run`, told to stop, has not landed: its file read hangs on a
+/// share gone away. Its row ends, said so, and a new run may begin;
+/// the thread, once the system wakes it, lands nowhere.
+pub(crate) fn no_answer(st: &mut State, app: &App, run: u64) {
+    let lp = &mut st.sheets.local_previews;
+    if lp.run != run || lp.running.is_none() {
+        return;
+    }
+    lp.running = None;
+    lp.run += 1;
+    if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Previews) {
+        let line = tr!("stopped: the folder does not answer");
+        st.work.jobs.finish(id, true, line.clone());
+        st.work.jobs.show(app);
+        app.set_status(line.into());
     }
 }
 
-/// How far the run has got.
-pub(crate) fn progress(st: &mut State, app: &App, c: &AheadCount) {
+/// How far run `run` has got.
+pub(crate) fn progress(st: &mut State, app: &App, run: u64, c: &AheadCount) {
+    if st.sheets.local_previews.run != run {
+        return;
+    }
     if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Previews) {
+        if c.waiting {
+            let line = tr!("waiting for the cache to be counted");
+            st.work.jobs.progress_of(id, 0, c.total, line);
+            st.work.jobs.show(app);
+            return;
+        }
         let line = tr!(
             // Jobs list: the local previews' run, by frames looked at
             "{done} of {total}: {made} made, {kept} kept already",
@@ -291,8 +361,11 @@ pub(crate) fn progress(st: &mut State, app: &App, c: &AheadCount) {
     }
 }
 
-/// The run over, however it went.
-pub(crate) fn landed(st: &mut State, app: &App, c: &AheadCount) {
+/// Run `run` over, however it went.
+pub(crate) fn landed(st: &mut State, app: &App, run: u64, c: &AheadCount) {
+    if st.sheets.local_previews.run != run {
+        return;
+    }
     st.sheets.local_previews.running = None;
     let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Previews) else {
         return;
@@ -301,7 +374,7 @@ pub(crate) fn landed(st: &mut State, app: &App, c: &AheadCount) {
     if c.failed > 0 {
         st.work.jobs.mark_failed(id);
     }
-    st.work.jobs.finish(id, c.stopped, line.clone());
+    st.work.jobs.finish(id, c.stopped || c.gone, line.clone());
     st.work.jobs.show(app);
     app.set_status(line.into());
 }
@@ -319,7 +392,15 @@ fn end_line(c: &AheadCount) -> String {
         let failed = tr!("{n} could not be read" | "{n} could not be read" % c.failed);
         line = format!("{line}; {failed}");
     }
-    if c.full {
+    if c.off {
+        return tr!("The previews' cache is off in Settings; nothing was made.");
+    }
+    if c.gone {
+        line = format!(
+            "{line}; {}",
+            tr!("stopped: the folder can no longer be read")
+        );
+    } else if c.full {
         line = format!("{line}; {}", tr!("stopped: the previews' cache is full"));
     } else if c.stopped {
         line = format!("{line}; {}", tr!("stopped"));
@@ -352,13 +433,12 @@ fn spawn_count(
     token: u64,
 ) {
     let previews = worker.previews();
-    previews.set_jpegs_apart(apart);
     let app = st.window.app.clone();
     let spawned = std::thread::Builder::new()
         .name("local previews count".into())
         .spawn(move || {
             let mut beat = Instant::now();
-            let est = previews.estimate_folder(&folder, below, &stop, |e| {
+            let est = previews.estimate_folder(&folder, below, apart, &stop, |e| {
                 if beat.elapsed() >= BEAT {
                     beat = Instant::now();
                     let e = *e;
@@ -383,22 +463,25 @@ fn spawn_run(
     below: bool,
     apart: bool,
     stop: Arc<AtomicBool>,
+    run: u64,
 ) {
     let previews = worker.previews();
-    previews.set_jpegs_apart(apart);
     let app = st.window.app.clone();
     let spawned = std::thread::Builder::new()
         .name("local previews".into())
         .spawn(move || {
             let mut beat = Instant::now();
-            let count = previews.make_folder(&folder, below, &stop, |c| {
-                if beat.elapsed() >= BEAT {
+            let mut waiting = false;
+            let count = previews.make_folder(&folder, below, apart, &stop, |c| {
+                // A wait for the cache's count said at once, as its end.
+                if beat.elapsed() >= BEAT || c.waiting != waiting {
                     beat = Instant::now();
+                    waiting = c.waiting;
                     let c = *c;
-                    land(app.clone(), move |st, app| progress(st, app, &c));
+                    land(app.clone(), move |st, app| progress(st, app, run, &c));
                 }
             });
-            land(app, move |st, app| landed(st, app, &count));
+            land(app, move |st, app| landed(st, app, run, &count));
         });
     if let Err(e) = spawned {
         tracing::warn!("local previews: no thread for the run: {e}");
@@ -407,7 +490,7 @@ fn spawn_run(
             ..AheadCount::default()
         };
         if let Some(app) = st.window.app.upgrade() {
-            landed(st, &app, &ended);
+            landed(st, &app, run, &ended);
         }
     }
 }
@@ -433,6 +516,7 @@ fn spawn_run(
     below: bool,
     _apart: bool,
     _stop: Arc<AtomicBool>,
+    _run: u64,
 ) {
     st.sheets.local_previews.sent.push((folder, below, true));
 }

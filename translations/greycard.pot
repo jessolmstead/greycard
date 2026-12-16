@@ -7221,6 +7221,30 @@ msgstr ""
 msgid "stopped"
 msgstr ""
 
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The folder can no longer be read. Is the share still there?"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The cache is still being counted after the start, so the room left is not known yet; the run waits for the count."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the folder does not answer"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "waiting for the cache to be counted"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "The previews' cache is off in Settings; nothing was made."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/local_previews.rs
+msgid "stopped: the folder can no longer be read"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/filter_columns.rs
 msgid "January"
 msgstr ""
