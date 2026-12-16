@@ -490,7 +490,10 @@ fn div_count(a: f32, n: u32) -> f32 {
     let num = ((bits & 0x7fffffu) | 0x800000u) << 8u;
     let q = num / n;
     let r = num % n;
-    let s = firstLeadingBit(q) - 23u;
+    // The quotient's top bit is 28, 29, or 30 for `n` of two to eight;
+    // found by comparing, not by `firstLeadingBit`, which nothing else
+    // of ours asks of FXC (issue 600).
+    let s = 5u + select(0u, 1u, q >= 0x20000000u) + select(0u, 1u, q >= 0x40000000u);
     var kept = q >> s;
     let rest = q & ((1u << s) - 1u);
     let half = 1u << (s - 1u);
@@ -505,8 +508,32 @@ fn div_count(a: f32, n: u32) -> f32 {
     return bitcast<f32>((bits & 0x80000000u) | (exp << 23u) | (kept & 0x7fffffu));
 }
 
+// Direction `d`'s 5x5 sum of its map round (`y`, `x`), zero for a
+// direction the pass does not have. Its loops count from constants to
+// constants and write only a scalar (issue 600).
+fn window(t: Tile, d: u32, y: u32, x: u32) -> u32 {
+    if d >= params.ndir {
+        return 0u;
+    }
+    let plane = (t.z * params.ndir + d) * u32(PLANE);
+    var sum = 0u;
+    for (var r = 0u; r < 5u; r++) {
+        for (var c = 0u; c < 5u; c++) {
+            sum += homo[plane + (y + r - 2u) * TS + x + c - 2u];
+        }
+    }
+    return sum;
+}
+
 // The mean of the most homogeneous directions, from the 5x5 sums of
 // their maps, into the band.
+//
+// Kept to what FXC compiles right (issue 600): the eight sums are two
+// vectors built whole, the pairs' contest is done on them whole, and
+// the mean is three scalars summed in a loop of eight with a skip past
+// `ndir`. No local is written through an index, and no loop counts to
+// the uniform. The shape it replaces, an array of eight written by
+// index in loops to `ndir`, compiled under FXC and drew other values.
 @compute @workgroup_size(16, 16)
 fn output(@builtin(global_invocation_id) id: vec3<u32>) {
     let t = tile(id.z);
@@ -524,45 +551,39 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
         return;
     }
     let ndir = params.ndir;
-    var hm: array<u32, 8>;
-    var most = 0u;
-    for (var d = 0u; d < ndir; d++) {
-        var sum = 0u;
-        let plane = (t.z * ndir + d) * u32(PLANE);
-        for (var r = y - 2u; r <= y + 2u; r++) {
-            for (var c = x - 2u; c <= x + 2u; c++) {
-                sum += homo[plane + r * TS + c];
-            }
-        }
-        hm[d] = sum;
-        most = max(most, sum);
-    }
+    var lo = vec4<u32>(window(t, 0u, y, x), window(t, 1u, y, x), window(t, 2u, y, x), window(t, 3u, y, x));
+    var hi = vec4<u32>(window(t, 4u, y, x), window(t, 5u, y, x), window(t, 6u, y, x), window(t, 7u, y, x));
+    let peak = max(lo, hi);
+    var most = max(max(peak.x, peak.y), max(peak.z, peak.w));
     most -= most >> 3u;
-    for (var d = 4u; d < ndir; d++) {
-        if hm[d - 4u] < hm[d] {
-            hm[d - 4u] = 0u;
-        } else if hm[d - 4u] > hm[d] {
-            hm[d] = 0u;
-        }
-    }
-    var avg = vec3<f32>(0.0);
+    // Direction d against d + 4, where the pass has both: the lesser
+    // is dropped, both kept on a tie. The pairs do not meet, so their
+    // order does not show.
+    let paired = vec4<u32>(4u, 5u, 6u, 7u) < vec4<u32>(ndir);
+    let drop_lo = paired & (lo < hi);
+    let drop_hi = paired & (lo > hi);
+    lo = select(lo, vec4<u32>(0u), drop_lo);
+    hi = select(hi, vec4<u32>(0u), drop_hi);
+    // The directions taken, a bit each.
+    let bits_lo = select(vec4<u32>(0u), vec4<u32>(1u, 2u, 4u, 8u), lo >= vec4<u32>(most));
+    let bits_hi = select(vec4<u32>(0u), vec4<u32>(16u, 32u, 64u, 128u), (hi >= vec4<u32>(most)) & paired);
+    let taken = bits_lo.x | bits_lo.y | bits_lo.z | bits_lo.w | bits_hi.x | bits_hi.y | bits_hi.z | bits_hi.w;
+    var r = 0.0;
+    var g = 0.0;
+    var b = 0.0;
     var n = 0u;
-    for (var d = 0u; d < ndir; d++) {
-        if hm[d] >= most {
-            let rix = i32(d) * PLANE + i32(y * TS + x);
-            // Built whole, no component written by index: FXC writes
-            // one only by unrolling every loop around it, and it cannot
-            // unroll this one to `ndir` (X3511, issue 600).
-            avg = vec3<f32>(
-                pin(avg.x + rgb[at(t, rix, 0u)]),
-                pin(avg.y + rgb[at(t, rix, 1u)]),
-                pin(avg.z + rgb[at(t, rix, 2u)]),
-            );
-            n += 1u;
+    for (var d = 0u; d < 8u; d++) {
+        if ((taken >> d) & 1u) == 0u {
+            continue;
         }
+        let rix = i32(d) * PLANE + i32(y * TS + x);
+        r = pin(r + rgb[at(t, rix, 0u)]);
+        g = pin(g + rgb[at(t, rix, 1u)]);
+        b = pin(b + rgb[at(t, rix, 2u)]);
+        n += 1u;
     }
     let o = ((t.top + y - params.band_start) * params.size.x + t.left + x) * 3u;
-    for (var c = 0u; c < 3u; c++) {
-        band[o + c] = clamp(max(div_count(avg[c], n), 0.0), 0.0, params.ceiling);
-    }
+    band[o] = clamp(max(div_count(r, n), 0.0), 0.0, params.ceiling);
+    band[o + 1u] = clamp(max(div_count(g, n), 0.0), 0.0, params.ceiling);
+    band[o + 2u] = clamp(max(div_count(b, n), 0.0), 0.0, params.ceiling);
 }
