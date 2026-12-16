@@ -781,7 +781,7 @@ fn wheel_to_foot(app: &App) {
         .next()
         .unwrap();
     let (at, size) = (view.absolute_position(), view.size());
-    let position = slint::LogicalPosition::new(at.x + 40.0, at.y + size.height - 40.0);
+    let position = slint::LogicalPosition::new(at.x + 40.0, at.y + size.height - 8.0);
     let mut last = f32::NAN;
     for _ in 0..200 {
         app.window().dispatch_event(WindowEvent::PointerScrolled {

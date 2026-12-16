@@ -2817,6 +2817,29 @@ fn the_filter_field_keeps_its_own_copy_and_paste() {
 /// otherwise its middle. It must be inside the window, so a click
 /// there lands on it and on nothing else.
 fn spot(app: &App, key: &str) -> (f32, f32) {
+    // The list is longer than the sheet since the Negative parts
+    // joined it, and the masks stand at its foot: wheel the list
+    // until the check is drawn in the window, as a hand would.
+    for _ in 0..40 {
+        let pane =
+            i_slint_backend_testing::ElementHandle::find_by_element_id(app, "CarryList::pane")
+                .next()
+                .expect("the carry list's pane");
+        let (at, size) = (pane.absolute_position(), pane.size());
+        if let Some(found) = crate::testing::keyed(app, "CarryList::check", key) {
+            let (check_at, check_size) = (found.absolute_position(), found.size());
+            if check_at.y >= at.y && check_at.y + check_size.height <= at.y + size.height {
+                break;
+            }
+        }
+        app.window().dispatch_event(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(at.x + 40.0, at.y + size.height / 2.0),
+            delta_x: 0.0,
+            delta_y: -120.0,
+        });
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(500));
+        slint::platform::update_timers_and_animations();
+    }
     assert_eq!(
         crate::testing::count_keyed(app, "CarryList::check", key),
         1,

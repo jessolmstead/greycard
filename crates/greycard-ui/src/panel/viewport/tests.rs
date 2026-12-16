@@ -723,8 +723,8 @@ fn a_defringe_pick_does_not_block_the_next_one() {
 }
 
 /// A frame change while a dropper is out opens the new frame as the
-/// dropper sees it: the conversion off for the Negative dropper, the
-/// defringe off for the Defringe one, so the picture it lands is the
+/// dropper sees it: the conversion and what acts on the positive off for the
+/// Negative dropper, the defringe off for the Defringe one, so the picture it lands is the
 /// scan the pick reads off. Opens go through `open_job` or the
 /// reread, and both develop it that way, so this covers the frame
 /// change, the cull switch, and the lenses reopen alike.
@@ -736,7 +736,8 @@ fn an_open_while_a_dropper_is_out_develops_the_scan() {
     edit.negative.enabled = true;
     edit.lens.defringe = true;
     // The Negative dropper out: the open develops the scan, the
-    // conversion off; the defringe is not its to take off.
+    // conversion off, and without what acts on the positive after
+    // the stage, the defringe among it.
     app.set_picking("Negative".into());
     let job = crate::panel::browser::open_job(&mut state.borrow_mut(), &app, 0, edit.clone());
     let crate::worker::Job::Open { edit: sent, .. } = job else {
@@ -744,8 +745,8 @@ fn an_open_while_a_dropper_is_out_develops_the_scan() {
     };
     assert!(!sent.negative.enabled, "the open develops the scan");
     assert!(
-        sent.lens.defringe,
-        "the defringe is not the Negative dropper's"
+        !sent.lens.defringe,
+        "the defringe acts on the positive, so the scan develops without it"
     );
     // The Defringe dropper out: the open develops with the pass off.
     app.set_picking("Defringe".into());
