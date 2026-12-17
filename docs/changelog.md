@@ -7,6 +7,13 @@ design note behind it.
 
 ### Interface
 
+- The filmstrip gains a bar with its source, a count, marks for the selection, and the filter, and shows under Library's grid. Thanks to @alanqchen (PR 650, [§926](https://github.com/jessolmstead/greycard/blob/master/docs/notes/926-the-filmstrip-bar.md))!
+- Moving diagonally into a submenu no longer closes it, it waits a moment before closing, and one opened by a click stays open. Thanks to @alanqchen (PR 649, [§930](https://github.com/jessolmstead/greycard/blob/master/docs/notes/930-submenu-aim-and-pinning.md))!
+- Library's filter sections stay open separately over the grid and over the Loupe and Compare, so opening them in the grid no longer covers the Loupe.
+- Turning on **One section open at a time** folds all but the section opened last, where it folded nothing until another opened (issue 669).
+- The vectorscope's graticule and skin tone line are drawn as crisp lines, and it gains the six Rec.709 75% targets with their letters. Thanks to @fmontagut (PR 651)!
+- The vectorscope has a **1×**/**2×** button that zooms in on the weaker colors, for judging skin tones and near-greys. Thanks to @fmontagut (PR 676)!
+- Opening a file while the running editor is hung or still starting opens it in a new window after a wait, where the launch was swallowed.
 - Dropdowns and right-click menus are drawn inside the window in greycard's own style, the same on Linux, macOS, and Windows
   ([§907](https://github.com/jessolmstead/greycard/blob/master/docs/notes/907-menus-drawn-in-the-window.md)).
 - The zoom controls sit in the Navigator as Fit, Fill, and a level, zoom changes glide, and the Navigator shows its preview in Cull
@@ -45,6 +52,13 @@ design note behind it.
 
 ### Develop
 
+- One failed GPU readback no longer leaves the window developing on the CPU until a restart (issue 694).
+- X-Trans exports on Apple GPUs no longer show stray colored specks now and then (issue 666). Thanks to @aviyn (PR 697, [§929](https://github.com/jessolmstead/greycard/blob/master/docs/notes/929-mosaic-strips-end-on-whole-blocks.md))!
+- X-Trans frames get a fourth demosaic method, **mimizan**: fewer false color speckles than Markesteijn, on the processor only and slow. Thanks to @jeffreycjohnson (PR 670, [§927](https://github.com/jessolmstead/greycard/blob/master/docs/notes/927-mimizans-x-trans-demosaic.md))!
+- X-Trans CA correction fits the fringing as a lens across the frame, clearing most purple and green fringes toward the corners. Thanks to @jeffreycjohnson (PR 608, [§925](https://github.com/jessolmstead/greycard/blob/master/docs/notes/925-x-trans-ca-fitted-as-a-lens.md))!
+- The Demosaic section gets a **Hot pixels** choice for each photo: Off, Normal, or Aggressive, which also repairs clusters. Thanks to @jeffreycjohnson (PR 609, [§924](https://github.com/jessolmstead/greycard/blob/master/docs/notes/924-hot-pixel-repair-strength.md))!
+- Clarity, Structure, Dehaze, and the film send their GPU work in short pieces, so a weak integrated card is less likely to reset under a large frame
+  ([§922](https://github.com/jessolmstead/greycard/blob/master/docs/notes/922-gpu-work-paced-by-one-rule.md)).
 - Canon CRW raws, such as the EOS D60's, are listed and opened; they carry no date or ISO yet (issue 637).
 - A raw whose red, green, and blue mosaic is neither Bayer nor X-Trans opens through the bilinear demosaic, where its grid is rectangular (issue 556)
   ([§912](https://github.com/jessolmstead/greycard/blob/master/docs/notes/912-another-rgb-mosaic-through-bilinear.md)).
@@ -79,13 +93,19 @@ design note behind it.
   ([§867](https://github.com/jessolmstead/greycard/blob/master/docs/notes/867-nikon-high-efficiency-by-the-streams-own-curve.md)).
 - A held Clarity, Texture, Dehaze, or other developed slider now updates the picture as it moves, not only once it rests. Thanks to @haecksenwerk (PR 632,
   [§918](https://github.com/jessolmstead/greycard/blob/master/docs/notes/918-the-develop-follows-a-held-slider.md))!
+- Under a camera profile's tone curve, a pixel that should be black no longer draws white on some Radeon cards. Thanks to @Ragua1 (PR 655, issue 640)!
 - Under a camera profile's tone curve, Whites near +2 no longer overflows into white or black patches; it stops just short. Thanks to @Ragua1 (PR 644, issue 640)!
 - The view and the export agree again at two edges: Whites near its top on a very bright frame, and a black with a hue under a color curve or a look table, which now stays black.
+- On an AMD or Intel integrated GPU the learned denoiser works in smaller tiles, which should stop it losing the graphics device (issues 625, 663).
 
 ### Library
 
-- Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585)
-  ([§910](https://github.com/jessolmstead/greycard/blob/master/docs/notes/910-focus-brackets-in-stack-bursts.md)).
+- A capture time rewritten by another program shows at once in the info line, Time shift, and dated moves, without a restart. Thanks to @alanqchen (PR 671)!
+- The Import sheet can take raws only, and lists the card's capture days with a box each, so one day's shoot can be copied alone (issue 645)
+  ([§923](https://github.com/jessolmstead/greycard/blob/master/docs/notes/923-an-import-takes-the-kinds-and-days-chosen.md)).
+- Grid, Loupe, Compare, and the lightbox share one toolbar; Compare shows developed pictures and the selected frames, and **C** opens it with the open frame pinned.
+  Thanks to @alanqchen (PR 638, [§921](https://github.com/jessolmstead/greycard/blob/master/docs/notes/921-one-toolbar-for-the-library-views.md))!
+- Stack bursts groups an Olympus or OM System focus bracket by the camera's shot number, whatever the time between its frames (issue 585). Thanks to @lemerv (PR 592, [§910](https://github.com/jessolmstead/greycard/blob/master/docs/notes/910-focus-brackets-in-stack-bursts.md))!
 - A photo whose sidecar holds only a rating, flag, label, or keywords is left alone while that sidecar is out of reach, and the status line says so in a few words.
 - An index pass that cannot look at a sidecar keeps the photo's edits, exports, versions, and marks on record, where it cleared them.
 - On a network share that answers very slowly, the grid shows the indexed photos, where it stayed empty and said the folder was not reachable (issue 615).
@@ -117,6 +137,7 @@ design note behind it.
   [§920](https://github.com/jessolmstead/greycard/blob/master/docs/notes/920-another-programs-package-is-not-walked.md)).
 - A new import naming token, `{date-seq}`, numbers frames within their capture date and carries on across imports, so names stay unique. Thanks to @edbaak (PR 590,
   [§919](https://github.com/jessolmstead/greycard/blob/master/docs/notes/919-persistent-date-sequences-for-import-names.md))!
+- On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 
 ### Camera match
 
@@ -128,9 +149,13 @@ design note behind it.
   ([§890](https://github.com/jessolmstead/greycard/blob/master/docs/notes/890-camera-match-applies-a-frames-capture-lift.md)).
 - A Fujifilm frame shot with Color, Color Chrome Effect, or Color Chrome FX Blue set no longer counts toward a camera match; fit a Fujifilm look again
   ([§879](https://github.com/jessolmstead/greycard/blob/master/docs/notes/879-fujifilm-color-settings-are-not-fixed.md)).
+- A camera match look you renamed keeps its name when you fit it again. Thanks to @fmontagut (PR 653)!
+- The log says why a camera match group ended without a look, as the results list does (discussion 247).
+- The Camera match's Fit button counts only the checked groups a run will fit, not those it skips (PR 570).
 
 ### Export
 
+- `greycard develop --dng` with `--ai-denoise` writes the learned denoiser's result into the DNG, where only the preview was denoised (issue 433). Thanks to @jcl4e (PR 413)!
 - A GPS position added to a frame's XMP sidecar by a geotagger, such as GeoSetter, goes into the export's GPS tags (issue 574)
   ([§895](https://github.com/jessolmstead/greycard/blob/master/docs/notes/895-a-sidecars-position-in-the-export.md)).
 - `greycard export --filter` exports only the frames whose rating, flag, label, name, keywords, or kind pass a filter in the filter bar's syntax (issue 572)
@@ -143,6 +168,11 @@ design note behind it.
 - `{total}` in an import's Name or Folders and an export's Name is the count of frames, for names like `3 of 40` (discussion 59)
   ([§914](https://github.com/jessolmstead/greycard/blob/master/docs/notes/914-a-total-naming-token.md)).
 - Exported JPEG, TIFF, and PNG files now say 300 pixels per inch, where viewers showed their own 72 or 96 (issue 555).
+
+### Merge
+
+- A panorama swept with the camera on its side is stitched, where it was refused as going over 360 degrees around (issue 681).
+- Two frames one above the other are laid flat or on a cylinder about their own turn, which changes such a panorama's shape a little.
 
 ## 0.14.1, 2026-12-12
 

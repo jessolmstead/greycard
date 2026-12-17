@@ -58,20 +58,8 @@ fn the_window_pass_says_a_rename_it_completes() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-fn scratch(what: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "greycard-ui-library-{what}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    // Canonical, as the indexer makes a root before it walks it:
-    // on macOS the temp dir is a symlink, and a hang hook's prefix
-    // check on the uncanonical path would never match.
-    dunce::canonicalize(&dir).unwrap()
+fn scratch(what: &str) -> crate::testing::Scratch {
+    crate::testing::scratch_dir(&format!("ui-library-{what}"))
 }
 
 /// A folder of five frames on a library of the test's own: two
@@ -542,7 +530,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     // The note is counted while a Metadata column is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     crate::panel::cull::show_filter(&st, &app);
     assert_eq!(
         app.global::<FilterState>().get_facet_note(),
@@ -622,7 +610,7 @@ fn the_indexer_is_busy_from_an_ask_until_its_pass_is_done() {
         }
     };
     idle(&indexer);
-    indexer.roots(vec![dir.clone()]);
+    indexer.roots(vec![dir.to_path_buf()]);
     loop {
         match rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Told::Background { launch: true, .. }) => break,
@@ -4350,7 +4338,7 @@ fn the_columns_are_counted_only_while_a_metadata_section_is_open() {
     crate::panel::cull::show_filter(&st, &app);
     assert_eq!(columns(), 0, "shut: nothing counted");
     assert!(!crate::panel::filter_columns::shown(&app));
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     assert!(crate::panel::filter_columns::shown(&app));
     crate::panel::cull::show_filter(&st, &app);
     assert_eq!(
@@ -4420,7 +4408,7 @@ fn an_iso_column_picks_a_range_and_shows_a_typed_one() {
     let dir = scratch("iso-column");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Iso, Facet::Focal]);
     let iso = slot(Facet::Iso);
     let (name, rows) = column_at(&app, 0);
@@ -4480,7 +4468,7 @@ fn the_date_column_nests_and_a_click_picks_one_row() {
     let dir = scratch("date-column");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Date, Facet::Camera]);
     let date = slot(Facet::Date);
     let keys = |app: &App| -> Vec<String> {
@@ -4551,7 +4539,7 @@ fn ctrl_picks_any_number_of_a_ranged_columns_values() {
     let dir = scratch("focal-ctrl");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Iso, Facet::Focal]);
     let focal = slot(Facet::Focal);
     let keys: Vec<String> = column_at(&app, 1)
@@ -4604,7 +4592,7 @@ fn kept_iso_chips_show_on_in_the_column() {
     let dir = scratch("kept-iso");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Iso, Facet::Focal]);
     let kept: filter::Saved = serde_json::from_str(
         r#"{"stars": 0, "exact": false, "flags": [], "labels": [], "text": "",
@@ -4642,7 +4630,7 @@ fn columns_are_chosen_added_removed_and_tick_their_values() {
     let dir = scratch("columns");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &crate::panel::filter_columns::FIRST);
     let names = || -> Vec<String> {
         use slint::Model;
@@ -4743,7 +4731,7 @@ fn a_pass_ticking_keeps_the_filter_columns_in_place() {
     let dir = scratch("columns-still");
     let app = crate::testing::window(0);
     // The columns are counted while their section is open.
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Iso, Facet::Focal]);
     crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
     let store = app.global::<FilterState>();
@@ -4885,7 +4873,7 @@ fn alt_click_in_a_metadata_column_excludes_that_value() {
     use slint::Model;
     let dir = scratch("alt-exclude");
     let app = crate::testing::window(0);
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(&app, &dir, &[Facet::Camera]);
     let camera = slot(Facet::Camera);
     let before = state.borrow().views.shown.len();
@@ -4931,7 +4919,7 @@ fn date_iso_and_focal_counts_narrow_with_the_rest_of_the_filter() {
     use slint::Model;
     let dir = scratch("narrow-date-iso-focal");
     let app = crate::testing::window(0);
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(&app);
     let (state, _worker) = columns_state(
         &app,
         &dir,
@@ -5113,7 +5101,7 @@ fn threaded_state(
     std::rc::Rc<crate::Shared>,
     std::rc::Rc<crate::worker::Worker>,
 ) {
-    app.set_filter_metadata_open(true);
+    metadata_on_screen(app);
     let (files, sidecars, reader) = folder(dir);
     let (state, worker) = crate::testing::state_for(app, files);
     {
@@ -5416,4 +5404,11 @@ fn a_failed_read_is_tried_once_more() {
     assert_eq!(land_narrowed_sent(&state, &app), 1);
     assert_eq!(values_at(&app, 0), ["100", "3200", "6400"]);
     end_threaded(state, &dir);
+}
+
+/// The Metadata section on screen: the grid open, with its set's
+/// Metadata open, so the columns are counted.
+fn metadata_on_screen(app: &crate::App) {
+    app.set_grid_open(true);
+    app.set_filter_metadata_open(true);
 }

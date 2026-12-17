@@ -22,12 +22,9 @@ and Diffusion, and a Lens blur by the picture's depth.
       issues 343 and 472). Not reproduced here. The switch is in
       (`GREYCARD_SHADER_VARIANTS=off`, or `at-once` to build them in
       the frame): the tester's word on it, then the default
-- [ ] On an Apple M4 the viewport's shader variants drew far from
-      the full shader after §904's rewrite (issue 620; master only,
-      `GREYCARD_SHADER_VARIANTS=off` avoids it). The gamut walk now
-      holds no arrays, the likely cause; unproven until
-      `cargo test -p greycard-viewport` passes on a Mac. If it still
-      fails, the bands' arrays in `fs_main` are next
+- [ ] Edit levels 23 and 24 are promised to PRs 619 and 627: before
+      the cut each is merged or its level given up, since a release
+      that knows 25 reads a file at 23 or 24 as its own
 - [ ] The Effects tab's name and key, and its sections' look and
       words, judged in the app and signed off (§874, §875, §894)
 - [ ] The Library filter's words signed off (§893): about 45 strings,
@@ -54,6 +51,26 @@ and Diffusion, and a Lens blur by the picture's depth.
       the import again", "the source changed after checking; start
       the import again", and "the duplicate check changed; start the
       import again"
+- [ ] The Library toolbar's and VIEW section's words signed off (§921):
+      "VIEW", "Picture", "Side by side" (used twice), "Pinned", "Tile
+      size", "Double-click opens", "Back to Library", "Last view",
+      and "Pin this photo on the left" and "swap the pinned photo",
+      where the rest of the window says frames
+- [ ] The Import sheet's choices' words signed off (§923): "All
+      files", "Raws only", "Days", "{day}, {n} frames", "no raws
+      here", "reading the capture days; the counts are checked when
+      import starts", and the report's ", {n} frames left out by
+      their days"
+- [ ] The hot pixel repair's words signed off (§924): "Hot pixels",
+      "Off", "Normal", "Aggressive", and the four tooltips, the first "Leave
+      hot and dead photosites as shot"
+- [ ] The vectorscope's target letters signed off (PR 651): "R", "Mg",
+      "B", "Cy", "G", "Yl"
+- [ ] The filmstrip bar's words signed off (§926): "Source: {}", "No
+      folder open", "All frames", "Clear recent folders", "{} of {}
+      frames", "{n} frame", "{n} selected", "{n} criterion in use",
+      "Hide filmstrip", and "Marks"
+- [ ] The demosaic menu's "mimizan" signed off (§927)
 - [ ] The lost-GPU banner's words signed off: the two messages, the
       button, its tooltip, and Dismiss (§887)
 - [ ] The filter's reasons for a bad value signed off: "iso wants a
@@ -180,19 +197,11 @@ What we mean to build, in no order within a theme.
       low end leaves the mottling and color noise it asks to keep;
       the default renders as now, other stored values move, so it
       needs a look at renders first
-- [ ] The X-Trans CA correction's shortfall against Bayer's (86% and
-      98% of the error left where Bayer leaves 80% and 90%, §343): the
-      green the resample reads is the limit, a demosaic's green gains
-      0.4-0.9 dB in experiments; a sharper green that uses the red and
-      blue around each site as Markesteijn's first step does, at a
-      cost the correction can carry, then the vote again (the
-      stand-in's 0.77 under-read; a gain and votes on the sites were
-      both measured and not kept); a GPU version if the CPU's 0.65 s
-      becomes what a develop waits on
-- [ ] A per-photo switch for the hot pixel repair in the edit schema,
-      since a misfire (a colored point light one site across on busy
-      texture) has no escape in the editor; only the CLI turns it off
-      (§229)
+- [ ] A sharper green for the X-Trans CA correction's resample, one
+      that uses the red and blue around each site as Markesteijn's
+      first step does: the corner fringes are fitted as a lens now
+      (§925), and the bench's figure against Bayer's (§343) has not
+      been taken again since
 - [ ] A tool for a broad out-of-focus color cast: §61's lavender bokeh
       discs, which the defringe cannot reach because the cast is wider
       than any local mean it takes (§74)
@@ -408,8 +417,9 @@ What we mean to build, in no order within a theme.
       film; the ochre yellow-greens and Crystal Archive's cyan
       blacks are upstream's own). A first cut of the section and its
       stage is in (§911), the per-pixel model's GPU twin (§909), and
-      the Film tab with the first cut's leftovers paid (§917); next
-      the GPU's spatial passes and the engine's use of the twin.
+      the Film tab with the first cut's leftovers paid (§917), and
+      the print on the GPU, spatial passes and all, whole in a drag
+      where the card is quick (§928).
       Decided 2026-12-13: the print exposure counts from a match
       of mid grey to our display's, not upstream's meter, and Pro
       400H prints on Portra Endura by default; an edit records its
@@ -664,11 +674,6 @@ What we mean to build, in no order within a theme.
 
 ### Export and interop with other apps
 
-- [ ] `develop --dng` with `--ai-denoise` writes the learned
-      denoiser's samples: today the DNG is the plain demosaic and only
-      its embedded preview, `--preview`, and `-o` are denoised, with
-      no word that the flag was passed over (issue 433; PR 413 builds
-      it, with the DNG's highlights left unclipped)
 - [ ] A frame whose export failed leaves the queue (§213) with its
       reason only in the status line, when it is the one failure, and
       in the log; nowhere to read why afterwards

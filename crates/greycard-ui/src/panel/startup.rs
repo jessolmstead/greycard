@@ -16,7 +16,7 @@ use crate::panel::browser::{
     grid_filled, open_folder, rebuild_browser, row_of, show_thumb, time_select,
 };
 use crate::panel::color::{preview_white, white_key};
-use crate::panel::cull::{cull_frame, develop_landed, show_filter, standing_in};
+use crate::panel::cull::{cull_frame, develop_landed, show_filter};
 use crate::panel::curve::{PARAMETRIC, draw_curve};
 use crate::panel::deliver::{chosen_preset, deliver, read_sheet, show_presets_picker, show_sheet};
 use crate::panel::edit::{read_edit, read_folds, save_edit, show_folds, time_moves};
@@ -655,11 +655,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_one_section(remembered.one_section);
     app.set_quiet_arrows(remembered.quiet_arrows);
     app.set_filter_bar(remembered.filter_bar);
-    let (text_open, attribute_open, metadata_open) =
-        crate::panel::filter_columns::tabs_from(&remembered.filter_tabs);
-    app.set_filter_text_open(text_open);
-    app.set_filter_attribute_open(attribute_open);
-    app.set_filter_metadata_open(metadata_open);
+    crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_keep_zoom(remembered.keep_zoom);
     app.set_camera_profiles_all(remembered.profiles_all_cameras);
@@ -708,7 +704,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // `--hide-panels` puts all three away for this run, whatever the
     // last one left.
     crate::panes::show_folds(&app, &remembered, cli.hide_panels);
-    app.set_strip_hidden(cli.hide_panels || remembered.hide_strip);
+    crate::panes::show_strips(&app, &remembered, cli.hide_panels);
     let (filter, facets_wanted) = opening_filter(&cli, &remembered);
     let filtering = !filter.is_empty();
     app.global::<FilterState>()
@@ -1784,14 +1780,20 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         .filter(|&k| view.locals.get(k).is_some_and(|l| !l.mask.is_empty()));
                     app.set_scope_mask_active(selection.is_some());
                     let weigh_by = selection.filter(|_| app.get_scope_selection());
-                    let (bins, mut in_flight) = renderer.analyze(&view, st.develop.scope, weigh_by);
+                    let vector_zoom = if app.get_vector_zoom() { 2 } else { 1 };
+                    let (bins, mut in_flight) =
+                        renderer.analyze_with_zoom(&view, st.develop.scope, weigh_by, vector_zoom);
                     // Folded away, the head shows no scope and no
                     // lamp: the bins are not drawn, and are asked for
                     // again as it unfolds (`head_unfolded`).
-                    if let Some((taken, bins)) = bins
+                    if let Some((taken, taken_zoom, bins)) = bins
                         && !app.get_head_folded()
                     {
-                        app.set_scope_picture(scope::draw(taken, bins));
+                        app.set_scope_picture(scope::draw_with_zoom(
+                            taken,
+                            bins,
+                            taken_zoom as f32,
+                        ));
                         clipping_read(&app, bins);
                     }
                     // The curve editor's histogram, while it shows: of
@@ -2788,6 +2790,7 @@ fn merged(
         filter_bar,
         filter_columns,
         filter_tabs,
+        filter_tabs_loupe,
         actual_pixels,
         keep_zoom,
         grid_wheel,
@@ -2833,6 +2836,7 @@ fn merged(
         hide_left,
         hide_right,
         hide_strip,
+        hide_grid_strip,
         sidebars,
         library_right_set,
         export_last_folder: _,
@@ -2869,6 +2873,7 @@ fn merged(
     settings.filter_bar = filter_bar;
     settings.filter_columns = filter_columns;
     settings.filter_tabs = filter_tabs;
+    settings.filter_tabs_loupe = filter_tabs_loupe;
     settings.actual_pixels = actual_pixels;
     settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
@@ -2921,6 +2926,7 @@ fn merged(
         settings.hide_left = hide_left;
         settings.hide_right = hide_right;
         settings.hide_strip = hide_strip;
+        settings.hide_grid_strip = hide_grid_strip;
         settings.sidebars = sidebars;
         settings.library_right_set = library_right_set;
     }
@@ -3147,6 +3153,7 @@ fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
 /// lens offer's answer, each written to the file when it changes —
 /// is put back from the file by the caller.
 pub(crate) fn remember(app: &App) -> settings::Settings {
+    let strips = crate::panes::strips(app);
     settings::Settings {
         shared: settings::Shared {
             export: read_sheet(app),
@@ -3224,11 +3231,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         } else {
             app.get_right_hidden()
         },
-        hide_strip: if app.get_lightbox() {
-            app.get_lightbox_strip_was()
-        } else {
-            app.get_strip_hidden()
-        },
+        hide_strip: strips.view,
+        hide_grid_strip: strips.grid,
         sidebars: crate::panes::folds(app),
         library_right_set: Some(app.get_library_right_set()),
         // The sizes stand while their panes are away, the lightbox's
@@ -3261,6 +3265,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as they are chosen; the caller keeps the file's.
         filter_columns: Vec::new(),
         filter_tabs: Vec::new(),
+        filter_tabs_loupe: Vec::new(),
         // Written as the tree's switch is flipped.
         folder_tree_subfolders: false,
         // Written as the profile list's switch is flipped.
@@ -3564,7 +3569,9 @@ pub(crate) fn land_pending(st: &mut State, app: &App) -> Landing {
         picture_up(&mut st.develop, landed);
         crate::panel::original::went_up(st, landed);
     }
-    let loupe = st.culling.cull.is_some() || standing_in(st).is_some();
+    // A pick on a share with nothing of its own in hand draws empty,
+    // through the loupe, rather than the develop of the frame before.
+    let loupe = crate::panel::cull::loupe_draws(st);
     if !loupe && let Some(landed) = &pending {
         let (w, h) = (landed.image.width(), landed.image.height());
         st.develop.source_size = (w, h);

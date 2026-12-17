@@ -94,8 +94,8 @@ pub use line::{
 pub use loader::{ForFrame, Loader, NoStores};
 pub use migration::migrate;
 pub use sections::{
-    Demosaic, Detail, DisplayCurve, LEARNED_CHROMA, Learned, Light, Noise, STRUCTURE, Sharpen,
-    Tone, WhiteBalance,
+    Demosaic, Detail, DisplayCurve, HotPixels, LEARNED_CHROMA, Learned, Light, Noise, STRUCTURE,
+    Sharpen, Tone, WhiteBalance,
 };
 pub use sidecar::{
     Asides, Bytes, Checked, CopyIs, FileStat, Floors, Listing, NotSaved, OnDisk, Placement,
@@ -153,7 +153,13 @@ pub const VERSION: u32 = 10;
 /// stop, so fur, grass, and needles at 1:1 are lifted as fine detail
 /// and not held back as edges, 2026-12-08. An edit with Texture at
 /// zero, global and in every mask, renders as at 7.
-pub const PROCESS: u32 = 8;
+///
+/// 9: the X-Trans chromatic aberration correction fits its shift as a
+/// lens's, and its guards also take a correction that grows the color
+/// difference by less than green changes there above its noise,
+/// 2026-12-15. A Bayer or monochrome file, or an X-Trans one with the
+/// correction off, renders as at 8.
+pub const PROCESS: u32 = 9;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
 /// test the one it sets for its thread.

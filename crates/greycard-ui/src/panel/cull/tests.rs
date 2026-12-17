@@ -47,7 +47,7 @@ fn a_launch_in_cull_takes_the_open_note_off_once_the_loupe_draws() {
             crate::testing::remove_dir_retry(&self.1);
         }
     }
-    let _unload = Unload(state.clone(), dir.clone());
+    let _unload = Unload(state.clone(), dir.to_path_buf());
     let restored = state.borrow().path_of(1).clone();
     assert_eq!(crate::open_note::start_in(&dir, Some(&restored)), None);
     let note = dir.join("opening");
@@ -81,9 +81,9 @@ struct Kept {
     state: Rc<Shared>,
     worker: Rc<Worker>,
     files: Vec<PathBuf>,
-    dir: PathBuf,
     choices: crate::panel::startup::Choices,
     _timer: slint::Timer,
+    dir: crate::testing::Scratch,
 }
 
 impl Drop for Kept {
@@ -984,7 +984,10 @@ fn leaving_culling_onto_an_x_trans_frame_shows_its_own_menu() {
     assert_eq!(st.open_mosaic(), OpenMosaic::Known(Mosaic::XTrans));
     assert_eq!(app.get_demosaic(), "markesteijn-3");
     let names: Vec<String> = app.get_demosaics().iter().map(|s| s.to_string()).collect();
-    assert_eq!(names, ["markesteijn-3", "markesteijn-1", "bilinear"]);
+    assert_eq!(
+        names,
+        ["markesteijn-3", "markesteijn-1", "mimizan", "bilinear"]
+    );
     assert_eq!(app.get_demosaic_hint(), "");
     // A frame nothing is known of yet: the menu rests.
     st.develop.mosaics.remove(&xtrans);
@@ -1195,6 +1198,114 @@ fn a_tile_s_edit_kept_anew_is_asked_for_again() {
             .any(|w| w.file == tile && !w.camera && w.size > 0),
         "{asked:?}"
     );
+}
+
+/// Compare on Developed's tile of a frame never edited: the reducer
+/// makes its picture at the edit the one-frame view opens it with, under
+/// that edit's key, so the two share what is kept; nothing is written
+/// beside it, and its thumbnail stays the camera's. An edited tile shows
+/// its own edit as before, and once Compare is left no tile is told.
+#[test]
+fn a_never_edited_tile_is_made_at_the_one_frame_view_s_edit() {
+    use crate::edited_pictures::{BIG, Picture, Shows};
+    use std::time::{Duration, Instant};
+    let dir = crate::testing::scratch_dir("never-edited-tile");
+    let files: Vec<PathBuf> = ["a.png", "b.png", "c.png"]
+        .iter()
+        .map(|name| {
+            let path = dir.join(name);
+            image::RgbImage::from_fn(300, 200, |x, y| {
+                image::Rgb([(30 + x / 6) as u8, (40 + y / 5) as u8, 50])
+            })
+            .save(&path)
+            .unwrap();
+            path
+        })
+        .collect();
+    let app = window(3);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let tx = std::sync::Mutex::new(tx);
+    let worker = Rc::new(Worker::new(move |o| {
+        let _ = tx.lock().unwrap().send(o);
+    }));
+    worker.set_thumb_cache(Some(
+        greycard_library::thumbs::Thumbs::at(
+            dir.join("thumbs"),
+            greycard_library::thumbs::DEFAULT_CAP,
+        )
+        .with_previews(BIG, greycard_library::thumbs::DEFAULT_PREVIEW_CAP),
+    ));
+    let state = crate::testing::state_with(&app, files.clone(), worker.clone());
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    let edited = worker.edited();
+    let (tile, frame, pinned, opens) = {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        // Each held as the one-frame view's read holds it, never edited.
+        for i in 0..files.len() {
+            st.sidecars[i] = crate::rows::from_disk_knowing(
+                &files[i],
+                st.window.sidecars(),
+                st.window.fresh(),
+                crate::rows::Ask::NOTHING,
+            )
+            .sidecar;
+        }
+        // Open in the editor as its own read holds it: the panel's edit
+        // is its line's, so leaving the editor saves nothing of it.
+        let open = st.sidecars[0].current().clone();
+        show_edit(&st, &open, &app, None);
+        st.develop.edit = open;
+        st.current = Some(0);
+        st.culling.show_developed = true;
+        crate::panel::browser::rebuild_browser(&mut st, &app);
+        crate::edited::note_list(&st, &worker);
+        enter_cull(&mut st, &app, 2);
+        let tile = *developed_tiles(&st)
+            .iter()
+            .find(|&&t| t != 0)
+            .expect("a tile beside");
+        let opens = st.line(tile).unwrap().current().clone();
+        (tile, st.key_of(tile).unwrap(), st.key_of(0).unwrap(), opens)
+    };
+    assert!(!crate::edited::held_edited(&state.borrow(), tile));
+    let hash = greycard_library::hash_file(&frame.path).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let key = loop {
+        if let Shows::Edit(key) = edited.shows_tile(&frame)
+            && edited.lookup(&hash, BIG, Shows::Edit(key)).is_some()
+        {
+            break key;
+        }
+        assert!(Instant::now() < deadline, "waiting for the tile's picture");
+        let _ = rx.recv_timeout(Duration::from_millis(100));
+    };
+    assert_eq!(
+        key,
+        edited.key_of(&frame.path, &opens),
+        "the one-frame view's"
+    );
+    assert_eq!(edited.picture(&frame).0, Picture::Camera, "its thumbnail's");
+    let mut beside: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "thumbs")
+        .collect();
+    beside.sort();
+    assert_eq!(beside, ["a.png", "b.png", "c.png"], "nothing written");
+    // An edited tile: its own edit's pictures.
+    assert!(edited.note(&pinned, true, None, None));
+    edited.settle_key(&pinned, "ab", 5, None);
+    assert_eq!(edited.shows_tile(&pinned), Shows::Edit(5));
+    // Out of Compare: no tile told.
+    {
+        let mut st = state.borrow_mut();
+        leave_cull(&mut st, &app, &worker, None);
+    }
+    assert_eq!(edited.shows_tile(&frame), Shows::Camera);
+    crate::WORKER.with(|w| *w.borrow_mut() = None);
+    assert!(worker.stop_all(Duration::from_secs(20)), "the worker stops");
+    crate::testing::remove_scratch(state, &dir);
 }
 
 /// The loupe's want of the frame on screen is marked so, and so never
@@ -2704,6 +2815,263 @@ fn with_the_zoom_kept_the_full_camera_picture_is_asked_only_where_it_shows() {
         deliver_preview(&app, loaded);
         assert_eq!(pushed_whole(&state.borrow(), from), want, "{what}");
     }
+}
+
+/// The local preview of `file`, `w` by `h`, as a decode thread
+/// delivers one.
+fn local_preview(st: &State, file: usize, (w, h): (u32, u32)) -> cull::Loaded {
+    let thumb = greycard_library::thumbs::Thumb {
+        width: w,
+        height: h,
+        rgb: vec![0; (w * h * 3) as usize],
+    };
+    cull::Loaded::Ok {
+        file,
+        frame: st.key_of(file).unwrap(),
+        size: 1024,
+        preview: Arc::new(cull::Preview::local(thumb, false)),
+    }
+}
+
+/// A window of four frames, frame 0 developed, their folder a network
+/// share when `share`, and frame 1 standing in from its row with a
+/// local preview to ask by, its sidecar still to read.
+fn pick_window(dir: &str, share: bool) -> (App, Rc<Shared>, Rc<Worker>) {
+    let (app, state, worker) = developed_window(4, Some(dir));
+    {
+        let mut st = state.borrow_mut();
+        let folder = st.path_of(1).parent().unwrap().to_path_buf();
+        if share {
+            st.views.library.remote.push((folder, "nfs4".into()));
+        }
+        st.from_row = (0..4).map(|_| crate::rows::FromRow::read()).collect();
+        st.from_row[1] = crate::rows::FromRow {
+            read: false,
+            key: Some(("hash".into(), 7)),
+            ..crate::rows::FromRow::read()
+        };
+        st.culling.prefetch.record();
+    }
+    (app, state, worker)
+}
+
+/// A pick whose sidecar is still being read (issue 615) asks for its
+/// own picture at the pick, not when the read lands, its local preview
+/// ahead of the file on a network share. The picture before stays
+/// while that local ask is out, as it does on a local disk for the
+/// moment a decode takes; once the local ask comes back with nothing
+/// the view goes empty, its line with it, rather than keep another
+/// frame's picture through the read over the share. A frame with no
+/// local preview to ask is empty at once. Its own picture stands in as
+/// it comes, and comes down when its develop lands.
+#[test]
+fn a_pick_on_a_share_shows_its_own_picture_or_none() {
+    for share in [true, false] {
+        let what = if share { "share" } else { "local" };
+        let (app, state, worker) = pick_window("share-pick", share);
+        // Frame 2 opened, its local preview standing in for its develop.
+        app.invoke_select(2);
+        let loaded = local_preview(&state.borrow(), 2, (8, 6));
+        deliver_preview(&app, loaded);
+        assert_eq!(standing_in(&state.borrow()), Some(2), "{what}");
+        assert_ne!(app.get_placeholder_status(), "", "{what}: frame 2's line");
+        app.invoke_select(1);
+        {
+            let st = state.borrow();
+            assert_eq!(
+                st.views.pick_pending.as_ref(),
+                Some(st.path_of(1)),
+                "{what}: its sidecar on its way"
+            );
+            assert_eq!(
+                st.culling.placeholder.as_ref().map(|w| w.file),
+                Some(1),
+                "{what}: its own picture waited on from the pick"
+            );
+            let local: Vec<bool> = st
+                .culling
+                .prefetch
+                .asked()
+                .iter()
+                .map(|w| w.from != cull::Source::File)
+                .collect();
+            let want = if share {
+                vec![true, false]
+            } else {
+                vec![false]
+            };
+            assert_eq!(local, want, "{what}: the local preview first on a share");
+            assert_eq!(
+                standing_in(&st),
+                Some(2),
+                "{what}: frame 2's picture stays while the local ask is out"
+            );
+            assert!(!waits_bare(&st), "{what}");
+        }
+        if !share {
+            continue;
+        }
+        // No local preview kept: empty from now, the file still to come.
+        let frame = state.borrow().key_of(1).unwrap();
+        deliver_preview(&app, cull::Loaded::NoPreview { file: 1, frame });
+        {
+            let st = state.borrow();
+            assert_eq!(st.culling.placeholder.as_ref().map(|w| w.file), Some(1));
+            assert_eq!(standing_in(&st), None, "frame 2's picture down");
+            assert!(waits_bare(&st), "empty");
+        }
+        assert_eq!(app.get_placeholder_status(), "", "frame 2's line gone");
+        assert!(
+            crate::panel::startup::land_pending(&mut state.borrow_mut(), &app).loupe,
+            "drawn empty by the loupe, not frame 0's develop"
+        );
+        // Its own picture as it comes.
+        let loaded = local_preview(&state.borrow(), 1, (8, 6));
+        deliver_preview(&app, loaded);
+        assert_eq!(standing_in(&state.borrow()), Some(1), "its own preview up");
+        // The read lands, the open goes out, and its develop lands.
+        {
+            let mut st = state.borrow_mut();
+            st.from_row[1].read = true;
+            crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+        }
+        let generation = state.borrow().develop.generation;
+        crate::panel::deliver::deliver(&app, developed(generation, (6000, 4000)));
+        draw(&app, &state);
+        {
+            let st = state.borrow();
+            assert!(
+                st.culling.placeholder.is_none(),
+                "the develop took the wait down"
+            );
+            assert!(!loupe_draws(&st));
+        }
+        // Frame 3, with no local preview to ask: empty at once, its
+        // line cleared of frame 1's.
+        app.invoke_select(2);
+        assert_eq!(
+            standing_in(&state.borrow()),
+            Some(2),
+            "frame 2's kept preview"
+        );
+        assert_ne!(app.get_placeholder_status(), "", "frame 2's line");
+        app.invoke_select(3);
+        let st = state.borrow();
+        assert_eq!(st.current, Some(3));
+        assert_eq!(standing_in(&st), None, "no picture carried");
+        assert!(waits_bare(&st), "empty at once");
+        drop(st);
+        assert_eq!(app.get_placeholder_status(), "", "no stale line");
+    }
+}
+
+/// With the zoom kept between frames, a pick on a share whose local
+/// preview stands in at the zoom carried keeps that view when its
+/// sidecar's read lands and the open goes out: the picture is not put
+/// up a second time, fitted.
+#[test]
+fn with_the_zoom_kept_a_picks_read_landing_keeps_the_view() {
+    let (app, state, worker) = pick_window("share-pick-zoom", true);
+    app.set_keep_zoom(true);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 1.0;
+        st.develop.center = (4500.0, 1000.0);
+    }
+    app.invoke_select(1);
+    let loaded = local_preview(&state.borrow(), 1, (1500, 1000));
+    deliver_preview(&app, loaded);
+    lay_out_stand_in(&app, &state);
+    let before = view_of(&state);
+    assert_eq!(before.0, 1.0, "at the zoom carried");
+    {
+        let mut st = state.borrow_mut();
+        st.from_row[1].read = true;
+        crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+    }
+    assert_eq!(standing_in(&state.borrow()), Some(1));
+    lay_out_stand_in(&app, &state);
+    near_view(view_of(&state), before, "after the read landed");
+}
+
+/// A pick's picture standing in when its read lands is kept only if
+/// the sidecar read leaves it one that may stand in: a camera JPEG cut
+/// to the camera's frame, up while the row stood in, gives way to the
+/// whole picture once the sidecar says the frame has a crop of its own.
+#[test]
+fn a_picks_cut_picture_gives_way_when_its_read_brings_a_crop() {
+    let (app, state, worker) = pick_window("share-pick-cut", true);
+    app.invoke_select(1);
+    let mut cut = cull::Preview::new(8, 6, vec![0; 8 * 6 * 4], (6000, 4000), false);
+    cut.cut = true;
+    let loaded = cull::Loaded::Ok {
+        file: 1,
+        frame: state.borrow().key_of(1).unwrap(),
+        size: 1024,
+        preview: Arc::new(cut),
+    };
+    deliver_preview(&app, loaded);
+    assert_eq!(standing_in(&state.borrow()), Some(1), "the cut picture up");
+    // The read lands: the sidecar holds a crop.
+    {
+        let mut st = state.borrow_mut();
+        st.from_row[1].read = true;
+        let mut edit = st.line(1).unwrap().current().clone();
+        edit.geometry.crop = Some(greycard_edit::geometry::Crop {
+            x: 0.0,
+            y: 0.0,
+            w: 0.5,
+            h: 1.0,
+        });
+        st.line_mut(1).unwrap().record(edit);
+        crate::panel::browser::open_frame(&mut st, &app, &worker, 1);
+    }
+    let st = state.borrow();
+    let asked = st.culling.prefetch.asked();
+    assert!(
+        !asked.is_empty() && asked.iter().all(|w| w.file == 1 && w.whole),
+        "the whole picture asked for: {asked:?}"
+    );
+    assert!(
+        !st.culling.placeholder.as_ref().unwrap().up(),
+        "waiting on it"
+    );
+}
+
+/// On a share a picture held goes up at once, before the open has said
+/// the frame's size (which comes over the share); when the size comes,
+/// the view and the line under it are the frame's, not the copy's.
+#[test]
+fn on_a_share_a_held_picture_goes_up_before_the_size() {
+    let (app, state, _worker) = pick_window("share-held-size", true);
+    {
+        let mut st = state.borrow_mut();
+        let thumb = greycard_library::thumbs::Thumb {
+            width: 8,
+            height: 6,
+            rgb: vec![0; 8 * 6 * 3],
+        };
+        let hold = st
+            .culling
+            .hold
+            .get_or_insert_with(|| Cull::new("".into(), 1500));
+        hold.cache.insert(2, Arc::new(cull::Preview::edited(thumb)));
+    }
+    app.invoke_select(2);
+    assert_eq!(standing_in(&state.borrow()), Some(2), "up before the size");
+    lay_out_stand_in(&app, &state);
+    assert_eq!(state.borrow().develop.image_size, (8, 6), "the copy's size");
+    open_said(&app, &state, 2, (6000, 4000));
+    assert_eq!(
+        state.borrow().develop.image_size,
+        (6000, 4000),
+        "the frame's"
+    );
+    let line = app.get_placeholder_status();
+    assert!(
+        line.contains("6000"),
+        "the line says the frame's size: {line}"
+    );
 }
 
 /// A fit asked for while the frame stepped to develops is the view
@@ -4788,7 +5156,7 @@ fn the_flag_chips_say_their_flags_in_the_window_language() {
     assert_ne!(said[0], "Unflagged", "French has a word for Unflagged");
     assert_ne!(said[2], "Rejected", "French has a word for Rejected");
     // The toolbar's Attribute section open.
-    app.set_filter_attribute_open(true);
+    app.set_loupe_attribute_open(true);
     crate::testing::settle(&app);
     let chips: std::collections::BTreeSet<String> =
         ElementHandle::find_by_element_id(&app, "FlagTray::flag-item")
@@ -4879,6 +5247,130 @@ fn the_filters_toggles_turn_their_sections_on_and_off_alone() {
     crate::testing::settle(&app);
     assert!(state.borrow().views.filter.is_empty());
     assert!(!app.global::<FilterState>().get_attribute_in_force());
+}
+
+/// The filter's sections opened over the grid stay shut over the
+/// Loupe and are there again back in the grid; those opened over the
+/// Loupe are its own and the grid's are left as they were. The filter
+/// in force is one for both, and its toggle says so with its section
+/// shut. The lightbox's sheet goes with the grid, its loupe with the
+/// Loupe.
+#[test]
+fn the_grids_filter_sections_are_not_the_loupes() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (state, _worker) = state_for(&app, folder(3));
+    state.borrow_mut().sidecars[0].meta.flag = meta::Flag::Pick;
+    app.invoke_select(0);
+    press(&app, "g");
+    assert!(app.get_grid_open());
+    crate::testing::settle(&app);
+    let tab = |name: &str| {
+        ElementHandle::find_by_element_id(&app, &format!("LibraryBar::{name}-tab"))
+            .find(|e| e.size().height > 0.0)
+            .unwrap_or_else(|| panic!("the {name} toggle"))
+    };
+    let shut = app.get_library_bar_h();
+    tab("attribute").invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    let grid = app.get_library_bar_h();
+    assert!(grid > shut, "Attribute open over the grid");
+    let pick = meta::Flag::ALL
+        .iter()
+        .position(|f| *f == meta::Flag::Pick)
+        .unwrap() as i32;
+    app.global::<FilterState>().invoke_flag_toggled(pick, false);
+    // Return opens the Loupe on the frame chosen.
+    press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(!app.get_grid_open());
+    assert_eq!(app.get_library_bar_h(), shut, "shut over the Loupe");
+    assert!(!app.get_filter_metadata_shown());
+    assert_eq!(
+        tab("attribute").accessible_description().as_deref(),
+        Some("in use"),
+        "the filter in force said with its section shut"
+    );
+    assert!(!state.borrow().views.filter.is_empty(), "the same filter");
+    // Text opened over the Loupe is the Loupe's alone.
+    tab("text").invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert!(app.get_library_bar_h() > shut);
+    assert!(app.get_loupe_text_open() && !app.get_filter_text_open());
+    press(&app, "g");
+    crate::testing::settle(&app);
+    assert!(app.get_grid_open());
+    assert_eq!(app.get_library_bar_h(), grid, "the grid's, as it was");
+    assert!(!app.get_loupe_attribute_open());
+    // The lightbox's sheet is the grid's; its loupe is the Loupe's.
+    press(&app, "l");
+    crate::testing::settle(&app);
+    assert!(app.get_lightbox() && app.get_grid_open());
+    assert_eq!(app.get_library_bar_h(), grid, "the lightbox's sheet");
+    press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(app.get_lightbox_loupe() && !app.get_grid_open());
+    let text_only = app.get_library_bar_h();
+    assert!(text_only > shut && text_only != grid, "the Loupe's Text");
+    tab("text").invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert_eq!(app.get_library_bar_h(), shut, "Text shut in the loupe");
+    press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(app.get_lightbox() && app.get_grid_open());
+    assert_eq!(app.get_library_bar_h(), grid, "back on the sheet");
+    assert!(app.get_filter_attribute_open() && !app.get_loupe_text_open());
+}
+
+/// The Metadata columns are counted once a time they come on screen:
+/// once for their toggle; once as the Loupe, whose set alone has them
+/// open, comes from the grid; and never in Develop, where the bar is
+/// away, rating or not, until Library's bar is back.
+#[test]
+fn the_metadata_columns_are_counted_once_and_only_on_screen() {
+    use crate::panel::filter_columns::COLUMN_PASSES;
+    use i_slint_backend_testing::ElementHandle;
+    let passes = || COLUMN_PASSES.with(|n| n.replace(0));
+    let app = window(3);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let (_state, _worker) = state_for(&app, folder(3));
+    app.invoke_select(0);
+    press(&app, "g");
+    crate::testing::settle(&app);
+    passes();
+    ElementHandle::find_by_element_id(&app, "LibraryBar::metadata-tab")
+        .find(|e| e.size().height > 0.0)
+        .expect("the Metadata toggle")
+        .invoke_accessible_default_action();
+    crate::testing::settle(&app);
+    assert!(app.get_filter_metadata_shown());
+    assert_eq!(passes(), 1, "a toggle counts once");
+    // Shut in the grid, open in the Loupe's set alone.
+    app.set_filter_metadata_open(false);
+    app.set_loupe_metadata_open(true);
+    crate::testing::settle(&app);
+    passes();
+    press(&app, Key::Return);
+    crate::testing::settle(&app);
+    assert!(!app.get_grid_open() && app.get_filter_metadata_shown());
+    assert_eq!(passes(), 1, "counted as the Loupe came");
+    assert!(app.global::<FilterState>().get_columns().row_count() > 0);
+    // Develop: the bar is away, and so are the counts.
+    app.set_culling(false);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_workspace(), "develop");
+    assert!(!app.get_filter_metadata_shown());
+    app.invoke_meta_key("3".into());
+    app.invoke_meta_key("p".into());
+    crate::testing::settle(&app);
+    assert_eq!(passes(), 0, "nothing counted in Develop");
+    app.set_culling(true);
+    crate::testing::settle(&app);
+    assert!(app.get_filter_metadata_shown());
+    assert_eq!(passes(), 1, "counted with the bar back");
 }
 
 /// A star that takes the frame on screen out of the filtered list
@@ -5428,16 +5920,9 @@ fn the_filter_key_opens_the_grid_from_the_loupe() {
 /// and b.tif in its rejects folder flagged reject, a's sidecar
 /// beside it with an XMP, b's under the hidden folder. The scratch
 /// folder, the shoot, and the three frames in that order.
-fn shoot_with_rejects(what: &str) -> (PathBuf, PathBuf, Vec<PathBuf>) {
+fn shoot_with_rejects(what: &str) -> (crate::testing::Scratch, PathBuf, Vec<PathBuf>) {
     use greycard_library::fixture::{A7, R5, R6, write_frame};
-    let dir = std::env::temp_dir().join(format!(
-        "greycard-ui-back-{what}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let dir = crate::testing::Scratch::new(&format!("ui-back-{what}"));
     let shoot = dir.join("shoot");
     let rejects = cull::rejects_dir(&shoot);
     std::fs::create_dir_all(&rejects).unwrap();
@@ -6139,7 +6624,8 @@ fn an_edited_frame_and_one_untouched(what: &str) -> (PathBuf, Vec<PathBuf>) {
     use greycard_library::fixture::{A7, R5, write_frame};
     let dir = crate::testing::scratch_dir(&format!("ui-cull-quit-{what}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let dir = dunce::canonicalize(&dir).unwrap();
+    // Canonical already; the callers remove it.
+    let dir = dir.keep();
     let files = vec![dir.join("a.tif"), dir.join("b.tif")];
     write_frame(&files[0], &R5, 1);
     write_frame(&files[1], &A7, 2);
@@ -7457,7 +7943,12 @@ fn read_landed(path: &Path) {
 fn cull_on_files(
     what: &str,
     files: &[&[u8]],
-) -> (App, Rc<Shared>, Rc<crate::worker::Worker>, PathBuf) {
+) -> (
+    App,
+    Rc<Shared>,
+    Rc<crate::worker::Worker>,
+    crate::testing::Scratch,
+) {
     let dir = crate::testing::scratch_dir(what);
     let names: Vec<PathBuf> = files
         .iter()

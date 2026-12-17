@@ -4493,12 +4493,36 @@ pub(crate) mod tests {
         out
     }
 
+    /// A catalog being written, in one transaction, committed when this
+    /// is dropped: a statement outside one is a commit of its own, each
+    /// a wait on the disk. Drop it before the catalog is read by path.
+    pub(crate) struct Building(Connection);
+
+    impl std::ops::Deref for Building {
+        type Target = Connection;
+
+        fn deref(&self) -> &Connection {
+            &self.0
+        }
+    }
+
+    impl Drop for Building {
+        fn drop(&mut self) {
+            let committed = self.0.execute_batch("COMMIT;");
+            // A second panic would hide the test's own.
+            if !std::thread::panicking() {
+                committed.expect("the test's catalog committed");
+            }
+        }
+    }
+
     /// A catalog of the tables the import reads, in their columns, at
-    /// `schema`, empty.
-    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Connection {
-        let db = Connection::open(path).unwrap();
+    /// `schema`, empty, and open to be written.
+    pub(crate) fn empty_catalog(path: &Path, schema: &str) -> Building {
+        let db = Building(Connection::open(path).unwrap());
         db.execute_batch(
-            "CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
+            "BEGIN;
+             CREATE TABLE Adobe_variablesTable (id_local INTEGER PRIMARY KEY, name, value);
              CREATE TABLE AgLibraryRootFolder (id_local INTEGER PRIMARY KEY, id_global,
                  absolutePath, name, relativePathFromCatalog);
              CREATE TABLE AgLibraryFolder (id_local INTEGER PRIMARY KEY, id_global, parentId,
@@ -4668,7 +4692,7 @@ pub(crate) mod tests {
     }
 
     struct Setup {
-        dir: PathBuf,
+        dir: greycard_core::testing::Scratch,
         catalog: PathBuf,
         here: PathBuf,
         options: Options,
@@ -5807,7 +5831,10 @@ pub(crate) mod tests {
     /// the develop settings given, written by an import: where it is,
     /// where its frames are, and the report. Large enough that a 5
     /// degree turn of the whole frame runs well past the edge.
-    fn past_edge_shoot(what: &str, frames: &[(&str, String)]) -> (PathBuf, PathBuf, Report) {
+    fn past_edge_shoot(
+        what: &str,
+        frames: &[(&str, String)],
+    ) -> (greycard_core::testing::Scratch, PathBuf, Report) {
         let dir = scratch(&format!("lrcat-{what}"));
         let catalog = dir.join("Past.lrcat");
         let here = dir.join("photos");

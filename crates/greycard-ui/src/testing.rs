@@ -10,7 +10,7 @@ use crate::{App, Shared, State, Thumb, grid, install_callbacks};
 mod by_label;
 
 // The helpers the render crate's tests share with these.
-pub(crate) use greycard_engine::testing::{linear_dng, monochrome_dng, scratch_dir};
+pub(crate) use greycard_engine::testing::{Scratch, linear_dng, monochrome_dng, scratch_dir};
 pub(crate) use greycard_render::testing::{bar_png, remove_dir_retry};
 
 thread_local! {
@@ -133,6 +133,9 @@ pub(crate) const TOP_BAR: f32 = 40.0;
 
 /// Height of Library's toolbar with no filter section open.
 pub(crate) const LIBRARY_BAR: f32 = 40.0;
+
+/// Height of the filmstrip header bar.
+pub(crate) const STRIP_BAR: f32 = 34.0;
 
 /// An App with a folder of eleven frames on it, shown and
 /// focused, on a backend that opens no window.

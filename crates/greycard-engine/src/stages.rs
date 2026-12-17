@@ -291,6 +291,26 @@ impl Facts {
             && !self.file_corrects().chromatic_aberration
     }
 
+    /// Whether the develop has a hot pixel repair to set on this frame,
+    /// as `balanced_samples` decides: an RGB Bayer or X-Trans mosaic,
+    /// or a monochrome sensor's plane that no merge of ours made. A
+    /// rendered picture, a linear raw, a merge, and any other mosaic do
+    /// not: the window greys the choice on them, its setting kept.
+    pub fn repairs_hot_pixels(&self) -> bool {
+        match &self.input {
+            InputKind::Raw {
+                pattern: Some(p), ..
+            } => p.is_rgb() && greycard_core::develop::hotpixels::repairs(p),
+            InputKind::Raw {
+                pattern: None,
+                merged,
+                monochrome,
+                ..
+            } => *monochrome && !*merged,
+            _ => false,
+        }
+    }
+
     /// Why the frame takes no learned highlight fill (notes §719 §7),
     /// for the log; none when it takes it: a 2x2 Bayer mosaic of the
     /// camera's own. A rendered picture, a raw with no mosaic (a linear
@@ -723,6 +743,7 @@ impl Stage {
             | Stage::LocalContrast(_)
             | Stage::Dehaze(_)
             | Stage::Effects(_)
+            | Stage::Film(_)
             | Stage::Sharpen(..) => true,
             Stage::Lens(c) => c.iter().any(LensCorrection::moves),
             _ => false,
@@ -731,8 +752,8 @@ impl Stage {
 
     /// Whether the stage has a device version that takes a picture in
     /// memory and hands one back: the CA, the profiled denoise, the lens
-    /// when it moves a pixel, the defringe, the lens blur, and a
-    /// demosaic with a device version. Every walk with a device runs
+    /// when it moves a pixel, the defringe, the lens blur, the film, and
+    /// a demosaic with a device version. Every walk with a device runs
     /// these there ([`crate::walk::plan`]).
     pub fn in_memory_on_device(&self) -> bool {
         match self {
@@ -740,15 +761,16 @@ impl Stage {
             | Stage::Denoise(_)
             | Stage::Lens(_)
             | Stage::Defringe(_)
-            | Stage::LensBlur(_) => self.device(),
+            | Stage::LensBlur(_)
+            | Stage::Film(_) => self.device(),
             _ => self.demosaics_on_device(),
         }
     }
 
     /// Whether the stage is a demosaic with a device version: every one
-    /// but bilinear. The viewport, the prefetch, and the export run
-    /// it there, so a base the one makes is the same demosaic the others
-    /// would.
+    /// but bilinear and Mimizan. The viewport, the prefetch, and the
+    /// export run it there, so a base the one makes is the same demosaic
+    /// the others would.
     pub fn demosaics_on_device(&self) -> bool {
         matches!(
             self,
@@ -2509,6 +2531,22 @@ mod tests {
             }
             f
         };
+        // The hot pixel repair's frames, on the same cases.
+        for (what, facts, repairs) in [
+            ("Bayer", raw(0), true),
+            ("X-Trans", xtrans(), true),
+            ("linear", linear(), false),
+            ("monochrome", monochrome(), true),
+            ("quad", quad(), false),
+            ("picture", picture(0), false),
+        ] {
+            assert_eq!(facts.repairs_hot_pixels(), repairs, "{what}");
+        }
+        let mut merged_plane = monochrome();
+        if let InputKind::Raw { merged, .. } = &mut merged_plane.input {
+            *merged = true;
+        }
+        assert!(!merged_plane.repairs_hot_pixels(), "a merged plane");
         let cases: [(&str, Facts, &str); 6] = [
             (
                 "X-Trans",
@@ -2927,6 +2965,18 @@ mod tests {
         assert!(matches!(
             stage,
             Step::Op(Stage::Demosaic(DemosaicMethod::Markesteijn3, _))
+        ));
+        let (on, stage) = place(
+            &with(Demosaic::Mimizan),
+            &Purpose::Viewport,
+            &xtrans(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(on, Place::Cpu, "Mimizan has no device version");
+        assert!(matches!(
+            stage,
+            Step::Op(Stage::Demosaic(DemosaicMethod::Mimizan, _))
         ));
     }
 

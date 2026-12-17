@@ -2622,9 +2622,10 @@ fn the_shape_buttons_and_new_mask_each_appear_once() {
 fn the_mode_row_is_hidden_until_the_mask_has_a_shape() {
     let empty = window(1);
     // The tall desktop window the test was written at.
-    empty
-        .window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    empty.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        950.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&empty, Vec::new());
     empty.set_panel_tab("Masks".into());
     empty.invoke_new_mask();
@@ -2635,9 +2636,10 @@ fn the_mode_row_is_hidden_until_the_mask_has_a_shape() {
 
     let with_shape = window(1);
     // The tall desktop window the test was written at.
-    with_shape
-        .window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    with_shape.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        950.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&with_shape, Vec::new());
     with_shape.set_panel_tab("Masks".into());
     with_shape.invoke_new_mask();
@@ -3627,8 +3629,10 @@ fn placed_id(app: &App, id: &str) -> Vec<(slint::LogicalPosition, slint::Logical
 fn the_adjustments_list_stays_in_reach_from_far_down_the_tab() {
     let app = window(1);
     // Tall enough for all three rows in sight.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        900.0 + crate::testing::STRIP_BAR,
+    ));
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
     app.set_panel_tab("Masks".into());
     app.invoke_new_mask();
@@ -3676,8 +3680,10 @@ fn a_long_adjustments_list_scrolls_inside_itself() {
     let app = window(1);
     // A tall desktop window, the whole of the mask's section on it
     // with Refine edge under the toggles.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 1000.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        1000.0 + crate::testing::STRIP_BAR,
+    ));
     let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
     app.set_panel_tab("Masks".into());
     settle_layout(&app);
@@ -3863,8 +3869,11 @@ fn the_masks_sections_keep_their_room_under_the_list() {
         app.invoke_target_changed(1);
         for height in [720.0, 768.0, 800.0, 900.0, 1000.0] {
             let what = format!("{masks} masks at {height} px");
-            app.window()
-                .set_size(slint::LogicalSize::new(1500.0, height));
+            // The panel's room at each height, the strip's bar added.
+            app.window().set_size(slint::LogicalSize::new(
+                1500.0,
+                height + crate::testing::STRIP_BAR,
+            ));
             app.set_panel_scroll(0.0);
             settle_layout(&app);
             let one = |id: &str| {
@@ -4529,8 +4538,10 @@ fn a_hovered_masks_row_lights_its_mask() {
     use slint::platform::WindowEvent;
     let app = window(1);
     // Tall enough for all three rows in sight.
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    app.window().set_size(slint::LogicalSize::new(
+        1500.0,
+        900.0 + crate::testing::STRIP_BAR,
+    ));
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
     {
         let mut st = state.borrow_mut();
@@ -5092,7 +5103,7 @@ fn a_depth_shape_without_its_model_offers_the_fetch_and_is_not_failed() {
 fn a_subject_added_and_declined(
     name: &str,
     more: &[&str],
-) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+) -> Option<(App, Rc<Shared>, crate::testing::Scratch)> {
     let (app, state, dir) = a_mask_with_no_models(name)?;
     for kind in more {
         app.invoke_add_shape((*kind).into(), "Add".into());
@@ -5249,7 +5260,7 @@ fn a_declined_download_leaves_the_mask_its_other_shapes() {
 /// A window on the Masks tab with a new mask chosen and no model in
 /// the store, for a shape's button to be pressed in. Nothing where the
 /// runtime cannot be had at all.
-fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, std::path::PathBuf)> {
+fn a_mask_with_no_models(name: &str) -> Option<(App, Rc<Shared>, crate::testing::Scratch)> {
     let dir = crate::testing::scratch_dir(name);
     let app = window(1);
     let (state, _worker) = crate::testing::state_for(&app, Vec::new());
