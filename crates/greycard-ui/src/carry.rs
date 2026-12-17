@@ -188,10 +188,10 @@ impl Checks {
         if !self.offered(section) {
             return;
         }
-        if let Some(i) = Section::ALL.iter().position(|x| *x == section) {
-            if let Some(j) = section.parts().position(|p| p == part) {
-                self.on[i][j] = on;
-            }
+        if let Some(i) = Section::ALL.iter().position(|x| *x == section)
+            && let Some(j) = section.parts().position(|p| p == part)
+        {
+            self.on[i][j] = on;
         }
     }
 
