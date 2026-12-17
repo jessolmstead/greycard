@@ -170,6 +170,10 @@ fn open(sheet: Sheet, height: f32) -> Opened {
                         name: (*g).into(),
                         text: format!("{g}: 40 frames").into(),
                         checked: true,
+                        can_name: false,
+                        custom_name: "".into(),
+                        name_error: "".into(),
+                        editing_name: false,
                     })
                     .collect::<Vec<_>>(),
             ));
@@ -840,7 +844,7 @@ fn every_panel_choice_is_off_the_walk_in_the_source() {
         }
     }
     // The Negative section's film-type choice is one more.
-    assert_eq!(panel, 22, "the panel's choices");
+    assert_eq!(panel, 23, "the panel's choices");
     assert!(uses.len() > panel + 20, "{} choices in all", uses.len());
 }
 

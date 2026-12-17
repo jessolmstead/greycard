@@ -711,13 +711,13 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if let (Some(f), Some(i)) = (frame.as_ref(), st.current)
                 && let Some(line) = st.line(i)
                 && !line.recorded()
-                && line.current().lift != greycard_edit::baseline::lift(f.shot.exposure_lift)
+                && line.current().lift != greycard_edit::baseline::FrameStart::of_frame(f).lift
             {
                 tracing::warn!(
                     "{}: its line starts at a lift of {:?}, the frame decoded says {:?}",
                     st.path_at(i).map(|p| file_name(p)).unwrap_or_default(),
                     line.current().lift,
-                    f.shot.exposure_lift
+                    greycard_edit::baseline::FrameStart::of_frame(f).lift
                 );
             }
             if let Some(b) = blend
@@ -771,6 +771,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             let takes = highlight_fill_takes(frame.as_deref());
             st.develop.fill_takes = Some(takes);
             app.set_highlight_fill_takes(takes);
+            // The hot pixel choice stands down where the develop has no
+            // repair to set (a linear file, a merge, another mosaic),
+            // its setting kept.
+            app.set_hot_pixels_takes(
+                frame.as_ref().is_some_and(|f| {
+                    greycard_engine::stages::Facts::raw(f, 0).repairs_hot_pixels()
+                }),
+            );
             st.develop.frame = frame.zip(profile);
             crate::panel::color::learn_monochrome(&mut st, app);
             // The camera the file names, and what the profile
@@ -952,6 +960,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 return;
             }
             st.develop.settle_for = settles.then_some(generation);
+            // In full, whatever was asked: nothing is owed after it.
+            if !matches!(image, crate::worker::Developed::Reduced { .. }) {
+                st.develop.held_reduced.owed = None;
+            }
             if st.culling.cull.is_some() {
                 // Culling takes the develop and not its planes: a mask's
                 // Detail asks again when the panel is back.
@@ -3238,6 +3250,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
+                }
+                Some(crate::jobs::Kind::Previews) => {
+                    crate::panel::local_previews::stop(&mut state.borrow_mut(), &app);
                 }
                 _ => {}
             }

@@ -85,7 +85,10 @@ pub const DEVELOP_RECIPE: u32 = 8;
 /// 8: Texture's wider epsilon and soft knee, by the engine's recipes
 /// (0x800f and 0x8010), as at 3: the Detail section is past the masks'
 /// tap.
-pub const PROCESS_KEYED: u32 = 8;
+/// 9: the X-Trans CA's shift fitted as a lens and its guards widened
+/// above green's noise, by the engine's recipes (0x8011 and 0x8012), as
+/// at 7.
+pub const PROCESS_KEYED: u32 = 9;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]
 /// rather than a recipe, each with the version raised for it: the
@@ -148,6 +151,16 @@ pub const ASPECT_FRAME: &str = "aspect-frame-1";
 /// a newer build that has that version keys it apart from the picture
 /// kept here. 1: the first, 2026-11-19.
 pub const HIGHLIGHT_FILL: &str = "highlight-fill-1";
+
+/// The aggressive hot pixel repair, by version: taken into the key of
+/// an edit that asks for it ([`crate::HotPixels::Aggressive`]), so the
+/// pictures kept of such an edit are made again when it changes, and
+/// those of every other edit are kept. The normal repair is the
+/// pipeline's own, under [`DEVELOP_RECIPE`]. 1: the gate falling to
+/// four sigmas on a frame dense with defects, a defect's bleed not
+/// sparing it, and a defect of several sites of one color taken,
+/// 2026-12-13.
+pub const HOT_PIXELS_AGGRESSIVE: &str = "hot-pixels-aggressive-1";
 
 /// The crop in force at a size other than the source's, by version:
 /// taken into the key of an edit whose crop could come out otherwise
@@ -465,6 +478,11 @@ impl Edit {
             hasher.update(b"highlight fill\0");
             hasher.update(&(HIGHLIGHT_FILL.len() as u64).to_le_bytes());
             hasher.update(HIGHLIGHT_FILL.as_bytes());
+        }
+        if self.hot_pixels == crate::HotPixels::Aggressive {
+            hasher.update(b"hot pixels aggressive\0");
+            hasher.update(&(HOT_PIXELS_AGGRESSIVE.len() as u64).to_le_bytes());
+            hasher.update(HOT_PIXELS_AGGRESSIVE.as_bytes());
         }
         if let Some(look_read) = look_read.filter(|_| !self.look_lut.lut.is_none()) {
             hasher.update(b"look read\0");

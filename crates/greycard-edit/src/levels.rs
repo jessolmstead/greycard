@@ -134,6 +134,14 @@ pub const LEVELS: &[Level] = &[
         name: "film",
         holds: |e| !e.film.is_default(),
     },
+    // 2026-12-13: the hot pixel repair off or aggressive. A build at 21
+    // runs the normal repair, which is another picture on a frame with
+    // defects, and would drop the choice.
+    Level {
+        level: 22,
+        name: "hot_pixels",
+        holds: |e| !e.hot_pixels.is_normal(),
+    },
     // The Negative section, on and converting: a build without it
     // reads the frame as a positive and would drop the section on
     // a write, so the level is held whenever the section is on,
@@ -151,6 +159,32 @@ pub const LEVELS: &[Level] = &[
             e.negative.enabled
                 && !matches!(e.negative.film_type.known(), crate::NegativeKind::Slide)
         },
+    },
+    // 2026-12-15: the Mimizan demosaic chosen. An earlier build reads the
+    // name as its default (`newer_loose`), develops the frame with
+    // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
+    // the default over it. 23 and 24 are promised (`PROMISED`, in the
+    // tests).
+    Level {
+        level: 25,
+        name: "Demosaic::Mimizan",
+        holds: |e| e.demosaic == crate::Demosaic::Mimizan,
+    },
+    // 2026-12-16: a vignette's center off the frame's middle. An earlier
+    // build draws the vignette about the middle and would drop it.
+    Level {
+        level: 26,
+        name: "vignette.center",
+        holds: |e| e.vignette.center != crate::vignette::MIDDLE,
+    },
+    // 2026-12-16: a lift under zero, which a DNG's own
+    // `BaselineExposure` under its body's number gives a new edit of it
+    // (`baseline::file_lift`). A build at 25 reads the lift as none,
+    // draws the frame that much bright, and would drop it.
+    Level {
+        level: 27,
+        name: "lift under zero",
+        holds: |e| e.lift.is_some_and(|l| l < 0.0),
     },
 ];
 
@@ -244,8 +278,15 @@ pub fn write_floor<'a>(edits: impl IntoIterator<Item = &'a Edit>) -> u32 {
 mod tests {
     use super::*;
 
+    /// Levels promised to pull requests not yet merged, which a later
+    /// level landed ahead of. This build would take a file at one for
+    /// its own, so a release waits for them or gives them up; each
+    /// leaves this list as it lands.
+    const PROMISED: &[u32] = &[23, 24];
+
     /// The levels run strictly up from the schema's next, by one, so
-    /// none is ever skipped or given twice, and the highest is known.
+    /// none is ever skipped, but for those promised, or given twice, and
+    /// the highest is known.
     #[test]
     fn the_levels_run_up_from_the_schema_s_next() {
         // A file level shares a state level only where the field landed
@@ -267,10 +308,8 @@ mod tests {
         let mut all: Vec<u32> = states.iter().chain(&files).copied().collect();
         all.sort_unstable();
         all.dedup();
-        // 22 and 23 are handed out to work not yet merged; the
-        // Negative section takes 24, so the run skips them here.
         let want: Vec<u32> = (VERSION + 1..=KNOWN)
-            .filter(|l| ![22, 23].contains(l))
+            .filter(|l| !PROMISED.contains(l))
             .collect();
         assert_eq!(all, want, "none skipped, the highest known");
         assert_eq!(write_floor(&[Edit::default()]), VERSION);
@@ -331,6 +370,36 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
+    /// The Mimizan demosaic holds level 25; every other choice holds
+    /// none, and a film beside it still 25.
+    #[test]
+    fn the_mimizan_demosaic_holds_level_25() {
+        let mut edit = Edit::default();
+        for d in crate::Demosaic::ALL {
+            edit.demosaic = *d;
+            let want = if *d == crate::Demosaic::Mimizan {
+                25
+            } else {
+                VERSION
+            };
+            assert_eq!(write_floor([&edit]), want, "{d:?}");
+        }
+        edit.demosaic = crate::Demosaic::Mimizan;
+        edit.film.enabled = true;
+        assert_eq!(write_floor([&edit]), 25);
+    }
+
+    /// A vignette's center off the middle holds level 26; a vignette in
+    /// the middle holds none.
+    #[test]
+    fn a_moved_vignette_center_holds_level_26() {
+        let mut edit = Edit::default();
+        edit.vignette.amount = -1.0;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.vignette.center = [0.5, 0.25];
+        assert_eq!(write_floor([&edit]), 26);
+    }
+
     /// An edit with a Depth shape, switched off or not, holds level 12,
     /// and with a Roughness besides still 12; one without holds less.
     #[test]
@@ -366,6 +435,26 @@ mod tests {
         assert_eq!(write_floor([&Edit::default(), &edit]), 13);
         edit.lift = None;
         assert_eq!(write_floor([&edit]), 11);
+    }
+
+    /// An edit with a lift under zero (a DNG's own `BaselineExposure`
+    /// under its body's number) holds level 27; one over zero holds
+    /// only 13, and one with none, nothing of either.
+    #[test]
+    fn a_lift_under_zero_holds_level_27() {
+        let mut edit = Edit {
+            lift: Some(-0.36),
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 27);
+        let level = LEVELS.iter().find(|l| l.level == 27).unwrap();
+        assert!((level.holds)(&edit));
+        edit.lift = Some(0.64);
+        assert!(!(level.holds)(&edit));
+        assert_eq!(write_floor([&edit]), 13);
+        edit.lift = None;
+        assert!(!(level.holds)(&edit));
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 
     /// An edit naming a look in a folder holds level 14, at any

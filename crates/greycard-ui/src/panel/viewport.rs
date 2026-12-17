@@ -85,6 +85,12 @@ pub(crate) fn picture_up(develop: &mut owners::Develop, landed: &crate::panel::d
             }
             true
         }
+        // A held slider's, drawn over the frame of the develop it is
+        // reduced from, so nothing of the view moves.
+        Developed::Reduced { texture, full } => {
+            renderer.set_source_sized(texture.clone(), *full);
+            true
+        }
     };
     // A card with no room for the picture even reduced took the one
     // before down too and shows none: no guide or planes to go with it,
@@ -1262,7 +1268,7 @@ pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
     match kind {
         "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
         "Defringe" | "Negative" => tab == "Develop",
-        "Focus" => tab == "Effects",
+        "Focus" | "Vignette" => tab == "Effects",
         "Range" => tab == "Masks" && masked,
         _ => false,
     }
@@ -1338,6 +1344,7 @@ pub(crate) fn waiting_said(kind: &str) -> String {
         "Defringe" => tr!("defringe"),
         "Focus" => tr!("Lens blur"),
         "Negative" => tr!("negative"),
+        "Vignette" => tr!("Vignette"),
         _ => tr!("color mixer"),
     };
     tr!("{what}: wait for the develop", what = what)
@@ -1354,6 +1361,7 @@ pub(crate) fn picking_hint(kind: &str) -> String {
         }
         "Focus" => tr!("Pick focus"),
         "Negative" => tr!("click clear unexposed film; Esc to finish"),
+        "Vignette" => tr!("Pick center"),
         _ => {
             tr!(
                 "click a color for its band, drag up or down for saturation, sideways for hue; Esc to finish"
@@ -1772,14 +1780,16 @@ pub(crate) fn show_hover(st: &mut State, app: &App) {
         return;
     }
     st.develop.hover_shown = Some(shown);
-    let marks: Vec<ScopeMark> = scope::marks(st.develop.scope, reading.color, reading.across)
-        .into_iter()
-        .map(|m| ScopeMark {
-            x: m.x,
-            y: m.y,
-            channel: m.channel as i32,
-        })
-        .collect();
+    let vector_zoom = if app.get_vector_zoom() { 2.0 } else { 1.0 };
+    let marks: Vec<ScopeMark> =
+        scope::marks_with_zoom(st.develop.scope, reading.color, reading.across, vector_zoom)
+            .into_iter()
+            .map(|m| ScopeMark {
+                x: m.x,
+                y: m.y,
+                channel: m.channel as i32,
+            })
+            .collect();
     // The same rows moved where there are as many, so the marks glide
     // to the next color (the `.slint` side animates them) rather than
     // being made anew at it.
@@ -2466,6 +2476,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.window().request_redraw();
             }
         });
+        let (state_here, app_weak) = (state.clone(), app.as_weak());
+        app.on_vector_zoom_changed(move || {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state_here.borrow_mut();
+                show_hover(&mut st, &app);
+                app.window().request_redraw();
+            }
+        });
         let app_weak = app.as_weak();
         app.on_warn_changed(move || {
             if let Some(app) = app_weak.upgrade() {
@@ -2611,6 +2629,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 drop(st);
                 app.invoke_stop_placing();
                 app.invoke_develop_changed();
+                return;
+            }
+            // Pick center takes the place, not the picture there: the
+            // vignette centered on it, the tool put down. A press off
+            // the picture leaves it in hand.
+            if picking == "Vignette" {
+                let Some(((u, v), _)) = view_to_frame(&st, &app, x, y) else {
+                    return;
+                };
+                tracing::info!("vignette center at ({u:.3}, {v:.3}) of the frame");
+                app.set_vignette_center_x(u);
+                app.set_vignette_center_y(v);
+                drop(st);
+                app.invoke_stop_placing();
+                app.invoke_view_changed();
                 return;
             }
             // The color pick's square is the size chosen beside it;

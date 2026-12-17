@@ -644,6 +644,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         film,
         negative,
         demosaic,
+        hot_pixels,
         highlight_fill,
         camera,
         adjustments: _,
@@ -659,6 +660,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
     *white_balance == b.white_balance
         && *noise == b.noise
         && *demosaic == b.demosaic
+        && *hot_pixels == b.hot_pixels
         && *highlight_fill == b.highlight_fill
         && *camera == b.camera
         && *lens == b.lens

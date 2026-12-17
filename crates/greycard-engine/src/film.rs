@@ -6,12 +6,12 @@
 //! ([`greycard_render::finish::Source::Film`]), which takes no curve
 //! and no look table over it.
 //!
-//! On the CPU for now, over the whole frame at the develop's own size,
-//! so a viewport at any zoom and an export at any size see the one
-//! print: the spatial passes are sized in microns on a 35 mm frame
-//! ([`FORMAT_MM`]), so a binned picture (the edit's pictures) is the
-//! same print at a coarser pitch. The GPU twin plugs in at [`apply`]:
-//! the stage's settings are all a device version needs.
+//! Over the whole frame at the develop's own size, so a viewport at any
+//! zoom and an export at any size see the one print: the spatial passes
+//! are sized in microns on a 35 mm frame ([`FORMAT_MM`]), so a binned
+//! picture (the edit's pictures) is the same print at a coarser pitch.
+//! On a device where the walk has one ([`apply_on_device`]), the CPU's
+//! ([`apply`]) its fallback and its reference.
 //!
 //! The pack is the user's cache's (`greycard_film::Store::user`),
 //! read once, and again after a download ([`reload`]); without it, or for a stock it lacks, the develop leaves
@@ -774,6 +774,8 @@ pub fn apply_with(
         height: ph,
         data: print.data,
     };
+    #[cfg(test)]
+    tests::note_print(tests::Print::OnCpu, (pw, ph));
     let out = if at.is_some() {
         enlarge(&print, (w, h))
     } else {
@@ -781,6 +783,176 @@ pub fn apply_with(
     };
     tracing::info!(
         "film: {} on {}, {pw}x{ph}{} on {n} threads in {:.2} s",
+        stage.negative,
+        stage.paper,
+        if at.is_some() {
+            format!(" laid on {w}x{h}")
+        } else {
+            String::new()
+        },
+        started.elapsed().as_secs_f64()
+    );
+    Ok(Applied::Printed(out))
+}
+
+/// The decline of a print of `pixels` for the card's room: said as it
+/// is the first time, and again worded as the card's own declines
+/// (`greycard_gpu::no_room_lately`), which the walk logs at debug,
+/// while each frame of a drag at that size is short again. The size is
+/// kept on the device ([`greycard_gpu::Context::film_room_said`]) until
+/// a print at least as large lands there ([`room_cleared`]), and a drag
+/// at that size or more does not plan the device ([`prints_on_device`]).
+fn room_declined(ctx: &greycard_gpu::Context, pixels: usize, why: String) -> String {
+    room_declined_in(ctx.film_room_said(), pixels, why)
+}
+
+/// A print of `pixels` landed on the device: a decline said at that
+/// size or under is over. A smaller one (a quick print) says nothing of
+/// the room for it.
+fn room_cleared(said: &Mutex<Option<usize>>, pixels: usize) {
+    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+    if said.is_some_and(|p| pixels >= p) {
+        *said = None;
+    }
+}
+
+fn room_declined_in(said: &Mutex<Option<usize>>, pixels: usize, why: String) -> String {
+    let mut said = said.lock().unwrap_or_else(|e| e.into_inner());
+    match *said {
+        Some(p) if pixels >= p => greycard_gpu::no_room_lately(&why),
+        _ => {
+            *said = Some(pixels);
+            why
+        }
+    }
+}
+
+/// The most a drag's print of the whole frame on the device may be
+/// expected to take, seconds: past it the drag makes the quick print
+/// ([`quick`]), as without a device, and the settle the whole one.
+pub const DRAG_PRINT_BUDGET: f64 = 0.25;
+
+/// Whether [`apply_on_device`] would print a `w` by `h` frame under
+/// `stage` at its own size, quickly enough for a drag, as far as is
+/// known before the print:
+/// - the film's own shortage clear at that size, and no decline for
+///   the card's room said at that size or under since the last print
+///   landed ([`room_declined`]), so a drag near the card's margin does not
+///   plan the device only to be declined and let its pools go on
+///   every frame;
+/// - a model it takes (folded, its output linear);
+/// - the card's free memory, where it is known, with room for the
+///   print's peak, asked without letting anything go;
+/// - the device's last whole print's rate
+///   ([`greycard_gpu::Context::film_seconds_per_megapixel`]) putting
+///   this one within [`DRAG_PRINT_BUDGET`]. None known (a device that
+///   has printed no whole frame yet) is a no: the window's open, which
+///   has no drag, prints the whole frame and notes it.
+///
+/// What it cannot know (a card that fails or runs short part way) the
+/// walk still meets.
+pub fn prints_on_device(
+    ctx: &greycard_gpu::Context,
+    stage: &FilmStage,
+    (w, h): (usize, usize),
+) -> bool {
+    let p = params(stage.scene_stops, stage.print_stops);
+    let room_said = *ctx
+        .film_room_said()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    w > 0
+        && h > 0
+        && p.fold_output
+        && !p.output_encode
+        && ctx.film_fits(w, h).is_ok()
+        && room_said.is_none_or(|said| w * h < said)
+        && crate::ai::op_fits(greycard_gpu::Context::film_print_bytes(w, h))
+        && ctx
+            .film_seconds_per_megapixel()
+            .is_some_and(|rate| rate * megapixels(w, h) <= DRAG_PRINT_BUDGET)
+}
+
+/// A `w` by `h` picture's megapixels.
+fn megapixels(w: usize, h: usize) -> f64 {
+    (w * h) as f64 / 1e6
+}
+
+/// [`apply`] on a device: the same print of the same picture under
+/// the same stage, greycard-gpu's twin of the CPU's render (within its
+/// tests' tolerance: the per-pixel model's f32 against f64, and a
+/// grain's count tipped by one at a few pixels in a thousand), the
+/// quick print taken down and laid back up on the CPU as there. It
+/// asks `give_way` before it starts and before each dispatch; a yes
+/// ends it with nothing kept. What the device cannot print
+/// ([`greycard_gpu::Error::Unsupported`]: no pack or no such stock, or
+/// a card whose free memory is short of the print's peak,
+/// [`greycard_gpu::Context::film_print_bytes`]) is the CPU's to print,
+/// or to fail, as [`apply`] does.
+pub fn apply_on_device(
+    ctx: &greycard_gpu::Context,
+    image: &WorkingImage,
+    stage: &FilmStage,
+    give_way: &dyn Fn() -> bool,
+) -> greycard_gpu::Result<Applied> {
+    use greycard_gpu::Error;
+    let (w, h) = (image.width, image.height);
+    // The film's own shortage, at the frame's size, which is the size
+    // the walk notes it at: a quick round that ran short is held back
+    // as the whole frame's print is, before anything is made for it.
+    ctx.film_fits(w, h)?;
+    let pack = pack().ok_or_else(|| Error::Unsupported("no film data".into()))?;
+    let at = stage
+        .size
+        .filter(|&(qw, qh)| qw > 0 && qh > 0 && qw < w && qh < h);
+    let (pw, ph) = at.unwrap_or((w, h));
+    #[cfg(test)]
+    tests::note_print(tests::Print::AskedOfDevice, (pw, ph));
+    let film = film_for(&pack, stage, pw, ph).map_err(Error::Unsupported)?;
+    if give_way() {
+        return Ok(Applied::GaveWay);
+    }
+    // Its working set asked of the card first, as the denoise's is:
+    // short, the CPU's print for this frame, and nothing noted against
+    // the card.
+    let need = greycard_gpu::Context::film_print_bytes(pw, ph);
+    if let Some(why) = crate::ai::op_room(need, "the film", || ctx.release()) {
+        return Err(Error::Unsupported(room_declined(ctx, pw * ph, why)));
+    }
+    let started = Instant::now();
+    let small = at.map(|size| shrink(image, size));
+    let passes = ctx.film_passes(&film)?;
+    let uploaded = ctx.upload(small.as_ref().unwrap_or(image))?;
+    let printed = match ctx.film_print_until(&uploaded, &passes, give_way) {
+        Ok(p) => p,
+        Err(Error::GaveWay) => {
+            tracing::debug!(
+                "film: gave way on the GPU after {:.0} ms",
+                started.elapsed().as_secs_f64() * 1e3
+            );
+            return Ok(Applied::GaveWay);
+        }
+        Err(e) => return Err(e),
+    };
+    let print = ctx.download(&printed)?;
+    // The whole frame's rate, through the download, the drags' to go
+    // by ([`prints_on_device`]): the latest stands, so a card that has
+    // slowed (a larger frame, another load) is seen to. Never a quick
+    // print's, whose size says nothing of the whole frame's time, and
+    // never one that gave way or failed, which return above.
+    if at.is_none() {
+        ctx.note_film_seconds_per_megapixel(started.elapsed().as_secs_f64() / megapixels(w, h));
+    }
+    #[cfg(test)]
+    tests::note_print(tests::Print::OnDevice, (pw, ph));
+    room_cleared(ctx.film_room_said(), pw * ph);
+    let out = if at.is_some() {
+        enlarge(&print, (w, h))
+    } else {
+        print
+    };
+    tracing::info!(
+        "film: {} on {}, {pw}x{ph}{} on the GPU in {:.2} s",
         stage.negative,
         stage.paper,
         if at.is_some() {
@@ -867,4 +1039,4 @@ fn enlarge(image: &WorkingImage, (w, h): (usize, usize)) -> WorkingImage {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

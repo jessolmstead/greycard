@@ -14,7 +14,8 @@
 //! error against the exact sums.
 //!
 //! The tables are uploaded once a model ([`FilmTables`]); a render
-//! reads them with the picture.
+//! reads them with the picture, in bands of rows, each submission held
+//! to [`crate::SUBMIT_BUDGET`] ([`Paced`]).
 //!
 //! [`Path::Folded`]: greycard_film::Path::Folded
 
@@ -25,6 +26,7 @@ use greycard_film::Model;
 use greycard_film::baked::{Baked, Table3};
 use greycard_film::curves::Curves;
 
+use crate::pace::{Paced, PacedRun};
 use crate::plumbing::{
     PICTURE, PICTURE_OUT, SAMPLED, STORAGE_BUFFER_READ, groups, layout, picture_texture,
     picture_view, pipeline, uniform,
@@ -46,9 +48,10 @@ struct Params {
     scan_scale: [f32; 4],
     curve_at: [[u32; 4]; 3],
     curve_len: [[u32; 4]; 3],
+    band: [u32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 304);
+const _: () = assert!(std::mem::size_of::<Params>() == 320);
 
 const COUPLERS: u32 = 1;
 const POSITIVE: u32 = 2;
@@ -61,7 +64,7 @@ const MAX_CURVE_POINTS: usize = 1 << 16;
 /// The shader's workgroup edge.
 const GROUP: u32 = 16;
 
-const VOLUME: wgpu::BindingType = wgpu::BindingType::Texture {
+pub(crate) const VOLUME: wgpu::BindingType = wgpu::BindingType::Texture {
     sample_type: wgpu::TextureSampleType::Float { filterable: false },
     view_dimension: wgpu::TextureViewDimension::D3,
     multisampled: false,
@@ -107,24 +110,32 @@ impl Pipelines {
 
 /// A 3D table as the shader reads it: its nodes' four slabs (values,
 /// then the slopes along each axis) and its cells' two (least, most).
-struct Volume {
-    nodes: wgpu::Texture,
-    cells: wgpu::Texture,
+pub(crate) struct Volume {
+    pub(crate) nodes: wgpu::Texture,
+    pub(crate) cells: wgpu::Texture,
 }
 
 /// A film model's tables on the GPU, for [`Context::film`]: made once
 /// a model, read by every render of it.
 pub struct FilmTables {
-    params: wgpu::Buffer,
-    tc: wgpu::Texture,
+    /// The uniform, written for each band of a render.
+    params: Params,
+    pub(crate) tc: wgpu::Texture,
     /// None when the film is scanned; the scanner's stands in.
-    enlarger: Option<Volume>,
-    scanner: Volume,
-    curves: wgpu::Buffer,
+    pub(crate) enlarger: Option<Volume>,
+    pub(crate) scanner: Volume,
+    pub(crate) curves: wgpu::Buffer,
     bytes: u64,
+    /// The film's gain, which the frame's exposure is multiplied by.
+    pub(crate) gain: f64,
 }
 
 impl FilmTables {
+    /// The tables' uniform, its band at zero.
+    pub(crate) fn params_bytes(&self) -> Vec<u8> {
+        bytemuck::bytes_of(&self.params).to_vec()
+    }
+
     /// The bytes the tables take on the device.
     pub fn bytes(&self) -> u64 {
         self.bytes
@@ -285,12 +296,8 @@ impl Context {
             scan_scale,
             curve_at,
             curve_len,
+            band: [0; 4],
         };
-        let params = self.film_buffer(
-            "film params",
-            bytemuck::bytes_of(&params),
-            wgpu::BufferUsages::UNIFORM,
-        );
         Ok(FilmTables {
             params,
             tc,
@@ -298,6 +305,7 @@ impl Context {
             scanner,
             curves,
             bytes,
+            gain: b.gain,
         })
     }
 
@@ -338,7 +346,12 @@ impl Context {
         texture
     }
 
-    fn film_buffer(&self, label: &str, data: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    pub(crate) fn film_buffer(
+        &self,
+        label: &str,
+        data: &[u8],
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
             size: (data.len() as u64).max(16),
@@ -386,10 +399,6 @@ impl Context {
             let output = picture_view(&texture);
             let mut entries = vec![
                 wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: tables.params.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&input),
                 },
@@ -408,19 +417,39 @@ impl Context {
                 binding: 8,
                 resource: tables.curves.as_entire_binding(),
             });
-            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("film"),
-                layout: &p.layout,
-                entries: &entries,
-            });
-            let mut encoder = self.encoder("film");
-            {
-                let mut pass = encoder.begin_compute_pass(&Default::default());
-                pass.set_pipeline(&p.render);
-                pass.set_bind_group(0, &group, &[]);
-                pass.dispatch_workgroups(groups(w, GROUP), groups(h, GROUP), 1);
-            }
-            self.queue.submit(Some(encoder.finish()));
+            let mut paced = Paced::new(self, "film", &self.film_pace, 1, 1);
+            paced.rows(
+                0,
+                groups(h, GROUP),
+                f64::from(groups(w, GROUP) * GROUP * GROUP),
+                &mut |encoder, _, first, count| {
+                    // A uniform of its own a band: the film's is over a
+                    // slot of the run's.
+                    let params = self.film_buffer(
+                        "film params",
+                        bytemuck::bytes_of(&Params {
+                            band: [first * GROUP, 0, 0, 0],
+                            ..tables.params
+                        }),
+                        wgpu::BufferUsages::UNIFORM,
+                    );
+                    let mut entries = entries.clone();
+                    entries.push(wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: params.as_entire_binding(),
+                    });
+                    let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("film"),
+                        layout: &p.layout,
+                        entries: &entries,
+                    });
+                    let mut pass = encoder.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&p.render);
+                    pass.set_bind_group(0, &group, &[]);
+                    pass.dispatch_workgroups(groups(w, GROUP), count, 1);
+                },
+            )?;
+            paced.submit();
             Ok(Image {
                 texture,
                 width: w,
@@ -428,6 +457,21 @@ impl Context {
                 threshold: OnceLock::new(),
             })
         })
+    }
+
+    /// Every band of the film's dispatch `rows` rows of workgroups,
+    /// each alone in its submission (none: as many as
+    /// [`crate::SUBMIT_BUDGET`] holds), for a test: the picture must not
+    /// depend on them.
+    #[doc(hidden)]
+    pub fn film_rows_a_submission(&self, rows: Option<u32>) {
+        self.film_pace.force_rows(rows);
+    }
+
+    /// How the film's runs since the last call were split.
+    #[doc(hidden)]
+    pub fn take_film_run(&self) -> PacedRun {
+        self.film_pace.take_run()
     }
 
     /// The model on a working image in place: uploads, runs, and reads
@@ -484,6 +528,7 @@ mod tests {
             ("scan_scale", offset_of!(Params, scan_scale)),
             ("curve_at", offset_of!(Params, curve_at)),
             ("curve_len", offset_of!(Params, curve_len)),
+            ("band", offset_of!(Params, band)),
         ] {
             let member = members
                 .iter()

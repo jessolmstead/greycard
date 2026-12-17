@@ -24,6 +24,8 @@ mod carry;
 mod cells;
 mod chooser;
 mod clipboard;
+#[cfg(test)]
+mod data_for_tests;
 mod edited;
 mod entry;
 mod finder;
@@ -434,8 +436,10 @@ struct Cli {
     /// Sort menu, open; with --grid), keys (the keys sheet, as ?
     /// opens it), help (the Help menu, open), jobs (the jobs list,
     /// open over a sample of jobs), zoom (the Fit
-    /// button's menu of zooms, open), or wb-presets (the white
-    /// balance's presets, open off Auto)
+    /// button's menu of zooms, open), wb-presets (the white
+    /// balance's presets, open off Auto), strip-filter (the strip
+    /// bar's filter popover, open), or strip-marks (the strip bar's
+    /// marks of the selection, up as under the pointer)
     #[arg(long, value_name = "NAME", value_parser = capture::Shown::sheet, conflicts_with = "tool")]
     sheet: Option<capture::Shown>,
     /// Open the frame menu over this row of the strip (from 0), or of
@@ -882,6 +886,7 @@ impl State {
                 lenses_retry: slint::Timer::default(),
                 models: Default::default(),
                 film: Default::default(),
+                local_previews: Default::default(),
                 preset_checks: carry::Checks::new(Vec::new(), |_| false).for_presets(),
                 preset_rows: carry::Shown::default(),
                 sync_checks: carry::Checks::new(Vec::new(), |_| false),
@@ -1055,6 +1060,7 @@ impl State {
                 debounce: slint::Timer::default(),
                 live: None,
                 send_now: false,
+                held_reduced: Default::default(),
                 save_timer: slint::Timer::default(),
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
@@ -1274,6 +1280,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::prefs::install(app, &state, &worker);
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
+    panel::strip_bar::install(app, &state, &worker);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     panel::edit_in::install(app, &state, &worker);
@@ -1292,6 +1299,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     lightbox::install(app, &state, &worker);
     app.on_tab_panes(panes::tab);
     tree::install(app, &state, &worker);
+    panel::local_previews::install(app, &state, &worker);
     report::install(app, &state);
     update::install(app, &state);
 

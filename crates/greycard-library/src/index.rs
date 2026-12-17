@@ -5031,20 +5031,12 @@ pub(crate) mod tests {
     use std::time::SystemTime;
 
     /// A scratch folder of this run's own.
-    pub(crate) fn scratch(what: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "greycard-library-{what}-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
+    pub(crate) fn scratch(what: &str) -> greycard_core::testing::Scratch {
+        let made = greycard_core::testing::Scratch::new(&format!("library-{what}")).keep();
         // Canonical, so paths the tests build under it compare equal
         // to the ones the index stores: on macOS the temporary
         // directory is a link (`/var` to `/private/var`).
-        crate::canonical(&dir).unwrap()
+        greycard_core::testing::Scratch::at(crate::canonical(&made).unwrap())
     }
 
     /// Three frames and their sidecars: the R5 rated and picked
@@ -7695,7 +7687,7 @@ pub(crate) mod tests {
         };
         let listed = |lib: &Library| -> Vec<String> {
             let mut got: Vec<String> = lib
-                .paths_under(std::slice::from_ref(&dir))
+                .paths_under(std::slice::from_ref(&dir.to_path_buf()))
                 .unwrap()
                 .iter()
                 .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -7740,19 +7732,20 @@ pub(crate) mod tests {
             5
         );
         assert_eq!(
-            lib.rows_under_canonical(std::slice::from_ref(&dir), crate::Order::NAME)
+            lib.rows_under_canonical(std::slice::from_ref(&dir.to_path_buf()), crate::Order::NAME)
                 .unwrap()
                 .len(),
             5
         );
         assert_eq!(
             lib.folder_counts_under_canonical(&dir).unwrap(),
-            [(dir.clone(), 5)]
+            [(dir.to_path_buf(), 5)]
         );
         // Each raw's companions, the camera's raw taking its JPEG over
         // the DNG of its name.
         assert_eq!(
-            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
             [
                 (dir.join("IMG_1.dng"), vec![dir.join("IMG_1.JPG")]),
                 (dir.join("IMG_3.CR3"), vec![dir.join("img_3.jpeg")]),
@@ -7778,7 +7771,7 @@ pub(crate) mod tests {
         assert_eq!(kinds(&lib), [one("jpeg", 3), one("raw", 3), one("png", 1)]);
         assert_eq!(lib.count_in_canonical(&dir).unwrap(), 7);
         assert!(
-            lib.companions_in(std::slice::from_ref(&dir))
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
                 .unwrap()
                 .is_empty()
         );
@@ -7823,7 +7816,8 @@ pub(crate) mod tests {
         assert_eq!(sorted(names(&lib, "kind:raw")), ["P1.ORF", "P1.ORI"]);
         assert_eq!(sorted(names(&lib, "")), ["P1.ORF", "P1.ORI"]);
         assert_eq!(
-            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
             [(orf.clone(), vec![jpg.clone()])]
         );
         let (a, b) = (
@@ -7859,7 +7853,8 @@ pub(crate) mod tests {
         assert_eq!(names(&lib, "kind:raw"), ["IMGP0001.PEF"]);
         assert_eq!(names(&lib, ""), ["IMGP0001.PEF"]);
         assert_eq!(
-            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
             [(pef.clone(), vec![jpg.clone()])]
         );
         assert!(lib.by_path(&pef).unwrap().is_some());
@@ -7883,7 +7878,8 @@ pub(crate) mod tests {
         assert_eq!(names(&lib, "kind:raw"), ["B0001234.3FR"]);
         assert_eq!(names(&lib, ""), ["B0001234.3FR"]);
         assert_eq!(
-            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
             [(raw.clone(), vec![jpg.clone()])]
         );
         assert!(lib.by_path(&raw).unwrap().is_some());
@@ -7908,7 +7904,8 @@ pub(crate) mod tests {
         assert_eq!(names(&lib, "kind:raw"), ["CRW_0099.CRW"]);
         assert_eq!(names(&lib, ""), ["CRW_0099.CRW"]);
         assert_eq!(
-            lib.companions_in(std::slice::from_ref(&dir)).unwrap(),
+            lib.companions_in(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap(),
             [(raw.clone(), vec![jpg.clone()])]
         );
         assert!(lib.by_path(&raw).unwrap().is_some());
@@ -8060,11 +8057,14 @@ pub(crate) mod tests {
         let [a1, _, b1, b2] = two_bodies(&dir);
         let mut lib = Library::open_in_memory().unwrap();
         let order = |lib: &Library| -> Vec<String> {
-            lib.rows_under_canonical(std::slice::from_ref(&dir), crate::Order::TAKEN)
-                .unwrap()
-                .iter()
-                .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
-                .collect()
+            lib.rows_under_canonical(
+                std::slice::from_ref(&dir.to_path_buf()),
+                crate::Order::TAKEN,
+            )
+            .unwrap()
+            .iter()
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
         };
         let days = |lib: &Library| -> Vec<(String, usize)> {
             lib.facet_counts(crate::Facet::Date, None, &Filter::parse("").unwrap())
@@ -8098,7 +8098,10 @@ pub(crate) mod tests {
         let by_hash = lib.rows_by_hash(&e.hash).unwrap();
         assert_eq!(by_hash[0].taken.as_deref(), Some("2026-09-20 00:01:00"));
         let rows = lib
-            .rows_under_canonical(std::slice::from_ref(&dir), crate::Order::TAKEN)
+            .rows_under_canonical(
+                std::slice::from_ref(&dir.to_path_buf()),
+                crate::Order::TAKEN,
+            )
             .unwrap();
         let (_, row) = rows.iter().find(|(p, _)| p.ends_with("b1.tif")).unwrap();
         assert_eq!(row.taken.as_deref(), Some("2026-09-20 00:01:00"));
@@ -8539,8 +8542,9 @@ pub(crate) mod tests {
             [
                 ("a.RAF".to_string(), None, 0),
                 ("b.raf".to_string(), None, 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8595,8 +8599,9 @@ pub(crate) mod tests {
                 // marks fixed RAFs unread for Color / Color Chrome.
                 ("a.RAF".to_string(), Some(2.0), 0),
                 ("b.raf".to_string(), Some(2.0), 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8649,8 +8654,9 @@ pub(crate) mod tests {
                 // Step 29 leaves `b.raf` read (unfixed), and step 32 then
                 // marks unfixed RAFs unread for `style_recipe`.
                 ("b.raf".to_string(), Some(2.0), 0),
-                // The step from 31 reads every DNG row again.
-                ("c.DNG".to_string(), Some(2.0), 0),
+                // The step from 31 reads every DNG row again, and the
+                // step from 34 its start.
+                ("c.DNG".to_string(), None, 0),
             ]
         );
         drop(lib);
@@ -8705,7 +8711,8 @@ pub(crate) mod tests {
             [
                 ("a.RAF".to_string(), Some(2.0), 1, None),
                 ("b.raf".to_string(), Some(2.0), 0, None),
-                ("c.DNG".to_string(), Some(2.0), 1, None),
+                // The step from 34 reads every DNG row's start again.
+                ("c.DNG".to_string(), None, 1, None),
             ]
         );
         drop(lib);
@@ -8749,8 +8756,13 @@ pub(crate) mod tests {
                 .collect::<rusqlite::Result<_>>()
                 .unwrap()
         };
+        // The Galaxy's `BaselineExposure` lifts its start too.
+        let lift = greycard_edit_io::on_disk::frame_start(&galaxy)
+            .lift
+            .map(f64::from);
+        assert!(lift.is_some_and(|l| l > 3.0), "{lift:?}");
         let read = [
-            ("a.dng".to_string(), Some(0.0), 1),
+            ("a.dng".to_string(), lift, 1),
             ("b.DNG".to_string(), Some(0.0), 1),
             ("c.tif".to_string(), Some(0.0), 0),
         ];
@@ -8768,11 +8780,12 @@ pub(crate) mod tests {
             lib.conn.execute_batch("PRAGMA user_version = 27;").unwrap();
         }
         let mut lib = Library::open(&db).unwrap();
+        // The step from 34 reads the phone's start again too.
         assert_eq!(
             starts(&lib),
             [
                 ("a.dng".to_string(), None, 0),
-                ("b.DNG".to_string(), Some(0.0), 1),
+                ("b.DNG".to_string(), None, 1),
                 ("c.tif".to_string(), Some(0.0), 0),
             ]
         );
@@ -8780,7 +8793,7 @@ pub(crate) mod tests {
         let before = reads();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
         lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
-        assert_eq!(reads() - before, 1, "once");
+        assert_eq!(reads() - before, 2, "once each DNG");
         assert_eq!(starts(&lib), read);
         let rows = lib
             .rows_of_with(std::slice::from_ref(&galaxy), &mut |p| p.to_path_buf())
@@ -8788,6 +8801,78 @@ pub(crate) mod tests {
         let held =
             crate::held::from_row(&galaxy, rows[0].as_ref().unwrap(), true, Default::default());
         assert!(held.sidecar.line.current().wants_own_render());
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A schema 34 library's DNG rows have their start read again on
+    /// the next pass, once, for the lift a DNG's own `BaselineExposure`
+    /// now gives a new edit of it; a picture's row stays read, and a
+    /// DNG with no tag reads back to none.
+    #[test]
+    fn a_schema_34_librarys_dng_rows_learn_their_own_baseline() {
+        use greycard_core::testing::own_render::{Linear, linear_dng};
+        let dir = scratch("migrate-34");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let dng = |name: &str, baseline| {
+            let path = shoot_dir.join(name);
+            let bytes = linear_dng(Linear {
+                level: 1500,
+                gain: None,
+                curve: false,
+                baseline,
+            });
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let tagged = dng("a.dng", Some(1.0));
+        let plain = dng("b.DNG", None);
+        let tif = shoot_dir.join("c.tif");
+        image::RgbImage::new(2, 2).save(&tif).unwrap();
+        let lifts = |lib: &Library| -> Vec<(String, Option<f64>)> {
+            lib.conn
+                .prepare("SELECT name, lift FROM files ORDER BY name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let lift = greycard_edit_io::on_disk::frame_start(&tagged)
+            .lift
+            .map(f64::from);
+        assert!(lift.is_some_and(|l| l > 0.0), "{lift:?}");
+        let read = [
+            ("a.dng".to_string(), lift),
+            ("b.DNG".to_string(), Some(0.0)),
+            ("c.tif".to_string(), Some(0.0)),
+        ];
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            assert_eq!(lifts(&lib), read, "a new row reads it with the EXIF");
+            // As the reader before wrote every row: no lift for a DNG.
+            lib.conn
+                .execute_batch("UPDATE files SET lift = 0; PRAGMA user_version = 34;")
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert_eq!(
+            lifts(&lib),
+            [
+                ("a.dng".to_string(), None),
+                ("b.DNG".to_string(), None),
+                ("c.tif".to_string(), Some(0.0)),
+            ]
+        );
+        let reads = || lift_reads(&[&tagged, &plain, &tif]);
+        let before = reads();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(reads() - before, 2, "once each DNG");
+        assert_eq!(lifts(&lib), read);
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
@@ -12125,7 +12210,9 @@ pub(crate) mod tests {
         assert!(!report.stopped);
         assert_eq!(report.missing, 1);
         assert_eq!(
-            lib.paths_under(std::slice::from_ref(&dir)).unwrap().len(),
+            lib.paths_under(std::slice::from_ref(&dir.to_path_buf()))
+                .unwrap()
+                .len(),
             6
         );
         greycard_core::testing::remove_dir_retry(&dir);
@@ -12535,6 +12622,7 @@ pub(crate) mod tests {
     #[test]
     fn a_row_sums_up_a_turned_frame_as_the_editor_reads_it() {
         use greycard_edit::Edit;
+        let _held = lens_name_held();
         let mut s = Sidecar::default();
         let mut e = Edit::default();
         e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.2, 0.3, 0.4]));
@@ -12600,7 +12688,7 @@ pub(crate) mod tests {
         let mut lib = Library::open_in_memory().unwrap();
         lib.index_folder(&dir, &mut quiet()).unwrap();
         let rows = lib
-            .rows_under_canonical(std::slice::from_ref(&dir), crate::Order::NAME)
+            .rows_under_canonical(std::slice::from_ref(&dir.to_path_buf()), crate::Order::NAME)
             .unwrap();
         let by_name: HashMap<String, &crate::RowMeta> = rows
             .iter()
@@ -13186,6 +13274,7 @@ pub(crate) mod tests {
     /// engine's does, and for no other raw; its versions' keys too.
     #[test]
     fn a_cr3_rows_key_takes_the_headroom_in() {
+        let _held = lens_name_held();
         let mut sidecar = greycard_edit::Sidecar::default();
         {
             let mut e = sidecar.current().clone();
@@ -13211,6 +13300,7 @@ pub(crate) mod tests {
     /// the engine's does, and for a CR3 or a RAF not.
     #[test]
     fn a_dng_rows_key_takes_the_dng_decode_in() {
+        let _held = lens_name_held();
         let mut sidecar = greycard_edit::Sidecar::default();
         {
             let mut e = sidecar.current().clone();
@@ -14133,6 +14223,7 @@ pub(crate) mod tests {
     /// the `.gcd` but the time it was written.
     #[test]
     fn a_take_over_a_share_writes_what_a_local_take_does() {
+        let _held = lens_name_held();
         let near = scratch("lightroom-near");
         let far = scratch("lightroom-far");
         let shoot = lightroom_shoot(&near, 6);
@@ -14527,7 +14618,7 @@ pub(crate) mod tests {
         // The same, through the filter and the rows.
         assert_eq!(names(&lib, "rating>=3"), ["both.tif", "only.tif"]);
         let rows = lib
-            .rows_under_canonical(std::slice::from_ref(&dir), crate::Order::NAME)
+            .rows_under_canonical(std::slice::from_ref(&dir.to_path_buf()), crate::Order::NAME)
             .unwrap();
         assert_eq!(rows.len(), 4);
 

@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::tr;
 use greycard_engine::camera_match::{self as fit, Group, Plan, Progress, Survey};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 use crate::panel::assets::show_looks;
 use crate::{App, MatchGroup, STATE, Shared, State};
@@ -152,6 +152,11 @@ pub(crate) struct Sheet {
     /// The groups left unchecked, by their look names. A group not
     /// here is checked, so one seen for the first time is.
     unchecked: std::collections::BTreeSet<String>,
+    /// Optional custom look names typed for new (unfitted) recipe
+    /// groups, keyed by canonical `Group::name()`.
+    custom_names: std::collections::HashMap<String, String>,
+    /// The canonical `Group::name()` whose inline name field is open.
+    editing_name: Option<String>,
 }
 
 impl Sheet {
@@ -197,6 +202,101 @@ impl Sheet {
         }
         self.done = false;
         Some(self.unchecked.iter().cloned().collect())
+    }
+
+    /// Toggle the inline custom-name field for the `i`-th group.
+    fn toggle_editing_name(&mut self, i: usize) -> bool {
+        let Some(groups) = self.groups() else {
+            return false;
+        };
+        let Some(g) = groups.get(i) else {
+            return false;
+        };
+        let key = g.name();
+        if self.editing_name.as_deref() == Some(key.as_str()) {
+            self.editing_name = None;
+        } else {
+            self.editing_name = Some(key);
+        }
+        true
+    }
+
+    /// Update the typed custom look name for the `i`-th group.
+    fn set_custom_name(&mut self, i: usize, text: String) -> bool {
+        let Some(groups) = self.groups() else {
+            return false;
+        };
+        let Some(g) = groups.get(i) else {
+            return false;
+        };
+        let key = g.name();
+        if text.is_empty() {
+            self.custom_names.remove(&key);
+        } else {
+            self.custom_names.insert(key, text);
+        }
+        self.done = false;
+        true
+    }
+
+    /// Whether group `g` can be given a custom look name on this sheet:
+    /// only new (unfitted) camera recipe groups on a normal run (not a
+    /// refit of an existing look).
+    fn can_name(
+        &self,
+        g: &Group,
+        existing: &std::collections::HashMap<String, fit::Existing>,
+    ) -> bool {
+        self.refit.is_none() && g.recipe && !g.has_existing_fitted(existing)
+    }
+
+    /// Validate a typed custom name for group `key`, returning a user-
+    /// facing refusal when invalid or colliding with an existing look
+    /// in `fitted/` or another group's custom name in this run.
+    fn name_error(
+        &self,
+        key: &str,
+        raw: &str,
+        existing: &std::collections::HashMap<String, fit::Existing>,
+    ) -> Option<String> {
+        custom_name_refusal(raw, key, existing, &self.custom_names)
+    }
+
+    /// Apply any valid custom names to `groups` (setting `g.look` to
+    /// `fitted/<name>`), returning `true` if any checked group has a
+    /// validation error.
+    fn apply_custom_names(
+        &self,
+        groups: &mut [Group],
+        chosen: &[bool],
+        existing: &std::collections::HashMap<String, fit::Existing>,
+    ) -> bool {
+        let mut any_error = false;
+        for (g, &checked) in groups.iter_mut().zip(chosen) {
+            if !self.can_name(g, existing) {
+                continue;
+            }
+            let key = g.name();
+            let Some(raw) = self.custom_names.get(&key) else {
+                continue;
+            };
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if self.name_error(&key, raw, existing).is_some() {
+                if checked {
+                    any_error = true;
+                }
+                continue;
+            }
+            g.look = Some(format!(
+                "{}/{}",
+                greycard_edit::look::FITTED_FOLDER,
+                trimmed
+            ));
+        }
+        any_error
     }
 
     /// The line that says which curve the run develops under, and
@@ -347,12 +447,19 @@ fn indexed_whole(ids: &[Option<i64>]) -> bool {
 
 /// One line for a group before the run: its frames and what the fit
 /// will do with it.
+#[cfg(test)]
 pub(crate) fn group_line(g: &Group, plan: &Plan) -> String {
+    group_line_as(g, &g.label(), plan)
+}
+
+/// [`group_line`], naming the group `name` (the look's own name when a
+/// renamed look will be updated in place).
+pub(crate) fn group_line_as(g: &Group, name: &str, plan: &Plan) -> String {
     let n = g.frames.len();
     let mut out = tr!(
         "{name}: {n} frame, {fixed} with the adaptive settings off"
             | "{name}: {n} frames, {fixed} with the adaptive settings off" % n,
-        name = g.label(),
+        name = name,
         fixed = g.fixed()
     );
     match plan {
@@ -398,16 +505,35 @@ fn donor_note(plan: &Plan, chosen: &[bool]) -> String {
     }
 }
 
-/// The Fit button's words, and the line under it: the groups checked
-/// are counted, the ones read only for a borrow are said, and when
-/// none is checked the reason it is off. `donors` is how many groups
-/// not checked are developed anyway because a checked one borrows from
-/// them.
-pub(crate) fn fit_label(checked: usize, have_groups: bool, donors: usize) -> (String, String) {
-    match (checked, have_groups) {
-        (0, true) => (tr!("Fit"), tr!("No group is checked.")),
-        (0, false) => (tr!("Fit"), String::new()),
-        (n, _) => {
+/// How many checked groups the run plans to fit or borrow for, by the
+/// plan the run itself follows: one it fits or borrows for. A checked
+/// group the plan skips (under [`fit::MIN_FRAMES`] with nothing to
+/// borrow, all from one folder, or a table left alone) is not counted;
+/// its line says why.
+fn fitting(plans: &[Plan], chosen: &[bool]) -> usize {
+    plans
+        .iter()
+        .zip(chosen)
+        .filter(|(p, c)| **c && matches!(p, Plan::Fit { .. } | Plan::Borrow { .. }))
+        .count()
+}
+
+/// The Fit button's words, and the line under it: the groups that will
+/// be fitted are counted ([`fitting`]), the ones read only for a borrow
+/// are said, and when none is checked the reason it is off. When groups
+/// are checked and none of them will be fitted, the button is off as at
+/// none, and the group lines say why. `donors` is how many groups not
+/// checked are developed anyway because a checked one borrows from them.
+pub(crate) fn fit_label(
+    checked: usize,
+    fitted: usize,
+    have_groups: bool,
+    donors: usize,
+) -> (String, String) {
+    match (fitted, checked, have_groups) {
+        (0, 0, true) => (tr!("Fit"), tr!("No group is checked.")),
+        (0, _, _) => (tr!("Fit"), String::new()),
+        (n, _, _) => {
             let note = if donors > 0 {
                 tr!("Also reads {n} unchecked group to borrow from."
                     | "Also reads {n} unchecked groups to borrow from." % donors)
@@ -474,6 +600,53 @@ fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
     ModelRc::new(VecModel::from(v))
 }
 
+/// Why a typed custom look name `raw` for group `key` cannot be used,
+/// or `None` when empty or valid.
+fn custom_name_refusal(
+    raw: &str,
+    key: &str,
+    existing: &std::collections::HashMap<String, fit::Existing>,
+    others: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some(why) = greycard_edit::look::name_refusal(trimmed) {
+        return Some(why);
+    }
+    let lower = trimmed.to_lowercase();
+    let folder = greycard_edit::look::FITTED_FOLDER;
+    let collides_existing = existing.keys().any(|stem| {
+        if greycard_edit::look::folder_part(stem) != Some(folder) {
+            return false;
+        }
+        let file = greycard_edit::look::file_part(stem);
+        let base = greycard_edit::DisplayCurve::ALL
+            .into_iter()
+            .filter(|&c| c != greycard_edit::DisplayCurve::Channels)
+            .find_map(|c| file.strip_suffix(&format!(".{}", c.key())))
+            .unwrap_or(file);
+        base.to_lowercase() == lower
+    });
+    if collides_existing {
+        return Some(tr!(
+            "There is a look called \"{new}\" already.",
+            new = trimmed
+        ));
+    }
+    let collides_other = others
+        .iter()
+        .any(|(other_key, other_raw)| other_key != key && other_raw.trim().to_lowercase() == lower);
+    if collides_other {
+        return Some(tr!(
+            "Another group is already named \"{new}\".",
+            new = trimmed
+        ));
+    }
+    None
+}
+
 /// Put what the sheet knows on it.
 fn show(st: &State, app: &App) {
     let sheet = &st.camera_match;
@@ -486,11 +659,17 @@ fn show(st: &State, app: &App) {
     app.set_match_list_note(list_note.into());
     app.set_match_summary(summary_line.into());
     match (&sheet.survey, sheet.groups()) {
-        (Some(_), Some(groups)) => {
+        (Some(_), Some(mut groups)) => {
             let existing = greycard_edit_io::looks::store_dir()
                 .map(|d| fit::existing_in(&d))
                 .unwrap_or_default();
             let chosen = sheet.chosen(&groups);
+            let canonical_keys: Vec<String> = groups.iter().map(|g| g.name()).collect();
+            let can_names: Vec<bool> = groups
+                .iter()
+                .map(|g| sheet.can_name(g, &existing))
+                .collect();
+            let any_name_error = sheet.apply_custom_names(&mut groups, &chosen, &existing);
             let plans = fit::plan_chosen(
                 &groups,
                 &existing,
@@ -503,26 +682,57 @@ fn show(st: &State, app: &App) {
                 .iter()
                 .zip(&plans)
                 .zip(&chosen)
-                .map(|((g, p), &checked)| MatchGroup {
-                    name: g.label().into(),
-                    text: format!("{}{}", group_line(g, p), donor_note(p, &chosen)).into(),
-                    checked,
+                .enumerate()
+                .map(|(i, ((g, p), &checked))| {
+                    let key = &canonical_keys[i];
+                    let can_name = can_names[i];
+                    let raw = sheet
+                        .custom_names
+                        .get(key)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    let name_error = if can_name {
+                        sheet.name_error(key, raw, &existing).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    let editing_name =
+                        can_name && sheet.editing_name.as_deref() == Some(key.as_str());
+                    let label = g.label_in(&existing);
+                    MatchGroup {
+                        name: label.clone().into(),
+                        text: format!("{}{}", group_line_as(g, &label, p), donor_note(p, &chosen))
+                            .into(),
+                        checked,
+                        can_name,
+                        custom_name: raw.into(),
+                        name_error: name_error.into(),
+                        editing_name,
+                    }
                 })
                 .collect();
-            app.set_match_groups(ModelRc::new(VecModel::from(rows)));
-            // Any checked group: one that will be skipped is still
-            // reported, and a run is how the user finds out which
-            // frames register.
-            let n = chosen.iter().filter(|c| **c).count();
+            let current = app.get_match_groups();
+            match current.as_any().downcast_ref::<VecModel<MatchGroup>>() {
+                Some(model) if model.row_count() == rows.len() => {
+                    for (i, row) in rows.into_iter().enumerate() {
+                        model.set_row_data(i, row);
+                    }
+                }
+                _ => app.set_match_groups(ModelRc::new(VecModel::from(rows))),
+            }
+            // Only the checked groups the plan fits or borrows for: one
+            // it skips is said on its line, not promised on the button.
+            let checked = chosen.iter().filter(|c| **c).count();
+            let n = fitting(&plans, &chosen);
             let donors = plans.iter().filter(|p| matches!(p, Plan::Donor)).count();
-            let (label, note) = fit_label(n, !groups.is_empty(), donors);
+            let (label, note) = fit_label(checked, n, !groups.is_empty(), donors);
             app.set_match_fit_label(label.into());
             app.set_match_fit_note(if sheet.done {
                 done_note().into()
             } else {
                 note.into()
             });
-            app.set_match_can_fit(n > 0 && !sheet.done);
+            app.set_match_can_fit(n > 0 && !sheet.done && !any_name_error);
         }
         _ => {
             app.set_match_groups(ModelRc::new(VecModel::from(Vec::<MatchGroup>::new())));
@@ -540,6 +750,8 @@ fn start_survey(st: &mut State, app: &App) {
     st.camera_match.survey = None;
     st.camera_match.reading = None;
     st.camera_match.failed = None;
+    st.camera_match.custom_names.clear();
+    st.camera_match.editing_name = None;
     if let Some(last) = st.camera_match.surveying.take() {
         last.store(true, Ordering::Relaxed);
     }
@@ -660,7 +872,7 @@ pub(crate) fn open(st: &mut State, app: &App, refit: Option<String>) {
 
 /// Run the fit over the surveyed groups on a thread of its own.
 fn start_run(st: &mut State, app: &App) {
-    let Some(groups) = st.camera_match.groups() else {
+    let Some(mut groups) = st.camera_match.groups() else {
         return;
     };
     if st.camera_match.cancel.is_some() || groups.is_empty() {
@@ -675,6 +887,15 @@ fn start_run(st: &mut State, app: &App) {
     if !chosen.iter().any(|c| *c) {
         return;
     }
+    let existing = fit::existing_in(&store);
+    if st
+        .camera_match
+        .apply_custom_names(&mut groups, &chosen, &existing)
+    {
+        show(st, app);
+        return;
+    }
+    st.camera_match.editing_name = None;
     let curve = st.camera_match.curve;
     let scope = st.camera_match.scope;
     let replace = app.get_match_replace();
@@ -751,9 +972,10 @@ fn start_run(st: &mut State, app: &App) {
                     })
                     .count();
                 tracing::info!(
-                    "camera match: {} groups, {written} looks written in {:.1} s",
+                    "camera match: {} groups, {written} looks written in {:.1} s{}",
                     results.len(),
-                    started.elapsed().as_secs_f64()
+                    started.elapsed().as_secs_f64(),
+                    if stopped { ", stopped" } else { "" }
                 );
                 let words = match (stopped, written) {
                     (true, _) => tr!("Stopped. {n} written.", n = written),
@@ -953,6 +1175,33 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_match_group_name_toggle(move |i| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if st.camera_match.toggle_editing_name(i.max(0) as usize) {
+                show(&st, &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_match_group_name_edited(move |i, text| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if st
+                .camera_match
+                .set_custom_name(i.max(0) as usize, text.into())
+            {
+                show(&st, &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_match_fit(move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -995,7 +1244,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>) {
 mod tests {
     use super::*;
     use greycard_engine::camera_match::{Frame, MIN_FRAMES};
-    use slint::Model;
     use std::time::{Duration, Instant};
 
     /// A group's box on the sheet, keyed by the group's name.
@@ -1285,7 +1533,75 @@ mod tests {
                 })
                 .collect(),
             look: None,
+            recipe: false,
         }
+    }
+
+    #[test]
+    fn custom_recipe_names_validate_and_apply_only_to_new_recipes() {
+        let mut sheet = Sheet::default();
+        let mut existing = std::collections::HashMap::new();
+        existing.insert("fitted/Existing Look".to_string(), fit::Existing::Own);
+        let mut others = std::collections::HashMap::new();
+        others.insert("g2".into(), "Taken Twice".into());
+
+        // Empty or whitespace is allowed (means default name).
+        assert_eq!(custom_name_refusal("", "g1", &existing, &others), None);
+        assert_eq!(custom_name_refusal("   ", "g1", &existing, &others), None);
+        // Valid custom name passes.
+        assert_eq!(
+            custom_name_refusal("Reggie's Portra", "g1", &existing, &others),
+            None
+        );
+        // Invalid filename characters are refused by `look::name_refusal`.
+        assert!(custom_name_refusal("bad/name", "g1", &existing, &others).is_some());
+        // Case-insensitive collision with an existing look in `fitted/`.
+        assert!(custom_name_refusal("existing look", "g1", &existing, &others).is_some());
+        // Duplicate custom name with another group in the same run.
+        assert!(custom_name_refusal("taken twice", "g1", &existing, &others).is_some());
+
+        // `can_name` and `apply_custom_names`: only new recipe groups take a custom name.
+        let base = group("Fujifilm X-H2", &["a", "b"], 30, 30);
+        let mut new_recipe = group("Fujifilm X-H2", &["a", "b"], 30, 30);
+        new_recipe.style = "Astia, Color +2".into();
+        new_recipe.recipe = true;
+        let mut existing_recipe = group("Fujifilm X-H2", &["a", "b"], 30, 30);
+        existing_recipe.style = "Astia, Color +3".into();
+        existing_recipe.recipe = true;
+        existing.insert(
+            format!("fitted/{}", existing_recipe.name()),
+            fit::Existing::Fitted {
+                on: "Fujifilm X-H2".into(),
+                frames: Some(30),
+                made_for: greycard_edit::look::MadeFor::Curve(
+                    greycard_edit::DisplayCurve::Channels,
+                ),
+                fit: 4,
+                group: Some(("Fujifilm X-H2".into(), "Astia, Color +3".into())),
+            },
+        );
+        assert!(!sheet.can_name(&base, &existing));
+        assert!(sheet.can_name(&new_recipe, &existing));
+        assert!(!sheet.can_name(&existing_recipe, &existing));
+
+        sheet
+            .custom_names
+            .insert(new_recipe.name(), "  Reggie's Portra  ".into());
+        let mut groups = vec![base, new_recipe, existing_recipe];
+        let any_error = sheet.apply_custom_names(&mut groups, &[true, true, true], &existing);
+        assert!(!any_error);
+        assert_eq!(groups[0].look, None);
+        assert_eq!(groups[1].look.as_deref(), Some("fitted/Reggie's Portra"));
+        assert_eq!(groups[2].look, None);
+
+        // Invalid custom name on a checked recipe blocks Fit (`any_error == true`).
+        groups[1].look = None;
+        sheet
+            .custom_names
+            .insert(groups[1].name(), "existing look".into());
+        let any_error = sheet.apply_custom_names(&mut groups, &[true, true, true], &existing);
+        assert!(any_error);
+        assert_eq!(groups[1].look, None);
     }
 
     #[test]
@@ -1540,16 +1856,69 @@ mod tests {
 
     #[test]
     fn the_button_counts_the_groups_checked_and_says_why_it_is_off() {
-        assert_eq!(fit_label(3, true, 0).0, "Fit 3 groups");
-        assert_eq!(fit_label(3, true, 0).1, "");
-        let (label, note) = fit_label(2, true, 1);
+        assert_eq!(fit_label(3, 3, true, 0).0, "Fit 3 groups");
+        assert_eq!(fit_label(3, 3, true, 0).1, "");
+        let (label, note) = fit_label(2, 2, true, 1);
         assert_eq!(label, "Fit 2 groups");
         assert!(note.starts_with("Also reads 1 unchecked group"), "{note}");
-        assert_eq!(fit_label(1, true, 0).0, "Fit 1 group");
-        let (label, note) = fit_label(0, true, 0);
+        assert_eq!(fit_label(1, 1, true, 0).0, "Fit 1 group");
+        // Checked groups the run skips are not counted.
+        assert_eq!(fit_label(3, 1, true, 0).0, "Fit 1 group");
+        let (label, note) = fit_label(0, 0, true, 0);
         assert_eq!(label, "Fit");
         assert!(note.contains("No group is checked"), "{note}");
-        assert_eq!(fit_label(0, false, 0), ("Fit".to_string(), String::new()));
+        assert_eq!(
+            fit_label(0, 0, false, 0),
+            ("Fit".to_string(), String::new())
+        );
+        // Checked, none to fit: off, and not "none checked".
+        assert_eq!(fit_label(2, 0, true, 0), ("Fit".to_string(), String::new()));
+    }
+
+    /// A checked group under the frames a fit needs, with no body of
+    /// its style to borrow from, is skipped by the run, so the button
+    /// does not count it; with only such groups checked it is off.
+    #[test]
+    fn the_button_counts_only_the_groups_the_run_fits() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let small = |camera: &str, style: &str| {
+            let mut g = group(camera, &["a", "b"], MIN_FRAMES - 1, MIN_FRAMES - 1);
+            g.style = style.into();
+            g
+        };
+        let sheet = |groups: Vec<Group>| Sheet {
+            survey: Some(Survey {
+                groups,
+                unread: 0,
+                no_style: 0,
+            }),
+            curve: greycard_edit::DisplayCurve::Channels,
+            ..Default::default()
+        };
+        // One that fits, two too small with nobody of their style to
+        // borrow from.
+        state.borrow_mut().camera_match = sheet(vec![
+            group("Canon EOS R6m2", &["a", "b"], 30, 30),
+            small("Canon EOS R5m2", "Canon Standard"),
+            small("Canon EOS R8", "Canon Neutral"),
+        ]);
+        show(&state.borrow(), &app);
+        assert!(app.get_match_groups().iter().all(|g| g.checked));
+        assert_eq!(app.get_match_fit_label(), "Fit 1 group");
+        assert!(app.get_match_can_fit());
+        // Only the small ones: nothing to fit, so off as at none.
+        state.borrow_mut().camera_match = sheet(vec![
+            small("Canon EOS R5m2", "Canon Standard"),
+            small("Canon EOS R8", "Canon Neutral"),
+        ]);
+        show(&state.borrow(), &app);
+        assert!(app.get_match_groups().iter().all(|g| g.checked));
+        assert_eq!(app.get_match_fit_label(), "Fit");
+        assert!(!app.get_match_can_fit());
+        assert_eq!(app.get_match_fit_note(), "");
+        let rows: Vec<_> = app.get_match_groups().iter().collect();
+        assert!(rows[0].text.contains("skipped"), "{}", rows[0].text);
     }
 
     #[test]
@@ -1717,6 +2086,10 @@ mod tests {
                 )
                 .into(),
                 checked: true,
+                can_name: false,
+                custom_name: "".into(),
+                name_error: "".into(),
+                editing_name: false,
             })
             .collect();
         app.set_match_groups(ModelRc::new(VecModel::from(groups)));

@@ -112,6 +112,16 @@ impl Round {
         }
     }
 
+    /// A develop beside the open frame's own, with no round after it:
+    /// its highlight fill is made in it.
+    pub(super) fn aside() -> Self {
+        Self {
+            aside: true,
+            highlight: Highlight::Inline,
+            ..Self::first()
+        }
+    }
+
     /// The window's develop: its picture with every fill kept in
     /// place and none made.
     pub(super) fn first() -> Self {
@@ -185,7 +195,7 @@ impl Round {
 }
 
 /// How a round walks its list.
-enum Walk<'a> {
+pub(super) enum Walk<'a> {
     /// From what the frame keeps, never giving way.
     Plain,
     /// The list without its highlight fill, the camera picture kept
@@ -206,6 +216,9 @@ enum Walk<'a> {
     /// As `Plain`, sharpened as far as the window shows, asking `hold`
     /// as the settle does: a zoom in's first round.
     Part(&'a dyn Hold),
+    /// A held slider's list, its picture reduced by this factor
+    /// ([`super::held`]), asking the hold before each stage.
+    Held(u32, &'a dyn Hold),
 }
 
 /// Develop `edit` on the open frame at `turn`: a walk of the window's
@@ -380,7 +393,7 @@ pub(super) fn develop_round(
 /// says; a first round's walk (`Plain`, `Unfilled`, `StandIn`) asks
 /// `first` whether to give way.
 #[allow(clippy::too_many_arguments)]
-fn develop_with(
+pub(super) fn develop_with(
     input: &Input,
     edit: &Edit,
     turn: u8,
@@ -399,7 +412,10 @@ fn develop_with(
     let start = Instant::now();
     let walking = input.walked();
     let facts = walking.facts(turn);
-    let (steps, plan) = window_steps(edit, &facts, lenses, gpu.is_some());
+    let (steps, plan) = match how {
+        Walk::Held(factor, _) => super::base::held_steps(edit, &facts, lenses, factor),
+        _ => window_steps(edit, &facts, lenses, gpu.is_some()),
+    };
     // The first round's lists: the camera picture kept where the fill
     // would run, and the fill taken out or stood in for; each step's
     // place carried over, the keep's the CPU's as every keep's is.
@@ -440,8 +456,21 @@ fn develop_with(
     // The window's first round prints the film at about the size the
     // window shows the picture, laid up on the frame's (the film's
     // passes are sized on a 35 mm frame, so it is the same print at a
-    // coarser pitch); the settle after it prints the frame's own.
+    // coarser pitch); the settle after it prints the frame's own. Not
+    // where the device is to print it: there the frame's own print is
+    // quick enough for a drag, as every other stage on the device is,
+    // and no settle follows. Should the device decline or fail it all
+    // the same, the CPU makes the quick print in its place
+    // ([`crate::walk::Models::film_on_cpu`]), never the whole frame's
+    // in a drag, and the settle follows as it would have.
+    let mut film_quick = None;
     let steps = match (&how, round.seen.as_ref()) {
+        (Walk::Plain | Walk::Part(_), Some(seen))
+            if super::seen::film_on_device(&steps, &plan, gpu.as_ref(), facts.full()) =>
+        {
+            film_quick = crate::film::quick(facts.full().0, facts.full().1, seen.zoom);
+            steps
+        }
         (Walk::Plain | Walk::Part(_), Some(seen)) => {
             match super::seen::film_quickened(&steps, seen, facts.full()) {
                 Some(steps) => {
@@ -503,6 +532,7 @@ fn develop_with(
     models.turn = turn;
     models.budget = round.budget;
     models.ahead = round.ahead;
+    models.film_quick = film_quick;
     // A fill to make: the walk starts before the retouch, whatever a
     // point past it would serve.
     if round.budget.is_some_and(|b| b > 0) && !fill_round {
@@ -532,7 +562,7 @@ fn develop_with(
     // is made, which a strong copy here would keep.
     let base_before = h.kept.picture(Keep::Base).map(Arc::downgrade);
     let (walked, unfilled) = match how {
-        Walk::Settle(hold) | Walk::Part(hold) => (
+        Walk::Settle(hold) | Walk::Part(hold) | Walk::Held(_, hold) => (
             walk(&steps, &plan, &walking, &mut h.kept, &mut models, gpu, hold),
             None,
         ),
@@ -787,6 +817,14 @@ fn develop_with(
     }
     models.unmade_after(&h.kept);
     round.ahead = models.ahead;
+    // The film printed quick on the CPU after the device declined or
+    // failed the drag's print: never the picture at rest, so the
+    // settle prints the frame's own, as after a quick round planned so.
+    if models.film_printed_quick {
+        round
+            .quick
+            .get_or_insert(super::seen::Quick::whole(facts.full()));
+    }
     let mut fills = std::mem::take(&mut models.fills);
     fills.regions = slow_regions(edit);
     fills.depth = depth;
@@ -844,9 +882,10 @@ fn develop_with(
     let (width, height) = match &image {
         Developed::Texture(t) => (t.width(), t.height()),
         Developed::Halves(h) => (h.width, h.height),
+        Developed::Reduced { .. } => unreachable!("made of a texture, by `held`"),
     };
     let seconds = start.elapsed().as_secs_f64();
-    note_developed(&DevelopLog {
+    let log = DevelopLog {
         width,
         height,
         from,
@@ -860,7 +899,14 @@ fn develop_with(
         stats: (walked.detail, walked.dehaze, walked.sharpen),
         card_free,
         total: seconds,
-    });
+    };
+    // A held slider's are dozens a second, for the screen alone: its
+    // drag has a line of its own.
+    if matches!(how, Walk::Held(..)) {
+        tracing::debug!("{}", developed_line(&log));
+    } else {
+        note_developed(&log);
+    }
     let outcome = Outcome::Developed {
         generation,
         turn,
@@ -915,12 +961,7 @@ pub(super) fn develop_aside(
         aside.turn = h.turn;
         aside.image = h.image.clone();
     }
-    // No round comes after an aside: its highlight fill is made in it.
-    let mut round = Round {
-        aside: true,
-        highlight: Highlight::Inline,
-        ..Round::first()
-    };
+    let mut round = Round::aside();
     develop_round(
         input,
         edit,

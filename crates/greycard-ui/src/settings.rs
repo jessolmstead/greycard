@@ -138,10 +138,13 @@ pub struct Settings {
     pub range_sample: i32,
     /// The left pane, the develop panel and the strip, each as put
     /// away (F7, F8, F6, Tab for all three) or not when the window
-    /// closed.
+    /// closed. `hide_strip` is the strip under one picture (the Loupe,
+    /// Compare, and Develop); `hide_grid_strip` the one under Library's
+    /// grid, kept apart, and showing in a file from before it.
     pub hide_left: bool,
     pub hide_right: bool,
     pub hide_strip: bool,
+    pub hide_grid_strip: bool,
     /// Per-workspace sidebar fold state (`[left, right]` hidden) for
     /// `"library"` (its grid, Loupe and Compare alike) and `"develop"`; a
     /// `"cull"` from an earlier build is let be. Missing entries fall back to
@@ -269,6 +272,15 @@ pub struct Settings {
         deserialize_with = "strings_leniently"
     )]
     pub filter_tabs: Vec<String>,
+    /// The same for the Loupe and Compare (the one-picture views, the
+    /// lightbox's loupe among them), kept apart from the grid's: empty
+    /// by default, and in a file from before it, so they start shut.
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "strings_leniently"
+    )]
+    pub filter_tabs_loupe: Vec<String>,
     /// Whether a folder chosen in a root's tree in the left pane opens
     /// with the frames of the folders under it too, or only its own.
     /// Off by default: a folder's own frames are the cheap way into a
@@ -923,6 +935,9 @@ pub struct ImportChoices {
     pub backup: String,
     /// The develop preset by name, empty for none.
     pub preset: String,
+    /// Which files it takes, by `import::Kinds`'s key: "All" or
+    /// "Raws".
+    pub kinds: String,
 }
 
 impl Default for ImportChoices {
@@ -933,6 +948,7 @@ impl Default for ImportChoices {
             name: "{name}".into(),
             backup: String::new(),
             preset: String::new(),
+            kinds: crate::import::Kinds::ALL.into(),
         }
     }
 }
@@ -973,6 +989,7 @@ impl Default for Settings {
             hide_left: false,
             hide_right: false,
             hide_strip: false,
+            hide_grid_strip: false,
             sidebars: Default::default(),
             library_right_set: None,
             left_width: None,
@@ -994,6 +1011,7 @@ impl Default for Settings {
             filter_bar: true,
             filter_columns: Vec::new(),
             filter_tabs: Vec::new(),
+            filter_tabs_loupe: Vec::new(),
             folder_tree_subfolders: false,
             profiles_all_cameras: false,
             thumb_cache_mb: greycard_library::thumbs::DEFAULT_CAP / (1024 * 1024),
@@ -1633,6 +1651,7 @@ mod tests {
             hide_left: true,
             hide_right: false,
             hide_strip: true,
+            hide_grid_strip: true,
             sidebars: [("develop".to_string(), [true, true])].into(),
             library_right_set: Some(true),
             left_width: Some(300.0),
@@ -1666,6 +1685,7 @@ mod tests {
             filter_bar: false,
             filter_columns: vec!["iso".into(), "camera".into()],
             filter_tabs: vec!["attribute".into(), "metadata".into()],
+            filter_tabs_loupe: vec!["text".into()],
             folder_tree_subfolders: true,
             profiles_all_cameras: true,
             thumb_cache_mb: 1024,
@@ -1677,6 +1697,7 @@ mod tests {
                 name: "{date}-{seq}".into(),
                 backup: "/mnt/backup".into(),
                 preset: "Faded film".into(),
+                kinds: "Raws".into(),
             },
             filter: crate::filter::Saved {
                 stars: 3,

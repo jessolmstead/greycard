@@ -64,7 +64,7 @@ key.
 | `halation` | `effects.halation` |
 | `diffusion` | `effects.diffusion` |
 | `lens-blur` | `lens_blur` |
-| `demosaic` | `demosaic` and `highlight_fill` |
+| `demosaic` | `demosaic`, `hot_pixels` and `highlight_fill` |
 | `camera` | `camera` |
 | `adjustments` (Masks) | `adjustments` |
 
@@ -90,7 +90,7 @@ The `parts` names are:
   `lens.defringe`
 - `detail.texture`, `detail.clarity`, `detail.structure`, `detail.dehaze`
 - `vignette.amount`, `vignette.midpoint`, `vignette.feather`,
-  `vignette.roundness`
+  `vignette.roundness`, `vignette.center`
 - `grain.amount`, `grain.size`, `grain.roughness`, `grain.kind`
 
 A mixer part carries the hue, saturation, and luminance of one band.
@@ -171,6 +171,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `look.lut`, `strength` | `none`, `1` | Strength 0 to 1 |
 | `vignette.amount`, `midpoint`, `feather`, `roundness` | `0`, `0.5`, `0.5`, `0` | -5 to 5 stops; 0 to 1; 0 to 1; -1 to 1 |
 | `vignette.place` | `scene` | `scene`, `display` |
+| `vignette.center` | `[0.5, 0.5]` | fractions of the frame's width and height from its top left, each 0 to 1 |
 | `grain.amount`, `size`, `roughness` | `0`, `0.5`, `0.5` | 0 to 2; 0.1 to 2; 0 to 1 |
 | `grain.kind` | `cubic` | `cubic`, `tabular` |
 | `effects.bloom.amount`, `radius`, `threshold` | `0`, `0.008`, `0` | 0 to 1; 0.001 to 0.02 of the long edge; -4 to 2 stops |
@@ -184,7 +185,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `negative.base` | `[1, 1, 1]` | Three linear working-space values; with `base_source` at `fallback` the conversion uses its own fallback base instead |
 | `negative.exposure`, `balance` | `0`; `[0, 0, 0]` | -2 to 2 stops each; plus brightens the positive, or that channel of it |
 | `negative.black`, `white` | `[0, 0, 0]`, `[2, 2, 2]` | 0 to 4 density each, used while `auto_black_white` is `false` |
-| `demosaic`, `highlight_fill` | `amaze-vng4`, `null` | Demosaic choices are listed below; fill names a model version |
+| `demosaic`, `hot_pixels`, `highlight_fill` | `amaze-vng4`, `normal`, `null` | Demosaic and hot pixel choices are listed below; fill names a model version |
 | `camera.profile` | `embedded` | `embedded` or a DCP name |
 
 `enabled` defaults to `true` for Light, Color, Curves, Mixer, Grading,
@@ -200,7 +201,7 @@ and `name` to an empty string.
 The edit also has `version` (the edit schema, currently `10`) and
 `process` (the rendering version). If `process` is omitted from an
 edit object, the reader uses `1`; a newly created edit uses the current
-process, `8`. These are metadata, not selectable preset controls.
+process, `9`. These are metadata, not selectable preset controls.
 Before 1.0, `process` only records which rendering the preset was made
 with; this build renders it using its own current rendering.
 
@@ -241,12 +242,13 @@ with; this build renders it using its own current rendering.
 | `negative` | The film negative's conversion into a positive, after the lens and before the tone tools: `enabled`, `film_type` (`color-negative`, `black-white-negative`, or `slide`, which is shown as it is and adds no stage; an unknown film type reads as a color negative), `base` (the clear film's three linear working-space values) and `base_source` (`sampled`, `manual`, or `fallback`; an unknown base source reads as the fallback), `exposure` in stops, `balance` (three per-channel shifts in stops, plus brightening that channel in the positive), `black` and `white` (three density points each), `auto_black_white` (the points are measured from the frame while it is on), and `black_white_linked` (the channels share one black and one white point). A preset does not carry it by default: the base is one roll's. |
 | `camera` | `profile` is `embedded` or a DCP name; `look_table` and `tone_curve` are switches. Applying a named profile turns its look table on; the embedded profile has neither its own look table nor tone curve. |
 | `look` | `lut` is `none` or a look-table name, and `strength` runs from `0` to `1`. |
-| `vignette` | `enabled`, `amount` in stops, `midpoint`, `feather`, `roundness`, and `place` (`scene` or `display`). An unknown place acts as `scene` and is dropped on write. |
+| `vignette` | `enabled`, `amount` in stops, `midpoint`, `feather`, `roundness`, `place` (`scene` or `display`), and `center` (`[x, y]`, fractions of the frame from its top left, left out in the middle). An unknown place acts as `scene` and is dropped on write. |
 | `grain` | `enabled`, `amount` from `0` to `2`, `size` in thousandths of the frame width, `roughness` from `0` to `1`, and `kind` (`cubic` or `tabular`). |
 | `effects` | `bloom`, `halation`, and `diffusion`, each with its own `enabled`: light spread in the scene before the tone curve, doing nothing while every `amount` is `0`; an effect switched off acts as its `amount` at `0`. Bloom's and Halation's `amount` is the share of the light over the threshold spread (for Halation, the strength of its second exposure); `radius` is a standard deviation as a fraction of the frame's long edge; `threshold` is in stops over a diffuse white. Halation's `hue` is the Oklab hue in degrees it returns in. Diffusion's `amount` is the share of all the light spread, and its `radius` is as above. Values past the editor's ranges are clamped when used. |
 | `lens_blur` | `enabled`, `amount`, `focus`, `range`, `boost`, and `shape`: a shallow depth of field from the frame's depth. `amount` is the deepest blur behind the focus, as a share of the largest; `focus` is the disparity in focus, from near `1` toward infinity at `0`, or `null` for Auto, found on the frame when it is developed; `range` is the relative defocus still in focus; `boost` is how far a lone light is raised before the blur. `shape` is `round`, the only shape so far. A preset does not carry `focus`: applying one sets the frame's focus to Auto. |
 | `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, and `grain`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. |
-| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, or `markesteijn-3`. The frame's mosaic determines which methods can run. |
+| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, `markesteijn-3`, or `mimizan`. The frame's mosaic determines which methods can run. |
+| `hot_pixels` | `off`, `normal`, or `aggressive`: how hard the hot pixel repair looks. `normal` takes a photosite far out from its own color's neighbors when the other colors round it sit at their background; `aggressive` also lowers the threshold on a frame dense with defects (a long exposure), takes a defect that bleeds slightly into the next photosite, and takes a defect of several photosites of one color. Left out at `normal`. |
 | `highlight_fill` | A learned highlight-fill version name, or `null` when off. |
 
 ## Local adjustments
@@ -544,7 +546,7 @@ denoising, and frame metadata are not preset controls.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |
@@ -567,7 +569,7 @@ denoising, and frame metadata are not preset controls.
 | `output_sharpen` | `amount`, `enabled`, `radius`, `threshold` |
 | `sharpen` | `auto_radius`, `auto_threshold`, `enabled`, `iterations`, `radius`, `threshold` |
 | `tint` | `amount`, `enabled`, `hue` |
-| `vignette` | `amount`, `enabled`, `feather`, `midpoint`, `place`, `roundness` |
+| `vignette` | `amount`, `center`, `enabled`, `feather`, `midpoint`, `place`, `roundness` |
 | `white_balance{as_shot}` | `mode`, `offset`, `temperature`, `tint` |
 | `white_balance{as_shot}.offset` | `mired`, `tint` |
 | `white_balance{custom}` | `mode`, `offset`, `temperature`, `tint` |

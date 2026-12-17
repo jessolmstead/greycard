@@ -1627,17 +1627,17 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
     }
 }
 
-/// [`Probe::own_render`] of `source`: a DNG's, read from its IFDs;
-/// false for any other file, or one whose IFDs will not read (said in
-/// the log).
-fn own_render_of(source: &RawSource) -> bool {
+/// [`Probe::own_render`] and [`Probe::makers_baseline`] of `source`: a
+/// DNG's, read from its IFDs; nothing for any other file, or one whose
+/// IFDs will not read (said in the log).
+fn dng_start_of(source: &RawSource) -> super::style::DngStart {
     let buf = source.buf();
     if !(buf.starts_with(b"II") || buf.starts_with(b"MM")) {
-        return false;
+        return Default::default();
     }
-    super::style::own_render_stream(std::io::Cursor::new(buf)).unwrap_or_else(|e| {
-        log::debug!("the file's own render: {e}");
-        false
+    super::style::dng_start_stream(std::io::Cursor::new(buf)).unwrap_or_else(|e| {
+        log::debug!("the file's own render and baseline: {e}");
+        Default::default()
     })
 }
 
@@ -5261,6 +5261,96 @@ mod tests {
         }
     }
 
+    /// With `GREYCARD_TEST_RAWS` a folder of raws: each raw probed from
+    /// its pieces alone ([`probe_pieces_counted`]) against the whole
+    /// file's probe, required to agree, and the bytes and time of each
+    /// read printed by format, with the probe and stance read together
+    /// beside them. Ignored, since it wants the samples.
+    #[test]
+    #[ignore]
+    fn the_pieces_give_the_whole_files_probe_on_the_samples() {
+        let Some(dir) = std::env::var_os("GREYCARD_TEST_RAWS") else {
+            eprintln!("GREYCARD_TEST_RAWS names no folder; nothing measured");
+            return;
+        };
+        let mut raws = Vec::new();
+        let mut folders = vec![std::path::PathBuf::from(dir)];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                let path = entry.path();
+                if entry.file_name().to_string_lossy().starts_with('.') {
+                    continue;
+                }
+                if path.is_dir() {
+                    folders.push(path);
+                } else if crate::decode::is_raw_path(&path) {
+                    raws.push(path);
+                }
+            }
+        }
+        raws.sort();
+        // Per format: files, bytes long, and for the whole probe, the
+        // pieces' probe, and the probe and stance together, bytes read
+        // and seconds.
+        type Row = (usize, u64, [(u64, f64); 3]);
+        let mut totals: std::collections::BTreeMap<String, Row> = Default::default();
+        for path in &raws {
+            let len = std::fs::metadata(path).unwrap().len();
+            let format = path
+                .extension()
+                .unwrap()
+                .to_string_lossy()
+                .to_ascii_uppercase();
+            let t = std::time::Instant::now();
+            let whole = probe_path(path);
+            let whole_s = t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let pieces = probe_pieces_counted(path);
+            let pieces_s = t.elapsed().as_secs_f64();
+            let t = std::time::Instant::now();
+            let together = probe_and_stance_counted(path);
+            let together_s = t.elapsed().as_secs_f64();
+            match (whole, pieces) {
+                (Ok(whole), Ok((probe, read))) => {
+                    assert_eq!(probe, whole, "{}", path.display());
+                    let row = totals.entry(format).or_default();
+                    row.0 += 1;
+                    row.1 += len;
+                    row.2[0].0 += len;
+                    row.2[0].1 += whole_s;
+                    row.2[1].0 += read;
+                    row.2[1].1 += pieces_s;
+                    if let Ok((_, _, r)) = together {
+                        row.2[2].0 += r;
+                    }
+                    row.2[2].1 += together_s;
+                }
+                (Err(_), Err(_)) => {}
+                (whole, pieces) => {
+                    panic!(
+                        "{}: {whole:?} whole, {pieces:?} from its pieces",
+                        path.display()
+                    )
+                }
+            }
+        }
+        for (format, (n, len, [whole, pieces, together])) in &totals {
+            let ms = |s: f64| 1000.0 * s / *n as f64;
+            let kb = |b: u64| b as f64 / 1e3 / *n as f64;
+            println!(
+                "{format}: {n} files, {:.0} KB a file; whole {:.0} KB {:.1} ms, \
+                 pieces {:.0} KB {:.1} ms, with stance {:.0} KB {:.1} ms",
+                kb(*len),
+                kb(whole.0),
+                ms(whole.1),
+                kb(pieces.0),
+                ms(pieces.1),
+                kb(together.0),
+                ms(together.1)
+            );
+        }
+    }
+
     /// With `GREYCARD_TEST_RAWS` a folder of raws: every raw in it and
     /// its subfolders probed from its ends and whole, the two required
     /// to agree, and the bytes each read printed, a file and a format
@@ -6085,8 +6175,12 @@ pub struct Probe {
     /// [`Shot::exposure_lift`].
     pub exposure_lift: Option<f32>,
     /// The file carries its own render (`RawFrame::own_render`), as its
-    /// IFDs say (`style::own_render_stream`): a phone's DNG.
+    /// IFDs say (`style::dng_start_stream`): a phone's DNG.
     pub own_render: bool,
+    /// A DNG's `BaselineExposure` as its maker's word
+    /// ([`crate::raw::makers_baseline`]), as its IFD 0 says
+    /// (`style::dng_start_stream`); none for any other file.
+    pub makers_baseline: Option<f32>,
 }
 
 impl Probe {
@@ -6150,6 +6244,7 @@ impl Probe {
                 .unwrap_or_default(),
             exposure_lift: None,
             own_render: false,
+            makers_baseline: None,
         }
     }
 
@@ -6157,9 +6252,11 @@ impl Probe {
     /// beside the metadata ([`Probe::exposure_lift`],
     /// [`Probe::own_render`]).
     fn of_source(metadata: &RawMetadata, source: &RawSource) -> Probe {
+        let dng = dng_start_of(source);
         Probe {
             exposure_lift: exposure_lift_of(source),
-            own_render: own_render_of(source),
+            own_render: dng.own_render,
+            makers_baseline: dng.makers_baseline,
             ..Probe::from_metadata(metadata)
         }
     }
@@ -6829,6 +6926,31 @@ pub fn probe_ends_path(path: &Path) -> Result<Probe> {
 /// [`probe_ends_path`] and how many bytes of the file it read.
 fn probe_ends_counted(path: &Path) -> Result<(Probe, u64)> {
     probe_ends_with(path, ends_of)
+}
+
+/// [`probe_path`] from the pieces of the file its metadata is in, as
+/// the index reads them ([`index_read_path`]), and how many bytes it
+/// read: the probe alone, no image described, so a DNG's samples are
+/// never decoded (rawler's DNG decoder reads them whatever the dummy
+/// flag says, and from the pieces they are zeros). A file the pieces do
+/// not suit, an error, or a panic falls to [`probe_ends_counted`], so
+/// the answer is the whole file's.
+pub fn probe_pieces_counted(path: &Path) -> Result<(Probe, u64)> {
+    not_raw(path)?;
+    let mut tried = 0;
+    match read_pieces(path, super::sparse::fetch_metadata) {
+        Ok(Some((buf, read))) => {
+            let source = buf.source().with_path(path);
+            match guarded(|| None, || probe_source(&source)) {
+                Ok(probe) => return Ok((probe, read)),
+                Err(e) => log::debug!("{}: from its pieces: {e}; read on", path.display()),
+            }
+            tried = read;
+        }
+        Ok(None) => {}
+        Err(e) => log::debug!("{}: its pieces: {e}; read on", path.display()),
+    }
+    probe_ends_counted(path).map(|(probe, read)| (probe, tried + read))
 }
 
 /// [`probe_ends_counted`] with the ends of the file to read given.

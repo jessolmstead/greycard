@@ -569,6 +569,7 @@ pub(crate) fn show_set(st: &mut State, app: &App) {
         }
     }
     app.set_set_count(chosen_set.len().max(1) as i32);
+    crate::panel::strip_bar::show_marks(st, app);
     crate::panel::cull::show_back(st, app);
     crate::panel::words::show_frame_words(st, app);
 }
@@ -605,6 +606,9 @@ pub(crate) fn show_badges(st: &State, app: &App, c: usize) {
     }
     if Some(c) == st.current {
         show_frame_tags(st, app);
+    }
+    if Some(c) == st.current || st.views.picked.contains(&c) {
+        crate::panel::strip_bar::show_marks(st, app);
     }
 }
 
@@ -1902,6 +1906,14 @@ pub(crate) fn near_shown(st: &mut State, worker: &Worker, first: usize, last: us
 /// the strip or the grid has said what it shows: until then the worker
 /// makes every thumbnail, the frames shown first, rather than none.
 pub(crate) fn send_near(st: &State, worker: &Worker) {
+    // Compare on Developed's tiles, with what a frame with no edit
+    // opens with: the reducer makes those at the one-frame view's edit.
+    let fresh = st.window.fresh();
+    worker.edited().set_tiles(
+        crate::panel::cull::developed_tiles(st)
+            .into_iter()
+            .filter_map(|c| Some((st.key_of(c)?, fresh))),
+    );
     if let Some(cells) = near_cells(st) {
         worker.near_thumbnails(cells);
     }
@@ -2560,6 +2572,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 runtime_next: _,
                 models: _,
                 film: _,
+                local_previews: _,
                 preset_checks: _,
                 preset_rows: _,
                 sync_checks: _,
@@ -2781,6 +2794,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 debounce: _,
                 live: _,
                 send_now: _,
+                held_reduced: _,
                 save_timer: _,
                 image_size: _,
                 centered_in: _,
@@ -3153,6 +3167,7 @@ fn same_base(a: &Edit, b: &Edit) -> bool {
     a.white_balance == b.white_balance
         && a.noise == b.noise
         && a.demosaic == b.demosaic
+        && a.hot_pixels == b.hot_pixels
         && a.highlight_fill == b.highlight_fill
         && a.camera == b.camera
         && a.lens == b.lens
@@ -3982,8 +3997,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // The strip's pictures at its row's height, as the grid's
             // at its cell: a taller strip asks for larger ones, and
             // those on screen made too small are asked for again, once.
+            // Under Library's grid, the grid's cells drive thumbnail sizing.
             let want = strip::render_size(app.get_strip_photo());
-            if want != st.views.thumb_want {
+            if !app.get_grid_open() && want != st.views.thumb_want {
                 st.views.thumb_want = want;
                 worker.set_thumb_size(want);
             }
@@ -4000,6 +4016,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
             }
             crate::rows::ask_reframed(&mut st, &worker, first as usize, last as usize);
+            // Under Library's grid, let the grid report drive thumbnail
+            // ordering and prefetching so the two do not fight over the worker.
+            if app.get_grid_open() {
+                return;
+            }
             worker.want_thumbnails(f, l);
             near_shown(&mut st, &worker, first as usize, last as usize);
             crate::edited::note_editing(&mut st, &app, &worker, false);

@@ -485,7 +485,7 @@ const _MARK_SECTIONS: [&str; 27] = [
 ];
 
 /// The parts' titles, each once.
-const _MARK_PARTS: [&str; 46] = [
+const _MARK_PARTS: [&str; 47] = [
     // Sync sheet: the Negative section's parts
     crate::marked::tr!("Film base"),
     crate::marked::tr!("Film type"),
@@ -532,6 +532,7 @@ const _MARK_PARTS: [&str; 46] = [
     crate::marked::tr!("Midpoint"),
     crate::marked::tr!("Feather"),
     crate::marked::tr!("Roundness"),
+    crate::marked::tr!("Center"),
     crate::marked::tr!("Size"),
     crate::marked::tr!("Roughness"),
     // Sync sheet: the grain's kind

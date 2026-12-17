@@ -42,7 +42,7 @@ pub use rawler_backend::{
     CameraWhite, IndexRead, MosaicRead, Probe, RawMetadata, RawlerDecoder, inside_decoder,
 };
 pub use style::{
-    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, IfdFacts, Maker, MapFacts,
+    Adaptive, AdaptiveKind, AdaptiveValue, CameraStyle, DngStart, IfdFacts, Maker, MapFacts,
     dng_facts_stream, exposure_lift_path, exposure_lift_stream,
     focal_length_35mm_path as focal_length_35mm, style_debug_path, style_debug_stream,
 };
@@ -309,6 +309,13 @@ fn read_onto(r: &mut dyn std::io::Read, buf: &mut Vec<u8>, beat: &dyn Fn()) -> s
     }
 }
 
+/// [`probe_path`] from the pieces of the file its metadata is in, the
+/// same answer for a few hundred KB of a raw, and the bytes read; see
+/// `rawler_backend::probe_pieces_counted`.
+pub fn probe_pieces_counted(path: impl AsRef<Path>) -> Result<(Probe, u64)> {
+    rawler_backend::probe_pieces_counted(path.as_ref())
+}
+
 /// What the library's index reads of a raw, its probe, its kind of
 /// mosaic, and its maker's style, from the pieces of the file they are
 /// in; see `rawler_backend::index_read_path`.
@@ -397,16 +404,25 @@ pub fn merge_tag_path(path: impl AsRef<Path>) -> Result<Option<crate::merge::Tag
 /// phone's DNG. False for any other file, which is not opened, and for
 /// one that will not read (said in the log).
 pub fn own_render_path(path: impl AsRef<Path>) -> bool {
+    dng_start_path(path).own_render
+}
+
+/// What the file at `path` says toward a new edit's start
+/// ([`DngStart`]): whether it carries its own render, its maker's
+/// `BaselineExposure`, and the body it names, read from its IFD 0 with
+/// no decode. Nothing for any other file, which is not opened, and for
+/// one that will not read (said in the log).
+pub fn dng_start_path(path: impl AsRef<Path>) -> DngStart {
     let path = path.as_ref();
     if !may_be_dng(path) {
-        return false;
+        return DngStart::default();
     }
-    let read = || -> Result<bool> {
-        style::own_render_stream(std::io::BufReader::new(std::fs::File::open(path)?))
+    let read = || -> Result<DngStart> {
+        style::dng_start_stream(std::io::BufReader::new(std::fs::File::open(path)?))
     };
     read().unwrap_or_else(|e| {
-        log::debug!("{}: its own render not read: {e}", path.display());
-        false
+        log::debug!("{}: its start not read: {e}", path.display());
+        DngStart::default()
     })
 }
 

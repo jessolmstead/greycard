@@ -332,10 +332,13 @@ than from a fixed mid grey, so a face under bright light answers both.
 Reach for **Whites** down on a hot spot or a blown sky.
 A frame edited with either before 0.7 opens a little differently.
 
-At **Exposure** 0, each camera body opens at a brightness of its own,
-measured against that camera's JPEGs, so a frame opens about as
-bright as the camera's own picture of it. A frame edited before 0.8 keeps the brightness it had; **Reset**
-takes it to its body's.
+At **Exposure** 0, most raws open at one brightness, measured against
+where Lightroom opens two Canon bodies; a body whose own JPEGs sit
+clearly apart from the rest (the GFX 100S II) has one of its own. A DNG that
+states how bright it should be shown (a phone's, a Leica's, a
+Pentax's, or one from Adobe's DNG Converter) opens at that brightness,
+as Lightroom opens it. A frame edited before either of these came in
+keeps the brightness it had; **Reset** takes it to the new one.
 
 ### Display curve
 
@@ -731,6 +734,26 @@ another only if you see a problem in fine detail:
 When a learned denoiser is on, it does the demosaic itself and this
 choice has no effect.
 
+### Hot pixels
+
+The row under the method chooses how hard greycard looks for sensor
+sites stuck bright or dark and replaces them from their neighbors:
+
+- **Normal**, the default, replaces a site far out from its own
+  color's neighbors when the colors round it are not lit, so stars,
+  glints and catchlights stay. A stuck pixel on busy texture may be
+  missed.
+- **Aggressive** is for long exposures and warm sensors, whose
+  defects are many and faint. Where a frame has many sure defects it
+  also takes the weaker ones, a defect whose glow lights the site
+  beside it, and defects a few sites long. On a daylight frame it
+  changes little, but it may take a speck of noise in deep shadow.
+- **Off** leaves every site as shot.
+
+The row is greyed on a raw with no repair to set: a linear DNG, a
+merge, or a sensor layout greycard does not read. The choice is kept
+for when it is carried to another frame.
+
 ### Fujifilm X-Trans
 
 Fujifilm's X-series cameras (other than the GFX) use an X-Trans
@@ -740,6 +763,11 @@ menu lists only the methods made for it:
 - **markesteijn-3**, the default, makes three passes and keeps the
   most detail.
 - **markesteijn-1** makes one pass and takes about half the time.
+- **mimizan** separates brightness and color as signals instead of
+  filling in missing colors, using a model it fits to each frame. It
+  runs on the processor only and takes much longer than the others,
+  so opening an X-Trans frame with it chosen is slow. Earlier
+  versions of greycard open a frame that uses it read-only.
 - **bilinear** is the softest.
 
 A method made for the other kind of sensor, carried by a preset, a
@@ -748,8 +776,8 @@ says so; the same goes the other way round.
 
 **Auto radius** in **SHARPEN** measures its radius on an X-Trans raw as
 on any other. Both denoisers and the hot pixel repair work as on any
-raw. The chromatic aberration
-correction runs too, but takes out less of a fringe than on other
+raw, and the **Hot pixels** row offers the same choices. The
+chromatic aberration correction runs too, but takes out less of a fringe than on other
 raws for now, and little of a blue one.
 
 ## The Effects tab
@@ -781,6 +809,9 @@ curve and any look, as most editors' post-crop vignette does: the sky
 darkens with everything else, and colors keep their hue. Positive
 amounts under Overlay lighten the edges toward white, which softens
 their color.
+
+**Pick center**: click the picture where the vignette is to be
+centered. The section's reset puts it back in the middle.
 
 ### Grain
 
@@ -844,11 +875,9 @@ goes back to Auto on each frame.
 
 ## What happens without a control
 
-Two repairs run on every raw. Neither has a setting:
+One repair runs on every raw and has no setting. (The hot pixel
+repair has one: see [Hot pixels](#hot-pixels).)
 
-- **Hot pixels.** A sensor site stuck bright or dark is replaced from
-  its neighbors. Only a site lit in one color counts, so stars, glints
-  and catchlights stay. A stuck pixel on busy texture may be missed.
 - **Clipped highlights.** Where one or two color channels clipped,
   greycard rebuilds them from the channels that did not. A blown
   highlight then keeps a natural color instead of taking a cast.

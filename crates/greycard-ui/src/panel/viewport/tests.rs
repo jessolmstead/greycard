@@ -771,6 +771,69 @@ fn an_open_while_a_dropper_is_out_develops_the_scan() {
     );
 }
 
+/// The vignette's Pick center: its button takes the tool up and puts it
+/// back, a press off the picture sets nothing and leaves it in hand,
+/// and one on it centers the vignette there, as a fraction of the crop,
+/// and puts the tool down. The section's reset takes it to the middle.
+#[test]
+fn pick_center_centers_the_vignette_on_the_press() {
+    const BUTTON: &str = "VignetteSection::pick-center-button";
+    let (app, state, _worker) = hover_frame(1.0);
+    let read = || {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, None).vignette.center
+    };
+    app.set_collapsed_vignette(false);
+    crate::testing::click_panel_tab(&app, "Effects");
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "Vignette");
+    crate::testing::click_id(&app, BUTTON);
+    assert_eq!(app.get_picking(), "", "the button again puts it back");
+
+    // A crop of the middle quarter, small in the view.
+    app.set_geo_has_crop(true);
+    app.set_geo_crop_x(0.25);
+    app.set_geo_crop_y(0.25);
+    app.set_geo_crop_w(0.5);
+    app.set_geo_crop_h(0.5);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 0.1;
+        st.develop.center = (1500.0, 1000.0);
+    }
+    crate::testing::click_id(&app, BUTTON);
+    app.invoke_pick_pressed(2.0, 2.0);
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE, "the grey");
+    assert_eq!(app.get_picking(), "Vignette", "still in hand");
+
+    let base = i_slint_backend_testing::ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("the viewport is on screen")
+        .absolute_position();
+    let (mx, my) = view_middle(&app);
+    let (x, y) = (mx + 60.0, my - 30.0);
+    let want = view_to_frame(&state.borrow(), &app, x, y)
+        .expect("on the picture")
+        .0;
+    assert!((want.0 - 0.7).abs() < 0.01 && (want.1 - 0.35).abs() < 0.01);
+    crate::testing::click(&app, base.x + x, base.y + y);
+    let got = read();
+    assert!(
+        (got[0] - want.0).abs() < 1e-3 && (got[1] - want.1).abs() < 1e-3,
+        "{got:?}, not {want:?}"
+    );
+    assert_eq!(app.get_picking(), "", "the pick put the tool down");
+
+    // Shown on the panel from an edit, it reads back as it was.
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.vignette.center = [0.2, 0.8];
+    crate::panel::edit::show_edit(&state.borrow(), &edit, &app, None);
+    assert_eq!(read(), [0.2, 0.8]);
+    app.invoke_section_reset("vignette".into());
+    assert_eq!(read(), greycard_edit::vignette::MIDDLE);
+}
+
 /// The pointer over the picture reaches the state, from the
 /// `.slint` side's own report of it, and leaving takes the color
 /// under it off the scope. The color itself needs an analysis
@@ -2576,13 +2639,13 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, false), "a glance at the strip");
 
     // Tab in the loupe, then Library (which keeps its own sidebars and
-    // Tab state): its Tab hides the left pane without touching the
-    // filmstrip, and back in Develop its panes are as Tab left them, so
-    // the next Tab brings all three back.
+    // Tab state, and the grid its own strip): its Tab puts the left
+    // pane and the grid's strip away, and back in Develop its panes are
+    // as Tab left them, so the next Tab brings all three back.
     crate::testing::press(&app, tab);
     app.set_grid_open(true);
     crate::testing::settle(&app);
-    assert_eq!(hidden(&app), (false, true, true), "Library's own");
+    assert_eq!(hidden(&app), (false, true, false), "Library's own");
     crate::testing::press(&app, tab);
     assert_eq!(hidden(&app), (true, true, true), "Library's Tab");
     app.set_grid_open(false);
@@ -2591,19 +2654,15 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     crate::testing::press(&app, tab);
     assert_eq!(hidden(&app), (false, false, false), "Develop's Tab");
 
-    // The strip's arrow, a hand like F6: shown and put away again
-    // while Tab has all three away, it stays away.
+    // The bottom strip handle and StripBar's hide button, a hand like F6:
+    // shown and put away again while Tab has all three away, it stays away.
     crate::testing::press(&app, tab);
-    let arrow_click = |app: &App| {
-        let (at, arrow) = crate::testing::by_id(app, "App::strip-arrow");
-        crate::testing::click(app, at.x + arrow.width / 2.0, at.y + arrow.height / 2.0);
-    };
-    arrow_click(&app);
-    assert_eq!(hidden(&app), (true, true, false), "the arrow shows it");
-    arrow_click(&app);
+    crate::testing::click_id(&app, "App::bottom-strip");
+    assert_eq!(hidden(&app), (true, true, false), "the handle shows it");
+    crate::testing::click_id(&app, "StripBar::strip-collapse");
     assert_eq!(hidden(&app), (true, true, true));
     crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (false, false, true), "the arrow's hand kept");
+    assert_eq!(hidden(&app), (false, false, true), "the handle's hand kept");
     crate::testing::press(&app, Key::F6);
 
     // The loupe's Tab memory holds across a visit to Library, whatever
@@ -2630,33 +2689,17 @@ fn tab_puts_the_panels_away_and_brings_them_back() {
     assert_eq!(hidden(&app), (false, false, false), "not under a sheet");
     app.set_export_open(false);
 
-    // In Library's grid, Tab toggles the left and right sidebars without
-    // touching the invisible filmstrip, and F6 is a no-op. Even when both
-    // sidebars are hidden and strip_hidden is false, Tab brings them back.
+    // In Library's grid the strip stays under the sheet, and F6 and
+    // Tab reach it there as in the Loupe. The grid's own strip is as
+    // Library's Tab left it above: away.
     app.set_grid_open(true);
     crate::testing::settle(&app);
-    assert_eq!(hidden(&app), (true, true, false));
+    let before = hidden(&app);
+    assert!(before.2, "the grid's strip, as its Tab left it");
     crate::testing::press(&app, Key::F6);
-    assert_eq!(hidden(&app), (true, true, false), "F6 ignored in the grid");
-    crate::testing::press(&app, tab);
-    assert_eq!(
-        hidden(&app),
-        (false, true, false),
-        "Library's Tab restores its kept sidebar without hiding the filmstrip"
-    );
-    crate::testing::press(&app, tab);
-    assert_eq!(hidden(&app), (true, true, false));
-    // Manually hide both (clearing Tab memory) while strip_hidden is false:
-    // Tab must still bring both sidebars back instead of flipping strip_hidden.
-    crate::testing::press(&app, Key::F7);
-    crate::testing::press(&app, Key::F7);
-    assert_eq!(hidden(&app), (true, true, false));
-    crate::testing::press(&app, tab);
-    assert_eq!(
-        hidden(&app),
-        (false, false, false),
-        "Tab brings sidebars back in the grid even when strip_hidden is false"
-    );
+    assert_eq!(hidden(&app), (before.0, before.1, false), "F6 in the grid");
+    crate::testing::press(&app, Key::F6);
+    assert_eq!(hidden(&app), before);
 }
 
 #[test]
@@ -5730,7 +5773,7 @@ fn the_edge_arrows_and_undo_say_their_words_after_a_rest() {
         ("PanelHead::undo-button", "Undo"),
         ("PanelHead::redo-button", "Redo"),
         ("App::left-arrow", "Hide panel"),
-        ("App::strip-arrow", "Hide filmstrip"),
+        ("StripBar::strip-collapse", "Hide filmstrip"),
     ] {
         assert_eq!(app.get_tip_text(), "", "no word before a rest on {label}");
         rest_on_id(&app, label);
@@ -6549,7 +6592,7 @@ fn in_hand(app: &App) -> Vec<String> {
 fn a_droppers_button_is_where_its_section_is() {
     let tabs = ["Develop", "Crop", "Masks", "Retouch", "Effects", "Cull"];
     for kind in [
-        "White", "Curve", "Mixer", "Defringe", "Range", "Focus", "Other",
+        "White", "Curve", "Mixer", "Defringe", "Range", "Focus", "Vignette", "Other",
     ] {
         for tab in tabs {
             for masked in [false, true] {
@@ -6558,6 +6601,8 @@ fn a_droppers_button_is_where_its_section_is() {
                     ("White" | "Curve" | "Mixer" | "Range", "Masks") => masked,
                     // The lens blur's Pick focus, on the Effects tab.
                     ("Focus", "Effects") => true,
+                    // The vignette's Pick center, beside it.
+                    ("Vignette", "Effects") => true,
                     _ => false,
                 };
                 assert_eq!(

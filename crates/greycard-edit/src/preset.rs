@@ -262,6 +262,7 @@ impl Section {
             Section::LensBlur => onto.lens_blur = from.lens_blur.carried(),
             Section::Demosaic => {
                 onto.demosaic = from.demosaic;
+                onto.hot_pixels = from.hot_pixels;
                 onto.highlight_fill = from.highlight_fill.clone();
             }
             // A DCP lands with its look table (`Camera::take`).
@@ -330,7 +331,11 @@ impl Section {
             Section::Diffusion => a.effects.diffusion == b.effects.diffusion,
             // As `copy` lays it, the Focus each frame's own.
             Section::LensBlur => a.lens_blur.carried() == b.lens_blur.carried(),
-            Section::Demosaic => a.demosaic == b.demosaic && a.highlight_fill == b.highlight_fill,
+            Section::Demosaic => {
+                a.demosaic == b.demosaic
+                    && a.hot_pixels == b.hot_pixels
+                    && a.highlight_fill == b.highlight_fill
+            }
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
             Section::Crop => a.geometry.same_crop(&b.geometry),
@@ -410,6 +415,7 @@ pub enum Part {
     VignetteMidpoint,
     VignetteFeather,
     VignetteRoundness,
+    VignetteCenter,
     GrainAmount,
     GrainSize,
     GrainRoughness,
@@ -482,6 +488,7 @@ impl Part {
         Part::VignetteMidpoint,
         Part::VignetteFeather,
         Part::VignetteRoundness,
+        Part::VignetteCenter,
         Part::GrainAmount,
         Part::GrainSize,
         Part::GrainRoughness,
@@ -514,9 +521,8 @@ impl Part {
             | LensScale
             | LensDefringe => Section::Lens,
             DetailTexture | DetailClarity | DetailStructure | DetailDehaze => Section::Detail,
-            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness => {
-                Section::Vignette
-            }
+            VignetteAmount | VignetteMidpoint | VignetteFeather | VignetteRoundness
+            | VignetteCenter => Section::Vignette,
             GrainAmount | GrainSize | GrainRoughness | GrainKind => Section::Grain,
         }
     }
@@ -575,6 +581,7 @@ impl Part {
             VignetteMidpoint => "vignette.midpoint",
             VignetteFeather => "vignette.feather",
             VignetteRoundness => "vignette.roundness",
+            VignetteCenter => "vignette.center",
             GrainAmount => "grain.amount",
             GrainSize => "grain.size",
             GrainRoughness => "grain.roughness",
@@ -636,6 +643,7 @@ impl Part {
             VignetteMidpoint => "Midpoint",
             VignetteFeather => "Feather",
             VignetteRoundness => "Roundness",
+            VignetteCenter => "Center",
             GrainAmount => "Amount",
             GrainSize => "Size",
             GrainRoughness => "Roughness",
@@ -758,6 +766,7 @@ impl Part {
             VignetteMidpoint => o.vignette.midpoint = f.vignette.midpoint,
             VignetteFeather => o.vignette.feather = f.vignette.feather,
             VignetteRoundness => o.vignette.roundness = f.vignette.roundness,
+            VignetteCenter => o.vignette.center = f.vignette.center,
             GrainAmount => o.grain.amount = f.grain.amount,
             GrainSize => o.grain.size = f.grain.size,
             GrainRoughness => o.grain.roughness = f.grain.roughness,
@@ -2205,6 +2214,7 @@ mod tests {
         std::fs::write(&path, &mine).unwrap();
         store.seed();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), mine);
+        greycard_core::testing::remove_dir_retry(&d);
     }
 
     /// Every shipped preset is seeded once, into a new store and into
@@ -2785,6 +2795,7 @@ mod tests {
         from.vignette.midpoint = 0.3;
         from.vignette.feather = 0.2;
         from.vignette.roundness = 0.6;
+        from.vignette.center = [0.2, 0.7];
         from.vignette.place = crate::vignette::Place::Display;
         from.grain.amount = 0.4;
         from.grain.size = 40.0;

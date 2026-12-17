@@ -7,6 +7,7 @@ use greycard_core::TempTint;
 use greycard_core::color::WhitePoint;
 use greycard_core::develop::DemosaicMethod;
 use greycard_core::develop::dehaze::DehazeOptions;
+use greycard_core::develop::hotpixels::HotPixelOptions;
 use greycard_core::develop::local_contrast::LocalContrastOptions;
 use greycard_core::develop::sharpen::{self, Radius, SharpenOptions, Threshold};
 use greycard_core::raw::{CfaPattern, Mosaic};
@@ -699,7 +700,8 @@ impl Sharpen {
 /// so in the editor's menu through [`Demosaic::resolve`], and never
 /// written back on its own. The Markesteijn names are schema 5's, which
 /// no released build reads (0.6 reads up to 4), so they took no bump of
-/// their own.
+/// their own. `mimizan` came after schema 10 and holds feature level 25
+/// (`levels.rs`): a build before it reads the name as the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Demosaic {
@@ -714,6 +716,7 @@ pub enum Demosaic {
     Markesteijn1,
     #[serde(rename = "markesteijn-3")]
     Markesteijn3,
+    Mimizan,
 }
 
 impl Demosaic {
@@ -726,6 +729,7 @@ impl Demosaic {
         Demosaic::Bilinear,
         Demosaic::Markesteijn1,
         Demosaic::Markesteijn3,
+        Demosaic::Mimizan,
     ];
 
     pub fn method(self) -> DemosaicMethod {
@@ -738,6 +742,7 @@ impl Demosaic {
             Demosaic::Bilinear => DemosaicMethod::Bilinear,
             Demosaic::Markesteijn1 => DemosaicMethod::Markesteijn1,
             Demosaic::Markesteijn3 => DemosaicMethod::Markesteijn3,
+            Demosaic::Mimizan => DemosaicMethod::Mimizan,
         }
     }
 
@@ -783,6 +788,51 @@ impl Demosaic {
 
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|d| d.name() == name)
+    }
+}
+
+/// How hard the hot pixel repair looks, in the Demosaic section: off,
+/// normal (the repair every build before it ran, and the default), or
+/// aggressive ([`HotPixelOptions::aggressive`]), which takes more of a
+/// long exposure's defects and now and then a speck of shadow noise
+/// on a daylight frame. Left out of a sidecar at normal, so every
+/// sidecar and develop key written before it is unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HotPixels {
+    Off,
+    #[default]
+    Normal,
+    Aggressive,
+}
+
+impl HotPixels {
+    pub const ALL: &[HotPixels] = &[HotPixels::Off, HotPixels::Normal, HotPixels::Aggressive];
+
+    pub fn is_normal(&self) -> bool {
+        *self == HotPixels::Normal
+    }
+
+    /// The engine's options, none when off.
+    pub fn options(self) -> Option<HotPixelOptions> {
+        match self {
+            HotPixels::Off => None,
+            HotPixels::Normal => Some(HotPixelOptions::default()),
+            HotPixels::Aggressive => Some(HotPixelOptions::aggressive()),
+        }
+    }
+
+    /// The serialized name.
+    pub fn name(self) -> &'static str {
+        match self {
+            HotPixels::Off => "off",
+            HotPixels::Normal => "normal",
+            HotPixels::Aggressive => "aggressive",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|h| h.name() == name)
     }
 }
 
@@ -1407,6 +1457,7 @@ mod tests {
             vec![
                 Demosaic::Markesteijn3,
                 Demosaic::Markesteijn1,
+                Demosaic::Mimizan,
                 Demosaic::Bilinear
             ]
         );

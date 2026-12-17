@@ -224,6 +224,12 @@ beside the one the look has.
 A refit needs the look's frames in the scope. If none are there, the
 sheet says so and **Fit** stays off.
 
+A new camera recipe group also carries a pencil button on the sheet so
+you can give it a name of your own (such as "Reggie's Portra") before
+its first fit. If you rename an existing fitted look with **Rename…**
+in the **LOOK** section, later runs for the same camera and style
+update it in place under your name.
+
 ### Removing a look
 
 Pick the look and press **Remove this look…**. The sheet lists its

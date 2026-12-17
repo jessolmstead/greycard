@@ -252,7 +252,8 @@ struct Params {
     pro_out1: vec4<f32>,
     pro_out2: vec4<f32>,
     // In x 1 where the vignette acts on the picture as shown, after
-    // the look table, rather than in the exposure (`vignette::Place`).
+    // the look table, rather than in the exposure (`vignette::Place`);
+    // its center in y and z, as fractions of the frame.
     vignette_place: vec4<f32>,
     // The output's op (`Gamut`, `gamut_output`): the rail's on, knee,
     // limit, and the bound's soft share; the bound's on, onset, and
@@ -1439,7 +1440,7 @@ fn vignette_shown(c: vec3<f32>, stops: f32) -> vec3<f32> {
 // How much of the vignette acts at a fraction of the frame, as
 // `Vignette::at` in `vignette.rs`.
 fn vignette_at(uv: vec2<f32>, aspect: f32) -> f32 {
-    let pq = 2.0 * uv - 1.0;
+    let pq = 2.0 * (uv - p.vignette_place.yz);
     let r = clamp(p.vignette.w, -1.0, 1.0);
     let stretch = pow(select(1.0 / aspect, aspect, aspect >= 1.0), max(r, 0.0));
     var xy: vec2<f32>;
@@ -2863,7 +2864,9 @@ fn tone(scene: vec3<f32>) -> vec3<f32> {
 // The camera profile's tone curve at `x`, as `ToneCurve::at`: held to
 // 0..1 (a NaN is the bottom), the table read by linear interpolation.
 fn profile_curve_at(x: f32) -> f32 {
-    let v = select(0.0, min(x, 1.0), x > 0.0);
+    // The NaN found by its bits, as in `tone_profile`.
+    let nan = (bitcast<u32>(x) & 0x7fffffffu) > 0x7f800000u;
+    let v = select(select(0.0, min(x, 1.0), x > 0.0), 0.0, nan);
     let y = v * 4096.0;
     let i = min(u32(y), 4095u);
     let f = y - f32(i);
@@ -2878,7 +2881,11 @@ fn profile_curve_at(x: f32) -> f32 {
 // channels all on the curve; then back.
 fn tone_profile(scene: vec3<f32>) -> vec3<f32> {
     let q = vec3<f32>(dot(p.pro_in0.xyz, scene), dot(p.pro_in1.xyz, scene), dot(p.pro_in2.xyz, scene)) * p.profile.x;
-    let c = select(vec3<f32>(0.0), min(q, vec3<f32>(1.0)), q > vec3<f32>(0.0));
+    // A NaN is black, as on the CPU, found by its bits as in `tone`:
+    // an RX 7800 XT under Vulkan compared a NaN over zero and drew it
+    // white.
+    let nan = (bitcast<vec3<u32>>(q) & vec3<u32>(0x7fffffffu)) > vec3<u32>(0x7f800000u);
+    let c = select(select(vec3<f32>(0.0), min(q, vec3<f32>(1.0)), q > vec3<f32>(0.0)), vec3<f32>(0.0), nan);
     let hi = max(c.x, max(c.y, c.z));
     let lo = min(c.x, min(c.y, c.z));
     let top = profile_curve_at(hi);
