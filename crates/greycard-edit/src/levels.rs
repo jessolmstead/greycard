@@ -163,8 +163,7 @@ pub const LEVELS: &[Level] = &[
     // 2026-12-15: the Mimizan demosaic chosen. An earlier build reads the
     // name as its default (`newer_loose`), develops the frame with
     // Markesteijn on X-Trans or AMaZE+VNG4 on Bayer, and would write
-    // the default over it. 23 and 24 are promised (`PROMISED`, in the
-    // tests).
+    // the default over it. 23 is promised (`PROMISED`, in the tests).
     Level {
         level: 25,
         name: "Demosaic::Mimizan",
@@ -282,7 +281,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[23, 24];
+    const PROMISED: &[u32] = &[23];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
