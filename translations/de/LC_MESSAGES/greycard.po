@@ -2952,6 +2952,10 @@ msgstr[1] "{n} Bilder mit diesem synchronisieren..."
 msgid "Sync"
 msgstr "Synchronisieren"
 
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Vectorscope 2x zoom"
+msgstr ""
+
 #. paints the shadows' clipping over the picture
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Shadow clipping"
@@ -7127,6 +7131,11 @@ msgstr "{name} bleibt, wie es war: das Füllmodell schlug fehl"
 #: crates/greycard-ui/src/panel/lens_blur.rs
 msgid "Making the depth map…"
 msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+msgid "failed: {message}; {why}"
+msgstr "fehlgeschlagen: {message}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} found on {provider} in {seconds} s"

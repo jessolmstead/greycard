@@ -2945,6 +2945,10 @@ msgstr[0] "사진 {n}장을 이 사진과 동기화..."
 msgid "Sync"
 msgstr "동기화"
 
+#: crates/greycard-slint/ui/panel/scopes.slint
+msgid "Vectorscope 2x zoom"
+msgstr ""
+
 #. paints the shadows' clipping over the picture
 #: crates/greycard-slint/ui/panel/scopes.slint
 msgid "Shadow clipping"
@@ -6954,6 +6958,11 @@ msgstr "{name}은(는) 그대로입니다: 채우기 모델 실패({why})"
 #: crates/greycard-ui/src/panel/lens_blur.rs
 msgid "Making the depth map…"
 msgstr ""
+
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+msgid "failed: {message}; {why}"
+msgstr "실패: {message}"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} found on {provider} in {seconds} s"
