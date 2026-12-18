@@ -4779,12 +4779,7 @@ fn the_depth_shape_comes_from_its_button_and_reads_the_frames_map() {
         a.id
     };
     assert_eq!(app.get_component_kind(), "Depth");
-    for slider in [
-        "near-slider",
-        "near-fade-slider",
-        "far-slider",
-        "far-fade-slider",
-    ] {
+    for slider in ["depth-slider", "near-fade-slider", "far-fade-slider"] {
         crate::testing::by_id(&app, &format!("AdjustmentsSection::{slider}"));
     }
     let read = |app: &App| {
