@@ -1063,6 +1063,7 @@ impl State {
                 send_now: false,
                 held_reduced: Default::default(),
                 save_timer: slint::Timer::default(),
+                moving: None,
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
                 zoom: 0.0,

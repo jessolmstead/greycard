@@ -397,11 +397,13 @@ pub(crate) fn hold_ends(app: &App) {
     }
 }
 
-/// Write the current file's sidecar once the panel has rested. A
-/// slider still held keeps the timer going, so nothing is recorded
-/// mid-drag: its release starts the rest over ([`slider_released`]),
-/// and anything that saves a due change first (a frame left, an undo)
-/// still finds it due.
+/// Write the current file's sidecar once the panel has rested; and,
+/// before that, the step the panel was at when a change moves another
+/// setting than the last one did ([`step_a_setting`]). A slider still
+/// held keeps the timer going, so nothing is recorded mid-drag: its
+/// release starts the rest over ([`slider_released`]), and anything
+/// that saves a due change first (a frame left, an undo) still finds
+/// it due.
 pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
     // The history's Reset to Original follows the panel at once, not
     // the step the timer records; and a wheel in hand is put down by
@@ -410,8 +412,12 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
         if refused_waiting(st, &app) {
             return;
         }
-        crate::panel::reset::show_panel_resettable(st, &app);
+        let panel = read_edit(&app, &st.develop.edit, st.develop.target);
+        crate::panel::reset::show_panel_resettable(st, &app, &panel);
         crate::panel::color::keep_wheel(st, &app);
+        if step_a_setting(st, panel) {
+            show_history(st, &app);
+        }
     }
     let Some(state) = STATE.with(|s| s.borrow().clone()) else {
         return;
@@ -454,6 +460,81 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
             show_history(&st, &app);
         },
     );
+}
+
+/// The panel as a change to it left it ([`step_a_setting`]).
+pub(crate) struct Moving {
+    /// The panel's edit after the change.
+    edit: Edit,
+    /// The settings the change moved.
+    settings: Vec<greycard_edit::setting::Setting>,
+    /// Where the frame's line stood when the change was made: the
+    /// frame, the id of its current state, how many states it has and
+    /// which is current. A record, an undo, a click in the history, or
+    /// another frame since, and what the panel was is no step to make:
+    /// an undo back to the state the change was made over (its record
+    /// of the panel first) leaves the id as it was, and the count not.
+    on: (usize, Option<String>, usize, usize),
+}
+
+/// One step a setting: when a change to the panel, `panel` as it left
+/// it, moves a setting the change before it did not (nor one holding
+/// it, nor one it holds: a white balance's mode moved, then its
+/// temperature, is one), the panel as that change left it is recorded
+/// first, as the rest would have recorded it. So the Exposure and then the Contrast, moved within
+/// [`SAVE_MS`] of each other, are two steps and not one; a slider
+/// dragged, the same setting at every move, is still one, and a
+/// change that moves several at once (a section's reset, Auto, a
+/// picked white) is one too. True when a step was recorded.
+fn step_a_setting(st: &mut State, panel: Edit) -> bool {
+    let Some(c) = st.current else {
+        st.develop.moving = None;
+        return false;
+    };
+    let on = |st: &State| match st.line(c) {
+        Some(l) => (
+            c,
+            l.current_id().map(str::to_string),
+            l.states(),
+            l.position(),
+        ),
+        None => (c, None, 0, 0),
+    };
+    let before = st.develop.moving.take().filter(|m| m.on == on(st));
+    let mut recorded = false;
+    let settings = match before {
+        Some(m) => {
+            let settings = greycard_edit::setting::moved(&m.edit, &panel);
+            if settings.is_empty() {
+                st.develop.moving = Some(m);
+                return false;
+            }
+            let waits = st.line(c).is_some_and(|l| *l.current() != m.edit);
+            let same = settings
+                .iter()
+                .all(|s| m.settings.iter().any(|p| p.meets(s)));
+            if !same && waits {
+                let at = on(st);
+                // True only for a change refused: whether it recorded
+                // is whether the current state moved.
+                let _ = save_edit_rested(st, m.edit);
+                recorded = on(st) != at;
+            }
+            settings
+        }
+        // The first change since the last step: what it moved from
+        // that step.
+        None => match st.line(c) {
+            Some(l) => greycard_edit::setting::moved(l.current(), &panel),
+            None => Vec::new(),
+        },
+    };
+    st.develop.moving = Some(Moving {
+        edit: panel,
+        settings,
+        on: on(st),
+    });
+    recorded
 }
 
 /// The panel's `edit`, as the state every action that records the

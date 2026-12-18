@@ -2686,3 +2686,75 @@ fn the_exposure_develops_only_under_an_effect_or_the_film() {
         assert!(!same_develop(&e, &moved(&e)));
     }
 }
+
+/// Two sliders moved within the rest are two steps, each the panel as
+/// its slider left it; one slider moved many times within the rest is
+/// one step, at its last value; and a rest between two runs of one
+/// slider makes two.
+#[test]
+fn each_setting_moved_within_the_rest_is_a_step_of_its_own() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    let quick = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+        slint::platform::update_timers_and_animations();
+    };
+    rest();
+    let looks = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        line.history
+            .iter()
+            .map(|s| s.edit())
+            .chain([line.current()])
+            .map(|e| (e.light.exposure, e.light.tone.shadows))
+            .collect::<Vec<_>>()
+    };
+    let before = looks(&state).len();
+
+    // Exposure, a little at a time, then Shadows, all within the rest.
+    for ev in [0.1, 0.2, 0.3] {
+        app.set_exposure(ev);
+        app.invoke_view_changed();
+        quick();
+    }
+    app.set_shadows(0.4);
+    app.invoke_view_changed();
+    quick();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 2, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.3, 0.0), (0.3, 0.4)]);
+    let names: Vec<String> = rows(&app).into_iter().map(|r| r.0).collect();
+    assert!(names[0].contains("Shadows"), "{names:?}");
+    assert!(names[1].contains("Exposure"), "{names:?}");
+
+    // Exposure again, past the rest twice: two steps.
+    app.set_exposure(0.5);
+    app.invoke_view_changed();
+    rest();
+    app.set_exposure(0.6);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now.len(), before + 4, "{now:?}");
+    assert_eq!(now[now.len() - 2..], [(0.5, 0.4), (0.6, 0.4)]);
+
+    // An undo between: the panel before it is no step to make.
+    app.set_exposure(0.7);
+    app.invoke_view_changed();
+    quick();
+    app.invoke_undo();
+    app.set_shadows(0.1);
+    app.invoke_view_changed();
+    rest();
+    let now = looks(&state);
+    assert_eq!(now[now.len() - 2..], [(0.6, 0.4), (0.6, 0.1)], "{now:?}");
+}
