@@ -3142,6 +3142,7 @@ mod tests {
                         shape: greycard_edit::mask::Shape::Linear {
                             from: [0.5, 10.0],
                             to: [0.5, 11.0],
+                            curvature: 0.0,
                         },
                         ..Default::default()
                     });

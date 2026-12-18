@@ -37,6 +37,14 @@ pub struct Level {
 /// stage, so an older build shows the identical picture.
 pub const NEGATIVE_LEVEL: u32 = 24;
 
+/// The level of a linear gradient's curvature.
+///
+/// PLACEHOLDER (issue 512): the maintainer gives this number in the
+/// pull request. 29 is only the next free one, so the tables and their
+/// tests hold until then; it is said here alone, beside the fixtures of
+/// a newer build's files, which stand one past the highest level.
+pub const CURVATURE_LEVEL: u32 = 29;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -192,6 +200,19 @@ pub const LEVELS: &[Level] = &[
         level: 28,
         name: "look_lut.enabled",
         holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
+    },
+    // 2026-12-18: a linear gradient bent, in a mask switched off or not.
+    // A build before it draws the gradient straight and would drop the
+    // curvature. A straight one holds nothing.
+    Level {
+        level: CURVATURE_LEVEL,
+        name: "Shape::Linear.curvature",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| c.shape.is_curved())
+        },
     },
 ];
 
@@ -549,6 +570,33 @@ mod tests {
         edit.geometry.angle = 5.0;
         edit.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
         assert_eq!(write_floor([&edit]), 13);
+    }
+
+    /// A curved linear gradient holds the curvature's level, switched
+    /// off or not and bent either way; a straight one holds none.
+    #[test]
+    fn a_curved_linear_holds_its_level_and_a_straight_one_none() {
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment {
+            mask: crate::mask::Mask {
+                components: vec![crate::mask::Component::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(write_floor([&edit]), VERSION);
+        for bent in [0.5, -0.01] {
+            for enabled in [true, false] {
+                let c = &mut edit.adjustments[0].mask.components[0];
+                c.enabled = enabled;
+                c.shape = crate::mask::Shape::Linear {
+                    from: [0.5, 0.2],
+                    to: [0.5, 0.4],
+                    curvature: bent,
+                };
+                assert_eq!(write_floor([&edit]), CURVATURE_LEVEL);
+            }
+        }
     }
 
     /// An edit with the Negative section on holds its level, even
