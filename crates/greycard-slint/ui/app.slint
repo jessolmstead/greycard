@@ -286,6 +286,10 @@ export component App inherits Window {
     /// whether it has something to clear.
     in property <bool> menu-can-clear-history: false;
     callback menu-clear-history();
+    /// The frame menu's Compress history, over the open frame only, and
+    /// whether it has something to compress.
+    in property <bool> menu-can-compress-history: false;
+    callback menu-compress-history();
     /// The Settings sheet's Edit in list, every app added, by name;
     /// its Add..., and its × on the app at a place.
     in property <[string]> edit-in-list: [];
@@ -8489,6 +8493,8 @@ export component App inherits Window {
         reset => { root.menu-reset(); root.menu-done(); }
         can-clear-history: root.menu-can-clear-history;
         clear-history => { root.menu-clear-history(); root.menu-done(); }
+        can-compress-history: root.menu-can-compress-history;
+        compress-history => { root.menu-compress-history(); root.menu-done(); }
         // The sheet takes the focus itself, as the time shift's does.
         export => {
             root.menu-export();
