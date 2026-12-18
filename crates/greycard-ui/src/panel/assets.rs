@@ -1427,6 +1427,17 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
             None => edit.tone_curve,
         }
     });
+    // The folder while it holds no profile, for the Studio themes' short
+    // note and its link.
+    app.set_camera_profile_folder(
+        match (st.develop.profiles.len(), pending) {
+            (0, false) => greycard_edit_io::profiles::store_dir()
+                .map(|dir| dir.display().to_string())
+                .unwrap_or_default(),
+            _ => String::new(),
+        }
+        .into(),
+    );
     app.set_camera_profile_note(
         match (st.develop.profiles.len(), hidden) {
             (0, _) if pending => String::new(),
@@ -2349,6 +2360,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_profiles(&st, &st.develop.edit.camera, &app);
         });
     }
+    // The profiles' folder opened in the file manager, made first if it
+    // is not there yet: where DCP files go.
+    app.on_camera_profile_folder_opened(|| {
+        let Some(dir) = greycard_edit_io::profiles::store_dir() else {
+            return;
+        };
+        if let Err(e) =
+            std::fs::create_dir_all(&dir).and_then(|()| crate::panel::menu::open_folder(&dir))
+        {
+            tracing::warn!("profiles: could not open {}: {e}", dir.display());
+        }
+    });
     // The LOOK section opened: read the directory again, as the
     // profile directory's is read, and ask for the chosen table
     // again, so a file replaced in place is picked up. Asking is

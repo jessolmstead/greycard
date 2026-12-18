@@ -444,10 +444,21 @@ pub fn category_named(name: &str) -> &'static str {
 
 /// The interface's palettes, by the names the Settings sheet shows;
 /// the first is the default.
-pub const THEMES: [&str; 4] = ["Charcoal", "Grey", "Light", "Lambda"];
+pub const THEMES: [&str; 6] = [
+    "Charcoal",
+    "Grey",
+    "Light",
+    "Lambda",
+    "Studio",
+    "Studio Light",
+];
 
-/// The theme `name` names, or the first for a name that is none.
+/// The theme `name` names, or the first for a name that is none. The
+/// Studio themes were called macOS and macOS Light in the test builds
+/// before their release; a settings file that still says so reads as
+/// the Studio theme it is.
 pub fn theme_named(name: &str) -> &'static str {
+    let name = theme_renamed(name).unwrap_or(name);
     THEMES
         .iter()
         .find(|t| **t == name)
@@ -509,12 +520,28 @@ where
     one_of(d, &CATEGORIES, "settings_category")
 }
 
-/// The `theme` of a file edited by hand, as leniently.
+/// The Studio themes by the names a test build of 0.14.0 gave them.
+fn theme_renamed(name: &str) -> Option<&'static str> {
+    match name {
+        "macOS" => Some("Studio"),
+        "macOS Light" => Some("Studio Light"),
+        _ => None,
+    }
+}
+
+/// The `theme` of a file edited by hand, as leniently; a Studio theme
+/// by its old name (`theme_renamed`) as the theme it is.
 fn theme_leniently<'de, D>(d: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    one_of(d, &THEMES, "theme")
+    let value = serde_json::Value::deserialize(d)?;
+    if let serde_json::Value::String(name) = &value
+        && let Some(studio) = theme_renamed(name)
+    {
+        return Ok(studio.into());
+    }
+    one_of(value, &THEMES, "theme").map_err(serde::de::Error::custom)
 }
 
 /// The `double_click` of a file edited by hand, as leniently.
@@ -2491,6 +2518,12 @@ mod tests {
         }
         assert_eq!(theme_named("Grey"), "Grey");
         assert_eq!(theme_named("Gray"), "Charcoal");
+        // The Studio themes by the names a test build saved.
+        for (old, now) in [("macOS", "Studio"), ("macOS Light", "Studio Light")] {
+            let read: Settings = serde_json::from_str(&format!(r#"{{"theme": "{old}"}}"#)).unwrap();
+            assert_eq!(read.theme, now);
+            assert_eq!(theme_named(old), now);
+        }
     }
 
     /// The language: a tag reads and writes back as itself, through the

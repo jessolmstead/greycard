@@ -99,6 +99,8 @@ export component CropSection inherits Section {
     property <string> flipped-text: root.portrait-shown ? root.wide-text(root.aspect-name) : root.tall-text(root.aspect-name);
 
     title: @tr("CROP");
+    title-flat: @tr("Crop");
+    icon: @image-url("../icons/crop.svg");
     collapsed <=> root.collapsed-crop;
     VerticalLayout {
         spacing: Theme.space-2;
@@ -293,7 +295,7 @@ export component CropSection inherits Section {
                 text: @tr("Guides");
                 width: LabelColumn.width;
                 color: Theme.text;
-                font-size: Theme.font-sm;
+                font-size: Theme.body-or-sm;
                 vertical-alignment: center;
             }
             // Each guide's picture before its name, in the list and
@@ -344,6 +346,8 @@ export component RotateSection inherits Section {
     callback focus-keys();
 
     title: @tr("ROTATE");
+    title-flat: @tr("Rotate");
+    icon: @image-url("../icons/rotate-cw.svg");
     collapsed <=> root.collapsed-rotate;
     VerticalLayout {
         spacing: Theme.space-2;
@@ -452,6 +456,8 @@ export component PerspectiveSection inherits Section {
     callback guide-dropped();
     callback focus-keys();
     title: @tr("PERSPECTIVE");
+    title-flat: @tr("Perspective");
+    icon: @image-url("../icons/keystone.svg");
     collapsed <=> root.collapsed-perspective;
     VerticalLayout {
         spacing: Theme.space-2;

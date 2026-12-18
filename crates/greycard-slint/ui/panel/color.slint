@@ -3,7 +3,7 @@
 
 import { PopMenu, PopItem } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches, Summary, Typing } from "../controls.slint";
 import { WheelPoint, WheelGuide } from "../structs.slint";
 
 // The mixer's eight bands, red round to magenta, in words: what a
@@ -97,6 +97,12 @@ export component WhiteBalanceSection inherits Section {
     property <float> shown-tint: round(root.tint * 1000) == 0 ? 0 : round(root.tint * 1000) / 1000;
 
     title: @tr("WHITE BALANCE");
+    title-flat: @tr("White balance");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([temperature-slider.moved, tint-slider.moved],
+        [temperature-slider.label, tint-slider.label],
+        [temperature-slider.text, tint-slider.text]);
+    icon: @image-url("../icons/thermometer.svg");
     collapsed <=> root.collapsed-wb;
     superseded: root.monochrome;
     // As shot's row carries Auto and the dropper between its label
@@ -259,7 +265,8 @@ export component WhiteBalanceSection inherits Section {
         step: 0.001;
         steps: Steps.thousandths;
         value <=> root.tint;
-        text: !root.offset ? "" + round(root.tint * 1000) / 1000
+        // Under Studio signed and to three places, as the offset's is.
+        text: !root.offset ? (Theme.mac ? (round(root.tint * 1000) / 1000 >= 0 ? "+" : "") + (round(root.tint * 1000) / 1000).to-fixed(3) : "" + round(root.tint * 1000) / 1000)
             : root.shown-tint == 0 ? "+0.000"
             : (root.shown-tint > 0 ? "+" : "") + root.shown-tint;
         changed(v) => {
@@ -308,7 +315,14 @@ export component ColorSection inherits Section {
     callback view-changed();
 
     title: @tr("COLOR");
+    title-flat: @tr("Color");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([vibrance-slider.moved, saturation-slider.moved],
+        [vibrance-slider.label, saturation-slider.label],
+        [vibrance-slider.text, saturation-slider.text]);
     owner: root.target-name;
+    // Under Studio its own icon, where the sections are told apart by them (D22).
+    icon: Theme.mac ? @image-url("../icons/droplet.svg") : @image-url("../icons/palette.svg");
     collapsed <=> root.collapsed-color;
     switchable: true;
     on <=> root.color-enabled;
@@ -351,6 +365,8 @@ export component MixerSection inherits Section {
     callback pick-started(string);
     in-out property <string> target-name;
     in property <[color]> band-colors;
+    /// How much of the picture lies at each hue, 5° a bin from red.
+    in property <[float]> hues;
     in-out property <bool> mixer-enabled;
     in-out property <int> mixer-band;
     in-out property <float> mixer-hue;
@@ -369,6 +385,12 @@ export component MixerSection inherits Section {
     callback view-changed();
 
     title: @tr("COLOR MIXER");
+    icon: @image-url("../icons/palette.svg");
+    title-flat: @tr("Color mixer");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([hue-slider.moved, saturation-slider.moved, luminance-slider.moved],
+        [hue-slider.label, saturation-slider.label, luminance-slider.label],
+        [hue-slider.text, saturation-slider.text, luminance-slider.text]);
     owner: root.target-name;
     collapsed <=> root.collapsed-mixer;
     switchable: true;
@@ -380,6 +402,37 @@ export component MixerSection inherits Section {
     // say is kept, and comes back as it was.
     superseded: root.mixer-superseded;
     switched => { root.view-changed(); }
+    // Under Studio how much of the picture lies at each hue, over the
+    // swatches, the chosen band's stretch lit (Darkroom's, D22).
+    if Theme.mac && root.hues.length > 0: Rectangle {
+        height: Theme.hue-bars;
+        clip: true;
+        property <float> mid: root.band-colors[root.mixer-band].to-hsv().hue;
+        property <length> bin: self.width / root.hues.length;
+        Rectangle {
+            x: (parent.mid / 360 - 1 / 16) * parent.width;
+            width: parent.width / 8;
+            border-radius: Theme.radius-sm;
+            background: Theme.section-strip;
+        }
+        // Red's stretch runs across 0°: its other end at the far side.
+        Rectangle {
+            x: (parent.mid / 360 - 1 / 16) * parent.width + (parent.mid < 180 ? parent.width : -parent.width);
+            width: parent.width / 8;
+            border-radius: Theme.radius-sm;
+            background: Theme.section-strip;
+        }
+        for v[i] in root.hues: Rectangle {
+            x: (i + 0.15) * parent.bin;
+            width: 0.7 * parent.bin;
+            height: max(Theme.space-0 / 2, v * parent.height);
+            y: parent.height - self.height;
+            border-radius: self.width / 2;
+            background: hsv((i + 0.5) * 360 / root.hues.length, 0.7, 0.9);
+            opacity: root.mixer-acts ? 0.9 : 0.4;
+        }
+    }
+    if Theme.mac && root.hues.length > 0: Rectangle { height: Theme.space-2; }
     Swatches {
         name: @tr("Color");
         names: BandWords.names;
@@ -439,7 +492,13 @@ export component MixerSection inherits Section {
         padding-top: Theme.space-1;
         PanelButton {
             horizontal-stretch: 0;
-            text: @tr("picker" => "Pick");
+            // Under Studio the dropper as its icon, its word at the pointer.
+            text: Theme.mac ? "" : @tr("picker" => "Pick");
+            // Named by its words under Studio and by its text elsewhere,
+            // as every button is: named twice, it was said twice.
+            words: Theme.mac ? @tr("picker" => "Pick") : "";
+            max-width: Theme.mac ? Theme.toolbar-button : 100000px;
+            flat: Theme.mac && root.picking != "Mixer";
             icon: @image-url("../icons/pipette.svg");
             enabled: root.mixer-acts;
             primary: root.picking == "Mixer";
@@ -447,7 +506,7 @@ export component MixerSection inherits Section {
         }
         // The tool at the row's left, the action at its right.
         Rectangle { horizontal-stretch: 1; }
-        PanelButton {
+        if !Theme.mac: PanelButton {
             horizontal-stretch: 0;
             text: @tr("Reset");
             icon: @image-url("../icons/undo.svg");
@@ -463,11 +522,86 @@ export component MixerSection inherits Section {
     }
 }
 
+// Under Studio the black and white's color filters as the glass they
+// stand for (D22): a disc of each filter's color with its name under
+// it, None an empty ring struck through. The names tell the row apart
+// from the bands' swatches below it, which have none.
+component FilterSwatches {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in property <[color]> colors;
+    in-out property <string> current;
+    in property <string> name;
+    callback selected(string);
+
+    function pick(option: string) {
+        Typing.close-all();
+        root.current = option;
+        root.selected(option);
+    }
+
+    accessible-role: radio-group;
+    accessible-label: root.name;
+    HorizontalLayout {
+        spacing: Theme.space-1;
+        for option[i] in root.options: Rectangle {
+            property <bool> on: option == root.current;
+            horizontal-stretch: 1;
+            accessible-role: radio-button;
+            accessible-label: words.text;
+            accessible-id: option;
+            accessible-checkable: true;
+            accessible-checked: on;
+            accessible-action-default => { root.pick(option); }
+            VerticalLayout {
+                spacing: Theme.space-1;
+                HorizontalLayout {
+                    alignment: center;
+                    disc := Rectangle {
+                        width: Theme.control-height;
+                        height: self.width;
+                        border-radius: self.width / 2;
+                        background: i < root.colors.length ? root.colors[i] : transparent;
+                        border-width: on ? 2px : 1px;
+                        border-color: on ? Theme.text : t.has-hover ? Theme.text-secondary : Theme.border-strong;
+                        animate border-color { duration: Theme.quick; }
+                        if i >= root.colors.length || root.colors[i].alpha == 0: Path {
+                            width: disc.width;
+                            height: disc.height;
+                            viewbox-width: 28;
+                            viewbox-height: 28;
+                            commands: "M 8 20 L 20 8";
+                            stroke: Theme.text-muted;
+                            stroke-width: 1px;
+                        }
+                    }
+                }
+                words := Text {
+                    text: i < root.labels.length ? root.labels[i] : option;
+                    font-size: Theme.font-xs;
+                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                    color: on ? Theme.text : Theme.text-secondary;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                    accessible-role: none;
+                }
+            }
+            t := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.pick(option); }
+            }
+        }
+    }
+}
+
 export component BlackWhiteSection inherits Section {
     in-out property <bool> collapsed-bw;
     in property <[color]> band-colors;
     in property <color> dull;
     in-out property <bool> bw-enabled;
+    // Each band's weight, -1 to 1, as the filter or the slider left it:
+    // under Studio a bar under each band's swatch.
+    in property <[float]> bw-weights;
     in-out property <int> bw-band;
     in-out property <float> bw-weight;
     in-out property <float> bw-strength;
@@ -487,6 +621,12 @@ export component BlackWhiteSection inherits Section {
     callback view-changed();
 
     title: @tr("BLACK & WHITE");
+    title-flat: @tr("Black & white");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([weight-slider.moved, strength-slider.moved],
+        [weight-slider.label, strength-slider.label],
+        [weight-slider.text, strength-slider.text]);
+    icon: @image-url("../icons/contrast.svg");
     collapsed <=> root.collapsed-bw;
     switchable: true;
     on <=> root.bw-enabled;
@@ -495,7 +635,25 @@ export component BlackWhiteSection inherits Section {
     // filter is a choice of conversion, so it
     // turns the section on rather than
     // needing the switch thrown first.
-    Segmented {
+    // Under Studio the two rows of color say what they are: the
+    // filters, which set every band's weight at once, and the bands,
+    // whose weights the bars under them show and the slider moves.
+    if Theme.mac: Text {
+        // Black & white: over the row of color filters
+        text: @tr("Filter");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+    }
+    if Theme.mac: FilterSwatches {
+        name: @tr("Filter");
+        options: ["None", "Red", "Orange", "Yellow", "Green", "Blue"];
+        labels: [@tr("None"), @tr("Red"), @tr("Orange"), @tr("Yellow"), @tr("Green"), @tr("Blue")];
+        // No glass for None; the bands' own colors for the rest.
+        colors: [transparent, root.band-colors[0], root.band-colors[1], root.band-colors[2], root.band-colors[3], root.band-colors[5]];
+        current <=> root.bw-filter;
+        selected(v) => { root.bw-filter-changed(); }
+    }
+    if !Theme.mac: Segmented {
         // The panel's Tab is the window's: no stop here.
         tab-stop: false;
         // Spoken by a screen reader: the black and white's row of
@@ -507,7 +665,15 @@ export component BlackWhiteSection inherits Section {
         current <=> root.bw-filter;
         selected(v) => { root.bw-filter-changed(); }
     }
-    Rectangle { height: Theme.space-2; }
+    // Under Studio the filters' names and the bands' swatches a step
+    // further apart, two rows of color that are not one.
+    Rectangle { height: Theme.mac ? Theme.space-3 : Theme.space-2; }
+    if Theme.mac: Text {
+        // Black & white: over the row of the bands, each adjusted on its own
+        text: @tr("By color");
+        color: Theme.text-secondary;
+        font-size: Theme.font-sm;
+    }
     Swatches {
         name: @tr("Color");
         names: BandWords.names;
@@ -515,6 +681,31 @@ export component BlackWhiteSection inherits Section {
         enabled: root.bw-enabled;
         current <=> root.bw-band;
         selected(i) => { root.bw-band-changed(); }
+    }
+    // Under each band its weight: a bar up from the middle line where
+    // the band's grey goes lighter, down where it goes darker, so the
+    // filter picked above shows what it does to each color.
+    if Theme.mac: HorizontalLayout {
+        spacing: Theme.space-1;
+        padding-top: Theme.space-1;
+        height: Theme.control-height + Theme.space-1;
+        for w[i] in root.bw-weights: Rectangle {
+            property <float> amount: max(-1, min(1, w));
+            property <bool> on: i == root.bw-band;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 1px;
+                background: Theme.border;
+            }
+            Rectangle {
+                width: parent.width / 3;
+                height: abs(parent.amount) * (parent.height / 2);
+                y: parent.amount >= 0 ? parent.height / 2 - self.height : parent.height / 2;
+                border-radius: Theme.radius-sm / 2;
+                background: i < root.band-colors.length ? root.band-colors[i] : Theme.text-muted;
+                opacity: !root.bw-enabled ? 0.3 : parent.on ? 1 : 0.55;
+            }
+        }
     }
     Rectangle { height: Theme.space-2; }
     weight-slider := EditSlider {
@@ -566,7 +757,7 @@ export component BlackWhiteSection inherits Section {
         spacing: Theme.space-2;
         padding-top: Theme.space-1;
         alignment: end;
-        PanelButton {
+        if !Theme.mac: PanelButton {
             text: @tr("Reset");
             icon: @image-url("../icons/undo.svg");
             clicked => { root.bw-reset(); }
@@ -755,7 +946,14 @@ export component GradingSection inherits Section {
     callback view-changed();
 
     title: @tr("COLOR GRADING");
+    title-flat: @tr("Color grading");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([hue-slider.moved, strength-slider.moved, balance-slider.moved],
+        [hue-slider.label, strength-slider.label, balance-slider.label],
+        [hue-slider.text, strength-slider.text, balance-slider.text]);
     owner: root.target-name;
+    // Under Studio its own icon, where the sections are told apart by them (D22).
+    icon: Theme.mac ? @image-url("../icons/chart-pie.svg") : @image-url("../icons/palette.svg");
     collapsed <=> root.collapsed-grading;
     switchable: true;
     on <=> root.grading-enabled;
@@ -840,7 +1038,7 @@ export component GradingSection inherits Section {
                     Text {
                         text: name;
                         color: root.grade-range == i ? Theme.accent-text : Theme.text-secondary;
-                        font-size: Theme.font-xs;
+                        font-size: Theme.body-or-xs;
                         font-weight: root.grade-range == i ? Theme.weight-medium : Theme.weight-regular;
                         min-width: 0px;
                         wrap: word-wrap;
@@ -904,7 +1102,7 @@ export component GradingSection inherits Section {
         padding-top: Theme.space-1;
         alignment: end;
         // Named for the tests, which find it by id.
-        own-reset := PanelButton {
+        if !Theme.mac: own-reset := PanelButton {
             text: @tr("Reset");
             icon: @image-url("../icons/undo.svg");
             clicked => { root.grade-reset(); }
@@ -937,7 +1135,14 @@ export component TintSection inherits Section {
     callback view-changed();
 
     title: @tr("TINT");
+    title-flat: @tr("Tint");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([hue-slider.moved, amount-slider.moved],
+        [hue-slider.label, amount-slider.label],
+        [hue-slider.text, amount-slider.text]);
     owner: root.target-name;
+    // Under Studio its own icon, where the sections are told apart by them (D22).
+    icon: Theme.mac ? @image-url("../icons/rainbow.svg") : @image-url("../icons/palette.svg");
     collapsed <=> root.collapsed-tint;
     // Off, the ring, the sliders and the swatch keep the tint
     // and dim, and the picture is as if there were none.
@@ -1053,7 +1258,7 @@ export component TintSection inherits Section {
             opacity: root.tint-enabled ? 1 : 0.4;
         }
         Rectangle { horizontal-stretch: 1; }
-        PanelButton {
+        if !Theme.mac: PanelButton {
             text: @tr("Reset");
             icon: @image-url("../icons/undo.svg");
             clicked => { root.tint-reset(); }

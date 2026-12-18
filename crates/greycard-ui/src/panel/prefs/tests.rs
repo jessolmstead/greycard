@@ -978,6 +978,39 @@ fn the_theme_row_sets_the_palette() {
     assert_eq!(app.global::<crate::Theme>().get_name(), "Charcoal");
 }
 
+/// Studio is the Mac's dark greys under the system blue, with
+/// controls at the toolbar's height as Charcoal's are (D22: 24 read flat
+/// beside the inspector's rows); the marks on the picture keep the blue
+/// they have in every theme, and going back to Charcoal keeps the size.
+#[test]
+fn the_studio_theme_has_its_own_greys_and_its_controls_at_the_toolbars_height() {
+    let app = crate::testing::window(0);
+    let theme = app.global::<crate::Theme>();
+    let charcoal = (theme.get_surface(), theme.get_control_height());
+    let overlay = theme.get_overlay();
+    theme.set_name("Studio".into());
+    assert_ne!(theme.get_surface(), charcoal.0);
+    assert_eq!(
+        theme.get_accent(),
+        slint::Color::from_rgb_u8(0x0a, 0x6f, 0xe6)
+    );
+    assert_eq!(theme.get_overlay(), overlay);
+    assert!(!theme.get_light());
+    assert_eq!(theme.get_control_height(), charcoal.1);
+    assert_ne!(theme.get_selection(), theme.get_hover());
+    assert!(theme.get_toolbar_height() > 0.0);
+    // Its daylight twin: light greys, the same blue, the same toolbar.
+    theme.set_name("Studio Light".into());
+    assert!(theme.get_light());
+    assert_ne!(theme.get_surface(), charcoal.0);
+    assert_eq!(theme.get_overlay(), overlay);
+    assert!(theme.get_toolbar_height() > 0.0);
+    theme.set_name("Charcoal".into());
+    assert_eq!(theme.get_surface(), charcoal.0);
+    assert_eq!(theme.get_control_height(), charcoal.1);
+    assert_eq!(theme.get_toolbar_height(), 0.0);
+}
+
 /// The window bundles French: selected, the row lists English as
 /// the source and shows French at its place, then selects English
 /// again. (Translated text is proved by greycard-i18n-probe, on a

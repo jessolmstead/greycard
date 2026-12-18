@@ -39,7 +39,7 @@ component WordChip inherits Rectangle {
                 width: parent.width;
                 text: root.word;
                 color: root.all ? Theme.text : Theme.text-muted;
-                font-size: Theme.font-xs;
+                font-size: Theme.body-or-xs;
                 vertical-alignment: center;
                 overflow: elide;
                 height: 100%;
@@ -109,7 +109,7 @@ component WordField inherits TextField {
 // A field's name, over it.
 component FieldName inherits Text {
     color: Theme.text;
-    font-size: Theme.font-sm;
+    font-size: Theme.body-or-sm;
     vertical-alignment: center;
 }
 
@@ -141,6 +141,8 @@ export component MetaSection inherits Section {
     callback focus-keys();
 
     title: @tr("METADATA");
+    title-flat: @tr("Metadata");
+    icon: @image-url("../icons/pencil.svg");
     collapsed <=> root.collapsed-metadata;
 
     // The completion `i` or, below zero, what is typed: put on and
@@ -188,7 +190,7 @@ export component MetaSection inherits Section {
     Text {
         text: @tr("Keywords");
         color: Theme.text;
-        font-size: Theme.font-sm;
+        font-size: Theme.body-or-sm;
         vertical-alignment: center;
     }
     Rectangle { height: Theme.space-1; }
@@ -318,7 +320,7 @@ export component MetaSection inherits Section {
                     width: parent.width - 2 * Theme.space-2;
                     text: word;
                     color: Theme.text;
-                    font-size: Theme.font-xs;
+                    font-size: Theme.body-or-xs;
                     vertical-alignment: center;
                     overflow: elide;
                 }

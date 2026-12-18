@@ -233,7 +233,7 @@ export component LightroomSheet inherits Rectangle {
                                             Text {
                                                 text: r.name;
                                                 color: Theme.text;
-                                                font-size: Theme.font-sm;
+                                                font-size: Theme.body-or-sm;
                                                 overflow: elide;
                                                 horizontal-stretch: 0;
                                                 vertical-alignment: center;
@@ -241,7 +241,7 @@ export component LightroomSheet inherits Rectangle {
                                             Text {
                                                 text: r.state;
                                                 color: r.taken ? Theme.text-secondary : Theme.warn-red;
-                                                font-size: Theme.font-sm;
+                                                font-size: Theme.body-or-sm;
                                                 overflow: elide;
                                                 horizontal-stretch: 1;
                                                 vertical-alignment: center;
@@ -288,7 +288,7 @@ export component LightroomSheet inherits Rectangle {
                             accessible-role: none;
                             text: @tr("Collection set");
                             color: Theme.text;
-                            font-size: Theme.font-sm;
+                            font-size: Theme.body-or-sm;
                             vertical-alignment: center;
                         }
                         TextField {

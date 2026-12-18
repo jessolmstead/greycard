@@ -16,6 +16,8 @@ export component ValueField inherits Rectangle {
     in property <TextHorizontalAlignment> alignment: right;
     // What the field is of, for a screen reader.
     in property <string> label;
+    // The colour of its words at rest.
+    in property <color> tone: Theme.text-secondary;
     out property <bool> editing: false;
     accessible-role: text-input;
     accessible-label: root.label;
@@ -76,7 +78,7 @@ export component ValueField inherits Rectangle {
         width: parent.width - 2 * self.x;
         height: 100%;
         text: root.shown;
-        color: root.enabled ? Theme.text-secondary : Theme.text-muted;
+        color: root.enabled ? root.tone : Theme.text-muted;
         font-size: Theme.font-sm;
         horizontal-alignment: root.alignment;
         vertical-alignment: center;
@@ -262,14 +264,26 @@ export component EditSlider inherits Rectangle {
     accessible-value-step: root.step;
     accessible-enabled: root.enabled;
 
-    height: Theme.control-height;
+    // The design's 34 px row under Studio.
+    /// Under Studio the name and value over the track (D22): the
+    /// inspector's sliders. A sheet's, in a form of labels beside their
+    /// controls, keep the label beside the track.
+    in property <bool> stacks: true;
+    property <bool> stacked: Theme.mac && root.stacks;
+    height: root.stacked ? Theme.slider-row : Theme.mac ? Theme.slider-row-inline : Theme.control-height;
     // The develop panel's label column, or wider for a block whose
     // labels run long; the sliders of one block share it so their
     // tracks line up.
     in property <length> label-width: LabelColumn.width;
     property <length> value-width: 60px;
-    property <length> track-left: label-width;
-    property <length> track-right: self.width - value-width;
+    // Under Studio the name and the value share a line over the track,
+    // which runs the row's whole width (Darkroom's, and a Mac
+    // inspector's: 6 px from the words to the track, 12 px under it).
+    // Stacked, the track is inset by half a knob, so the knob at either
+    // end stays within the row's edges.
+    property <length> track-left: root.stacked ? Theme.knob-size / 2 : label-width;
+    property <length> track-right: root.stacked ? self.width - Theme.knob-size / 2 : self.width - value-width;
+    property <length> track-mid: root.stacked ? Theme.slider-words + Theme.space-2 : root.height / 2;
     property <length> track-width: track-right - track-left;
     pure function fraction-of(v: float) -> float {
         return root.logarithmic
@@ -277,12 +291,19 @@ export component EditSlider inherits Rectangle {
             : (v - minimum) / (maximum - minimum);
     }
     property <float> fraction: root.fraction-of(root.value);
+    /// Moved off its default: a folded section's summary lists it.
+    out property <bool> moved: abs(root.value - root.default) > 0.00001;
     // Where the reach starts on the track: 0 unless `lowest` is raised.
     property <float> lowest-fraction: root.fraction-of(root.lowest);
     property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
     property <float> scroll-acc: 0;
     property <length> scroll-delta;
     property <float> notch: 40;
+    // Where the default sits along the track, 0 to 1.
+    // On the track's own scale, a logarithmic one's too, so the
+    // default's tick and the fill from it sit where the knob does at it.
+    property <float> default-fraction: root.maximum > root.minimum
+        ? clamp(root.fraction-of(root.default), 0, 1) : 0;
     property <length> handle-center-x: track-left + root.fraction * track-width;
     // A press within the handle does not move it: a click to focus, or
     // to then use the wheel, must not nudge the value. A drag off the
@@ -476,13 +497,16 @@ export component EditSlider inherits Rectangle {
         // Said by the slider, which it names.
         accessible-role: none;
         x: 0;
-        width: label-width - Theme.space-2;
+        y: 0;
+        width: root.stacked ? root.width - value-width - Theme.space-2 : label-width - Theme.space-2;
         text: root.label;
-        color: root.enabled ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-sm;
+        // Under Studio the label grey and the value dark once moved,
+        // as the design reads.
+        color: !root.enabled ? Theme.text-muted : Theme.mac ? Theme.text-secondary : Theme.text;
+        font-size: Theme.mac ? Theme.font-md : Theme.font-sm;
         vertical-alignment: center;
         overflow: elide;
-        height: 100%;
+        height: root.stacked ? Theme.slider-words : root.height;
     }
     // Cut short, the whole label at the pointer over it.
     property <int> downs;
@@ -491,7 +515,7 @@ export component EditSlider inherits Rectangle {
     NameTip {
         x: 0;
         width: label-words.width;
-        height: 100%;
+        height: label-words.height;
         name: root.label;
         cut: label-words.preferred-width > label-words.width;
         row-hover: ta.has-hover;
@@ -503,23 +527,34 @@ export component EditSlider inherits Rectangle {
     track := Rectangle {
         x: track-left;
         width: track-width;
-        y: (root.height - self.height) / 2;
+        y: root.track-mid - self.height / 2;
         height: root.active ? 5px : 4px;
         border-radius: self.height / 2;
         background: root.tinted && root.enabled ? root.tint
-            : root.enabled ? Theme.border-strong
+            : root.enabled ? Theme.track
             : Theme.border;
         animate height { duration: Theme.quick; }
         Rectangle {
             visible: !root.tinted;
-            x: 0;
-            width: root.fraction * track.width;
+            // Under Studio from the default to the value, so blue means
+            // moved; from the start under the other themes.
+            x: Theme.mac ? min(root.fraction, root.default-fraction) * track.width : 0;
+            width: Theme.mac ? abs(root.fraction - root.default-fraction) * track.width : root.fraction * track.width;
             height: 100%;
             border-radius: parent.border-radius;
             background: !root.enabled ? Theme.text-muted
                 : ta.pressed ? Theme.accent-pressed
                 : root.active ? Theme.accent-hover
                 : Theme.fill;
+        }
+        // The default's tick under Studio, where it is not an end.
+        if Theme.mac && !root.tinted && root.default-fraction > 0.001 && root.default-fraction < 0.999: Rectangle {
+            x: root.default-fraction * track.width - 1px;
+            y: (parent.height - self.height) / 2;
+            width: 2px;
+            height: 2 * Theme.track-height;
+            border-radius: 1px;
+            background: Theme.text-muted;
         }
         // The foot out of reach, drawn as a disabled track over the
         // fill.
@@ -533,18 +568,22 @@ export component EditSlider inherits Rectangle {
         }
     }
     handle := Rectangle {
-        property <length> size: root.active ? 16px : 14px;
+        property <length> size: Theme.mac ? (root.active ? Theme.knob-size + 2px : Theme.knob-size) : root.active ? 16px : 14px;
         x: root.handle-center-x - self.width / 2;
-        y: (root.height - self.height) / 2;
+        drop-shadow-color: Theme.knob-shadow;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        y: root.track-mid - self.height / 2;
         width: size;
         height: size;
         border-radius: self.width / 2;
         // Out of reach, a value that does nothing is drawn as a
         // disabled one.
         background: !root.enabled || root.value < root.lowest ? Theme.text-muted
+            : Theme.mac ? Theme.knob
             : ta.pressed ? Theme.text-strong : Theme.text;
-        border-width: fs.has-focus ? 2px : 0;
-        border-color: Theme.focus-ring;
+        border-width: fs.has-focus ? 2px : Theme.mac && Theme.light ? 0.5px : 0;
+        border-color: fs.has-focus ? Theme.focus-ring : #00000026;
         animate width, height { duration: Theme.quick; }
     }
     fs := FocusScope {
@@ -698,11 +737,12 @@ export component EditSlider inherits Rectangle {
     // Over the track's touch area, so a click on the value types
     // one instead of focusing the slider.
     field := ValueField {
-        x: track-right + Theme.space-2;
-        width: value-width - Theme.space-2;
-        y: (root.height - self.height) / 2;
+        x: root.stacked ? root.width - value-width : track-right + Theme.space-2;
+        width: root.stacked ? value-width : value-width - Theme.space-2;
+        y: root.stacked ? (Theme.slider-words - self.height) / 2 : (root.height - self.height) / 2;
         height: Theme.control-height - 4px;
         shown: root.text;
+        tone: !Theme.mac ? Theme.text-secondary : abs(root.value - root.default) > 0.00001 ? Theme.text : Theme.text-muted;
         // Spoken by a screen reader: the typed value of the slider named {}
         label: @tr("{} value", root.label);
         enabled: root.enabled;

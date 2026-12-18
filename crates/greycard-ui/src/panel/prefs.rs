@@ -867,6 +867,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let name = settings::theme_named(&app.get_theme());
             app.set_theme(name.into());
+            // The grid's plates are one shape under the Studio themes.
+            crate::cells::relayout(&app);
             keep(&state.borrow(), |s| s.theme = name.into());
             // The curve is a picture drawn here, its chosen point in
             // the accent: drawn again in the new one.

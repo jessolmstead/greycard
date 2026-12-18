@@ -2,7 +2,7 @@
 // found, the manual corrections, and the defringe.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, PanelButton, Typing, TextField, IconChoice } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, PanelButton, Typing, TextField, IconChoice, Summary } from "../controls.slint";
 
 export component LensSection inherits Section {
     in-out property <bool> lens-enabled;
@@ -70,6 +70,12 @@ export component LensSection inherits Section {
     }
 
     title: @tr("LENS");
+    title-flat: @tr("Lens");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([manual-slider.moved, red-cyan-slider.moved, blue-yellow-slider.moved, scale-slider.moved, radius-slider.moved, threshold-slider.moved, purple-center-slider.moved, purple-width-slider.moved],
+        [manual-slider.label, red-cyan-slider.label, blue-yellow-slider.label, scale-slider.label, radius-slider.label, threshold-slider.label, purple-center-slider.label, purple-width-slider.label],
+        [manual-slider.text, red-cyan-slider.text, blue-yellow-slider.text, scale-slider.text, radius-slider.text, threshold-slider.text, purple-center-slider.text, purple-width-slider.text]);
+    icon: @image-url("../icons/aperture.svg");
     collapsed <=> root.collapsed-lens;
     switchable: true;
     on <=> root.lens-enabled;
@@ -239,7 +245,7 @@ export component LensSection inherits Section {
             text: root.lens-source == "" ? root.lens-profile
                 : root.lens-profile + " · " + root.lens-source;
             color: root.lens-available ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
             wrap: word-wrap;
         }
     }
@@ -394,12 +400,12 @@ export component LensSection inherits Section {
     // name is set as a mask card's heading is,
     // so its three rows read as one group.
     Text {
-        text: @tr("Purple").to-uppercase();
+        text: Theme.mac ? @tr("Purple") : @tr("Purple").to-uppercase();
         accessible-label: @tr("Purple");
         color: root.lens-defringe ? Theme.text-secondary : Theme.text-muted;
         font-size: Theme.font-xs;
         font-weight: Theme.weight-semibold;
-        letter-spacing: 0.8px;
+        letter-spacing: Theme.mac ? 0px : 0.8px;
         vertical-alignment: center;
         horizontal-alignment: left;
     }
@@ -446,12 +452,12 @@ export component LensSection inherits Section {
     }
     Rectangle { height: Theme.space-3; }
     Text {
-        text: @tr("Green").to-uppercase();
+        text: Theme.mac ? @tr("Green") : @tr("Green").to-uppercase();
         accessible-label: @tr("Green");
         color: root.lens-defringe ? Theme.text-secondary : Theme.text-muted;
         font-size: Theme.font-xs;
         font-weight: Theme.weight-semibold;
-        letter-spacing: 0.8px;
+        letter-spacing: Theme.mac ? 0px : 0.8px;
         vertical-alignment: center;
         horizontal-alignment: left;
     }

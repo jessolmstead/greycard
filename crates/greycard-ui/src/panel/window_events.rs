@@ -156,6 +156,25 @@ pub(crate) fn install(app: &App) {
     let mut pointer = Pointer::default();
     app.window().on_winit_window_event(move |window, event| {
         let redraw = matches!(event, WindowEvent::RedrawRequested);
+        // The traffic lights back on the toolbar's line wherever AppKit
+        // may have laid them out anew (`traffic_lights`).
+        #[cfg(target_os = "macos")]
+        if (redraw
+            || matches!(
+                event,
+                WindowEvent::Resized(_)
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+                    | WindowEvent::Occluded(false)
+            ))
+            && let Some(app) = weak.upgrade().filter(|app| app.get_unified_titlebar())
+        {
+            use crate::panel::traffic_lights;
+            let band =
+                traffic_lights::band(app.get_theme().starts_with("Studio"), app.get_lightbox());
+            let scale = window.scale_factor();
+            window.with_winit_window(|w| traffic_lights::center(w, band, scale));
+        }
         let frame = held.event(redraw, || minimized(window));
         if let Some(app) = weak.upgrade()
             && let Some(over) = pointer.event(&app, window, event)

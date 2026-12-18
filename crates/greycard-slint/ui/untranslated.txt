@@ -7,12 +7,15 @@
 "greycard"
 # A theme's, a program's name.
 "Lambda"
+"Studio"
+"Studio Light"
 # Glyphs and punctuation.
 " "
 " %"
 " /"
 " / "
 " · "
+"  ·  "
 " × "
 "%"
 "+"

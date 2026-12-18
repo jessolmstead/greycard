@@ -36,3 +36,8 @@ slint.workspace = true
 
 [build-dependencies]
 slint-build = "1.19"
+
+# The design system's tokens (docs/design/tokens.json), read by
+# `tests/design_tokens.rs`.
+[dev-dependencies]
+serde_json.workspace = true

@@ -2,6 +2,9 @@
 // and the lightbox alike, with the filter tabs and saved filters on the
 // left, status text in the middle, and folder actions, sort, tile size,
 // and the view switch on the right. Open filter sections sit below it.
+// Under Studio it is the grid's own head, on the grid's grey and with
+// no line under it, and has no view switch: the toolbar's Library and
+// Develop and the keys reach the views (note studio-themes-and-their-tokens).
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme, MenuFit } from "../theme.slint";
@@ -98,8 +101,8 @@ export component LibraryBar inherits Rectangle {
     TouchArea {
         scroll-event(e) => { return accept; }
     }
-    background: Theme.surface;
-    Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border; }
+    background: Theme.mac ? Theme.sheet : Theme.surface;
+    if !Theme.mac: Rectangle { y: parent.height - 1px; height: 1px; width: 100%; background: Theme.border; }
     header := VerticalLayout {
         // The row's room over and under it, the foot's line taken out:
         // a pixel more over it when the two cannot be even.
@@ -121,10 +124,11 @@ export component LibraryBar inherits Rectangle {
             if root.filter-bar && !root.queue-view: Rectangle {
                 y: (parent.height - self.height) / 2;
                 height: Theme.control-height - 2px;
-                border-radius: Theme.radius-md;
-                border-width: 1px;
+                // Under Studio a track as the toolbar's pill is.
+                border-radius: Theme.mac ? Theme.radius-group : Theme.radius-md;
+                border-width: Theme.mac ? 0px : 1px;
                 border-color: Theme.border;
-                background: Theme.base;
+                background: Theme.mac ? Theme.control-off : Theme.base;
                 HorizontalLayout {
                     padding: 2px;
                     spacing: 2px;
@@ -313,13 +317,13 @@ export component LibraryBar inherits Rectangle {
                 stepped(by) => { root.size-stepped(by); }
                 released => { root.focus-keys(); }
             }
-            if !root.queue-view && root.cells-view() && root.width >= 580px: Rectangle {
+            if !root.queue-view && root.cells-view() && root.width >= 580px && !Theme.mac: Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 1px;
                 height: 16px;
                 background: Theme.border;
             }
-            if !root.queue-view: view-switch := ViewSwitch {
+            if !root.queue-view && !Theme.mac: view-switch := ViewSwitch {
                 view: root.view;
                 keys: root.view-keys;
                 picked(v) => {

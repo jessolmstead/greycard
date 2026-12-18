@@ -238,6 +238,9 @@ export component ScrollPane {
     // presses. The content pads clear of it, unless it lays the band
     // over a margin of its own (the left pane's, §669).
     in property <length> band-width: ScrollBars.band;
+    /// The ground the list lies on, for the fade at its foot while more
+    /// of it lies below; transparent for none.
+    in property <color> fade-into: transparent;
     // Where the bar down the right edge draws in its band, as
     // `ScrollBand` takes them.
     in property <length> bar-track-inset: 2px;
@@ -300,6 +303,15 @@ export component ScrollPane {
         // At the input event itself, before an animated wheel moves it.
         flicked => { root.user-scrolls += 1; }
         @children
+    }
+    // At the foot, while more of the list lies below, a fade into the
+    // ground it lies on: the last row in sight reads as cut by the
+    // edge, and as going on, not as cut by what comes next.
+    if root.fade-into != transparent && flick.content-y > 1px - root.max-y: Rectangle {
+        y: parent.height - self.height;
+        width: parent.width;
+        height: Theme.list-row;
+        background: @linear-gradient(180deg, root.fade-into.with-alpha(0) 0%, root.fade-into 100%);
     }
     ScrollBand {
         x: parent.width - self.width;

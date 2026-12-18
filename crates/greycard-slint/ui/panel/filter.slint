@@ -212,8 +212,9 @@ export component FilterTab inherits Rectangle {
     height: Theme.control-height - 6px;
     min-width: tab-words.preferred-width + 2 * Theme.space-2 + (root.in-force ? 9px : 0px);
     horizontal-stretch: 0;
-    border-radius: Theme.radius-sm;
-    background: root.open ? Theme.raised : tab-ta.has-hover ? Theme.hover : transparent;
+    border-radius: Theme.mac ? Theme.radius-md : Theme.radius-sm;
+    // Under Studio an open tab raised in its track, as a chosen segment is.
+    background: root.open ? (Theme.mac ? Theme.control : Theme.raised) : tab-ta.has-hover ? Theme.hover : transparent;
     animate background { duration: Theme.quick; }
     accessible-role: button;
     accessible-label: root.text;
@@ -236,7 +237,7 @@ export component FilterTab inherits Rectangle {
             accessible-role: none;
             text: root.text;
             color: root.open ? Theme.text : Theme.text-secondary;
-            font-size: Theme.font-xs;
+            font-size: Theme.mac ? Theme.font-sm : Theme.font-xs;
             font-weight: root.open ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;
         }

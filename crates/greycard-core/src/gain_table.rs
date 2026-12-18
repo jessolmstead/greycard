@@ -426,13 +426,13 @@ mod tests {
     fn each_weight_reads_its_own_term() {
         let rgb = [0.1f32, 0.2, 0.05];
         let terms = [0.1f32, 0.2, 0.05, 0.05, 0.2];
-        for k in 0..5 {
+        for (k, &term) in terms.iter().enumerate() {
             let mut t = map([1, 1, 2], vec![0.0, 1.0]);
             t.weights = [0.0; 5];
             t.weights[k] = 1.0;
             // Gains 0 and 1 over two entries: the gain is twice the
             // weight, up to one.
-            assert!((t.gain(rgb, 0.5, 0.5) - 2.0 * terms[k]).abs() < 1e-6, "{k}");
+            assert!((t.gain(rgb, 0.5, 0.5) - 2.0 * term).abs() < 1e-6, "{k}");
         }
     }
 

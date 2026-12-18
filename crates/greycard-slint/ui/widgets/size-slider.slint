@@ -41,7 +41,8 @@ export component SizeSlider inherits Rectangle {
     accessible-action-increment => { root.stepped(1); }
     accessible-action-decrement => { root.stepped(-1); }
     height: Theme.control-height;
-    property <length> knob: 12px;
+    // Under Studio the edit sliders' knob: white, 14 px, lifted.
+    property <length> knob: Theme.mac && !root.over ? Theme.knob-size : 12px;
     property <length> track-x: root.knob / 2;
     property <length> track-w: max(1px, root.width - root.knob);
     property <float> at: clamp(root.value, 0, 1);
@@ -65,9 +66,11 @@ export component SizeSlider inherits Rectangle {
         y: (root.height - self.height) / 2;
         height: root.active ? 5px : 4px;
         border-radius: self.height / 2;
-        background: root.over ? Theme.over-track : Theme.border-strong;
+        background: root.over ? Theme.over-track : Theme.mac ? Theme.track : Theme.border-strong;
         animate height { duration: Theme.quick; }
-        Rectangle {
+        // Under Studio no blue: a view's size is no edit, and blue
+        // says what was changed.
+        if !Theme.mac || root.over: Rectangle {
             x: 0;
             width: root.at * parent.width;
             height: 100%;
@@ -81,9 +84,12 @@ export component SizeSlider inherits Rectangle {
         width: root.active ? root.knob + 2px : root.knob;
         height: self.width;
         border-radius: self.width / 2;
-        background: root.over ? Theme.over-text : ta.pressed ? Theme.text-strong : Theme.text;
-        border-width: fs.has-focus ? 2px : 0;
-        border-color: root.over ? Theme.accent : Theme.focus-ring;
+        background: root.over ? Theme.over-text : Theme.mac ? Theme.knob : ta.pressed ? Theme.text-strong : Theme.text;
+        drop-shadow-color: Theme.mac && !root.over ? Theme.knob-shadow : transparent;
+        drop-shadow-blur: 4px;
+        drop-shadow-offset-y: 1px;
+        border-width: fs.has-focus ? 2px : Theme.mac && Theme.light && !root.over ? 0.5px : 0;
+        border-color: fs.has-focus ? (root.over ? Theme.accent : Theme.focus-ring) : #00000026;
         animate width { duration: Theme.quick; }
     }
     fs := FocusScope {

@@ -337,7 +337,9 @@ export component Filmstrip inherits Rectangle {
                     // To the cell's foot, the descenders' room.
                     height: parent.height - self.y;
                     text: t.name;
-                    color: in-set ? Theme.text : Theme.text-secondary;
+                    // Under Studio drawn by the name's end below, this
+                    // one kept for its tip and its measure.
+                    color: Theme.mac ? transparent : in-set ? Theme.text : Theme.text-secondary;
                     font-size: Theme.font-xs;
                     horizontal-alignment: center;
                     vertical-alignment: top;
@@ -357,6 +359,51 @@ export component Filmstrip inherits Rectangle {
                         downs: tt.downs;
                         scroll: strip.content-x;
                         quiet: root.menu-shown();
+                    }
+                }
+                // Under Studio a name too long is cut at its start, not
+                // its end: a camera's names share their start
+                // ("20260907-_90714…") and differ in the last digits,
+                // which are what tells two frames apart.
+                if Theme.mac: name-end-box := Rectangle {
+                    x: 0;
+                    y: name-text.y;
+                    width: parent.width;
+                    height: name-text.height;
+                    property <bool> cut: name-end.preferred-width > self.width;
+                    // The ellipsis's width, measured.
+                    name-dots := Text {
+                        text: "\u{2026}";
+                        font-size: Theme.font-xs;
+                        width: 0px;
+                        visible: false;
+                    }
+                    if name-end-box.cut: Text {
+                        accessible-role: none;
+                        x: 0;
+                        y: 0;
+                        text: "\u{2026}";
+                        color: in-set ? Theme.accent-text : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: top;
+                    }
+                    Rectangle {
+                        x: name-end-box.cut ? name-dots.preferred-width : 0px;
+                        y: 0;
+                        width: parent.width - self.x;
+                        height: parent.height;
+                        clip: true;
+                        name-end := Text {
+                            accessible-role: none;
+                            x: name-end-box.cut ? parent.width - self.preferred-width : (parent.width - self.preferred-width) / 2;
+                            y: 0;
+                            width: self.preferred-width;
+                            height: parent.height;
+                            text: t.name;
+                            color: in-set ? Theme.accent-text : Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: top;
+                        }
                     }
                 }
                 // `clicked` carries no modifiers, so the press

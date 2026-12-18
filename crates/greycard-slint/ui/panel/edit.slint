@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton, Summary } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -45,6 +45,12 @@ export component LightSection inherits Section {
     callback light-auto();
 
     title: @tr("LIGHT");
+    title-flat: @tr("Light");
+    icon: @image-url("../icons/sun.svg");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([exposure.moved, contrast-slider.moved, highlights-slider.moved, midtones-slider.moved, shadows-slider.moved, whites-slider.moved, blacks-slider.moved],
+        [exposure.label, contrast-slider.label, highlights-slider.label, midtones-slider.label, shadows-slider.label, whites-slider.label, blacks-slider.label],
+        [exposure.text, contrast-slider.text, highlights-slider.text, midtones-slider.text, shadows-slider.text, whites-slider.text, blacks-slider.text]);
     owner: root.target-name;
     collapsed <=> root.collapsed-light;
     switchable: true;
@@ -65,7 +71,9 @@ export component LightSection inherits Section {
         step: 0.05;
         steps: Steps.exposure;
         value <=> root.exposure;
-        text: (root.exposure >= 0 ? "+" : "") + round(root.exposure * 100) / 100 + " EV";
+        // Under Studio every value of the card to two places, so the
+        // column reads alike (the design system's values).
+        text: (root.exposure >= 0 ? "+" : "") + (Theme.mac ? (round(root.exposure * 100) / 100).to-fixed(2) : "" + round(root.exposure * 100) / 100) + " EV";
         changed(v) => { root.view-changed(); }
     }
     contrast-slider := EditSlider {
@@ -77,7 +85,7 @@ export component LightSection inherits Section {
         step: 0.02;
         steps: Steps.contrast;
         value <=> root.contrast;
-        text: round(root.contrast * 100) / 100;
+        text: Theme.mac ? (round(root.contrast * 100) / 100).to-fixed(2) : "" + round(root.contrast * 100) / 100;
         changed(v) => { root.view-changed(); }
     }
     highlights-slider := EditSlider {
@@ -88,7 +96,7 @@ export component LightSection inherits Section {
         step: 0.05;
         steps: Steps.tone;
         value <=> root.highlights;
-        text: (root.highlights >= 0 ? "+" : "") + round(root.highlights * 100) / 100 + " EV";
+        text: (root.highlights >= 0 ? "+" : "") + (Theme.mac ? (round(root.highlights * 100) / 100).to-fixed(2) : "" + round(root.highlights * 100) / 100) + " EV";
         changed(v) => { root.view-changed(); }
     }
     midtones-slider := EditSlider {
@@ -99,7 +107,7 @@ export component LightSection inherits Section {
         step: 0.05;
         steps: Steps.tone;
         value <=> root.midtones;
-        text: (root.midtones >= 0 ? "+" : "") + round(root.midtones * 100) / 100 + " EV";
+        text: (root.midtones >= 0 ? "+" : "") + (Theme.mac ? (round(root.midtones * 100) / 100).to-fixed(2) : "" + round(root.midtones * 100) / 100) + " EV";
         changed(v) => { root.view-changed(); }
     }
     shadows-slider := EditSlider {
@@ -110,7 +118,7 @@ export component LightSection inherits Section {
         step: 0.05;
         steps: Steps.tone;
         value <=> root.shadows;
-        text: (root.shadows >= 0 ? "+" : "") + round(root.shadows * 100) / 100 + " EV";
+        text: (root.shadows >= 0 ? "+" : "") + (Theme.mac ? (round(root.shadows * 100) / 100).to-fixed(2) : "" + round(root.shadows * 100) / 100) + " EV";
         changed(v) => { root.view-changed(); }
     }
     if root.show-highlight-fill: highlight-fill-switch := Toggle {
@@ -135,7 +143,7 @@ export component LightSection inherits Section {
         step: 0.05;
         steps: Steps.tone;
         value <=> root.whites;
-        text: (root.whites >= 0 ? "+" : "") + round(root.whites * 100) / 100 + " EV";
+        text: (root.whites >= 0 ? "+" : "") + (Theme.mac ? (round(root.whites * 100) / 100).to-fixed(2) : "" + round(root.whites * 100) / 100) + " EV";
         changed(v) => { root.view-changed(); }
     }
     blacks-slider := EditSlider {
@@ -150,9 +158,39 @@ export component LightSection inherits Section {
         text: (root.blacks >= 0 ? "+" : "") + round(root.blacks * 100) + "%";
         changed(v) => { root.view-changed(); }
     }
+    // Under Studio the display curve at the card's foot, under a
+    // hairline, its words and its choice on one row.
+    if root.show-display-curve && Theme.mac: VerticalLayout {
+        padding-top: Theme.space-2;
+        spacing: Theme.space-2;
+        Rectangle { height: 1px; background: Theme.border; }
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            mac-curve-words := Text {
+                accessible-role: none;
+                text: @tr("Display curve");
+                color: root.display-curve-inert ? Theme.text-muted : Theme.text-secondary;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            Segmented {
+                tab-stop: false;
+                name: mac-curve-words.text;
+                options: ["Per channel", "AgX"];
+                labels: [@tr("Per channel"), "AgX"];
+                enabled: !root.display-curve-inert;
+                label-margin: Theme.space-3;
+                horizontal-stretch: 0;
+                current <=> root.display-curve;
+                selected(v) => { root.view-changed(); }
+            }
+        }
+    }
     // Its name on the label column, the choice from where the sliders'
     // tracks start to the row's end, as the rows above it.
-    if root.show-display-curve: HorizontalLayout {
+    if root.show-display-curve && !Theme.mac: HorizontalLayout {
         padding-top: Theme.space-1;
         display-curve-words := Text {
             accessible-role: none;
@@ -222,6 +260,18 @@ export component NoiseSection inherits Section {
     callback merge-again();
 
     title: @tr("NOISE");
+    title-flat: @tr("Noise");
+    // Under Studio what the section holds, folded (D22).
+    // The sliders come and go with the mode, so their own words are not
+    // reachable here: the summary reads the values they hold.
+    summary: Summary.of([
+            root.mode == "learned" && !root.again && root.denoise-learned-strength != 1,
+            root.mode == "learned" && !root.again && root.denoise-learned-chroma-strength != 1,
+            root.mode == "profiled" && root.denoise-strength != 1.5],
+        [@tr("Luma"), NoiseWords.chroma, @tr("Strength")],
+        [round(root.denoise-learned-strength * 100) + "%", round(root.denoise-learned-chroma-strength * 100) + "%",
+            round(root.denoise-strength * 100) / 100]);
+    icon: @image-url("../icons/sparkles.svg");
     hint: root.unavailable != "" ? root.unavailable
         : root.learned-unavailable != "" ? root.learned-unavailable
         : root.denoise-learned != "off" ? root.learned-missed : "";
@@ -428,6 +478,12 @@ export component DetailSection inherits Section {
     callback develop-changed();
 
     title: @tr("DETAIL");
+    title-flat: @tr("Detail");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([texture-slider.moved, clarity-slider.moved, structure-slider.moved, dehaze-slider.moved],
+        [texture-slider.label, clarity-slider.label, structure-slider.label, dehaze-slider.label],
+        [texture-slider.text, clarity-slider.text, structure-slider.text, dehaze-slider.text]);
+    icon: @image-url("../icons/blend.svg");
     owner: root.target-name;
     collapsed <=> root.collapsed-detail;
     switchable: true;
@@ -573,6 +629,12 @@ export component SharpenSection inherits Section {
     callback develop-changed();
 
     title: @tr("SHARPEN");
+    title-flat: @tr("Sharpen");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([radius-slider.moved, iterations-slider.moved, threshold-slider.moved],
+        [radius-slider.label, iterations-slider.label, threshold-slider.label],
+        [radius-slider.text, iterations-slider.text, threshold-slider.text]);
+    icon: @image-url("../icons/focus.svg");
     collapsed <=> root.collapsed-sharpen;
     switchable: true;
     on <=> root.sharpen;
@@ -656,6 +718,12 @@ export component OutputSharpenSection inherits Section {
     callback view-changed();
 
     title: @tr("OUTPUT SHARPEN");
+    title-flat: @tr("Output sharpen");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([amount-slider.moved, radius-slider.moved, threshold-slider.moved],
+        [amount-slider.label, radius-slider.label, threshold-slider.label],
+        [amount-slider.text, radius-slider.text, threshold-slider.text]);
+    icon: @image-url("../icons/focus.svg");
     collapsed <=> root.collapsed-output-sharpen;
     switchable: true;
     on <=> root.output-sharpen-enabled;
@@ -721,6 +789,12 @@ export component VignetteSection inherits Section {
     callback view-changed();
 
     title: @tr("VIGNETTE");
+    title-flat: @tr("Vignette");
+    // Under Studio what the section holds, folded (D22).
+    summary: Summary.of([amount.moved, midpoint-slider.moved, feather-slider.moved, roundness-slider.moved],
+        [amount.label, midpoint-slider.label, feather-slider.label, roundness-slider.label],
+        [amount.text, midpoint-slider.text, feather-slider.text, roundness-slider.text]);
+    icon: @image-url("../icons/circle-dashed.svg");
     collapsed <=> root.collapsed-vignette;
     switchable: true;
     on <=> root.vignette-enabled;
@@ -783,7 +857,7 @@ export component VignetteSection inherits Section {
             // Vignette: where it acts, the scene or the picture
             text: @tr("Style");
             color: Theme.text;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
         }
         // Named so the tests find it.
         vignette-place-choice := Segmented {
@@ -829,6 +903,8 @@ export component GrainSection inherits Section {
     callback view-changed();
 
     title: @tr("GRAIN");
+    title-flat: @tr("Grain");
+    icon: @image-url("../icons/grip.svg");
     owner: root.target-name;
     collapsed <=> root.collapsed-grain;
     switchable: true;
@@ -918,6 +994,7 @@ export component BloomSection inherits Section {
 
     // Effects tab: a lens's glow around the brightest light
     title: @tr("BLOOM");
+    icon: @image-url("../icons/bloom.svg");
     collapsed <=> root.collapsed-bloom;
     switchable: true;
     on <=> root.bloom-enabled;
@@ -975,6 +1052,7 @@ export component HalationSection inherits Section {
 
     // Effects tab: a film's red glow around bright light
     title: @tr("HALATION");
+    icon: @image-url("../icons/halation.svg");
     collapsed <=> root.collapsed-halation;
     switchable: true;
     on <=> root.halation-enabled;
@@ -1043,6 +1121,7 @@ export component DiffusionSection inherits Section {
 
     // Effects tab: a mist filter's soft spread of all the light
     title: @tr("DIFFUSION");
+    icon: @image-url("../icons/cloud.svg");
     collapsed <=> root.collapsed-diffusion;
     switchable: true;
     on <=> root.diffusion-enabled;
@@ -1097,6 +1176,7 @@ export component LensBlurSection inherits Section {
     callback view-changed();
 
     title: @tr("LENS BLUR");
+    icon: @image-url("../icons/aperture.svg");
     collapsed <=> root.collapsed-lens-blur;
     switchable: true;
     on <=> root.lens-blur-enabled;
@@ -1216,6 +1296,7 @@ export component FilmSection inherits Section {
     callback fetch();
 
     title: @tr("FILM");
+    icon: @image-url("../icons/film.svg");
     collapsed <=> root.collapsed-film;
     switchable: root.available;
     on <=> root.film-enabled;
@@ -1350,6 +1431,8 @@ export component DemosaicSection inherits Section {
     callback hot-pixels-picked(string);
 
     title: @tr("DEMOSAIC");
+    title-flat: @tr("Demosaic");
+    icon: @image-url("../icons/grid-2x2.svg");
     hint: root.raw-input ? root.menu-hint : @tr("raw only");
     collapsed <=> root.collapsed-demosaic;
     if root.raw-input: Segmented {
@@ -1431,6 +1514,7 @@ export component NegativeSection inherits Section {
     callback apply-to-roll();
 
     title: @tr("NEGATIVE");
+    icon: @image-url("../icons/image.svg");
     collapsed <=> root.collapsed-negative;
     switchable: true;
     on <=> root.negative-enabled;

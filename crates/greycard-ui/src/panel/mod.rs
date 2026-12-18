@@ -68,6 +68,7 @@ pub(crate) mod straight;
 pub(crate) mod strip_bar;
 pub(crate) mod sync;
 pub(crate) mod time_shift;
+pub(crate) mod traffic_lights;
 pub(crate) mod versions;
 pub(crate) mod viewport;
 pub(crate) mod visited;

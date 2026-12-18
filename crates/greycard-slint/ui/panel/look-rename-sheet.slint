@@ -76,13 +76,13 @@ export component LookRenameSheet inherits Rectangle {
                 }
                 if root.rename-refusal != "": Text {
                     text: root.rename-refusal;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.warn-red;
                     wrap: word-wrap;
                 }
                 if root.rename-warning != "": Text {
                     text: root.rename-warning;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.warn-yellow;
                     wrap: word-wrap;
                 }
@@ -97,7 +97,7 @@ export component LookRenameSheet inherits Rectangle {
                 }
                 Text {
                     text: root.rename-uses;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }

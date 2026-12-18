@@ -58,13 +58,13 @@ export component TimeShiftSheet inherits Rectangle {
                 title := Text {
                     text: root.shift-title;
                     font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
+                    font-weight: Theme.title-weight;
                     color: Theme.text;
                     wrap: word-wrap;
                 }
                 Text {
                     text: root.shift-frame;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
@@ -99,13 +99,13 @@ export component TimeShiftSheet inherits Rectangle {
                 }
                 if root.shift-refusal != "": Text {
                     text: root.shift-refusal;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.warn-red;
                     wrap: word-wrap;
                 }
                 if root.shift-said != "": Text {
                     text: root.shift-said;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }

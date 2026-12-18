@@ -15,6 +15,8 @@ export component ProofSection inherits Section {
     callback choose-proof-file();
 
     title: @tr("SOFT PROOF");
+    title-flat: @tr("Soft proof");
+    icon: @image-url("../icons/image.svg");
     collapsed <=> root.collapsed-proof;
     hint: "S";
     switchable: true;
@@ -35,7 +37,7 @@ export component ProofSection inherits Section {
         Text {
             text: root.proof-file == "" ? @tr("No profile chosen") : root.proof-file;
             color: root.proof-file == "" ? Theme.text-muted : Theme.text-secondary;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -80,6 +82,8 @@ export component MonitorSection inherits Section {
     callback canvas-changed();
 
     title: @tr("MONITOR");
+    title-flat: @tr("Monitor");
+    icon: @image-url("../icons/maximize.svg");
     collapsed <=> root.collapsed-monitor;
     body-spacing: Theme.space-1;
     profile-row := Segmented {
@@ -104,7 +108,7 @@ export component MonitorSection inherits Section {
         Text {
             text: root.display-file == "" ? @tr("No profile chosen") : root.display-file;
             color: root.display-file == "" ? Theme.text-muted : Theme.text-secondary;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
@@ -124,7 +128,7 @@ export component MonitorSection inherits Section {
         spacing: Theme.space-2;
         padding-top: Theme.space-2;
         // Monitor section: the canvas shade row
-        canvas-words := Text { accessible-role: none; text: @tr("Canvas"); width: LabelColumn.width; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+        canvas-words := Text { accessible-role: none; text: @tr("Canvas"); width: LabelColumn.width; color: Theme.text; font-size: Theme.body-or-sm; vertical-alignment: center; }
         canvas-swatches := Swatches {
             name: canvas-words.text;
             names: root.canvas-names;

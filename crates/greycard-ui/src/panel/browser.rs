@@ -1658,11 +1658,7 @@ pub(crate) fn grid_layout(app: &App) {
                 ..GridPlace::default()
             };
         };
-        let aspect = if shape == cells::SQUARE {
-            1.0
-        } else {
-            cells::aspect(&app, i.max(0) as usize)
-        };
+        let aspect = cells::place_aspect(&app, i.max(0) as usize, shape);
         GridPlace {
             col: p.col,
             line: p.line,

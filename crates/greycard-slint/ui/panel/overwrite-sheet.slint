@@ -50,7 +50,7 @@ export component OverwriteSheet inherits Rectangle {
                 Text {
                     text: root.overwrite-title;
                     font-size: Theme.font-lg;
-                    font-weight: Theme.weight-medium;
+                    font-weight: Theme.title-weight;
                     color: Theme.text;
                     wrap: word-wrap;
                 }
@@ -58,7 +58,7 @@ export component OverwriteSheet inherits Rectangle {
                     text: root.overwrite-files.length == 1
                         ? @tr("Overwrite writes over this file:")
                         : @tr("Overwrite writes over each of these files:");
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                 }
                 // Every file, however many: a long list scrolls.
@@ -78,7 +78,7 @@ export component OverwriteSheet inherits Rectangle {
                 }
                 Text {
                     text: @tr("Keep both writes each beside the one there, under the next free name.");
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
