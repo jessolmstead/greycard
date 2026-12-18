@@ -94,6 +94,16 @@ export component App inherits Window {
     // clamped below the least would only be pushed back up.
     in-out property <length> asked-width: self.preferred-width;
     in-out property <length> asked-height: self.preferred-height;
+    // The least the window takes: the content's (`content`, below,
+    // which the menu bar's row leaves out) and the drawn bar's row.
+    min-width: content.min-width;
+    min-height: content.min-height + root.bar-h;
+    // The drawn menu bar's row over the content, 0 where the bar is
+    // the system's. Set, not bound, since the window's least height
+    // read through the bar's layout would be a loop.
+    property <length> bar-h;
+    property <length> bar-at: content.absolute-position.y;
+    changed bar-at => { root.bar-h = root.bar-at; }
     out property <length> least-width: self.min-width;
     out property <length> least-height: self.min-height;
     background: Theme.canvas;
@@ -3943,6 +3953,7 @@ export component App inherits Window {
         MenuFit.window-width = root.width;
     }
     init => {
+        root.bar-h = root.bar-at;
         root.ceilings();
         LabelColumn.panel-width = root.right-w;
         LabelColumn.masks = root.shown-tab == "Masks";
@@ -4189,6 +4200,728 @@ export component App inherits Window {
     property <bool> hand-panned: false;
     // Keys that are nobody's: arrows step files, ctrl+z undoes.
     forward-focus: keys;
+    /// The menu bar's row drawn in the window where there is no native
+    /// one (Linux, and the tests' window, which leave it out so the
+    /// window's places are as on a Mac).
+    in property <bool> menu-bar-drawn: true;
+    /// Full screen puts the menu bar away, its shortcuts still the
+    /// window's. Not on a Mac, whose own bar slides away by itself.
+    in property <bool> menu-bar-leaves-full-screen: true;
+    /// Bumped by Rust when the key bindings change: the menu's
+    /// shortcuts asked again.
+    in property <int> keys-rev: 0;
+    /// The menu's shortcut for a key's default chord, as bound now
+    /// (`keys.rs`): none for a single key, or when `live` is false.
+    pure callback menu-key(string, int, bool) -> keys;
+    // The window's keys its own, or a menu of the drawn bar open over
+    // them: never a field's, a slider's typing, or a key the Settings
+    // sheet is recording. The menu takes its chords only then.
+    property <bool> menu-live: keys.has-focus || root.menu-up;
+    property <bool> menu-warning: root.warn-shadows || root.warn-highlights;
+    // Menu bar enabled-state helpers. Items are disabled rather than
+    // hidden so positions stay stable. Window state is read directly, and per-selection
+    // state owned by Rust (`menu-stack`, `menu-compare`, etc.) is refreshed
+    // after selection changes settle via `bar-facts`.
+    property <bool> bar-free: !root.sheet-open();
+    // True while a text input has focus, so Edit/Photo items do not act on photos.
+    property <bool> bar-typing: Typing.editing || Typing.boxes > 0;
+    property <bool> bar-frame: root.bar-free && root.selected >= 0;
+    // Editable frames (excludes frozen export-queue snapshots).
+    property <bool> bar-live: root.bar-frame && !root.frozen;
+    // Single-photo or compare view (Library Loupe, Compare, or Develop).
+    property <bool> bar-loupe: root.bar-frame && !root.grid-open;
+    property <bool> bar-develop: root.bar-live && root.workspace == "develop" && !root.lightbox;
+    /// Clear the right-click target (`views.menu_file`) so menu-bar actions
+    /// apply to the current selection rather than the last right-clicked photo.
+    callback bar-aimed();
+    /// Refresh selection-dependent menu properties (`menu-*`) for the menu bar.
+    callback bar-facts-asked();
+    // Debounce selection-fact refreshes during fast arrow-key navigation.
+    // Skip while a context menu is open (it holds its own target) and while
+    // a sheet is open (a sheet opened from a context menu still reads that
+    // target's facts, and the bar is disabled under it anyway).
+    bar-facts := Timer {
+        interval: 150ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if (!root.menu-shown() && root.bar-free) { root.bar-facts-asked(); }
+        }
+    }
+    // Debounce menu-bar fact refreshes (`restart()` is a no-op on a stopped timer).
+    // Also invoked from `side_buttons` on left-button release so panel-button clicks
+    // refresh bar state even when selection does not change.
+    public function bar-refresh() {
+        bar-facts.stop();
+        bar-facts.start();
+    }
+    // Refresh after a context menu closes so the right-clicked photo's facts do not linger.
+    changed menu-up => { if (!root.menu-up) { root.bar-refresh(); } }
+    changed bar-free => { if (root.bar-free) { root.bar-refresh(); } }
+    changed set-count => { root.bar-refresh(); }
+    changed frozen => { root.bar-refresh(); }
+    changed can-undo => { root.bar-refresh(); }
+    changed can-redo => { root.bar-refresh(); }
+    // An item of the menu bar a key does, by the key's default chord:
+    // that key's own path, the keys handed back to the window first.
+    function menu-chord(chord: string, shift: bool) {
+        keys.focus();
+        keys.on-chord(chord, chord, false, shift);
+        root.bar-refresh();
+    }
+    // Dispatch a menu-bar item that has no keyboard shortcut. Restores
+    // window focus unless the action opened a modal sheet.
+    function menu-picked(what: string) {
+        root.bar-aimed();
+        root.menu-pick(what);
+        if (!root.sheet-open()) { keys.focus(); }
+        root.bar-refresh();
+    }
+    // Create a new mask from the menu bar, opening the Masks tool first.
+    function bar-mask() {
+        if (root.tool-lit != "masks") { root.tool-chosen("masks"); }
+        let before = root.adjustment-names.length;
+        root.mask-new();
+        if (root.adjustment-names.length > before) { root.mask-name-wanted = true; }
+    }
+    function menu-pick(what: string) {
+        if (what == "lightroom") { root.lr-asked(); }
+        else if (what == "quit") { root.quit-asked(); }
+        else if (what == "edit-in") { root.choice-sheet-ask("edit-in", @tr("Edit in")); }
+        else if (what == "reveal") { root.menu-reveal(); }
+        else if (what == "go-to-folder") { root.menu-go-to-folder-asked(); }
+        else if (what == "collections") {
+            collection-menu-delay.choice = { name: "", id: "" };
+            collection-menu-delay.fresh = false;
+            collection-menu-delay.running = true;
+        }
+        else if (what == "collection-new") {
+            collection-menu-delay.choice = { name: "", id: "" };
+            collection-menu-delay.fresh = true;
+            collection-menu-delay.running = true;
+        }
+        else if (what == "stack-toggle") { root.stack-toggle(); }
+        else if (what == "stack-top") { root.stack-top(true); }
+        else if (what == "stack-remove") { root.stack-remove(); }
+        else if (what == "stack-compare") { root.stack-compare(); }
+        else if (what == "stack-bursts") { root.stack-bursts(); }
+        else if (what == "version-from-original") { root.version-new-asked(true, true); }
+        else if (what == "delete") { root.delete-asked("selection"); }
+        else if (what == "queue-remove") { root.queue-menu-remove(); }
+        else if (what == "reset") { root.menu-reset(); }
+        else if (what == "clear-history") { root.menu-clear-history(); }
+        else if (what == "compare-versions") { root.version-compare-asked(); }
+        else if (what == "hdr") { root.merge-hdr(); }
+        else if (what == "panorama") { root.merge-pano(); }
+        else if (what == "focus") { root.merge-focus(); }
+        else if (what == "time-shift") { root.time-shift-asked(); }
+        else if (what == "full-screen") { root.full-screen-toggled(); }
+        else if (what == "proof") { root.proofing = !root.proofing; root.proof-changed(); }
+        else if (what == "clipping") {
+            let on = !(root.warn-shadows || root.warn-highlights);
+            root.warn-shadows = on;
+            root.warn-highlights = on;
+            root.warn-changed();
+        }
+        else if (what == "keys") { root.keys-open = true; }
+        else if (what == "guide") { root.guide-asked(); }
+        else if (what == "report") { root.report-asked(); }
+        else if (what == "about" || what == "updates") {
+            root.settings-category = "About";
+            root.settings-category-changed();
+            if (!root.settings-open) { root.settings-asked(); }
+            if (what == "updates") { root.update-check-now(); }
+        }
+    }
+    // Native menu bar on macOS and Windows (via muda), drawn by Slint on
+    // Linux. Settings, About, and Quit move to the macOS
+    // application menu via their roles.
+    //
+    // Items with shortcuts route through `keys.on-chord` so view guards and
+    // sheet checks match keyboard behavior. Only modifier chords (Ctrl/Cmd,
+    // Alt, Meta) are bound as menu shortcuts. Single-key and held shortcuts
+    // stay in the window key handler. `menu-key` returns empty while a text
+    // input or shortcut recorder has focus.
+    //
+    // Inapplicable items are disabled rather than hidden, and toggles use
+    // checkmarks instead of changing titles. Workspace/view items are not
+    // checkable because native check items toggle on click even when the
+    // active view does not change.
+    MenuBar {
+        visible: root.menu-bar-drawn && !(root.full-screen && root.menu-bar-leaves-full-screen);
+        Menu {
+            // Menu bar: a menu's title
+            title: @tr("File");
+            MenuItem {
+                title: @tr("Open folder...");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+O", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+O", false); }
+            }
+            Menu {
+                // Menu bar: File, recently opened folders
+                title: @tr("Recently opened");
+                enabled: root.bar-free && root.recent-folders.length > 0;
+                for folder in root.recent-folders: MenuItem {
+                    title: folder.title;
+                    activated => { root.recent-chosen(folder.path); keys.focus(); }
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: File
+                title: @tr("Import from a card or folder...");
+                enabled: root.bar-free && !root.import-running;
+                shortcut: root.menu-key("Ctrl+Shift+I", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+Shift+I", true); }
+            }
+            MenuItem {
+                // Menu bar: File
+                title: @tr("Import a Lightroom catalog...");
+                enabled: root.bar-free;
+                activated => { root.menu-picked("lightroom"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Export...");
+                enabled: root.bar-frame && root.can-export-frame();
+                shortcut: root.menu-key("Ctrl+Shift+E", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+Shift+E", true); }
+            }
+            MenuItem {
+                // Menu bar: File
+                title: @tr("Export with the last settings");
+                enabled: root.bar-frame && root.can-export-frame();
+                shortcut: root.menu-key("Ctrl+E", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+E", false); }
+            }
+            MenuItem {
+                // Menu bar: File, open selected photos in an external app
+                title: @tr("Edit in...");
+                enabled: root.bar-frame && root.edit-in-apps.length > 0
+                    && (root.can-export-frame() || (root.can-send() && root.edit-in-any-sends));
+                activated => { root.menu-picked("edit-in"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Reveal in file manager");
+                enabled: root.bar-frame;
+                activated => { root.menu-picked("reveal"); }
+            }
+            MenuItem {
+                title: @tr("Go to folder");
+                enabled: root.bar-frame && root.menu-go-to-folder;
+                activated => { root.menu-picked("go-to-folder"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: File, or on a Mac the application menu's
+                title: @tr("Quit greycard");
+                role: quit;
+                activated => { root.menu-picked("quit"); }
+            }
+        }
+        Menu {
+            // Menu bar: a menu's title
+            title: @tr("Edit");
+            MenuItem {
+                title: @tr("Undo");
+                enabled: root.bar-frame && !root.bar-typing;
+                shortcut: root.menu-key("Ctrl+Z", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+Z", false); }
+            }
+            MenuItem {
+                title: @tr("Redo");
+                enabled: root.bar-frame && !root.bar-typing;
+                shortcut: root.menu-key("Ctrl+Shift+Z", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+Shift+Z", true); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Edit
+                title: @tr("Select all");
+                enabled: root.bar-frame && !root.bar-typing;
+                shortcut: root.menu-key("Ctrl+A", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+A", false); }
+            }
+            MenuItem {
+                title: @tr("Previous photo");
+                enabled: root.bar-frame;
+                activated => { root.menu-chord("Left", false); }
+            }
+            MenuItem {
+                title: @tr("Next photo");
+                enabled: root.bar-frame;
+                activated => { root.menu-chord("Right", false); }
+            }
+            MenuSeparator { }
+            Menu {
+                // Menu bar: Edit, collection actions for selected photos
+                title: @tr("Add to collection");
+                enabled: root.bar-frame;
+                MenuItem {
+                    // Menu bar: Edit › Add to collection, toggle last-used collection
+                    title: @tr("Add to or remove from collection");
+                    activated => { root.menu-chord("B", false); }
+                }
+                MenuItem {
+                    title: @tr("All collections...");
+                    activated => { root.menu-picked("collections"); }
+                }
+                MenuItem {
+                    title: @tr("New collection...");
+                    activated => { root.menu-picked("collection-new"); }
+                }
+            }
+            Menu {
+                // Menu bar: Edit, the stacks
+                title: @tr("menu" => "Stack");
+                enabled: root.bar-live;
+                MenuItem {
+                    // Menu bar: Edit › Stack, group selected photos into a stack
+                    title: @tr("Stack selected photos");
+                    // Use live window state rather than debounced bar facts
+                    // so Ctrl+G is never disabled while stale. Stacking is
+                    // not allowed inside a collection.
+                    enabled: root.set-count > 1 && root.collection-open == "";
+                    shortcut: root.menu-key("Ctrl+G", root.keys-rev, root.menu-live);
+                    activated => { root.menu-chord("Ctrl+G", false); }
+                }
+                MenuItem {
+                    title: @tr("Unstack");
+                    shortcut: root.menu-key("Ctrl+Shift+G", root.keys-rev, root.menu-live);
+                    activated => { root.menu-chord("Ctrl+Shift+G", true); }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: root.menu-stack-open ? @tr("Collapse stack") : @tr("Expand stack");
+                    enabled: root.menu-stack > 0;
+                    activated => { root.menu-picked("stack-toggle"); }
+                }
+                MenuItem {
+                    title: @tr("Set as top of stack");
+                    enabled: root.menu-stack > 0 && !root.menu-stack-top;
+                    activated => { root.menu-picked("stack-top"); }
+                }
+                MenuItem {
+                    title: @tr("Remove from stack");
+                    enabled: root.menu-stack > 0;
+                    activated => { root.menu-picked("stack-remove"); }
+                }
+                MenuItem {
+                    title: @tr("Compare stack");
+                    enabled: root.menu-stack > 0;
+                    activated => { root.menu-picked("stack-compare"); }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    title: @tr("Stack bursts");
+                    activated => { root.menu-picked("stack-bursts"); }
+                }
+            }
+            MenuItem {
+                // Menu bar: Edit
+                title: @tr("New version");
+                enabled: root.bar-live && !root.culling;
+                shortcut: root.menu-key("Ctrl+'", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+'", false); }
+            }
+            MenuItem {
+                title: @tr("New version from the original");
+                enabled: root.bar-live && !root.culling;
+                activated => { root.menu-picked("version-from-original"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Edit
+                title: @tr("Delete...");
+                enabled: root.bar-live;
+                activated => { root.menu-picked("delete"); }
+            }
+            Menu {
+                // Menu bar: Edit, archive submenu. {} is "Back up" or "Bring back"
+                title: @tr("{} to", root.archive-verb == "" ? @tr("Back up") : root.archive-verb);
+                enabled: root.bar-live && root.archive-verb != "" && root.archive-choices.length > 0;
+                for choice[i] in root.archive-choices: MenuItem {
+                    title: choice + "...";
+                    activated => { root.bar-aimed(); root.archive-menu-picked(i); root.bar-refresh(); }
+                }
+            }
+            MenuItem {
+                // Menu bar: Edit, move rejected photos out of the folder
+                title: @tr("Move rejected photos...");
+                enabled: root.bar-free && root.reject-count > 0;
+                activated => { root.rejects-asked(); }
+            }
+            MenuItem {
+                title: @tr("Remove from queue...");
+                enabled: root.bar-frame && root.frozen;
+                activated => { root.menu-picked("queue-remove"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Edit, or on a Mac the application menu's
+                title: @tr("Settings...");
+                role: preferences;
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+,", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+,", false); }
+            }
+        }
+        Menu {
+            // Menu bar: a menu's title, for the selected frames
+            title: @tr("Photo");
+            Menu {
+                // Menu bar: Photo, the stars
+                title: @tr("Rating");
+                enabled: root.bar-frame;
+                MenuItem {
+                    title: @tr("No stars");
+                    activated => { root.menu-chord("0", false); }
+                }
+                for n in [1, 2, 3, 4, 5]: MenuItem {
+                    // Menu bar: Photo › Rating, a number of stars
+                    title: @tr("{n} star" | "{n} stars" % n);
+                    activated => { root.menu-chord("" + n, false); }
+                }
+            }
+            Menu {
+                // Menu bar: Photo, the pick and the reject
+                title: @tr("Flag");
+                enabled: root.bar-frame;
+                MenuItem {
+                    // Menu bar: Photo › Flag
+                    title: @tr("Pick");
+                    activated => { root.menu-chord("P", false); }
+                }
+                MenuItem {
+                    // Menu bar: Photo › Flag
+                    title: @tr("Reject");
+                    activated => { root.menu-chord("X", false); }
+                }
+                MenuItem {
+                    // Menu bar: Photo › Flag
+                    title: @tr("Unflag");
+                    activated => { root.menu-chord("U", false); }
+                }
+            }
+            Menu {
+                // Menu bar: Photo, the colour labels
+                title: @tr("Label");
+                enabled: root.bar-frame;
+                for name[n] in [@tr("None"), @tr("Red"), @tr("Yellow"), @tr("Green"), @tr("Blue"), @tr("Purple")]: MenuItem {
+                    title: name;
+                    activated => { root.menu-meta("label", n); keys.focus(); }
+                }
+            }
+            MenuItem {
+                title: @tr("Advance to next photo after rating, flag, or label");
+                enabled: root.bar-free;
+                checkable: true;
+                checked: root.cull-move-on;
+                activated => {
+                    root.cull-move-on = !root.cull-move-on;
+                    root.cull-move-on-changed();
+                }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Shift capture time...");
+                enabled: root.bar-frame;
+                activated => { root.menu-picked("time-shift"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Turn left");
+                enabled: root.bar-live;
+                activated => { root.frame-turned(-1); }
+            }
+            MenuItem {
+                title: @tr("Turn right");
+                enabled: root.bar-live;
+                activated => { root.frame-turned(1); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Photo
+                title: @tr("Copy settings");
+                enabled: root.bar-frame && !root.bar-typing;
+                shortcut: root.menu-key("Ctrl+C", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+C", false); }
+            }
+            MenuItem {
+                // Menu bar: Photo
+                title: @tr("Paste settings");
+                enabled: root.bar-live && !root.bar-typing && root.clip-from != "";
+                shortcut: root.menu-key("Ctrl+V", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+V", false); }
+            }
+            MenuItem {
+                // Menu bar: Photo
+                title: @tr("Sync settings...");
+                enabled: root.bar-live && root.set-count > 1;
+                shortcut: root.menu-key("Ctrl+Shift+S", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+Shift+S", true); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Reset to Original");
+                enabled: root.bar-live;
+                activated => { root.menu-picked("reset"); }
+            }
+            MenuItem {
+                title: @tr("Clear history");
+                enabled: root.bar-live && root.menu-can-clear-history;
+                activated => { root.menu-picked("clear-history"); }
+            }
+            MenuItem {
+                // Menu bar: Photo, toggle black and white
+                title: @tr("Black and white");
+                enabled: root.bar-develop;
+                checkable: true;
+                checked: root.bw-enabled;
+                activated => { root.menu-chord("V", false); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Photo, a new mask on the Masks tool
+                title: @tr("New mask");
+                enabled: root.bar-develop && !root.crop-mode;
+                activated => { root.bar-mask(); }
+            }
+            Menu {
+                // Menu bar: Photo, the merges
+                title: @tr("Merge");
+                enabled: root.bar-live && root.set-count > 1;
+                MenuItem {
+                    title: @tr("Merge to HDR");
+                    activated => { root.menu-picked("hdr"); }
+                }
+                MenuItem {
+                    title: @tr("Merge to Panorama");
+                    activated => { root.menu-picked("panorama"); }
+                }
+                MenuItem {
+                    title: @tr("Merge to Focus stack");
+                    activated => { root.menu-picked("focus"); }
+                }
+            }
+        }
+        Menu {
+            // Menu bar: a menu's title
+            title: @tr("View");
+            MenuItem {
+                title: @tr("Library");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+1", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+1", false); }
+            }
+            MenuItem {
+                title: @tr("Develop");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+2", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+2", false); }
+            }
+            MenuSeparator { }
+            // Library's views, as its switch names them.
+            MenuItem {
+                title: @tr("Grid");
+                enabled: root.bar-free;
+                activated => { root.library-view-to("grid"); keys.focus(); }
+            }
+            MenuItem {
+                title: @tr("Loupe");
+                enabled: root.bar-frame;
+                activated => { root.library-view-to("loupe"); keys.focus(); }
+            }
+            MenuItem {
+                title: @tr("Compare");
+                enabled: root.bar-frame;
+                activated => { root.library-view-to("compare"); keys.focus(); }
+            }
+            MenuItem {
+                title: @tr("Lightbox");
+                enabled: root.bar-frame;
+                activated => { root.menu-chord("L", false); }
+            }
+            MenuItem {
+                title: @tr("Compare versions");
+                enabled: root.bar-frame && root.menu-compare;
+                activated => { root.menu-picked("compare-versions"); }
+            }
+            MenuItem {
+                // Menu bar: View, toggle filter bar
+                title: @tr("Filter");
+                enabled: root.bar-free;
+                shortcut: root.menu-key("Ctrl+F", root.keys-rev, root.menu-live);
+                activated => { root.menu-chord("Ctrl+F", false); }
+            }
+            MenuSeparator { }
+            Menu {
+                // Menu bar: View, right-sidebar tool panels
+                title: @tr("Tools");
+                enabled: root.bar-free;
+                MenuItem {
+                    title: @tr("Edit");
+                    enabled: root.bar-develop;
+                    checkable: true;
+                    checked: root.workspace == "develop" && root.tool-lit == "edit";
+                    activated => { root.tool-chosen("edit"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Crop");
+                    enabled: root.bar-develop;
+                    checkable: true;
+                    checked: root.tool-lit == "crop";
+                    activated => { root.tool-chosen("crop"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Masks");
+                    enabled: root.bar-develop;
+                    checkable: true;
+                    checked: root.tool-lit == "masks";
+                    activated => { root.tool-chosen("masks"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Retouch");
+                    enabled: root.bar-develop;
+                    checkable: true;
+                    checked: root.tool-lit == "remove";
+                    activated => { root.tool-chosen("remove"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Effects");
+                    enabled: root.bar-develop;
+                    checkable: true;
+                    checked: root.tool-lit == "effects";
+                    activated => { root.tool-chosen("effects"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Film");
+                    enabled: root.bar-develop && root.film-shown;
+                    checkable: true;
+                    checked: root.tool-lit == "film";
+                    activated => { root.tool-chosen("film"); keys.focus(); }
+                }
+                MenuItem {
+                    title: @tr("Info");
+                    enabled: root.bar-free && !root.lightbox && root.workspace != "export";
+                    checkable: true;
+                    checked: root.tool-lit == "info";
+                    activated => { root.menu-chord("I", false); }
+                }
+            }
+            MenuItem {
+                title: @tr("Left panel");
+                enabled: root.bar-free;
+                checkable: true;
+                checked: !root.left-hidden;
+                activated => { root.menu-chord("F7", false); }
+            }
+            MenuItem {
+                title: @tr("Right panel");
+                enabled: root.bar-free && !(root.grid-open && root.lightbox);
+                checkable: true;
+                checked: !root.right-hidden;
+                activated => { root.menu-chord("F8", false); }
+            }
+            MenuItem {
+                title: @tr("Filmstrip");
+                enabled: root.bar-free && !(root.grid-open && root.lightbox);
+                checkable: true;
+                checked: !root.strip-hidden;
+                activated => { root.menu-chord("F6", false); }
+            }
+            MenuItem {
+                // Menu bar: View
+                title: @tr("Full screen");
+                enabled: root.bar-free;
+                checkable: true;
+                checked: root.full-screen;
+                activated => { root.menu-picked("full-screen"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: View, the frame as it was
+                title: @tr("Original");
+                enabled: root.bar-develop;
+                activated => { root.menu-chord("\\", false); }
+            }
+            MenuItem {
+                // Menu bar: View, side-by-side before/after comparison
+                title: @tr("Side by side");
+                enabled: root.bar-develop;
+                checkable: true;
+                checked: root.beside-on;
+                activated => { root.menu-chord("Y", false); }
+            }
+            MenuItem {
+                // Menu bar: View
+                title: @tr("Soft proof");
+                enabled: root.bar-loupe;
+                checkable: true;
+                checked: root.proofing;
+                activated => { root.menu-picked("proof"); }
+            }
+            MenuItem {
+                // Menu bar: View
+                title: @tr("Clipping warnings");
+                enabled: root.bar-loupe;
+                checkable: true;
+                checked: root.menu-warning;
+                activated => { root.menu-picked("clipping"); }
+            }
+            MenuItem {
+                // Menu bar: View, toggle mask overlay
+                title: @tr("Show mask");
+                enabled: root.bar-develop && !root.crop-mode;
+                checkable: true;
+                checked: root.show-mask;
+                activated => { root.menu-chord("O", false); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: View, the list of the work running
+                title: @tr("Jobs");
+                enabled: root.bar-free && root.jobs-any;
+                activated => { root.jobs-shown = true; }
+            }
+        }
+        Menu {
+            // Menu bar: a menu's title
+            title: @tr("Help");
+            MenuItem {
+                // Menu bar: Help
+                title: @tr("Keys");
+                enabled: root.bar-free;
+                activated => { root.menu-picked("keys"); }
+            }
+            MenuItem {
+                title: @tr("User guide");
+                activated => { root.menu-picked("guide"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                title: @tr("Report a problem...");
+                activated => { root.menu-picked("report"); }
+            }
+            MenuSeparator { }
+            MenuItem {
+                // Menu bar: Help, open Settings > About and check for updates
+                title: @tr("Check for updates...");
+                enabled: root.bar-free || root.settings-open;
+                activated => { root.menu-picked("updates"); }
+            }
+            MenuItem {
+                // Menu bar: Help, or on a Mac the application menu's
+                title: @tr("About greycard");
+                role: about;
+                enabled: root.bar-free || root.settings-open;
+                activated => { root.menu-picked("about"); }
+            }
+        }
+    }
+
     keys := FocusScope {
         focus-lost(reason) => {
             if (reason == FocusReason.popup-activation) { root.menu-up = true; }
@@ -4236,20 +4969,31 @@ export component App inherits Window {
             let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
                 e.modifiers.alt, e.modifiers.meta);
             if (chord == "") { return reject; }
+            // Refresh menu-bar state after key presses that mutate state
+            // without changing selection, such as a stack toggle or a new version.
+            root.bar-refresh();
+            return keys.on-chord(chord, e.text, e.repeat, e.modifiers.shift);
+        }
+        /// What a chord does, by the name the key table gives it: the
+        /// one place a key is acted on, for a press here and for a menu
+        /// item that caught its chord first. `text` is the key's own
+        /// text, `repeat` whether the press is a held key's repeat, and
+        /// `shift` whether Shift was held, for the steps it extends.
+        function on-chord(chord: string, text: string, repeat: bool, shift: bool) -> EventResult {
             // Ctrl+Q (issue 300): the close button's request, for a
             // window manager that draws none; an import running asks
             // first, as it does for the button. Over a sheet too, as
             // the button is. Unbound on a Mac (`keys.rs`), where Cmd+Q
             // is the system's.
             if (chord == "Ctrl+Q") {
-                if (!e.repeat) { root.quit-asked(); }
-                return accept;
+                if (!repeat) { root.quit-asked(); }
+                return EventResult.accept;
             }
             // A section's header in hand put back where it was.
             if (chord == "Esc" && SectionDrag.active) {
                 SectionDrag.active = false;
                 SectionDrag.cancels += 1;
-                return accept;
+                return EventResult.accept;
             }
             // A frame drag in hand put back with nothing moved.
             if (chord == "Esc" && FrameDrag.active) {
@@ -4260,91 +5004,91 @@ export component App inherits Window {
                 FrameDrag.source-row = -1;
                 FrameDrag.cancels += 1;
                 root.frame-drag-ended();
-                return accept;
+                return EventResult.accept;
             }
             // Any key but its own turns the Original back to the edit,
             // and goes on to do what it does. Not under a sheet, whose
             // keys leave the picture behind it alone.
             if (root.original-on && chord != "\\" && !root.sheet-open()) { root.original-off(); }
-            if (!e.repeat) { root.fill-esc-held = false; }
+            if (!repeat) { root.fill-esc-held = false; }
             // The wheel in hand put down, and Esc goes on to mean
             // what else it means; under a sheet, only that.
             if (chord == "Esc" && !root.sheet-open()) { root.wheel-hand = -1; }
-            if (chord == "Esc" && root.keys-open) { root.keys-open = false; return accept; }
+            if (chord == "Esc" && root.keys-open) { root.keys-open = false; return EventResult.accept; }
             // The settings sheet is declared last and so drawn over the
             // rest: Escape closes it first.
-            if (chord == "Esc" && root.settings-open) { root.settings-open = false; return accept; }
-            if (chord == "Esc" && root.export-open) { root.export-open = false; return accept; }
-            if (chord == "Esc" && root.import-open) { root.import-open = false; return accept; }
-            if (chord == "Esc" && root.fetch-open) { root.fetch-answered(false); return accept; }
-            if (chord == "Esc" && root.preset-open) { root.preset-open = false; return accept; }
-            if (chord == "Esc" && root.preset-report-open) { root.preset-report-open = false; return accept; }
+            if (chord == "Esc" && root.settings-open) { root.settings-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.export-open) { root.export-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.import-open) { root.import-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.fetch-open) { root.fetch-answered(false); return EventResult.accept; }
+            if (chord == "Esc" && root.preset-open) { root.preset-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.preset-report-open) { root.preset-report-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.lr-open) {
                 if (!root.lr-running) { root.lr-cancel(); }
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "Esc" && root.rt-open) {
                 if (!root.rt-writing) { root.rt-open = false; }
-                return accept;
+                return EventResult.accept;
             }
-            if (chord == "Esc" && root.root-sheet-open) { root.root-sheet-open = false; return accept; }
-            if (chord == "Esc" && root.collection-picker-open) { root.collection-picker-open = false; return accept; }
-            if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return accept; }
-            if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return accept; }
-            if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return accept; }
-            if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return accept; }
-            if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return accept; }
-            if (chord == "Esc" && root.look-remove-open) { root.look-remove-answered(0); return accept; }
-            if (chord == "Esc" && root.move-confirm-open) { root.move-confirm-answered(false); return accept; }
-            if (chord == "Esc" && root.local-previews-open) { root.local-previews-answered(false); return accept; }
+            if (chord == "Esc" && root.root-sheet-open) { root.root-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.collection-picker-open) { root.collection-picker-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return EventResult.accept; }
+            if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return EventResult.accept; }
+            if (chord == "Esc" && root.look-remove-open) { root.look-remove-answered(0); return EventResult.accept; }
+            if (chord == "Esc" && root.move-confirm-open) { root.move-confirm-answered(false); return EventResult.accept; }
+            if (chord == "Esc" && root.local-previews-open) { root.local-previews-answered(false); return EventResult.accept; }
             if (chord == "Esc" && root.look-rename-open) {
                 if (!root.look-rename-working) { root.look-rename-answered(false); }
-                return accept;
+                return EventResult.accept;
             }
-            if (chord == "Esc" && root.time-shift-open) { root.time-shift-answered(0); return accept; }
-            if (chord == "Esc" && root.overwrite-open) { root.overwrite-answered(0); return accept; }
-            if (chord == "Esc" && root.archive-open) { root.archive-answered(false); return accept; }
-            if (chord == "Esc" && root.archive-rejects-open) { root.archive-rejects-answered(0); return accept; }
-            if (chord == "Esc" && root.match-open) { root.match-close(); return accept; }
-            if (chord == "Esc" && root.sync-open) { root.sync-open = false; return accept; }
-            if (chord == "Esc" && (root.placing != "" || root.picking != "")) { root.stop-placing(); return accept; }
+            if (chord == "Esc" && root.time-shift-open) { root.time-shift-answered(0); return EventResult.accept; }
+            if (chord == "Esc" && root.overwrite-open) { root.overwrite-answered(0); return EventResult.accept; }
+            if (chord == "Esc" && root.archive-open) { root.archive-answered(false); return EventResult.accept; }
+            if (chord == "Esc" && root.archive-rejects-open) { root.archive-rejects-answered(0); return EventResult.accept; }
+            if (chord == "Esc" && root.match-open) { root.match-close(); return EventResult.accept; }
+            if (chord == "Esc" && root.sync-open) { root.sync-open = false; return EventResult.accept; }
+            if (chord == "Esc" && (root.placing != "" || root.picking != "")) { root.stop-placing(); return EventResult.accept; }
             // A preset's removal asked and not answered: Esc is its
             // Cancel.
-            if (chord == "Esc" && root.preset-confirm-remove >= 0) { root.preset-confirm-remove = -1; return accept; }
+            if (chord == "Esc" && root.preset-confirm-remove >= 0) { root.preset-confirm-remove = -1; return EventResult.accept; }
             // The Fill's strokes painted and not made: Esc lets them
             // go, the tool still in hand; Enter makes them.
             // Held, one press: its repeats are eaten, so the tool stays
             // in hand and an undo after brings the strokes back.
-            if (chord == "Esc" && e.repeat && root.fill-esc-held) { return accept; }
+            if (chord == "Esc" && repeat && root.fill-esc-held) { return EventResult.accept; }
             if (chord == "Esc" && root.fill-here) {
-                if (!e.repeat) {
+                if (!repeat) {
                     root.fill-discard();
                     root.fill-esc-held = true;
                 }
-                return accept;
+                return EventResult.accept;
             }
             // Enter is the picture's only: a field or a control with
             // the keys keeps its own.
             if (chord == "Return" && root.fill-here && !root.sheet-open()
                 && keys.has-focus && !Typing.editing) {
-                if (!e.repeat) { root.fill-generate(); }
-                return accept;
+                if (!repeat) { root.fill-generate(); }
+                return EventResult.accept;
             }
             // A repair chosen for editing, not one just drawn: Esc
             // lets go of it, so the sliders go back to the brush.
-            if (chord == "Esc" && root.patch != -1) { root.patch-changed(-1); return accept; }
+            if (chord == "Esc" && root.patch != -1) { root.patch-changed(-1); return EventResult.accept; }
             // Then the repair tool itself: Heal, Clone, and Fill go
             // down as a shape or a dropper does.
-            if (chord == "Esc" && root.retouch-mode != "") { root.stop-placing(); return accept; }
-            if (chord == "Esc" && root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); return accept; }
-            if (chord == "Esc" && root.level-mode) { root.level-mode = false; return accept; }
-            if (chord == "Esc" && root.crop-draw-armed) { root.crop-draw-armed = false; return accept; }
+            if (chord == "Esc" && root.retouch-mode != "") { root.stop-placing(); return EventResult.accept; }
+            if (chord == "Esc" && root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); return EventResult.accept; }
+            if (chord == "Esc" && root.level-mode) { root.level-mode = false; return EventResult.accept; }
+            if (chord == "Esc" && root.crop-draw-armed) { root.crop-draw-armed = false; return EventResult.accept; }
             // The crop, once nothing in it is in hand: out, as by its
             // Done. The Develop view's alone, as R is.
             if (chord == "Esc" && root.crop-mode && !root.grid-open && !root.cull-mode
                 && !root.lightbox && !root.sheet-open()) {
-                if (!e.repeat) { root.crop-in-or-out(); }
-                return accept;
+                if (!repeat) { root.crop-in-or-out(); }
+                return EventResult.accept;
             }
             // A set being exported stops before Escape means anything
             // else: the sheet is gone by then, and this is its cancel.
@@ -4352,16 +5096,16 @@ export component App inherits Window {
             // A held Escape is one press here too: its repeats, after
             // the press left the crop, say, must not stop the set.
             if (chord == "Esc" && root.export-under-way && !root.export-stopping && !root.sheet-open()) {
-                if (!e.repeat) { root.export-stop(); }
-                return accept;
+                if (!repeat) { root.export-stop(); }
+                return EventResult.accept;
             }
             // A set of frames goes back to the one on screen before
             // Escape means anything else: leaving the grid or the
             // culling mode with the set still held would leave it
             // chosen where it cannot be seen.
             if (chord == "Esc" && root.set-count > 1 && !root.sheet-open()) {
-                if (!e.repeat) { root.set-collapsed(); }
-                return accept;
+                if (!repeat) { root.set-collapsed(); }
+                return EventResult.accept;
             }
             // The lightbox: L in and out, Return to the loupe on the
             // frame chosen and Return, Escape or L back from there,
@@ -4375,24 +5119,24 @@ export component App inherits Window {
                 // next step out. Plus and minus may repeat.
                 let ours = l || chord == "G" || chord == "Return"
                     || chord == "Esc";
-                if (root.lightbox && e.repeat && ours) { return accept; }
+                if (root.lightbox && repeat && ours) { return EventResult.accept; }
                 if (root.lightbox && root.lightbox-loupe) {
-                    if (!e.repeat && (l || chord == "Return" || chord == "Esc")) {
+                    if (!repeat && (l || chord == "Return" || chord == "Esc")) {
                         root.lightbox-from-loupe();
-                        return accept;
+                        return EventResult.accept;
                     }
-                    if (!e.repeat && (chord == "G")) { root.lightbox-leave(); return accept; }
+                    if (!repeat && (chord == "G")) { root.lightbox-leave(); return EventResult.accept; }
                 } else if (root.lightbox) {
-                    if (!e.repeat && (l || chord == "Esc" || chord == "G")) {
+                    if (!repeat && (l || chord == "Esc" || chord == "G")) {
                         root.lightbox-leave();
-                        return accept;
+                        return EventResult.accept;
                     }
-                    if (!e.repeat && chord == "Return") { root.lightbox-to-loupe(); return accept; }
-                    if (chord == "+" || chord == "=") { root.lightbox-zoom(1); return accept; }
-                    if (chord == "-" || chord == "_") { root.lightbox-zoom(-1); return accept; }
-                } else if (l && !e.repeat) {
+                    if (!repeat && chord == "Return") { root.lightbox-to-loupe(); return EventResult.accept; }
+                    if (chord == "+" || chord == "=") { root.lightbox-zoom(1); return EventResult.accept; }
+                    if (chord == "-" || chord == "_") { root.lightbox-zoom(-1); return EventResult.accept; }
+                } else if (l && !repeat) {
                     root.lightbox-enter();
-                    return accept;
+                    return EventResult.accept;
                 }
             }
             // The grid takes the window: its own arrows, its own
@@ -4401,21 +5145,21 @@ export component App inherits Window {
                 // Held, one step out and no further. Escape stays in the
                 // grid (in Library's loupe it comes back here).
                 if (chord == "Return") {
-                    if (!e.repeat) { root.show-loupe(); }
-                    return accept;
+                    if (!repeat) { root.show-loupe(); }
+                    return EventResult.accept;
                 }
-                if (chord == "Left" || chord == "Shift+Left") { root.grid-step(-1, 0, root.grid-cols, e.modifiers.shift); return accept; }
-                if (chord == "Right" || chord == "Shift+Right") { root.grid-step(1, 0, root.grid-cols, e.modifiers.shift); return accept; }
+                if (chord == "Left" || chord == "Shift+Left") { root.grid-step(-1, 0, root.grid-cols, shift); return EventResult.accept; }
+                if (chord == "Right" || chord == "Shift+Right") { root.grid-step(1, 0, root.grid-cols, shift); return EventResult.accept; }
                 // The mouse's back and forward side buttons, as a
                 // browser's Alt+arrows have them, with the buttons'
                 // guards: not while a menu is up, and once for a held
                 // key, since a button does not repeat.
                 if (chord == "Alt+Left" || chord == "Alt+Right") {
-                    if (!e.repeat && !root.menu-shown()) { root.visit-folder(chord == "Alt+Left"); }
-                    return accept;
+                    if (!repeat && !root.menu-shown()) { root.visit-folder(chord == "Alt+Left"); }
+                    return EventResult.accept;
                 }
-                if (chord == "Up" || chord == "Shift+Up") { root.grid-step(0, -1, root.grid-cols, e.modifiers.shift); return accept; }
-                if (chord == "Down" || chord == "Shift+Down") { root.grid-step(0, 1, root.grid-cols, e.modifiers.shift); return accept; }
+                if (chord == "Up" || chord == "Shift+Up") { root.grid-step(0, -1, root.grid-cols, shift); return EventResult.accept; }
+                if (chord == "Down" || chord == "Shift+Down") { root.grid-step(0, 1, root.grid-cols, shift); return EventResult.accept; }
                 // The sheet's top or its foot, and the frame there
                 // chosen as an arrow chooses one; the scroll is set
                 // as well, since the frame may be chosen already.
@@ -4424,17 +5168,17 @@ export component App inherits Window {
                 || chord == "Ctrl+Shift+End") {
                     let end = chord == "End" || chord == "Shift+End" || chord == "Ctrl+End"
                     || chord == "Ctrl+Shift+End";
-                    root.step-end(end, e.modifiers.shift);
+                    root.step-end(end, shift);
                     root.grid-scroll-to(end ? root.grid-max : 0px);
-                    return accept;
+                    return EventResult.accept;
                 }
                 if (chord == "+" || chord == "=" || chord == "Ctrl++" || chord == "Ctrl+=") {
                     root.grid-zoom(1);
-                    return accept;
+                    return EventResult.accept;
                 }
                 if (chord == "-" || chord == "_" || chord == "Ctrl+-" || chord == "Ctrl+_") {
                     root.grid-zoom(-1);
-                    return accept;
+                    return EventResult.accept;
                 }
             }
             // Delete opens the delete sheet over the selection, in the
@@ -4443,15 +5187,15 @@ export component App inherits Window {
             // has the key first. On a Mac the key marked delete sends Backspace,
             // so Backspace there too; elsewhere the table binds no
             // Backspace and its chord is empty.
-            if ((chord == "Delete" || chord == "Backspace") && !e.repeat && !root.sheet-open()) {
+            if ((chord == "Delete" || chord == "Backspace") && !repeat && !root.sheet-open()) {
                 root.delete-asked("selection");
-                return accept;
+                return EventResult.accept;
             }
             // Over the lightbox grid, F7 and Tab toggle the left pane alone.
             if ((chord == "Tab" || chord == "F7") && root.grid-open && root.lightbox && !root.sheet-open()) {
                 root.left-hidden = !root.left-hidden;
                 root.panes-by-hand(true, false, false);
-                return accept;
+                return EventResult.accept;
             }
             // Tab toggles both sidebars and the filmstrip, in Library's grid
             // as in the Loupe, remembering which ones were open so manually
@@ -4464,7 +5208,7 @@ export component App inherits Window {
                 root.right-hidden = step.hidden.right;
                 root.strip-hidden = step.hidden.strip;
                 root.tab-kept = step.kept;
-                return accept;
+                return EventResult.accept;
             }
             // F7 and F8 toggle the left and right sidebars, F6 the filmstrip.
             if ((chord == "F6" || chord == "F7" || chord == "F8")
@@ -4473,15 +5217,15 @@ export component App inherits Window {
                 if (chord == "F7") { root.left-hidden = !root.left-hidden; }
                 if (chord == "F8") { root.right-hidden = !root.right-hidden; }
                 root.panes-by-hand(chord == "F7", chord == "F8", chord == "F6");
-                return accept;
+                return EventResult.accept;
             }
             // F11 for full screen and back, in every view: outside a
             // sheet, as the panes' keys, and over the grid too. Held,
             // once. Unbound on a Mac (`keys.rs`), where the green
             // button does it and F11 shows the desktop.
             if (chord == "F11" && !root.sheet-open()) {
-                if (!e.repeat) { root.full-screen-toggled(); }
-                return accept;
+                if (!repeat) { root.full-screen-toggled(); }
+                return EventResult.accept;
             }
             // G toggles Grid/Loupe. E opens Edit in Develop or Loupe in Library.
             // D opens Develop from anywhere.
@@ -4491,35 +5235,35 @@ export component App inherits Window {
                 } else {
                     root.grid-open = true;
                 }
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "E" && !root.sheet-open()) {
                 if (!root.grid-open && !root.cull-mode && !root.lightbox && !root.frozen) {
-                    if (!e.repeat && root.selected >= 0) { root.tool-chosen("edit"); }
+                    if (!repeat && root.selected >= 0) { root.tool-chosen("edit"); }
                 } else if (!root.frozen) {
                     root.library-view-to("loupe");
                 }
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "D" && !root.sheet-open()) {
                 root.workspace-asked("develop");
-                return accept;
+                return EventResult.accept;
             }
             if ((chord == "Ctrl+1" || chord == "Ctrl+2") && !root.sheet-open()) {
                 root.workspace-asked(chord == "Ctrl+1" ? "library" : "develop");
-                return accept;
+                return EventResult.accept;
             }
             // I: Info, in Library's views and in Develop.
             if (chord == "I" && !root.sheet-open() && !root.lightbox
                 && !(root.frozen && root.workspace == "develop")) {
-                if (!e.repeat) { root.tool-chosen("info"); }
-                return accept;
+                if (!repeat) { root.tool-chosen("info"); }
+                return EventResult.accept;
             }
             // Stacks, as Lightroom has them: Ctrl+G the selection into
             // a stack, Ctrl+Shift+G out of it.
             if ((chord == "Ctrl+G" || chord == "Ctrl+Shift+G") && !root.sheet-open()) {
                 if (chord == "Ctrl+Shift+G") { root.stack-unmake(); } else { root.stack-make(); }
-                return accept;
+                return EventResult.accept;
             }
             // S opens or closes the stack, Shift+S puts the frame on its
             // top: in the grid, as Lightroom's Library has them.
@@ -4528,7 +5272,7 @@ export component App inherits Window {
             if ((chord == "S" || chord == "Shift+S") && root.grid-open && !root.lightbox
                 && !root.sheet-open()) {
                 if (chord == "Shift+S") { root.stack-top(false); } else { root.stack-toggle(); }
-                return accept;
+                return EventResult.accept;
             }
             // Shift+[ and Shift+] move the frame up or down in its
             // stack, Lightroom's keys, beside S in the grid: a bracket
@@ -4536,25 +5280,25 @@ export component App inherits Window {
             if ((chord == "{" || chord == "}") && root.grid-open && !root.lightbox
                 && !root.sheet-open()) {
                 root.stack-step(chord == "{" ? -1 : 1);
-                return accept;
+                return EventResult.accept;
             }
             // B, as Lightroom has it for its quick collection: the
             // selection into the collection open, or the last one added
             // to, or out of it when it is all in it already.
             if (chord == "B" && !root.sheet-open()) {
                 root.collection-key();
-                return accept;
+                return EventResult.accept;
             }
             // Culling: Return or Escape leaves it on the frame the
             // selection is on and develops that; V cycles the compare
             // view; C is the way in and out.
             if (root.cull-mode && !root.sheet-open() && chord == "Return") {
                 root.cull-leave();
-                return accept;
+                return EventResult.accept;
             }
             if (root.cull-mode && !root.grid-open && !root.sheet-open() && chord == "Esc") {
-                if (!e.repeat) { root.grid-open = true; }
-                return accept;
+                if (!repeat) { root.grid-open = true; }
+                return EventResult.accept;
             }
             // An import stops on Escape only when nothing above took
             // it: leaving the grid, leaving culling or letting go of a
@@ -4562,8 +5306,8 @@ export component App inherits Window {
             // enough that stopping it by the way would cost a card's
             // worth of waiting. Its Stop button always stops it.
             if (chord == "Esc" && root.import-running && !root.import-stopping && !root.sheet-open()) {
-                if (!e.repeat) { root.import-stop(); }
-                return accept;
+                if (!repeat) { root.import-stop(); }
+                return EventResult.accept;
             }
             // Last of Escape's: the chosen linear or radial's handles
             // put down, so the picture is seen without them.
@@ -4571,7 +5315,7 @@ export component App inherits Window {
                 && (root.mask-kind == "Linear" || root.mask-kind == "Radial")
                 && !root.tool-in-hand() && !Typing.editing && !root.sheet-open() && !root.grid-open) {
                 root.handles-down = true;
-                return accept;
+                return EventResult.accept;
             }
             // C, Lightroom's Compare key: from the grid, the lightbox,
             // and the Loupe, Compare with the open frame pinned. In
@@ -4581,30 +5325,30 @@ export component App inherits Window {
             // Held, one press.
             if (chord == "C" && !root.sheet-open() && root.workspace == "library"
                 && !(root.lightbox && root.queue-view-on)) {
-                if (!e.repeat) {
+                if (!repeat) {
                     if (root.cull-mode && !root.grid-open && root.compare > 1) {
                         root.keep-asked();
                     } else {
                         root.library-view-to("compare");
                     }
                 }
-                return accept;
+                return EventResult.accept;
             }
             // V in Compare: two frames or four, the pin kept. Three is
             // Compare versions' alone, and V goes on from it to four.
             if (chord == "V" && root.cull-mode && !root.grid-open && root.compare > 1
                 && !root.sheet-open()) {
-                if (!e.repeat) { root.compare-changed(root.compare == 4 ? 2 : 4); }
-                return accept;
+                if (!repeat) { root.compare-changed(root.compare == 4 ? 2 : 4); }
+                return EventResult.accept;
             }
             if (chord == "\\" && root.culling && !root.grid-open && !root.sheet-open() && root.frame-kept) {
-                if (!e.repeat) { root.pinned-switched(); }
-                return accept;
+                if (!repeat) { root.pinned-switched(); }
+                return EventResult.accept;
             }
             if (root.culling && !root.grid-open && !root.sheet-open() && root.frame-kept
                 && (chord == "Down" || chord == "Up")) {
-                if (!e.repeat) { root.kept-moved(chord == "Up"); }
-                return accept;
+                if (!repeat) { root.kept-moved(chord == "Up"); }
+                return EventResult.accept;
             }
             // Undo and redo move the frame under the sheet, and a sheet
             // reads that frame: a sync would carry the undone state.
@@ -4614,7 +5358,7 @@ export component App inherits Window {
                 if (!root.sheet-open()) {
                     if (chord == "Ctrl+Shift+Z") { root.redo(); } else { root.undo(); }
                 }
-                return accept;
+                return EventResult.accept;
             }
             // Copy and paste the settings: Ctrl+C and Ctrl+V (Command
             // on a Mac, which Slint calls control). Only here, where
@@ -4623,47 +5367,47 @@ export component App inherits Window {
             // as undo: the sync sheet reads the frame behind it.
             if (chord == "Ctrl+C") {
                 if (!root.sheet-open()) { root.copy-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // Ctrl+', Lightroom's key: a new version of the frame on
             // screen, its edit copied.
             if (chord == "Ctrl+'") {
                 if (!root.sheet-open()) { root.version-new-asked(false, false); }
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "Ctrl+V") {
                 if (!root.sheet-open()) { root.paste-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // Import: Lightroom's Ctrl+Shift+I. Needs no frame open,
             // since an empty editor is where a first card goes.
             if (chord == "Ctrl+Shift+I") {
                 if (!root.sheet-open() && !root.import-running) { root.import-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // Not under a sheet: the export's sheet over another, or
             // a set sent behind one.
             if (chord == "Ctrl+Shift+E") {
                 if (!root.sheet-open()) { root.export-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // darktable's Ctrl+E: the selection sent as the sheet last
             // sent one, into its folder, with no sheet; before any
             // export has set the sheet, the sheet.
             if (chord == "Ctrl+E") {
-                if (root.sheet-open()) { return accept; }
+                if (root.sheet-open()) { return EventResult.accept; }
                 if (root.can-export() && root.export-remembered()) { root.export(); } else { root.export-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // Ctrl+, is where a desktop application keeps its
             // settings; nothing else here binds a comma.
             if (chord == "Ctrl+," && !root.sheet-open()) {
                 root.settings-asked();
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "Ctrl+O") {
                 if (!root.sheet-open()) { root.open-folder(); }
-                return accept;
+                return EventResult.accept;
             }
             // Sync settings: Lightroom's Ctrl+Shift+S. The bare S is
             // the proof, and Ctrl+S nothing yet, so this one reads
@@ -4672,7 +5416,7 @@ export component App inherits Window {
                 // Not over a tool in hand either: the sheet would hide
                 // the drag or the pick half done.
                 if (root.set-count > 1 && !root.sheet-open() && !root.tool-in-hand()) { root.sync-open-asked(); }
-                return accept;
+                return EventResult.accept;
             }
             // The filter's text field, two ways in. Ctrl+F is what
             // every application means by find and nothing here bound
@@ -4684,18 +5428,18 @@ export component App inherits Window {
             // and gives them back.
             if (chord == "Ctrl+F" && !root.sheet-open()) {
                 root.filter-asked();
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "/" && !root.sheet-open()) {
                 root.filter-asked();
-                return accept;
+                return EventResult.accept;
             }
             // The keys sheet, made from the table this handler reads:
             // ? where an application keeps its shortcuts, Shift and /
             // on most boards.
             if (chord == "?" && !root.sheet-open()) {
                 root.keys-open = true;
-                return accept;
+                return EventResult.accept;
             }
             // The culling keys: stars, the flag, the color label. They
             // belong to the browser, and the strip is the browser in
@@ -4704,13 +5448,13 @@ export component App inherits Window {
             // A held key is one press: a repeat has nothing to add
             // to a rating, flickers a label, and with move-on would
             // rate a run of frames.
-            if (!e.repeat && !root.sheet-open()
+            if (!repeat && !root.sheet-open()
                 && (chord == "0" || chord == "1" || chord == "2" || chord == "3" || chord == "4"
                     || chord == "5" || chord == "6" || chord == "7" || chord == "8" || chord == "9"
                     || chord == "P" || chord == "X" || chord == "U"
                     || chord == "Shift+P" || chord == "Shift+X" || chord == "Shift+U")
-                && root.meta-key(e.text)) {
-                return accept;
+                && root.meta-key(text)) {
+                return EventResult.accept;
             }
             // With the brush or a repair's patch in hand in Develop,
             // the brackets themselves size it, as Photoshop's and
@@ -4725,39 +5469,39 @@ export component App inherits Window {
                     root.patch-size = clamp(root.patch-size * by, 0.002, 0.3);
                     root.patch-edited();
                 }
-                return accept;
+                return EventResult.accept;
             }
             // The frame's own turn, a quarter left and a quarter
             // right. Unmodified, as the culling keys are, so a hand on
             // the arrows reaches these.
             if (!root.sheet-open() && (chord == "[" || chord == "]")) {
                 root.frame-turned(chord == "[" ? -1 : 1);
-                return accept;
+                return EventResult.accept;
             }
             // Everything below acts on the frame behind a sheet, and a
             // sheet reads that frame: the sync sheet's words and its
             // source would go stale under an arrow. Under a sheet they
             // do nothing.
-            if (root.sheet-open()) { return reject; }
+            if (root.sheet-open()) { return EventResult.reject; }
             // Shift as the chord says it: the step may be bound to a
             // chord with Shift on it, which is no Shift form.
-            if (chord == "Left" || chord == "Shift+Left") { root.step(-1, chord == "Shift+Left"); return accept; }
-            if (chord == "Right" || chord == "Shift+Right") { root.step(1, chord == "Shift+Right"); return accept; }
+            if (chord == "Left" || chord == "Shift+Left") { root.step(-1, chord == "Shift+Left"); return EventResult.accept; }
+            if (chord == "Right" || chord == "Shift+Right") { root.step(1, chord == "Shift+Right"); return EventResult.accept; }
             // The strip's ends, as the grid's above.
             if (chord == "Home" || chord == "End" || chord == "Shift+Home" || chord == "Shift+End"
                 || chord == "Ctrl+Home" || chord == "Ctrl+End" || chord == "Ctrl+Shift+Home"
                 || chord == "Ctrl+Shift+End") {
                 let end = chord == "End" || chord == "Shift+End" || chord == "Ctrl+End"
                     || chord == "Ctrl+Shift+End";
-                root.step-end(end, e.modifiers.shift);
+                root.step-end(end, shift);
                 strip.content-x = end ? min(0px, strip.width - strip.content-width) : 0px;
-                return accept;
+                return EventResult.accept;
             }
             // Every frame shown, in the strip, the grid and the
             // lightbox alike: their keys above leave it to this. A text
             // field with the focus has the key first and selects its
             // own text.
-            if (chord == "Ctrl+A") { root.select-all(); return accept; }
+            if (chord == "Ctrl+A") { root.select-all(); return EventResult.accept; }
             // With a tool that paints or places in hand, Space held is
             // the hand, so a drag pans rather than paints; its zoom
             // waits for the release, and a hold that panned has none.
@@ -4765,45 +5509,45 @@ export component App inherits Window {
             // release comes back to the slider, not here.
             if (chord == "Space" && !root.grid-open && keys.has-focus
                 && (root.placing != "" || root.retouch-mode != "") && !root.placeholder) {
-                if (!e.repeat) {
+                if (!repeat) {
                     root.hand-key = true;
                     root.hand-panned = false;
                 }
-                return accept;
+                return EventResult.accept;
             }
-            if (chord == "Space" && !root.grid-open) { root.zoom-key(1); return accept; }
+            if (chord == "Space" && !root.grid-open) { root.zoom-key(1); return EventResult.accept; }
             // In the Loupe, plus and minus zoom a step about the view's
             // center, the wheel's step; a tool in hand stays in hand.
             // The grid's and the lightbox's are theirs, above.
             if (!root.grid-open && (!root.lightbox || root.lightbox-loupe)) {
                 if (chord == "+" || chord == "=" || chord == "Ctrl++" || chord == "Ctrl+=") {
                     root.zoom(1.25, view.width / 2, view.height / 2);
-                    return accept;
+                    return EventResult.accept;
                 }
                 if (chord == "-" || chord == "_" || chord == "Ctrl+-" || chord == "Ctrl+_") {
                     root.zoom(0.8, view.width / 2, view.height / 2);
-                    return accept;
+                    return EventResult.accept;
                 }
             }
             // Before and after: the frame's Original and back, in the
             // Loupe. Held, once.
             if (chord == "\\" && !root.grid-open && !root.cull-mode
                 && (!root.lightbox || root.lightbox-loupe)) {
-                if (!e.repeat) { root.original-key(); }
-                return accept;
+                if (!repeat) { root.original-key(); }
+                return EventResult.accept;
             }
             // The Original beside the edit, in the Loupe, and side by
             // side or split. Held, once.
             if (chord == "Y" && !root.grid-open && !root.cull-mode
                 && (!root.lightbox || root.lightbox-loupe)) {
-                if (!e.repeat && (root.beside-on || !root.beside-gone)) { root.beside-key(); }
-                return accept;
+                if (!repeat && (root.beside-on || !root.beside-gone)) { root.beside-key(); }
+                return EventResult.accept;
             }
             if (chord == "Shift+Y" && !root.grid-open && !root.cull-mode
                 && (!root.lightbox || root.lightbox-loupe)) {
                 // Only where the view can come on: a tool in hand switches
                 // nothing unseen.
-                if (!e.repeat && (root.beside-on || !root.beside-gone)) {
+                if (!repeat && (root.beside-on || !root.beside-gone)) {
                     let was-on = root.beside-on;
                     root.beside-split = !root.beside-split;
                     if (!was-on) { root.beside-key(); }
@@ -4814,14 +5558,14 @@ export component App inherits Window {
                     }
                     root.beside-layout();
                 }
-                return accept;
+                return EventResult.accept;
             }
-            if (chord == "Z" && !root.grid-open) { root.zoom-key(3); return accept; }
-            if (chord == "F" && !root.grid-open) { root.mat-key(); return accept; }
+            if (chord == "Z" && !root.grid-open) { root.zoom-key(3); return EventResult.accept; }
+            if (chord == "F" && !root.grid-open) { root.mat-key(); return EventResult.accept; }
             if (chord == "S" && !root.grid-open) {
                 root.proofing = !root.proofing;
                 root.proof-changed();
-                return accept;
+                return EventResult.accept;
             }
             // The brush in hand: Shift and a bracket its feather, Ctrl
             // and one its flow, a twentieth a press, held to the
@@ -4835,7 +5579,7 @@ export component App inherits Window {
                 } else {
                     root.brush-flow = max(0, min(1, round((root.brush-flow + by) * 100) / 100));
                 }
-                return accept;
+                return EventResult.accept;
             }
             // O and Shift+O in crop mode, Lightroom's crop keys: the
             // next guide inside the crop, and the spiral or the
@@ -4844,52 +5588,52 @@ export component App inherits Window {
             // Held, one step.
             if ((chord == "O" || chord == "Shift+O") && root.crop-mode && !root.grid-open
                 && !root.cull-mode) {
-                if (!e.repeat) { root.crop-overlay-key(chord == "Shift+O"); }
-                return accept;
+                if (!repeat) { root.crop-overlay-key(chord == "Shift+O"); }
+                return EventResult.accept;
             }
             // V outside Cull, Lightroom's key: toggle black and white,
             // as its section's switch. Held, one press. With no frame
             // open, nothing.
             if (chord == "V" && !root.grid-open && !root.cull-mode && !root.frozen) {
-                if (!e.repeat && root.selected >= 0) {
+                if (!repeat && root.selected >= 0) {
                     root.bw-enabled = !root.bw-enabled;
                     root.view-changed();
                 }
-                return accept;
+                return EventResult.accept;
             }
             // O, Lightroom's overlay key: the chosen mask's Show mask,
             // as a click on it.
             if (chord == "O" && !root.grid-open && !root.cull-mode
                 && root.panel-tab == "Masks" && root.target > 0) {
-                if (!e.repeat) {
+                if (!repeat) {
                     root.show-mask = !root.show-mask;
                     root.show-mask-toggled();
                     root.view-changed();
                 }
-                return accept;
+                return EventResult.accept;
             }
             // H (or Q): Retouch panel, or collapse the right sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "H") {
-                if (!e.repeat && root.selected >= 0) { root.tool-chosen("remove"); }
-                return accept;
+                if (!repeat && root.selected >= 0) { root.tool-chosen("remove"); }
+                return EventResult.accept;
             }
             // Shift+E: Effects panel, or collapse the right sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+E") {
-                if (!e.repeat && root.selected >= 0) { root.tool-chosen("effects"); }
-                return accept;
+                if (!repeat && root.selected >= 0) { root.tool-chosen("effects"); }
+                return EventResult.accept;
             }
             // Shift+F: Film panel where it is shown, or collapse the right
             // sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+F") {
-                if (!e.repeat && root.selected >= 0 && root.film-shown) { root.tool-chosen("film"); }
-                return accept;
+                if (!repeat && root.selected >= 0 && root.film-shown) { root.tool-chosen("film"); }
+                return EventResult.accept;
             }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
             // pipette, M/Shift+M creates a Linear or Radial mask. Each opens
             // its tab and expands a collapsed right sidebar.
             if (!root.grid-open && !root.cull-mode && !root.frozen
                 && (chord == "C" || chord == "W" || chord == "M" || chord == "Shift+M")) {
-                if (e.repeat || root.selected < 0) { return accept; }
+                if (repeat || root.selected < 0) { return EventResult.accept; }
                 let was-hidden = root.right-hidden;
                 if (chord == "C") {
                     root.stop-placing();
@@ -4938,17 +5682,17 @@ export component App inherits Window {
                         if (root.adjustment-names.length > before) { root.add-shape(kind, "Add"); }
                     }
                 }
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "J" && root.lightbox && root.grid-open) {
-                if (!e.repeat) { root.lightbox-badges = !root.lightbox-badges; }
-                return accept;
+                if (!repeat) { root.lightbox-badges = !root.lightbox-badges; }
+                return EventResult.accept;
             }
             // The panel's head, folded and back, as its arrow does, in
             // Develop's Loupe only.
             if (chord == "Shift+I" && !root.grid-open && !root.cull-mode) {
-                if (!e.repeat) { root.head-folded = !root.head-folded; }
-                return accept;
+                if (!repeat) { root.head-folded = !root.head-folded; }
+                return EventResult.accept;
             }
             if (chord == "J" && !root.grid-open) {
                 // Both on, unless either is: then both off.
@@ -4956,20 +5700,28 @@ export component App inherits Window {
                 root.warn-shadows = on;
                 root.warn-highlights = on;
                 root.warn-changed();
-                return accept;
+                return EventResult.accept;
             }
             if (chord == "Shift+J" && !root.grid-open) {
-                if (!e.repeat) {
+                if (!repeat) {
                     root.peaking = !root.peaking;
                     root.warn-changed();
                 }
-                return accept;
+                return EventResult.accept;
             }
-            return reject;
+            return EventResult.reject;
         }
     }
 
-    VerticalLayout {
+    // Placed, so the menu bar's wrapper (Slint's lowering of a drawn
+    // MenuBar puts the window's children in a layout under it) takes
+    // no size from it. `root.height` then stays the window's, less the
+    // bar, and never waits on what is laid out in it. Reading it from a
+    // part as that part is made (the Masks list's room) would lay the
+    // part out half made. The window's least size is set above.
+    content := VerticalLayout {
+        x: 0;
+        y: 0;
         padding-left: root.foot-l;
         padding-right: root.edge-r;
         // The top bar's room: the bar itself is drawn after the
