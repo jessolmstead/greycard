@@ -78,6 +78,9 @@ impl SideButtons {
                 // moves back until it, and they are still the drag's.
                 if *button == MouseButton::Left && *state == ElementState::Released {
                     app.invoke_section_release_seen();
+                    // Refresh menu-bar state in case a panel button changed
+                    // selection facts without changing the active photo.
+                    app.invoke_bar_refresh();
                     self.released.set(true);
                     let (released, app) = (self.released.clone(), app.as_weak());
                     slint::Timer::single_shot(std::time::Duration::ZERO, move || {

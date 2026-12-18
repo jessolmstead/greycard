@@ -1481,6 +1481,63 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    app.set_keys_rev(app.get_keys_rev() + 1);
+}
+
+/// Return the Slint shortcut for the action whose default chord is `default`.
+///
+/// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) are returned. Bare single
+/// keys stay in the window key handler. Returns empty when `live` is false
+/// (e.g., while a text field or shortcut recorder has focus), when the action
+/// is unbound, or when another action has been rebound onto the same chord.
+pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
+    if !live {
+        return slint::Keys::default();
+    }
+    let now = with_map(|m| {
+        let Some(a) = actions().iter().find(|a| a.default == default) else {
+            return Some(default.to_string());
+        };
+        let chord = m.chord_of(a).to_string();
+        let taken = !m.moved.contains_key(a.id)
+            && actions()
+                .iter()
+                .any(|b| b.id != a.id && m.moved.contains_key(b.id) && m.holds(b, &chord));
+        (!taken).then_some(chord)
+    });
+    now.and_then(|c| menu_chord_keys(&c)).unwrap_or_default()
+}
+
+/// Parse a chord string (e.g. `"Ctrl+Shift+E"`) into `slint::Keys` if it
+/// includes a menu-eligible modifier (`Control`, `Alt`, or `Meta`).
+/// Slint maps `Control` to `Cmd` on macOS.
+fn menu_chord_keys(chord: &str) -> Option<slint::Keys> {
+    // The key is what follows the last `+`, itself a `+` for "Ctrl++".
+    let (mods, key) = match chord.strip_suffix("++") {
+        Some(mods) => (mods, "+"),
+        None => chord.rsplit_once('+')?,
+    };
+    if key.is_empty() {
+        return None;
+    }
+    let mut parts = Vec::new();
+    for m in mods.split('+') {
+        parts.push(match m {
+            "Ctrl" => "Control",
+            "Shift" => "Shift",
+            "Alt" => "Alt",
+            "Meta" => "Meta",
+            _ => return None,
+        });
+    }
+    if !parts
+        .iter()
+        .any(|p| matches!(*p, "Control" | "Alt" | "Meta"))
+    {
+        return None;
+    }
+    parts.push(key);
+    slint::Keys::from_parts(parts).ok()
 }
 
 /// The bindings changed from the Settings sheet: logged, written to
@@ -1494,6 +1551,7 @@ fn changed(app: &App, state: &Rc<Shared>) {
     show(app, "");
     show_bindings(app);
     crate::sidebars::show(app);
+    app.set_keys_rev(app.get_keys_rev() + 1);
 }
 
 /// Current chord bound to the action with id `action_id`, or empty if unbound or unknown.
@@ -1513,6 +1571,7 @@ pub(crate) fn bound_now(action_id: &str) -> String {
 /// The Settings sheet's Keys section: a press taken as an action's
 /// new chord, and Reset to defaults.
 pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
+    app.on_menu_key(|default, _, live| menu_keys(&default, live));
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         // True when the press ends the listening: a chord, taken or
