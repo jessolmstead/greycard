@@ -134,8 +134,8 @@ fn reduced(p: &Lin, w: usize, h: usize) -> Lin {
         for (tx, span) in xs.iter().enumerate() {
             let mut acc = [0.0; 3];
             for &(sx, k) in span {
-                for c in 0..3 {
-                    acc[c] += p.px[y * p.w + sx][c] * k;
+                for (c, a) in acc.iter_mut().enumerate() {
+                    *a += p.px[y * p.w + sx][c] * k;
                 }
             }
             rows[y * w + tx] = acc;

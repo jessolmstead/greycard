@@ -1,0 +1,263 @@
+// Under the Studio themes the top bar is a Mac window's toolbar (note studio-themes-and-their-tokens,
+// D22): at its left the traffic lights' room, the left pane's switch
+// and the two workspaces as one pill; the frame or the folder in its
+// middle; at its right, before the bar's own jobs, Export and Help,
+// undo and redo, Settings and the switches of the other two panes. Drawn over
+// the top bar, whose bare ground still moves the window. And in the
+// right pane, under the scopes, Develop's tools as a row of icons,
+// where the other themes have the tool strip at the window's edge.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "../kit/button.slint";
+import { TipArea } from "../kit/tip.slint";
+import { SidebarEntry } from "../structs.slint";
+
+// One of the bar's icon buttons: a pane's switch, undo, redo.
+component BarIcon inherits PanelButton {
+    height: Theme.toolbar-button;
+    width: Theme.toolbar-button-width;
+    flat: true;
+}
+
+export component StudioBar inherits Rectangle {
+    /// The traffic lights stand in the bar's left.
+    in property <bool> unified-titlebar;
+    /// "library" or "develop".
+    in property <string> workspace;
+    in property <bool> left-hidden;
+    in property <bool> right-hidden;
+    in property <bool> strip-hidden;
+    /// The middle's first line: the frame's name or the folder's.
+    in property <string> title;
+    /// Light after the title: the frame's folder.
+    in property <string> title-more;
+    /// The middle's second line: what the frame was shot at and with,
+    /// or the folder's path.
+    in property <string> subtitle;
+    in property <bool> undo-shown;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    /// The width of the top bar's own row at the right, which this
+    /// bar's right group stands before.
+    in property <length> right-room;
+    callback left-toggled();
+    callback right-toggled();
+    callback strip-toggled();
+    callback workspace-picked(string);
+    callback undo();
+    callback redo();
+    callback settings();
+
+    // Each side's room, so the middle keeps clear of both.
+    property <length> left-end: left-row.preferred-width;
+    property <length> right-start: root.width - root.right-room - right-row.preferred-width;
+    property <length> middle-most: max(0px, 2 * min(root.width / 2 - root.left-end, root.right-start - root.width / 2) - 2 * Theme.space-3);
+
+    left-row := HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        // The bar's controls one height, in its middle.
+        height: Theme.toolbar-button;
+        y: (parent.height - self.height) / 2;
+        // Clear of the traffic lights where they stand here.
+        padding-left: root.unified-titlebar ? Theme.traffic-lights : Theme.space-3;
+        spacing: Theme.space-3;
+        BarIcon {
+            icon: @image-url("../icons/panel-left.svg");
+            // The toolbar's switch of the left panel
+            words: root.left-hidden ? @tr("Show the left panel") : @tr("Hide the left panel");
+            accessible-label: self.words;
+            clicked => { root.left-toggled(); }
+        }
+        Rectangle {
+            width: 2 * Theme.view-segment + 3 * Theme.space-0;
+            height: Theme.toolbar-button;
+            background: Theme.control-off;
+            border-radius: Theme.radius-group;
+            accessible-role: tab-list;
+            // The toolbar's switch between the two workspaces
+            accessible-label: @tr("Workspace");
+            HorizontalLayout {
+                padding: Theme.space-0;
+                spacing: Theme.space-0;
+                PanelButton {
+                    text: @tr("Library");
+                    icon: @image-url("../icons/library.svg");
+                    segment: true;
+                    // The track's height inside its rim.
+                    height: Theme.toolbar-button - 2 * Theme.space-0;
+                    primary: root.workspace == "library";
+                    accessible-role: tab;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: root.workspace == "library";
+                    clicked => { root.workspace-picked("library"); }
+                }
+                PanelButton {
+                    text: @tr("Develop");
+                    icon: @image-url("../icons/image.svg");
+                    segment: true;
+                    height: Theme.toolbar-button - 2 * Theme.space-0;
+                    primary: root.workspace == "develop";
+                    accessible-role: tab;
+                    accessible-item-selectable: true;
+                    accessible-item-selected: root.workspace == "develop";
+                    clicked => { root.workspace-picked("develop"); }
+                }
+            }
+        }
+    }
+
+    // The middle, centred in the window and cut short before either side.
+    VerticalLayout {
+        width: min(self.preferred-width, root.middle-most);
+        x: (root.width - self.width) / 2;
+        height: parent.height;
+        alignment: center;
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-2;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-md;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+            if root.title-more != "": Text {
+                text: root.title-more;
+                color: Theme.text-muted;
+                font-size: Theme.font-md;
+                overflow: elide;
+            }
+        }
+        if root.subtitle != "": Text {
+            text: root.subtitle;
+            horizontal-alignment: center;
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            overflow: elide;
+        }
+    }
+
+    right-row := HorizontalLayout {
+        x: root.width - root.right-room - self.width;
+        width: self.preferred-width;
+        // The bar's controls one height, in its middle.
+        height: Theme.toolbar-button;
+        y: (parent.height - self.height) / 2;
+        padding-right: Theme.space-2;
+        spacing: Theme.space-0;
+        if root.undo-shown: BarIcon {
+            icon: @image-url("../icons/rotate-ccw.svg");
+            words: @tr("Undo");
+            accessible-label: @tr("Undo");
+            enabled: root.can-undo;
+            clicked => { root.undo(); }
+        }
+        if root.undo-shown: BarIcon {
+            icon: @image-url("../icons/rotate-cw.svg");
+            words: @tr("Redo");
+            accessible-label: @tr("Redo");
+            enabled: root.can-redo;
+            clicked => { root.redo(); }
+        }
+        if root.undo-shown: Rectangle { width: Theme.space-3; }
+        // Settings, the module strip's foot under the other themes.
+        BarIcon {
+            icon: @image-url("../icons/settings.svg");
+            words: @tr("Settings");
+            accessible-label: @tr("Settings");
+            clicked => { root.settings(); }
+        }
+        BarIcon {
+            icon: @image-url("../icons/panel-bottom.svg");
+            // The toolbar's switch of the filmstrip
+            words: root.strip-hidden ? @tr("Show filmstrip") : @tr("Hide filmstrip");
+            accessible-label: self.words;
+            clicked => { root.strip-toggled(); }
+        }
+        BarIcon {
+            icon: @image-url("../icons/panel-right.svg");
+            // The toolbar's switch of the right panel
+            words: root.right-hidden ? @tr("Show the right panel") : @tr("Hide the right panel");
+            accessible-label: self.words;
+            clicked => { root.right-toggled(); }
+        }
+    }
+}
+
+// One of the right pane's tools under Studio: its icon, raised while
+// in use, a dot while its settings are moved, its name at the pointer.
+component ToolTab inherits Rectangle {
+    in property <SidebarEntry> entry;
+    in property <bool> on;
+    in property <bool> dot;
+    callback chosen();
+    horizontal-stretch: 1;
+    border-radius: Theme.radius-group - Theme.space-0;
+    // The tool in hand is filled with the accent, so the row reads at a glance.
+    background: root.on ? Theme.accent : ta.has-hover ? Theme.control-hover : transparent;
+    accessible-role: tab;
+    accessible-label: root.entry.name;
+    accessible-item-selectable: true;
+    accessible-item-selected: root.on;
+    accessible-action-default => { root.chosen(); }
+    Image {
+        source: root.entry.icon;
+        colorize: root.on ? Theme.on-accent : ta.has-hover ? Theme.text-strong : Theme.text-secondary;
+        width: Theme.icon + Theme.space-1;
+        height: Theme.icon + Theme.space-1;
+    }
+    if root.dot: Rectangle {
+        x: parent.width / 2 + Theme.icon / 2 + Theme.space-1;
+        y: (parent.height - Theme.icon) / 2 - Theme.space-1;
+        width: Theme.space-1 + Theme.space-0;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: root.on ? Theme.on-accent : Theme.accent;
+    }
+    ta := TipArea {
+        // A tool's name and its key at the pointer
+        words: root.entry.key == "" ? root.entry.name : @tr("{}  {}", root.entry.name, root.entry.key);
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.chosen(); }
+    }
+}
+
+// Develop's tools under Studio: the right pane's row of them under the
+// scopes, Info's last, where the other themes have the tool strip at
+// the window's edge.
+export component StudioTools inherits Rectangle {
+    in property <[SidebarEntry]> entries;
+    /// The strip's foot: Info.
+    in property <[SidebarEntry]> foot;
+    in property <[bool]> dots;
+    /// A tool's id that is not shown: Film's, off its frames.
+    in property <string> absent;
+    in property <string> lit;
+    callback chosen(string);
+    height: Theme.section-row;
+    background: Theme.control-off;
+    border-radius: Theme.radius-group;
+    accessible-role: tab-list;
+    // The right pane's row of Develop's tools
+    accessible-label: @tr("Tools");
+    HorizontalLayout {
+        padding: Theme.space-0;
+        spacing: Theme.space-0;
+        for entry[i] in root.entries: ToolTab {
+            entry: entry;
+            on: entry.id == root.lit;
+            dot: root.dots[i];
+            visible: entry.id != root.absent;
+            max-width: entry.id == root.absent ? 0px : 100000px;
+            horizontal-stretch: entry.id == root.absent ? 0 : 1;
+            chosen => { root.chosen(entry.id); }
+        }
+        for entry in root.foot: ToolTab {
+            entry: entry;
+            on: entry.id == root.lit;
+            chosen => { root.chosen(entry.id); }
+        }
+    }
+}

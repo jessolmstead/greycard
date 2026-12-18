@@ -63,10 +63,17 @@ export component FoldersSection inherits Section {
     }
 
     title: @tr("FOLDERS");
+    title-flat: @tr("Folders");
+    icon: @image-url("../icons/folder-open.svg");
     collapsed <=> root.collapsed-folders;
     shares: true;
     body-spacing: Theme.space-1;
-    HorizontalLayout {
+    // Under the Studio themes the switch is the header's (`flag`).
+    flag-label: @tr("With subfolders");
+    flag-words: @tr("Subfolders");
+    flag <=> root.subfolders;
+    flag-toggled => { root.subfolders-changed(); root.focus-keys(); }
+    if !Theme.mac: HorizontalLayout {
         padding-left: Theme.space-2 - 2px;
         subfolders-toggle := Toggle {
             label: @tr("With subfolders");
@@ -79,7 +86,7 @@ export component FoldersSection inherits Section {
         // list as the pane's share gives it (app.slint), the rest a
         // scroll away, so a root of a thousand folders never pushes
         // the pane past the window.
-        property <length> floor: min(folder-list.preferred-height, 3 * (Theme.control-height - 8px) + 6px);
+        property <length> floor: min(folder-list.preferred-height, 3 * (Theme.list-row) + 6px);
         preferred-height: self.floor;
         min-height: self.floor;
         max-height: folder-list.preferred-height;
@@ -121,7 +128,7 @@ export component FoldersSection inherits Section {
         }
         function bring-in(i: int) {
             if (i < 0 || i >= root.rows.length) { return; }
-            let h = Theme.control-height - 8px;
+            let h = Theme.list-row;
             let top = folder-list.padding-top + i * (h + folder-list.spacing);
             let view = folder-pane.visible-height;
             let at = -folder-pane.content-y;
@@ -136,7 +143,7 @@ export component FoldersSection inherits Section {
         // the top stays cut; a list at its top stays at its top.
         property <int> moves: root.moves;
         changed moves => {
-            let pitch = Theme.control-height - 8px + folder-list.spacing;
+            let pitch = Theme.list-row + folder-list.spacing;
             let at = -folder-pane.content-y - folder-list.padding-top;
             if (at <= 0px) { return; }
             let top = Math.floor(at / pitch);
@@ -174,15 +181,19 @@ export component FoldersSection inherits Section {
             menu.open(x - folder-box.absolute-position.x, y - folder-box.absolute-position.y);
         }
         folder-pane := ScrollPane {
+            fade-into: Theme.mac ? Theme.surface : transparent;
             folder-list := VerticalLayout {
+                // Under Studio the rows, the open one's fill too, end
+                // short of the scroll bar, which never lies on them.
+                padding-right: Theme.mac ? Theme.scrollbar-band : 0px;
                 spacing: 1px;
                 for row[i] in root.rows: folder-line := Rectangle {
-                    height: Theme.control-height - 8px;
-                    border-radius: Theme.radius-sm;
+                    height: Theme.list-row;
+                    border-radius: Theme.mac ? Theme.radius-md : Theme.radius-sm;
                     border-width: i == root.drop-row ? 1px : 0px;
                     border-color: Theme.accent-text;
                     background: i == root.drop-row ? Theme.accent.with-alpha(0.22)
-                        : row.open ? Theme.selection
+                        : row.open ? Theme.row-on
                         : folder-row.has-hover ? Theme.hover : transparent;
                     accessible-role: button;
                     accessible-label: row.name;
@@ -220,20 +231,24 @@ export component FoldersSection inherits Section {
                         }
                     }
                     HorizontalLayout {
-                        padding-left: 2px + row.depth * 12px;
+                        // Under Studio from the shallowest row, which the
+                        // list's first is: the path above is the root's.
+                        padding-left: Theme.mac ? Theme.space-1 + max(0, row.depth - root.rows[0].depth) * (Theme.icon-small + Theme.space-1) : 2px + row.depth * 12px;
                         // Clears the scroll bar's band, as the
-                        // snapshots' bins do.
-                        padding-right: Theme.space-1 + Theme.scrollbar-band;
+                        // snapshots' bins do. Under Studio the band is
+                        // the list's, past the row, and the counts end
+                        // where the other lists' stars do.
+                        padding-right: Theme.mac ? Theme.space-2 : Theme.space-1 + Theme.scrollbar-band;
                         spacing: 2px;
                         // The triangle, or its room, so names at one
                         // depth line up whether or not they fold.
                         Rectangle {
-                            width: Theme.icon;
+                            width: Theme.mac ? Theme.icon-small : Theme.icon;
                             if row.children: Image {
                                 source: @image-url("../icons/chevron-right.svg");
                                 colorize: fold.has-hover ? Theme.text : Theme.text-muted;
-                                width: Theme.icon;
-                                height: Theme.icon;
+                                width: Theme.mac ? Theme.icon-small : Theme.icon;
+                                height: Theme.mac ? Theme.icon-small : Theme.icon;
                                 x: (parent.width - self.width) / 2;
                                 y: (parent.height - self.height) / 2;
                                 transform-rotation: row.expanded ? 90deg : 0deg;
@@ -253,8 +268,8 @@ export component FoldersSection inherits Section {
                         }
                         folder-name := Text {
                             text: row.name;
-                            color: row.open || folder-row.has-hover ? Theme.text : Theme.text-secondary;
-                            font-size: Theme.font-xs;
+                            color: row.open ? Theme.on-row : folder-row.has-hover ? Theme.text : Theme.list-fg;
+                            font-size: Theme.mac ? Theme.font-md : Theme.font-xs;
                             font-weight: row.open ? Theme.weight-medium : Theme.weight-regular;
                             vertical-alignment: center;
                             horizontal-stretch: 1;
@@ -276,7 +291,7 @@ export component FoldersSection inherits Section {
                         }
                         if row.count >= 0: Text {
                             text: row.count;
-                            color: Theme.text-muted;
+                            color: row.open ? Theme.on-row-muted : Theme.text-muted;
                             font-size: Theme.font-xs;
                             vertical-alignment: center;
                         }

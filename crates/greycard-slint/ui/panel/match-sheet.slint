@@ -96,7 +96,7 @@ export component MatchSheet inherits Rectangle {
             heading := Text {
                 text: @tr("Fit this camera's look");
                 font-size: Theme.font-lg;
-                font-weight: Theme.weight-medium;
+                font-weight: Theme.title-weight;
                 color: Theme.text;
             }
             Text {
@@ -269,7 +269,7 @@ export component MatchSheet inherits Rectangle {
                 fraction: root.match-fraction;
                 line: root.match-progress;
                 words-color: Theme.text;
-                words-size: Theme.font-sm;
+                words-size: Theme.body-or-sm;
                 words-align: left;
                 wrap: !root.match-running;
             }

@@ -53,8 +53,8 @@ fn scene(w: usize, h: usize) -> WorkingImage {
                 px = [0.7, 0.05, 0.05];
             }
             let k = (y * w + x) * 3;
-            for c in 0..3 {
-                image.data[k + c] = (px[c] + noise()).max(0.0);
+            for (c, &v) in px.iter().enumerate() {
+                image.data[k + c] = (v + noise()).max(0.0);
             }
         }
     }

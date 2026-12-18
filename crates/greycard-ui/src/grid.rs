@@ -634,7 +634,6 @@ impl Layout {
     }
 
     /// Row `line`'s top and its picture room.
-    #[cfg(test)]
     pub fn line(&self, line: usize) -> Option<(f32, f32)> {
         Some((*self.tops.get(line)?, *self.rooms.get(line)?))
     }

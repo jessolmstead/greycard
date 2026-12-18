@@ -40,11 +40,16 @@ machine; set `SLINT_SCALE_FACTOR` for one at another size.
 
 The window's panels and text in **Charcoal** (default), a mid
 **Grey**, or **Light**, changed at once; the blue accent is the same
-in all three. **Lambda** is Charcoal with an orange accent and grey for
-a slider or a switch at rest; the marks drawn on the picture stay
-blue. The picture's
-surround keeps its own **Canvas** setting, so the theme never changes
-what a picture is judged against.
+in all three. **Lambda** is Charcoal with an orange accent and grey
+for a slider or a switch at rest; the marks drawn on the picture stay
+blue. **Studio** is a dark look made after the Mac's, and **Studio
+Light** its daylight twin: the Mac's greys and blue, smaller
+translucent controls, a toolbar across the top with Library and Loupe
+as a segmented pair, the frame's name and Export, Settings, Help and
+Report as one row of small buttons, options as checkboxes and white
+slider knobs; on the Mac the toolbar is the title bar too. The
+picture's surround keeps its own **Canvas** setting, so the theme
+never changes what a picture is judged against.
 
 ### Scroll bars
 

@@ -2239,6 +2239,7 @@ dependencies = [
 name = "greycard-slint"
 version = "0.14.1"
 dependencies = [
+ "serde_json",
  "slint",
  "slint-build",
 ]

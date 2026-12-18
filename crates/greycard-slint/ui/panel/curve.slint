@@ -1,7 +1,7 @@
 // The CURVES section: the parametric curve and the point curves.
 
 import { Theme } from "../theme.slint";
-import { Section, EditSlider, Steps, PanelButton, Segmented, CurveEditor, ValueField } from "../controls.slint";
+import { Section, EditSlider, Steps, PanelButton, Segmented, TextTabs, CurveEditor, ValueField, TipArea } from "../controls.slint";
 
 export component CurvesSection inherits Section {
     in-out property <bool> curves-enabled;
@@ -11,6 +11,9 @@ export component CurvesSection inherits Section {
     in-out property <float> para-darks;
     in-out property <float> para-shadows;
     in-out property <string> curve-channel;
+    /// Each channel's curve moved off its line that does nothing, in
+    /// the channel row's order: a dot after its name under Studio.
+    in property <[bool]> channel-marks;
     in property <image> curve-image;
     in-out property <bool> collapsed-curves;
     in-out property <string> picking;
@@ -37,6 +40,8 @@ export component CurvesSection inherits Section {
     callback view-changed();
 
     title: @tr("CURVES");
+    title-flat: @tr("Curves");
+    icon: @image-url("../icons/spline.svg");
     owner: root.target-name;
     collapsed <=> root.collapsed-curves;
     switchable: true;
@@ -52,7 +57,57 @@ export component CurvesSection inherits Section {
         current <=> root.curve-mode;
         selected(v) => { root.curve-mode-changed(); }
     }
-    if root.curve-mode == "Point": channel-row := Segmented {
+    // Under Studio the channels are the card's second level: words, 12 px
+    // under the control above them.
+    if Theme.mac: Rectangle { height: Theme.space-3; }
+    // The chosen channel's own reset, a link at the row's end: the
+    // header's resets the whole section.
+    if root.curve-mode == "Point" && Theme.mac: HorizontalLayout {
+        spacing: Theme.space-2;
+        TextTabs {
+            name: @tr("Channel");
+            options: ["RGB", "Red", "Green", "Blue", "R/G", "B/Y"];
+            labels: ["RGB", @tr("Red"), @tr("Green"), @tr("Blue"), "R/G", "B/Y"];
+            current <=> root.curve-channel;
+            marks: root.channel-marks;
+            selected(v) => { root.curve-channel-changed(); }
+            horizontal-stretch: 1;
+        }
+        channel-reset := Rectangle {
+            accessible-role: button;
+            // The curve's chosen channel, by the name its tab shows.
+            property <string> channel: root.curve-channel == "Red" ? @tr("Red")
+                : root.curve-channel == "Green" ? @tr("Green")
+                : root.curve-channel == "Blue" ? @tr("Blue") : root.curve-channel;
+            // Point curve (Studio): reset the chosen channel; {} is its name
+            property <string> words: @tr("Reset {}", self.channel);
+            accessible-label: self.words;
+            accessible-action-default => { root.curve-reset(); }
+            width: channel-reset-words.preferred-width;
+            height: 22px;
+            channel-reset-words := Text {
+                // Said by its button, which it names.
+                accessible-role: none;
+                y: 0;
+                height: 18px;
+                // The words short, so the row of channels keeps its room;
+                // which channel it resets is said at the pointer.
+                text: @tr("Reset");
+                // An action, not a choice: grey, as the heading's Auto.
+                color: channel-reset-area.has-hover ? Theme.text : Theme.text-secondary;
+                font-size: Theme.font-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            channel-reset-area := TipArea {
+                words: channel-reset.words;
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.curve-reset(); }
+            }
+        }
+    }
+    if root.curve-mode == "Point" && Theme.mac: Rectangle { height: Theme.space-2; }
+    if root.curve-mode == "Point" && !Theme.mac: channel-row := Segmented {
         // The panel's Tab is the window's: no stop here.
         tab-stop: false;
         // Spoken by a screen reader: the point curve's row of channels
@@ -64,6 +119,8 @@ export component CurvesSection inherits Section {
     }
     CurveEditor {
         picture: root.curve-image;
+        zones: Theme.mac && root.curve-mode == "Point" && root.curve-channel != "R/G" && root.curve-channel != "B/Y"
+            ? [@tr("Shadows"), @tr("Darks"), @tr("Lights"), @tr("Highlights")] : [];
         enabled: root.curves-enabled;
         pressed(x, y) => { root.curve-press(x, y); }
         moved(x, y) => { root.curve-move(x, y); }
@@ -71,25 +128,28 @@ export component CurvesSection inherits Section {
         double-clicked(x, y) => { root.curve-double(x, y); }
         resized(w) => { root.curve-resized(w); }
     }
-    Rectangle { height: Theme.space-2; }
+    Rectangle { height: Theme.mac ? Theme.space-3 : Theme.space-2; }
     // The selected point's coordinates, to type: greyed with none.
+    // Under Studio the picker's eyedropper ends the row.
     if root.curve-mode == "Point": HorizontalLayout {
         spacing: Theme.space-2;
-        alignment: start;
+        alignment: Theme.mac ? stretch : start;
         Text {
             // Curves: the input axis of the point under the pointer
             text: @tr("In");
             color: root.curve-selected >= 0 && root.curves-enabled ? Theme.text : Theme.text-muted;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
             vertical-alignment: center;
         }
         point-in-field := ValueField {
             width: 48px;
-            height: Theme.control-height - 4px;
+            height: Theme.mac ? Theme.control-height : Theme.control-height - 4px;
             boxed: true;
             enabled: root.curves-enabled && root.curve-selected >= 0;
             label: @tr("Point in");
-            shown: root.curve-selected >= 0 ? root.curve-point-in : "";
+            // Under Studio a dash with no point chosen: an empty box
+            // read as broken.
+            shown: root.curve-selected >= 0 ? root.curve-point-in : Theme.mac ? "–" : "";
             committed(typed) => { root.curve-typed("in", typed); }
         }
         Rectangle { width: Theme.space-2; }
@@ -97,17 +157,28 @@ export component CurvesSection inherits Section {
             // Curves: the output axis of the point under the pointer
             text: @tr("Out");
             color: root.curve-selected >= 0 && root.curves-enabled ? Theme.text : Theme.text-muted;
-            font-size: Theme.font-sm;
+            font-size: Theme.body-or-sm;
             vertical-alignment: center;
         }
         point-out-field := ValueField {
             width: 48px;
-            height: Theme.control-height - 4px;
+            height: Theme.mac ? Theme.control-height : Theme.control-height - 4px;
             boxed: true;
             enabled: root.curves-enabled && root.curve-selected >= 0;
             label: @tr("Point out");
-            shown: root.curve-selected >= 0 ? root.curve-point-out : "";
+            shown: root.curve-selected >= 0 ? root.curve-point-out : Theme.mac ? "–" : "";
             committed(typed) => { root.curve-typed("out", typed); }
+        }
+        if Theme.mac: Rectangle { horizontal-stretch: 1; }
+        if Theme.mac: PanelButton {
+            icon: @image-url("../icons/pipette.svg");
+            words: @tr("picker" => "Pick");
+            accessible-label: @tr("picker" => "Pick");
+            width: Theme.toolbar-button;
+            flat: root.picking != "Curve";
+            primary: root.picking == "Curve";
+            enabled: root.curves-enabled;
+            clicked => { root.pick-started("Curve"); }
         }
     }
     if root.curve-mode == "Parametric": highlights-slider := EditSlider {
@@ -164,7 +235,7 @@ export component CurvesSection inherits Section {
         text: (root.para-shadows >= 0 ? "+" : "") + round(root.para-shadows * 100);
         changed(v) => { root.parametric-changed(); }
     }
-    HorizontalLayout {
+    if !Theme.mac: HorizontalLayout {
         spacing: Theme.space-2;
         padding-top: Theme.space-1;
         if root.curve-mode == "Point": pick-button := PanelButton {

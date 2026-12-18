@@ -81,6 +81,8 @@ export component AdjustmentsList inherits Section {
     property <length> pitch: Theme.control-height + 2px;
 
     title: @tr("ADJUSTMENTS");
+    title-flat: @tr("Adjustments");
+    icon: @image-url("../icons/layers.svg");
     note: root.collapsed ? root.adjustment-names[root.target] : "";
     collapsed <=> root.collapsed-adjustments;
     // The chosen row kept in sight, whether chosen here, from a shape
@@ -111,8 +113,9 @@ export component AdjustmentsList inherits Section {
     }
     frame := Rectangle {
         border-radius: Theme.radius-md;
-        background: Theme.base;
-        border-width: 1px;
+        // Under Studio no box in the section (D19, D22): it lies on the panel.
+        background: Theme.mac ? transparent : Theme.base;
+        border-width: Theme.mac ? 0px : 1px;
         border-color: Theme.border;
         height: min(rows.preferred-height, root.max-rows * root.pitch) + 2px;
         menu := PopMenu {
@@ -244,7 +247,7 @@ export component AdjustmentsList inherits Section {
                                 accessible-role: none;
                                 text: name;
                                 color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
-                                font-size: Theme.font-xs;
+                                font-size: Theme.body-or-xs;
                                 font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
@@ -384,6 +387,8 @@ export component AdjustmentsSection inherits Section {
     in-out property <bool> name-wanted: false;
 
     title: @tr("MASK");
+    title-flat: @tr("Mask");
+    icon: @image-url("../icons/layers.svg");
     owner: root.adjustment-names[root.target];
     collapsed <=> root.collapsed-mask;
     if root.target > 0: VerticalLayout {
@@ -403,11 +408,12 @@ export component AdjustmentsSection inherits Section {
         }
         Rectangle {
             border-radius: Theme.radius-md;
-            background: Theme.base;
-            border-width: 1px;
+            // Under Studio no box in the section (D19, D22): it lies on the panel.
+            background: Theme.mac ? transparent : Theme.base;
+            border-width: Theme.mac ? 0px : 1px;
             border-color: Theme.border;
             VerticalLayout {
-                padding: Theme.space-2;
+                padding: Theme.mac ? 0px : Theme.space-2;
                 spacing: Theme.space-2;
                 name-field := TextField {
                     text <=> root.adjustment-name;
@@ -475,8 +481,9 @@ export component AdjustmentsSection inherits Section {
             // where it would be a line across the card and a gap.
             if root.component-names.length > 0: Rectangle {
                 border-radius: Theme.radius-md;
-                background: Theme.base;
-                border-width: 1px;
+                // Under Studio no box in the section (D19, D22): it lies on the panel.
+                background: Theme.mac ? transparent : Theme.base;
+                border-width: Theme.mac ? 0px : 1px;
                 border-color: Theme.border;
                 VerticalLayout {
                     padding: 2px;
@@ -542,7 +549,7 @@ export component AdjustmentsSection inherits Section {
                                 text: name;
                                 color: !lit ? Theme.text-secondary : on ? Theme.text : Theme.text-secondary;
                                 opacity: lit ? 1.0 : 0.5;
-                                font-size: Theme.font-xs;
+                                font-size: Theme.body-or-xs;
                                 font-weight: on ? Theme.weight-medium : Theme.weight-regular;
                                 vertical-alignment: center;
                                 horizontal-stretch: 1;
@@ -733,18 +740,19 @@ export component AdjustmentsSection inherits Section {
             if root.component-kind != ""
                 && (root.has-feather || root.component-kind == "Luminance" || root.component-kind == "Color" || root.component-kind == "Depth"): Rectangle {
                 border-radius: Theme.radius-md;
-                background: Theme.base;
-                border-width: 1px;
+                // Under Studio no box in the section (D19, D22): it lies on the panel.
+                background: Theme.mac ? transparent : Theme.base;
+                border-width: Theme.mac ? 0px : 1px;
                 border-color: Theme.border;
                 VerticalLayout {
-                    padding: Theme.space-2;
+                    padding: Theme.mac ? 0px : Theme.space-2;
                     spacing: Theme.space-2;
                     Text {
-                        text: root.component-heading.to-uppercase();
+                        text: Theme.mac ? root.component-heading : root.component-heading.to-uppercase();
                         color: Theme.text-secondary;
                         font-size: Theme.font-xs;
                         font-weight: Theme.weight-semibold;
-                        letter-spacing: 0.8px;
+                        letter-spacing: Theme.mac ? 0px : 0.8px;
                         overflow: elide;
                     }
                     if root.has-feather: feather-slider := EditSlider {
@@ -902,7 +910,7 @@ export component AdjustmentsSection inherits Section {
                                 // Color range: the button that reads a color off the picture
                                 text: @tr("Sample");
                                 color: Theme.text-secondary;
-                                font-size: Theme.font-xs;
+                                font-size: Theme.body-or-xs;
                                 vertical-alignment: center;
                                 horizontal-alignment: right;
                                 horizontal-stretch: 1;
@@ -1054,7 +1062,7 @@ export component AdjustmentsSection inherits Section {
             Text {
                 text: @tr("Add a shape");
                 color: Theme.text-secondary;
-                font-size: Theme.font-xs;
+                font-size: Theme.body-or-xs;
                 font-weight: Theme.weight-medium;
                 vertical-alignment: center;
                 height: Theme.control-height - Theme.space-2;

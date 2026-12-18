@@ -356,12 +356,15 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // fitted before the window is created: a handler a selector, its
     // slot filled once the window is made. The same handler holds the
     // window's scale to the system's times the setting.
+    let unified = unified_titlebar(&remembered.theme);
     let select_backend = |config: WGPUConfiguration| {
         let (fit, fit_slot) = crate::window_fit::handler(ui_scale, memory.clone());
         slint::BackendSelector::new()
             .require_wgpu_30(config)
             .with_winit_custom_application_handler(fit)
-            .with_winit_window_attributes_hook(opaque_window)
+            .with_winit_window_attributes_hook(move |attributes| {
+                titled(opaque_window(attributes), unified)
+            })
             .select()
             .map(|()| fit_slot)
     };
@@ -530,6 +533,20 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The palette the window was left in, the user's under a capture
     // too, as the system's scale is.
     app.set_theme(settings::theme_named(&remembered.theme).into());
+    app.set_unified_titlebar(unified);
+    app.on_drag_window({
+        let app = app.as_weak();
+        move || {
+            use slint::winit_030::WinitWindowAccessor;
+            if let Some(app) = app.upgrade() {
+                app.window().with_winit_window(|w| {
+                    if let Err(e) = w.drag_window() {
+                        tracing::debug!("the toolbar could not start a window drag: {e}");
+                    }
+                });
+            }
+        }
+    });
     app.set_scroll_bars(settings::scroll_bars_named(&remembered.scroll_bars).into());
     app.set_double_click(settings::named(&settings::DOUBLE_CLICK, &remembered.double_click).into());
     app.set_library_return(
@@ -1881,6 +1898,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         #[cfg(not(target_os = "macos"))]
                         let image = buffer();
                         app.set_navigator(image);
+                        // How much of the picture lies at each hue, for
+                        // the color mixer under Studio (D22).
+                        app.set_picture_hues(slint::ModelRc::new(slint::VecModel::from(
+                            crate::hues::hue_bins(picture.as_bytes()).to_vec(),
+                        )));
                         if let Some(hold) = st.culling.hold.as_mut() {
                             hold.nav_shown = None;
                         }
@@ -2236,6 +2258,42 @@ fn opaque_window(
     attributes: slint::winit_030::winit::window::WindowAttributes,
 ) -> slint::winit_030::winit::window::WindowAttributes {
     attributes.with_transparent(false)
+}
+
+/// Whether the title bar is made one with the window's toolbar: on the
+/// Mac, when the theme the last run left is one of the Studio themes.
+/// Winit sets it as the window is made, so a theme chosen since takes
+/// it up at the next start; the strip under the other themes
+/// (`unified-titlebar` in app.slint) keeps the panes clear meanwhile.
+fn unified_titlebar(theme: &str) -> bool {
+    cfg!(target_os = "macos") && settings::theme_named(theme).starts_with("Studio")
+}
+
+/// The title bar of a window made for the Studio themes: transparent,
+/// without its title, the content running up behind it, so the
+/// traffic lights stand in the toolbar as in any Mac app.
+#[cfg(target_os = "macos")]
+fn titled(
+    attributes: slint::winit_030::winit::window::WindowAttributes,
+    unified: bool,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    use slint::winit_030::winit::platform::macos::WindowAttributesExtMacOS;
+    if unified {
+        attributes
+            .with_titlebar_transparent(true)
+            .with_title_hidden(true)
+            .with_fullsize_content_view(true)
+    } else {
+        attributes
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn titled(
+    attributes: slint::winit_030::winit::window::WindowAttributes,
+    _unified: bool,
+) -> slint::winit_030::winit::window::WindowAttributes {
+    attributes
 }
 
 /// The editor this user has running, reached or become, for a launch
@@ -3717,6 +3775,22 @@ fn variant_build_said() -> crate::render::VariantBuild {
 
 #[cfg(test)]
 mod tests {
+    /// The title bar is made one with the toolbar for the Studio themes
+    /// on the Mac, and for no other theme or system.
+    #[test]
+    fn only_the_studio_themes_on_the_mac_unify_the_title_bar() {
+        for theme in ["Charcoal", "Grey", "Light", "Lambda"] {
+            assert!(!super::unified_titlebar(theme), "{theme}");
+        }
+        for theme in ["Studio", "Studio Light"] {
+            assert_eq!(
+                super::unified_titlebar(theme),
+                cfg!(target_os = "macos"),
+                "{theme}"
+            );
+        }
+    }
+
     /// `GREYCARD_SHADER_VARIANTS`: unset and unknown leave the window's
     /// choice, each value names its build, whatever its case.
     #[test]
@@ -3732,6 +3806,7 @@ mod tests {
         assert_eq!(read(Some("on")), Err(()));
         assert_eq!(read(Some("")), Err(()));
     }
+
     /// Slint's defaults ask for a transparent window; the hook we hand
     /// it takes that back and leaves the rest.
     #[test]

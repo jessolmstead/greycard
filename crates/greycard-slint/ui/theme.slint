@@ -20,6 +20,17 @@
 // yellow words step lighter, 1.6:1 from the orange where Charcoal's
 // would be 1.3:1. A slider or a switch at rest fills in
 // text-secondary, 4.6:1 on the track and on a switch that is off.
+//
+// macOS is the Mac's dark appearance: its system greys, a hair cool,
+// stepped a little closer than Charcoal's, the system blue for fills
+// and marks (a step deeper than the system's, #0a72ee, so white words
+// keep 4.5:1 on it) and its lighter step (#409cff) for the accent as
+// words, 24 px controls (`control-height`), and its own controls:
+// translucent white fills for buttons and tracks, white knobs with a
+// shadow, a switch as the system draws it (`mac`). On its panel surface
+// (#1d1d20): text 15.4:1, text-secondary 6.5:1, text-muted 3.9:1,
+// accent-text 5.9:1, the thumb of a scroll bar 5.2:1, and the red,
+// yellow and green words 4.6:1 and better.
 
 struct Tones {
     canvas: color,
@@ -96,12 +107,18 @@ export global ScrollBars {
 export global LabelColumn {
     in-out property <length> panel-width: 334px;
     in-out property <bool> masks: false;
-    out property <length> least: 68px;
+    // Under Studio the labels are a size larger (13 px), so the column
+    // starts wider: "Temperature" whole at the narrowest panel.
+    out property <length> least: Theme.mac ? 90px : 68px;
     out property <length> most: 116px;
     out property <length> masks-least: 100px;
+    // The width from which a wider panel widens the column too: under
+    // Studio the panel's default, so its tracks keep the room the
+    // larger labels took (as long as master's within a few px).
+    property <length> grows-from: Theme.mac ? 334px : 320px;
     out property <length> width: max(
         masks ? masks-least : 0px,
-        clamp(least + panel-width - 320px, least, most));
+        clamp(least + panel-width - grows-from, least, most));
 }
 
 // How many of a list's names a menu shows. femtovg draws a menu's
@@ -128,11 +145,11 @@ export global MenuFit {
 }
 
 export global Theme {
-    /// The palette by name: "Charcoal", "Grey", "Light", or "Lambda";
-    /// any other reads as Charcoal. Set from the Settings sheet's Theme
-    /// row.
+    /// The palette by name: "Charcoal", "Grey", "Light", "Lambda",
+    /// "Studio", or "Studio Light"; any other reads as Charcoal. Set from the Settings
+    /// sheet's Theme row.
     in-out property <string> name: "Charcoal";
-    out property <bool> light: name == "Light";
+    out property <bool> light: name == "Light" || name == "Studio Light";
 
     property <Tones> charcoal: {
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
@@ -205,9 +222,48 @@ export global Theme {
         scrollbar-thumb: #a0a0a0, scrollbar-thumb-hover: #c4c4c4,
         scrollbar-track: #2c2c2c, scrollbar-track-rest: #2c2c2c,
     };
+    // The Mac's dark appearance: its system greys and its blue, and a
+    // separator as light as the system draws it (1.3:1 on a panel).
+    property <Tones> macos: {
+        canvas: #151517, base: #1c1c1e, surface: #252528, raised: #2e2e32,
+        hover: #38383c, hover-veil: #ffffff12, pressed: #424246,
+        head: #2e2e32, head-hover: #38383c, head-control: #424246, head-control-pressed: #4a4a4e,
+        section-body: #252528, section-divider: #151517,
+        border: #ffffff14, border-strong: #ffffff24, sheet: #151517,
+        text: #f3f3f6, text-secondary: #a6a6ae, text-muted: #9a9aa2,
+        text-strong: #ffffff,
+        accent: #0a6fe6, accent-hover: #2a85f4, accent-pressed: #0861cf,
+        accent-muted: #0a6fe640, accent-dark: #0b4f9e,
+        accent-dark-muted: #0b4f9e66, selection-ring: #0a6fe699,
+        fill: #0a6fe6, accent-text: #5aa9ff,
+        selection: #0a6fe640, focus-ring: #409cff99,
+        warn-red: #ff453a, warn-yellow: #ffd60a, ok-green: #32d74b,
+        scrollbar-thumb: #8e8e93, scrollbar-thumb-hover: #aeaeb2,
+        scrollbar-track: #2c2c2e, scrollbar-track-rest: #2c2c2e,
+    };
+    // The same in daylight: the Mac's light greys under the same blue.
+    property <Tones> macos-light: {
+        canvas: #d9d9df, base: #f2f2f4, surface: #eeeef1, raised: #ffffff,
+        hover: #e3e3e8, hover-veil: #00000010, pressed: #d8d8de,
+        head: #ffffff, head-hover: #f2f2f4, head-control: #e3e3e8, head-control-pressed: #d8d8de,
+        section-body: #eeeef1, section-divider: #d9d9df,
+        border: #0000001a, border-strong: #00000029, sheet: #e2e2e7,
+        text: #1d1d1f, text-secondary: #5c5c63, text-muted: #6a6a71,
+        text-strong: #000000,
+        accent: #0a6fe6, accent-hover: #2a85f4, accent-pressed: #0861cf,
+        accent-muted: #0a6fe640, accent-dark: #0b4f9e,
+        accent-dark-muted: #0b4f9e66, selection-ring: #0a6fe699,
+        fill: #0a6fe6, accent-text: #0a5fc4,
+        selection: #0a6fe626, focus-ring: #0a5fc4,
+        warn-red: #b3261e, warn-yellow: #7a5c00, ok-green: #1f6b34,
+        scrollbar-thumb: #8a8a92, scrollbar-thumb-hover: #6a6a72,
+        scrollbar-track: #dcdce1, scrollbar-track-rest: #dcdce1,
+    };
     property <Tones> now: name == "Light" ? light-palette
         : name == "Grey" ? grey
         : name == "Lambda" ? lambda
+        : name == "Studio" ? macos
+        : name == "Studio Light" ? macos-light
         : charcoal;
 
     // Surfaces, back to front.
@@ -305,12 +361,72 @@ export global Theme {
     out property <color> accent-text: now.accent-text;
     // Ink over an accent fill (a primary button's words, a tick),
     // and a switch's knob: the same in every theme.
-    out property <color> on-accent: #101010;
+    out property <color> on-accent: mac ? #ffffff : #101010;
     out property <color> knob: #ffffff;
     // Marks drawn on the picture (the compare view's frame, a face
     // guessed, a mask's center, the level and guide lines): the blue in
     // every theme, as a warm accent would sink into a warm picture.
     out property <color> overlay: #6ea8ff;
+
+    // The Studio themes' own controls. `mac` is read by the controls to
+    // draw themselves another way (a shadow under a knob, a segmented
+    // row with no outline); the fills below are translucent white, so
+    // they sit on whatever surface they are on, as the system's do. The
+    // other themes get their own tokens back, the controls unchanged.
+    // The Studio themes, made after the Mac (the design system's): the
+    // name `mac` kept, as every site that asks it says what they draw.
+    out property <bool> mac: name == "Studio" || name == "Studio Light";
+    // The panes as floating cards: the gap between them and the window's
+    // edge, and their corners. None by default: the panes run to the
+    // window's edges with a hairline between them, as a Mac app's do.
+    // The layout carries both; a gap here brings the cards back.
+    out property <length> gap: 0px;
+    out property <length> card: 0px;
+    out property <color> control: !mac ? now.raised : light ? #00000012 : #ffffff1c;
+    out property <color> control-hover: !mac ? now.hover : light ? #0000001f : #ffffff2e;
+    out property <color> control-pressed: !mac ? now.pressed : light ? #0000002b : #ffffff40;
+    out property <color> control-border: !mac ? now.border-strong : transparent;
+    out property <color> control-off: !mac ? now.base : light ? #0000000d : #ffffff14;
+    // A slider's track and a switch that is off.
+    out property <color> track: !mac ? now.border-strong : light ? #00000026 : #ffffff33;
+    // A knob's shadow: only Studio draws one.
+    out property <color> knob-shadow: !mac ? transparent : light ? #00000040 : #0000008c;
+    // The window's toolbar (Studio): a step above the panels.
+    out property <color> bar: !mac ? now.surface : light ? #fbfbfc : #2a2a2d;
+    out property <length> toolbar-height: mac ? 52px : 0px;
+    // A list row that is the one chosen: under Studio the accent itself,
+    // its words white, as in a Mac's sidebar.
+    // A row of the left pane's lists: 28 px and 13 px type under Studio,
+    // as the design's sidebar has them.
+    out property <length> list-row: mac ? 28px : control-height - 8px;
+    // One look for every list of the left pane under Studio: its rows'
+    // words 13 px in the text's own colour, its rows rounded as the
+    // design's; under the other themes as each list had them.
+    out property <length> list-text: mac ? font-md : font-xs;
+    out property <color> list-fg: mac ? now.text : now.text-secondary;
+    out property <length> list-radius: mac ? radius-md : radius-sm;
+    // A grid tile's plate under Studio, which its picture is fitted in.
+    out property <color> plate: !mac ? now.sheet : light ? #d7d7dd : #1e1e21;
+    // The histogram's ground under Studio: darker than the panel, or
+    // white in daylight, as the design has it.
+    out property <color> hist: !mac ? now.base : light ? #1c1c1e : #121214;
+    // What lies on the scope's ground under Studio: its row of views,
+    // the same under Studio Light, where the ground is dark too.
+    out property <color> scope-text: #a6a6ae;
+    out property <color> scope-text-strong: #f3f3f6;
+    out property <color> scope-segment-on: #ffffff2e;
+    out property <color> scope-line: #ffffff24;
+    // A section's card in the Studio inspector, header and body one.
+    out property <color> section-card: !mac ? now.raised : light ? #ffffff : #2e2e32;
+    // A section's header strip in the Studio inspector: a veil a step
+    // off the panel, the one thing that marks where a section begins.
+    out property <color> section-strip: !mac ? now.raised : light ? #0000000d : #ffffff0f;
+    // The pressed option of a segmented control under Studio: a card
+    // on its track, as the design has it.
+    out property <color> seg-on: !mac ? now.raised : light ? #ffffff : #ffffff2e;
+    out property <color> row-on: mac ? now.accent : now.selection;
+    out property <color> on-row: mac ? #ffffff : now.text;
+    out property <color> on-row-muted: mac ? #ffffffcc : now.text-muted;
 
     // The color labels a frame can carry, in the browser's badges.
     // Lightroom's five names, at this panel's lightness: saturated
@@ -382,6 +498,7 @@ export global Theme {
     out property <int> weight-semibold: 600;
 
     // Spacing scale.
+    out property <length> space-0: 2px;
     out property <length> space-1: 4px;
     out property <length> space-2: 8px;
     out property <length> space-3: 12px;
@@ -398,6 +515,76 @@ export global Theme {
     out property <length> radius-sm: 4px;
     out property <length> radius-md: 6px;
     out property <length> radius-lg: 10px;
+
+    // The Studio design system's own measures (its tokens of the same
+    // names); no other theme reads them.
+    // What encloses several things: a segmented row, a grid tile, a scope.
+    out property <length> radius-group: 8px;
+    // The side panels' inset and the gap between two cards.
+    out property <length> inset-panel: 8px;
+    // The toolbar's inset and the gap between its groups.
+    out property <length> inset-toolbar: 14px;
+    out property <length> card-header: 36px;
+    // A slider under Studio: its name and value on one line, the track
+    // under them, and the gap to the next slider's name.
+    out property <length> slider-row: 40px;
+    out property <length> slider-words: 18px;
+    // A slider in a sheet's form, its label beside the track.
+    out property <length> slider-row-inline: 32px;
+    out property <length> segment-height: 22px;
+    // The toolbar's icon buttons: 28 px high, 30 px wide.
+    out property <length> toolbar-button: 28px;
+    out property <length> toolbar-button-width: 30px;
+    // A toolbar button with words (Export), and one option of the
+    // toolbar's view pair (Library, Develop).
+    out property <length> toolbar-action: 96px;
+    out property <length> view-segment: 108px;
+    // The room the window's traffic lights take at the toolbar's start.
+    out property <length> traffic-lights: 84px;
+    out property <length> checkbox: 14px;
+    out property <length> status-dot: 16px;
+    // An inspector section's row under Studio (D22): its height, its
+    // name's size, and the dot that says it changes the frame.
+    out property <length> section-row: 44px;
+    out property <length> section-title: 14px;
+    out property <length> edited-dot: 6px;
+    // The color mixer's hues over its swatches under Studio.
+    out property <length> hue-bars: 48px;
+    out property <length> knob-size: 14px;
+    out property <length> track-height: 4px;
+    // The scope's views lie over it, at the pointer (D22): it takes the
+    // room their row had, so the first section starts where it did.
+    out property <length> scope-height: 152px;
+    out property <length> icon-small: 12px;
+    // A check in a checkbox, a menu's chevron.
+    out property <length> icon-xs: 10px;
+    // The grid's status bar under Studio, and the tile-size slider in it.
+    out property <length> status-bar: 34px;
+    out property <length> size-slider: 120px;
+    // The click targets of a list (as Charcoal's lists have them): a
+    // row's mark or action (a preset's star, its bin), and an icon
+    // button (a heading's + and …, the snapshots' icons).
+    out property <length> row-action: 22px;
+    out property <length> icon-button: 24px;
+    // A left-pane heading's row: every group's, open or folded.
+    // The left pane's lists share its height, so their headings keep
+    // the 30 px they had: the inspector's taller rows (D22) would cost
+    // the folder tree a row on a 768 px screen.
+    out property <length> sidebar-head: 30px;
+
+    // The design system's text styles. Under Studio a site names its
+    // style's size; in the other themes it keeps the size it had,
+    // which the name's second half says (`body-or-xs`: 13 px under
+    // Studio, `font-xs` elsewhere).
+    out property <length> title-large: 20px;
+    out property <length> body-or-xs: mac ? font-md : font-xs;
+    out property <length> body-or-sm: mac ? font-md : font-sm;
+    out property <length> callout-or-xs: mac ? font-sm : font-xs;
+    // A sheet's title: the style `title` (15 px, 600) under Studio.
+    out property <int> title-weight: mac ? weight-semibold : weight-medium;
+    // Under Studio 28 px since D22: at 24 a button or pop-up in the
+    // inspector read flat beside the sections' 44 px rows and the
+    // toolbar's 28 px buttons.
     out property <length> control-height: 28px;
     /// The height every input shares: a field, a list, a row of options
     /// (one of several rows takes this each, less the row's own edge).

@@ -1,6 +1,79 @@
 import { Theme } from "../theme.slint";
 import { ButtonKeys, Typing } from "globals.slint";
 import { TipArea } from "tip.slint";
+import { IconChoice } from "choice.slint";
+
+// A second level of choices in a macOS card, under a segmented control:
+// its options as words, the chosen one in the accent and underlined, so
+// it reads as below the control above it rather than as another one.
+export component TextTabs inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <[string]> labels;
+    in-out property <string> current;
+    in property <string> name;
+    /// The words' size: the curve's channels' 12 px; the inspector's
+    /// tabs under Studio a step up.
+    in property <length> words-size: Theme.font-sm;
+    /// Whether a click makes its option current itself; false for a
+    /// row whose current the host sets once it has acted (Cull's).
+    in property <bool> picks: true;
+    /// A dot after an option's words, by index: the curve's channels
+    /// that are moved (D22). None past the list's end.
+    in property <[bool]> marks;
+    callback selected(string);
+    spacing: Theme.space-4;
+    alignment: start;
+    accessible-role: tab-list;
+    accessible-label: root.name;
+    for option[i] in root.options: Rectangle {
+        property <bool> on: option == root.current;
+        accessible-role: tab;
+        accessible-label: i < root.labels.length ? root.labels[i] : option;
+        accessible-item-selectable: true;
+        accessible-item-selected: self.on;
+        accessible-action-default => {
+            if (root.picks) { root.current = option; }
+            root.selected(option);
+        }
+        width: words.preferred-width + (root.marks[i] ? Theme.space-3 : 0px);
+        height: 22px;
+        words := Text {
+            accessible-role: none;
+            y: 0;
+            height: 18px;
+            text: i < root.labels.length ? root.labels[i] : option;
+            color: parent.on ? Theme.accent-text : tt.has-hover ? Theme.text : Theme.text-secondary;
+            font-size: root.words-size;
+            font-weight: parent.on ? Theme.weight-semibold : Theme.weight-regular;
+            vertical-alignment: center;
+        }
+        if root.marks[i]: Rectangle {
+            x: words.preferred-width + Theme.space-1 + Theme.space-0;
+            y: (words.height - self.height) / 2;
+            width: Theme.space-1;
+            height: Theme.space-1;
+            border-radius: self.width / 2;
+            background: Theme.accent;
+        }
+        if self.on: Rectangle {
+            x: 0;
+            y: parent.height - 2px;
+            width: parent.width;
+            height: 2px;
+            border-radius: 1px;
+            background: Theme.accent;
+        }
+        tt := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if (option != root.current) {
+                    if (root.picks) { root.current = option; }
+                    root.selected(option);
+                }
+            }
+        }
+    }
+}
 
 // A row of choices, one selected: for a short list of named options.
 // `options` are the values, which `current` and `selected` compare and
@@ -43,6 +116,14 @@ export component Segmented inherits Rectangle {
     in property <bool> rounded: true;
     in property <bool> bordered: true;
     in property <bool> padded: true;
+    /// Studio (D22): the window's view pair, a size larger; a row of
+    /// small words (`dense`); an outline and no ground (`outlined`), or
+    /// neither (`grounded: false`); over the scope's plate (`on-scope`).
+    in property <bool> large: false;
+    in property <bool> dense: false;
+    in property <bool> outlined: false;
+    in property <bool> grounded: true;
+    in property <bool> on-scope: false;
     /// Whether Tab stops on it: one stop for the row, as a radio
     /// group's, where Left and Right move the choice at once. A click
     /// never gives it the keys, so the window's arrows stay the
@@ -63,13 +144,54 @@ export component Segmented inherits Rectangle {
     out property <bool> focused: root.keys-here;
     property <int> per: root.per-row > 0 ? root.per-row : max(1, root.options.length);
     property <int> rows: max(1, ceil(root.options.length / root.per));
-    height: root.rows * root.option-height + (root.rows - 1) * 2px + (root.padded ? 6px : 0px);
-    border-radius: root.rounded ? Theme.radius-md : 0px;
-    background: Theme.base;
+    /// Under Studio a row of one line whose words do not fit is a pop-up
+    /// instead (D22): more than five options, or three or more with less
+    /// than 12 px either side of each option's words at the width it is
+    /// given, or squeezed under its own width; or any whose words would
+    /// be cut. Not one whose options are not all choosable, which a
+    /// pop-up cannot show greyed, nor a row of chips or of several
+    /// lines, nor the scope's views.
+    out property <bool> pops: Theme.mac && !root.on-scope && !root.large && root.rows == 1
+        && root.swatches.length == 0 && root.options.length > 1
+        && (fit.preferred-width + root.options.length * 2 * Theme.space-2 > root.width
+            || (root.options.length > 2
+                && (root.options.length > 5
+                    || root.width < grid.preferred-width - Theme.space-0
+                    || (root.width > grid.preferred-width + Theme.space-0
+                        && fit.preferred-width + root.options.length * (2 * Theme.space-3 + Theme.space-0) > root.width))))
+        && root.why-not[0] == "" && root.why-not[1] == "" && root.why-not[2] == "" && root.why-not[3] == ""
+        && root.why-not[4] == "" && root.why-not[5] == "" && root.why-not[6] == "" && root.why-not[7] == "";
+    // An option's words as the row shows them, for `fit`.
+    pure function word(i: int) -> string {
+        return i < root.labels.length ? root.labels[i] : i < root.options.length ? root.options[i] : "";
+    }
+    // Every option's words end to end at the options' size, never drawn.
+    fit := Text {
+        visible: false;
+        accessible-role: none;
+        x: 0;
+        y: 0;
+        width: 0;
+        height: 0;
+        text: root.word(0) + root.word(1) + root.word(2) + root.word(3)
+            + root.word(4) + root.word(5) + root.word(6) + root.word(7);
+        font-size: Theme.font-sm;
+        font-weight: Theme.weight-medium;
+    }
+    height: root.pops ? Theme.control-height
+        : Theme.mac && root.rows == 1 ? (root.large ? Theme.control-height : Theme.segment-height) + (root.padded ? 2 * Theme.space-0 : 0px)
+        : root.rows * root.option-height + (root.rows - 1) * 2px + (root.padded ? 6px : 0px);
+    border-radius: !root.rounded ? 0px : Theme.mac ? Theme.radius-group : Theme.radius-md;
+    background: root.pops || (Theme.mac && (root.outlined || !root.grounded)) ? transparent
+        : Theme.mac ? Theme.control-off : Theme.base;
     // With the keys and no option of its own to ring (`at` below), the
-    // ring goes round the row.
-    border-width: root.keys-here && root.at < 0 ? 2px : root.bordered ? 1px : 0px;
-    border-color: root.keys-here && root.at < 0 ? Theme.focus-ring : Theme.border;
+    // ring goes round the row. macOS draws the row with no outline, an
+    // `outlined` one aside.
+    border-width: root.keys-here && root.at < 0 ? 2px
+        : Theme.mac ? (root.outlined ? 1px : 0px)
+        : root.bordered ? 1px : 0px;
+    border-color: root.keys-here && root.at < 0 ? Theme.focus-ring
+        : Theme.mac && root.outlined ? Theme.border-strong : Theme.border;
     opacity: root.enabled ? 1 : 0.45;
     // The current option's place among the first eight, -1 for none:
     // Slint has no loop to look with, and no row has more than five.
@@ -122,7 +244,7 @@ export component Segmented inherits Rectangle {
     // TipArea takes the press, so a click never reaches this scope
     // and never gives it the keys (`focus-on-click` aside). Only a
     // stop of the walk has one: the panel's rows take no keys at all.
-    if root.tab-stop: fs := FocusScope {
+    if root.tab-stop && !root.pops: fs := FocusScope {
         enabled: root.enabled;
         focus-on-click: false;
         changed has-focus => { root.keys-here = self.has-focus; }
@@ -150,13 +272,33 @@ export component Segmented inherits Rectangle {
     // same, named once, here, as the scope names a stop's. The Cull
     // button, one option with no name, is a button and no group; a row
     // down to one option (the denoise tiers' off alone) is its group.
-    if !root.tab-stop && (root.options.length > 1 || root.name != ""): Rectangle {
+    if !root.tab-stop && !root.pops && (root.options.length > 1 || root.name != ""): Rectangle {
         accessible-role: radio-group;
         accessible-label: root.name;
         accessible-value: root.spoken;
     }
-    VerticalLayout {
-        padding: root.padded ? 3px : 0px;
+    // Under Studio, the row as a pop-up (`pops`): its choice goes through
+    // `selected` as a click's does.
+    if root.pops: IconChoice {
+        width: root.width;
+        height: Theme.control-height;
+        y: (root.height - self.height) / 2;
+        enabled: root.enabled;
+        name: root.name;
+        tab-stop: root.tab-stop;
+        options: root.options;
+        labels: root.labels;
+        current: root.current;
+        selected(v) => {
+            Typing.close-all();
+            if (root.picks) { root.current = v; }
+            root.selected(v);
+        }
+    }
+    // Laid out under the pop-up too, unseen, so the row keeps the size
+    // its options give it.
+    grid := VerticalLayout {
+        padding: !root.padded ? 0px : Theme.mac ? 2px : 3px;
         spacing: 2px;
         for r in root.rows: HorizontalLayout {
             spacing: 2px;
@@ -166,9 +308,14 @@ export component Segmented inherits Rectangle {
                 property <bool> on: option == root.current;
                 property <bool> usable: root.why-not[i] == "";
                 property <bool> dire: on && i < root.destructive.length && root.destructive[i];
-                border-radius: root.rounded ? Theme.radius-sm : 0px;
-                background: on ? Theme.raised : (t.has-hover && root.enabled && usable ? Theme.hover : transparent);
+                opacity: root.pops ? 0 : 1;
+                border-radius: !root.rounded ? 0px : Theme.mac ? Theme.radius-md : Theme.radius-sm;
+                background: on ? (!Theme.mac ? Theme.raised : root.on-scope ? Theme.scope-segment-on : Theme.seg-on)
+                    : (t.has-hover && root.enabled && usable ? (Theme.mac ? (root.on-scope ? Theme.scope-line : Theme.control-hover) : Theme.hover) : transparent);
                 animate background { duration: Theme.quick; }
+                drop-shadow-color: on && Theme.mac ? Theme.knob-shadow : transparent;
+                drop-shadow-blur: 2px;
+                drop-shadow-offset-y: 1px;
                 // The keys' ring, on the option they move from.
                 border-width: root.keys-here && i == root.at ? 2px : dire ? 1.5px : 0;
                 border-color: root.keys-here && i == root.at ? Theme.focus-ring : Theme.warn-red;
@@ -192,7 +339,8 @@ export component Segmented inherits Rectangle {
                     visible: false;
                     accessible-role: none;
                     text: label.text;
-                    font-size: Theme.font-xs;
+                    // The label's own size: under Studio a size larger.
+                    font-size: label.font-size;
                     font-weight: Theme.weight-medium;
                 }
                 if chip: Rectangle {
@@ -220,9 +368,11 @@ export component Segmented inherits Rectangle {
                     // Said once, by its radio button.
                     accessible-role: none;
                     text: i < root.labels.length ? root.labels[i] : option;
-                    color: !usable ? Theme.text-muted : dire ? Theme.warn-red : on ? Theme.text : Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    font-weight: on ? Theme.weight-medium : Theme.weight-regular;
+                    color: !usable ? Theme.text-muted : dire ? Theme.warn-red
+                        : Theme.mac && root.on-scope ? (on ? Theme.scope-text-strong : Theme.scope-text)
+                        : on ? Theme.text : Theme.text-secondary;
+                    font-size: !Theme.mac || root.dense ? Theme.font-xs : root.large ? Theme.font-md : Theme.font-sm;
+                    font-weight: on || (Theme.mac && !root.dense) ? Theme.weight-medium : Theme.weight-regular;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                     // Only an equal-width option can be narrower than its
@@ -230,7 +380,7 @@ export component Segmented inherits Rectangle {
                     overflow: elide;
                 }
                 t := TipArea {
-                    enabled: root.enabled;
+                    enabled: root.enabled && !root.pops;
                     words: usable ? root.tips[i] : root.why-not[i];
                     mouse-cursor: usable ? MouseCursor.pointer : MouseCursor.default;
                     clicked => {

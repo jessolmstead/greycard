@@ -242,3 +242,20 @@ export global HeldKeys {
     in-out property <int> count: 0;
     in-out property <KeyboardModifiers> modifiers;
 }
+
+// What a folded inspector section holds under Studio (D22), in a few
+// words at its header's end: its first moved slider by name and value,
+// and how many more of its sliders are moved. Up to eight sliders.
+export global Summary {
+    public pure function of(moved: [bool], names: [string], values: [string]) -> string {
+        let n = (moved[0] ? 1 : 0) + (moved[1] ? 1 : 0) + (moved[2] ? 1 : 0) + (moved[3] ? 1 : 0)
+            + (moved[4] ? 1 : 0) + (moved[5] ? 1 : 0) + (moved[6] ? 1 : 0) + (moved[7] ? 1 : 0);
+        let i = moved[0] ? 0 : moved[1] ? 1 : moved[2] ? 2 : moved[3] ? 3
+            : moved[4] ? 4 : moved[5] ? 5 : moved[6] ? 6 : 7;
+        if (n == 0) { return ""; }
+        if (n == 1) { return names[i] + " " + values[i]; }
+        // A folded section's summary: its first moved slider's name and
+        // value, then how many more of its sliders are moved
+        return @tr("{} {} +{}", names[i], values[i], n - 1);
+    }
+}

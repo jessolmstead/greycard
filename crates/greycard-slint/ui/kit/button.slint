@@ -86,6 +86,12 @@ export component PanelButton inherits Rectangle {
     in property <image> icon;
     in property <bool> enabled: true;
     in property <bool> primary: false;
+    /// One of a pair that choose a view (Studio): `primary` is then a
+    /// lighter pill, not the accent, and no outline either way.
+    in property <bool> segment: false;
+    /// A row of a sidebar (Studio): no fill or outline at rest, its words
+    /// from the left.
+    in property <bool> flat: false;
     /// It deletes or removes something: ringed and worded in red, and
     /// filled with red where it is the primary as well.
     in property <bool> destructive: false;
@@ -100,7 +106,7 @@ export component PanelButton inherits Rectangle {
     /// edge, and the words at the pointer say so.
     in property <bool> fetches: false;
     /// The picture's color: the text's unless a button asks for its own.
-    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary ? Theme.on-accent
+    in property <color> icon-color: !root.enabled ? Theme.text-muted : root.primary && root.destructive ? Theme.on-warn : root.primary && !root.segment ? Theme.on-accent
         : root.destructive ? Theme.warn-red : root.quiet && !ta.has-hover ? Theme.text-secondary : Theme.text;
     /// For a button with a picture and no text: its name, a word or
     /// two, at the pointer after a rest.
@@ -135,17 +141,20 @@ export component PanelButton inherits Rectangle {
     height: root.quiet ? Theme.control-height : Theme.input-height;
     min-width: root.quiet && root.text == "" ? self.height : 0px;
     border-radius: Theme.radius-md;
-    border-width: (root.primary && root.enabled) || (root.quiet && !fs.has-focus) ? 0 : 1px;
+    border-width: (root.primary && root.enabled) || root.flat || root.segment || (root.quiet && !fs.has-focus) || (Theme.mac && !fs.has-focus) ? 0 : 1px;
     border-color: fs.has-focus ? Theme.focus-ring : root.destructive && root.enabled ? Theme.warn-red : Theme.border-strong;
-    background: !root.enabled ? (root.quiet ? transparent : Theme.base)
+    background: !root.enabled ? (root.quiet || root.flat ? transparent : Theme.mac ? Theme.control-off : Theme.base)
         : root.primary && root.destructive ? (ta.pressed ? Theme.warn-fill.darker(0.25) : ta.has-hover ? Theme.warn-fill.brighter(0.1) : Theme.warn-fill)
+        : root.flat ? (ta.pressed ? Theme.control-pressed : ta.has-hover ? Theme.control-hover : transparent)
+        : root.segment ? (root.primary ? Theme.seg-on : ta.pressed ? Theme.control-pressed : ta.has-hover ? Theme.control-hover : transparent)
         : root.primary ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent)
+        : Theme.mac ? (ta.pressed ? Theme.control-pressed : ta.has-hover ? Theme.control-hover : root.quiet ? transparent : Theme.control)
         : (ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover : root.quiet ? transparent : Theme.raised);
     animate background { duration: Theme.quick; }
     HorizontalLayout {
-        alignment: center;
+        alignment: root.flat && root.text != "" ? start : center;
         spacing: Theme.space-2;
-        padding-left: root.text == "" ? 0 : root.side-padding;
+        padding-left: root.text == "" ? 0 : root.flat ? Theme.space-2 : root.side-padding;
         padding-right: root.text == "" ? 0 : root.has-menu ? root.chevron-w : root.side-padding;
         if root.icon.width > 0: Image {
             source: root.icon;
@@ -156,9 +165,9 @@ export component PanelButton inherits Rectangle {
         }
         if root.text != "": Text {
             text: root.text;
-            color: root.ink;
-            font-size: Theme.font-sm;
-            font-weight: Theme.weight-medium;
+            color: root.primary && root.segment && root.enabled ? Theme.text : root.ink;
+            font-size: Theme.mac ? Theme.font-md : Theme.font-sm;
+            font-weight: Theme.mac && !root.primary && !root.segment ? Theme.weight-regular : Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -177,7 +186,7 @@ export component PanelButton inherits Rectangle {
     if root.has-menu: Image {
         x: root.width - root.chevron-w + Theme.space-2;
         source: @image-url("../icons/chevron-down.svg");
-        colorize: !root.enabled ? Theme.text-muted : root.primary ? #101010 : Theme.text-secondary;
+        colorize: !root.enabled ? Theme.text-muted : root.primary ? Theme.on-accent : Theme.text-secondary;
         width: Theme.icon;
         height: Theme.icon;
     }

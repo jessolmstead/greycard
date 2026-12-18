@@ -89,7 +89,8 @@ export component SettingsSheet inherits Rectangle {
     in property <int> ui-scale-started;
     in property <bool> ui-scale-by-hand;
     callback ui-scale-changed();
-    /// The palette: "Charcoal", "Grey", "Light", or "Lambda" (`Theme`).
+    /// The palette: "Charcoal", "Grey", "Light", "Lambda", "Studio", or
+    /// "Studio Light" (`Theme`).
     in-out property <string> theme;
     callback theme-changed();
     /// The scroll bars: "Fade" or "Stay", and "Thin", "Medium", or
@@ -638,11 +639,16 @@ export component SettingsSheet inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     theme-words := Text { accessible-role: none; text: @tr("Theme"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    // Six themes: three a row, as the export's color
+                                    // spaces are; under Studio one row, a pop-up
+                                    // where they crowd each other (`Segmented.pops`).
                                     theme-row := Segmented {
-                                        height: Theme.input-height;
+                                        per-row: Theme.mac ? 0 : 3;
+                                        // Over two rows, each as tall as the sheet's others.
+                                        option-height: Theme.mac ? Theme.input-height : Theme.input-height - 6px;
                                         name: theme-words.text;
-                                        options: ["Charcoal", "Grey", "Light", "Lambda"];
-                                        labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda"];
+                                        options: ["Charcoal", "Grey", "Light", "Lambda", "Studio", "Studio Light"];
+                                        labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda", "Studio", "Studio Light"];
                                         current <=> root.theme;
                                         selected => { root.theme-changed(); }
                                     }

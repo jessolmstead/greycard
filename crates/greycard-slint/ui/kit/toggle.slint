@@ -13,8 +13,8 @@ export component Switch inherits Rectangle {
     // when it is handed back.
     in property <bool> force-off: false;
     callback toggled();
-    width: 28px;
-    height: 16px;
+    width: Theme.mac ? Theme.checkbox : 28px;
+    height: Theme.mac ? Theme.checkbox : 16px;
     border-radius: 8px;
     property <bool> shown: root.checked && !root.force-off;
     // To a screen reader a switch, on or off as it shows, and whether
@@ -33,19 +33,41 @@ export component Switch inherits Rectangle {
         }
     }
     property <bool> active: enabled && (ta.has-hover || ta.pressed || fs.has-focus);
-    background: !root.enabled ? Theme.border
+    background: Theme.mac ? transparent : !root.enabled ? Theme.border
         : root.shown ? (root.active ? Theme.accent-hover : Theme.fill)
-        : (root.active ? Theme.hover : Theme.border-strong);
+        : (root.active ? Theme.control-hover : Theme.track);
     border-width: fs.has-focus ? 2px : 0;
     border-color: Theme.focus-ring;
     animate background { duration: Theme.quick; }
-    Rectangle {
+    // Under Studio a checkbox: the box, and the check in the accent.
+    if Theme.mac: Rectangle {
+        x: 0;
+        y: (parent.height - self.height) / 2;
+        width: Theme.checkbox;
+        height: Theme.checkbox;
+        border-radius: Theme.radius-sm;
+        border-width: root.shown ? 0px : 1.5px;
+        border-color: !root.enabled ? Theme.border : Theme.text-muted;
+        background: !root.enabled ? (root.shown ? Theme.text-muted : transparent) : root.shown ? Theme.accent : transparent;
+        if root.shown: Image {
+            source: @image-url("../icons/check.svg");
+            colorize: Theme.on-accent;
+            width: Theme.icon-xs;
+            height: Theme.icon-xs;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+        }
+    }
+    if !Theme.mac: Rectangle {
         x: root.shown ? parent.width - self.width - 2px : 2px;
         y: 2px;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
+        width: parent.height - 4px;
+        height: parent.height - 4px;
+        border-radius: self.width / 2;
         background: root.enabled ? Theme.knob : Theme.text-muted;
+        drop-shadow-color: Theme.knob-shadow;
+        drop-shadow-blur: 3px;
+        drop-shadow-offset-y: 1px;
         animate x { duration: 120ms; easing: ease-out; }
     }
     fs := FocusScope {
@@ -125,13 +147,18 @@ export component Toggle inherits Rectangle {
     /// its left, rather than the switch beside the label at the left.
     /// With no label the switch keeps the right edge either way.
     in property <bool> switch-at-end: false;
+    /// Under Studio a switch all the same, where the Mac draws one (the
+    /// Settings sheet); elsewhere under Studio a checkbox.
+    in property <bool> as-switch: false;
+    property <bool> box: Theme.mac && !root.as-switch;
     /// The label's column, in a section whose sliders share one: the
     /// switch starts where it ends, as an `EditSlider`'s track does,
     /// and a label longer than it wraps onto a second line rather than
     /// lose its words (only a word wider than the column is cut). None
-    /// at 0, and none with `switch-at-end` or without a label.
+    /// at 0, and none with `switch-at-end`, without a label, or as a
+    /// Studio checkbox, whose box comes before its words.
     in property <length> column: 0px;
-    property <bool> on-column: root.column > 0 && !root.switch-at-end && root.label != "";
+    property <bool> on-column: !root.box && root.column > 0 && !root.switch-at-end && root.label != "";
     /// Room kept clear between the label and an end switch, for
     /// controls the owner lays over the row there (`room-x` says where
     /// it starts): the label goes to the row's left, and the label and
@@ -163,13 +190,14 @@ export component Toggle inherits Rectangle {
 
     lbl := Text {
         accessible-role: none;
-        x: !root.split && (root.switch-at-end || root.label == "") ? max(0, knob-track.x - root.gap - self.width) : 0;
+        x: root.box ? knob-track.width + root.gap
+            : !root.split && (root.switch-at-end || root.label == "") ? max(0, knob-track.x - root.gap - self.width) : 0;
         width: root.label == "" ? 0 : min(self.preferred-width, root.room);
         visible: self.width > 0;
         text: root.label;
         color: !root.enabled ? Theme.text-muted
             : root.destructive && root.checked ? Theme.warn-red : Theme.text;
-        font-size: Theme.font-sm;
+        font-size: Theme.body-or-sm;
         vertical-alignment: center;
         wrap: root.on-column ? word-wrap : no-wrap;
         overflow: elide;
@@ -180,28 +208,51 @@ export component Toggle inherits Rectangle {
         visible: false;
         width: 0;
         text: root.label;
-        font-size: Theme.font-sm;
+        font-size: Theme.body-or-sm;
     }
     knob-track := Rectangle {
-        x: root.switch-at-end || root.label == "" ? max(0, root.width - self.width)
+        x: root.box ? 0px : root.switch-at-end || root.label == "" ? max(0, root.width - self.width)
             : min(root.on-column ? root.column : lbl.width + root.gap, max(0, root.width - self.width));
         y: (root.height - self.height) / 2;
-        width: 34px;
-        height: 18px;
-        border-radius: 9px;
-        background: !root.enabled ? Theme.border
+        // Under Studio a checkbox, 14 px, before its words.
+        width: root.box ? Theme.checkbox : 34px;
+        height: root.box ? Theme.checkbox : 18px;
+        border-radius: root.box ? Theme.radius-sm : 9px;
+        background: root.box ? transparent : !root.enabled ? Theme.border
             : root.checked ? (root.destructive ? Theme.warn-red : root.active ? Theme.accent-hover : Theme.fill)
             : (root.active ? Theme.hover : Theme.border-strong);
-        border-width: fs.has-focus ? 2px : root.destructive && root.enabled ? 1.5px : 0;
+        border-width: fs.has-focus ? 2px : root.destructive && root.enabled && !root.box ? 1.5px : 0;
         border-color: fs.has-focus ? Theme.focus-ring : Theme.warn-red;
         animate background { duration: Theme.quick; }
-        Rectangle {
+        // Under Studio a checkbox: the box, and the check in the accent.
+        if root.box: Rectangle {
+            x: 0;
+            y: 0;
+            width: Theme.checkbox;
+            height: Theme.checkbox;
+            border-radius: Theme.radius-sm;
+            border-width: root.checked ? 0px : 1.5px;
+            border-color: !root.enabled ? Theme.border : Theme.text-muted;
+            background: !root.enabled ? (root.checked ? Theme.text-muted : transparent) : root.checked ? Theme.accent : transparent;
+            if root.checked: Image {
+                source: @image-url("../icons/check.svg");
+                colorize: Theme.on-accent;
+                width: Theme.icon-xs;
+                height: Theme.icon-xs;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        if !root.box: Rectangle {
             x: root.checked ? parent.width - self.width - 2px : 2px;
             y: 2px;
-            width: 14px;
-            height: 14px;
-            border-radius: 7px;
+            width: parent.height - 4px;
+            height: parent.height - 4px;
+            border-radius: self.height / 2;
             background: root.enabled ? Theme.knob : Theme.text-muted;
+            drop-shadow-color: Theme.knob-shadow;
+            drop-shadow-blur: 3px;
+            drop-shadow-offset-y: 1px;
             animate x { duration: 120ms; easing: ease-out; }
         }
     }

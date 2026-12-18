@@ -28,7 +28,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use slint::{Model, ModelNotify, ModelRc, ModelTracker};
+use slint::{ComponentHandle, Model, ModelNotify, ModelRc, ModelTracker};
 
 use crate::{App, Thumb, ThumbCell, grid, strip};
 
@@ -110,6 +110,12 @@ struct Key {
 /// The `shape` a question passes for every frame a square: the
 /// lightbox's, whose tiles fill their cells.
 pub(crate) const SQUARE: i32 = -1;
+
+/// The `shape` of a layout whose every frame has the same plate, 4:3
+/// (height over width, [`UNIFORM_ASPECT`]): the grid under the macOS
+/// themes, a plate each picture is fitted in whatever its own shape.
+const UNIFORM: i32 = -2;
+const UNIFORM_ASPECT: f32 = 0.75;
 
 /// Every row of the browser's list: the window's `thumbs`.
 pub(crate) struct Rows {
@@ -313,6 +319,32 @@ fn put_aspects(app: &App, shared: &Between, aspects: Vec<f32>) {
     app.set_grid_shape(serial);
 }
 
+/// The shape frame `row`'s picture room is laid out at under layout
+/// `shape`: a square for [`SQUARE`], the one plate under the macOS
+/// themes, else its own picture's. The rows' tops come from the same
+/// choice ([`layout`]), so a picture never runs past its row.
+pub(crate) fn place_aspect(app: &App, row: usize, shape: i32) -> f32 {
+    if shape == SQUARE {
+        1.0
+    } else if app.global::<crate::Theme>().get_mac() {
+        UNIFORM_ASPECT
+    } else {
+        aspect(app, row)
+    }
+}
+
+/// The grid laid out anew from the shapes it has: for a change that
+/// is not theirs, the theme's (the Studio themes' plates are one shape).
+pub(crate) fn relayout(app: &App) {
+    let shared = shared(app);
+    let serial = {
+        let mut shape = shared.shape.borrow_mut();
+        shape.serial = shape.serial.wrapping_add(1).max(0);
+        shape.serial
+    };
+    app.set_grid_shape(serial);
+}
+
 /// The rows' shapes, one a row, as a new list has them: laid out at
 /// once, with nothing kept from before.
 pub(crate) fn set_aspects(app: &App, aspects: Vec<f32>) {
@@ -373,6 +405,7 @@ pub(crate) fn layout(
 ) -> Rc<grid::Layout> {
     let shared = shared(app);
     let mut store = shared.shape.borrow_mut();
+    let uniform = shape != SQUARE && app.global::<crate::Theme>().get_mac();
     let key = Key {
         cell: cell.to_bits(),
         columns,
@@ -380,6 +413,8 @@ pub(crate) fn layout(
         heads: heads.to_vec(),
         shape: if shape == SQUARE {
             SQUARE
+        } else if uniform {
+            UNIFORM
         } else {
             store.serial
         },
@@ -392,6 +427,8 @@ pub(crate) fn layout(
     let started = std::time::Instant::now();
     let made = Rc::new(if key.shape == SQUARE {
         grid::Layout::square(cell, columns, count, heads)
+    } else if key.shape == UNIFORM {
+        grid::Layout::new(cell, columns, count, heads, |_| UNIFORM_ASPECT)
     } else {
         let aspects = &store.aspects;
         grid::Layout::new(cell, columns, count, heads, |i| {
@@ -507,6 +544,30 @@ mod tests {
             View::Grid => app.get_grid_cells(),
         };
         cells.iter().map(|c| c.row).collect()
+    }
+
+    /// Under a Studio theme every frame has the same 4:3 plate, whatever
+    /// shape its picture has; under the others the rows follow the
+    /// pictures.
+    #[test]
+    fn the_studio_themes_lay_the_grid_out_in_one_shape() {
+        let app = app();
+        set_rows(&app, rows(8));
+        set_aspects(&app, vec![0.5, 1.5, 0.5, 1.5, 0.5, 1.5, 0.5, 1.5]);
+        let own = layout(&app, 100.0, 4, 8, &[], 1).line(0);
+        app.global::<crate::Theme>().set_name("Studio".into());
+        let flat = layout(&app, 100.0, 4, 8, &[], 1);
+        assert_eq!(flat.lines(), 2);
+        assert_ne!(flat.line(0), own);
+        let uniform = grid::Layout::new(100.0, 4, 8, &[], |_| UNIFORM_ASPECT);
+        assert_eq!(flat.line(0), uniform.line(0));
+        // Each picture's room is the plate's, as its row's is.
+        assert_eq!(place_aspect(&app, 0, 1), UNIFORM_ASPECT);
+        assert_eq!(place_aspect(&app, 1, 1), UNIFORM_ASPECT);
+        assert_eq!(place_aspect(&app, 1, SQUARE), 1.0);
+        app.global::<crate::Theme>().set_name("Charcoal".into());
+        assert_eq!(layout(&app, 100.0, 4, 8, &[], 1).line(0), own);
+        assert_eq!(place_aspect(&app, 1, 1), 1.5);
     }
 
     #[test]

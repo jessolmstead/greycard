@@ -46,7 +46,7 @@ export component KeysSheet inherits Rectangle {
                     Text {
                         text: @tr("Keys");
                         font-size: Theme.font-lg;
-                        font-weight: Theme.weight-medium;
+                        font-weight: Theme.title-weight;
                         color: Theme.text;
                         vertical-alignment: center;
                     }
@@ -89,7 +89,7 @@ export component KeysSheet inherits Rectangle {
                                 width: 120px;
                                 horizontal-alignment: right;
                                 text: row.keys;
-                                font-size: Theme.font-sm;
+                                font-size: Theme.body-or-sm;
                                 font-weight: Theme.weight-medium;
                                 color: Theme.text;
                                 wrap: word-wrap;
@@ -97,7 +97,7 @@ export component KeysSheet inherits Rectangle {
                             }
                             if !row.heading: Text {
                                 text: row.does;
-                                font-size: Theme.font-sm;
+                                font-size: Theme.body-or-sm;
                                 color: Theme.text-secondary;
                                 wrap: word-wrap;
                                 height: self.preferred-height;
@@ -105,7 +105,7 @@ export component KeysSheet inherits Rectangle {
                         }
                         if root.rows.length == 0: Text {
                             text: @tr("No key does that.");
-                            font-size: Theme.font-sm;
+                            font-size: Theme.body-or-sm;
                             color: Theme.text-secondary;
                         }
                     }

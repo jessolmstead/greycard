@@ -1443,9 +1443,9 @@ mod tests {
         }
         .apply(&mut tool);
         let f = fit(&tool, &ours, (w, h)).unwrap();
-        for r in 0..3 {
-            for c in 0..3 {
-                assert!((f.matrix[r][c] - m[r][c]).abs() < 1e-3, "{:?}", f.matrix);
+        for (r, row) in m.iter().enumerate() {
+            for (c, want) in row.iter().enumerate() {
+                assert!((f.matrix[r][c] - *want).abs() < 1e-3, "{:?}", f.matrix);
             }
         }
         assert!(f.stops_after < 1e-4 && f.stops_before > 0.0);

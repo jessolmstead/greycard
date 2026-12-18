@@ -7,6 +7,9 @@ import { Typing, HeldKeys } from "../kit/globals.slint";
 export component CurveEditor inherits Rectangle {
     in property <image> picture;
     in property <bool> enabled: true;
+    /// Under Studio the tone each quarter of the input holds, named
+    /// along the top, over the grid's columns (D22); none for none.
+    in property <[string]> zones;
     callback pressed(float, float);
     callback moved(float, float);
     callback released();
@@ -50,6 +53,17 @@ export component CurveEditor inherits Rectangle {
         image-fit: fill;
         image-rendering: smooth;
         opacity: root.enabled ? 1 : 0.4;
+    }
+    for zone[i] in root.zones: Text {
+        x: i * root.width / root.zones.length + Theme.space-1;
+        y: Theme.space-1;
+        width: root.width / root.zones.length - Theme.space-1;
+        text: zone;
+        // On the picture's own dark ground in both Studio themes.
+        color: Theme.scope-text;
+        font-size: Theme.font-xs;
+        overflow: elide;
+        opacity: root.enabled ? 0.85 : 0.4;
     }
     ta := TouchArea {
         enabled: root.enabled;

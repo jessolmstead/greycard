@@ -71,13 +71,13 @@ export component LookRemoveSheet inherits Rectangle {
                 }
                 Text {
                     text: root.remove-uses;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: Theme.text-secondary;
                     wrap: word-wrap;
                 }
                 if root.remove-note != "": Text {
                     text: root.remove-note;
-                    font-size: Theme.font-sm;
+                    font-size: Theme.body-or-sm;
                     color: root.remove-trash ? Theme.text-secondary : Theme.warn-red;
                     wrap: word-wrap;
                 }

@@ -32,6 +32,7 @@ mod finder;
 mod gpu_errors;
 mod gpu_lost;
 mod headless;
+mod hues;
 mod jobs;
 mod keys;
 #[cfg(target_os = "macos")]

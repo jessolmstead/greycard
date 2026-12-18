@@ -77,6 +77,7 @@ import { MetaSection } from "panel/meta.slint";
 import { PhotoCard } from "panel/photo-card.slint";
 import { SidebarStrip } from "panel/sidebars.slint";
 import { TopBar } from "panel/top-bar.slint";
+import { StudioBar, StudioTools } from "panel/studio-bar.slint";
 import { CollectionSheet } from "panel/collection-sheet.slint";
 import { CollectionPickerSheet } from "panel/collection-picker-sheet.slint";
 import { ChoiceSheet } from "panel/choice-sheet.slint";
@@ -173,6 +174,13 @@ export component App inherits Window {
     callback zoom-at(float, float, float);
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
+    /// Whether the window's title bar is one with the top bar (the Mac,
+    /// under a Studio theme, from the start): the traffic lights stand in
+    /// the bar's left and the bar moves the window. Set once, as the
+    /// window is made.
+    in property <bool> unified-titlebar: false;
+    /// A press on the top bar's bare ground: the window is dragged.
+    callback drag-window();
     /// Ctrl+Q: a close asked, as the window's close button asks it
     /// (`window_fit`).
     callback quit-asked();
@@ -1518,6 +1526,10 @@ export component App inherits Window {
     in-out property <float> para-shadows: 0;
     in-out property <[float]> para-splits: [0.25, 0.5, 0.75];
     in-out property <string> curve-channel: "RGB";
+    /// How much of the frame as shown lies at each hue, 5° a bin from
+    /// red, the fullest 1 (`hues::hue_bins`): the color mixer's under
+    /// Studio (D22). None before a picture.
+    in property <[float]> picture-hues;
     in-out property <[float]> curve-rgb: [0, 0, 1, 1];
     in-out property <[float]> curve-red: [0, 0, 1, 1];
     in-out property <[float]> curve-green: [0, 0, 1, 1];
@@ -2349,6 +2361,11 @@ export component App inherits Window {
         root.turn-sliders-gone();
         Typing.lens-filter = false;
         LabelColumn.masks = root.shown-tab == "Masks";
+        // Under Studio the Info tab is the photo and its metadata alone:
+        // opened with it, since folding the one thing it holds hides it.
+        if (Theme.mac && root.shown-tab == "Info") {
+            root.collapsed-metadata = false;
+        }
     }
     changed crop-order => { root.turn-sliders-gone(); }
     in-out property <float> geo-vertical: 0;
@@ -2793,6 +2810,10 @@ export component App inherits Window {
     in-out property <string> camera-profile: "embedded";
     in property <[ProfileRow]> camera-profile-rows;
     in property <string> camera-profile-note;
+    /// The profiles' folder while there is no profile in it, for the
+    /// Studio themes' short note and its link; empty otherwise.
+    in property <string> camera-profile-folder;
+    callback camera-profile-folder-opened();
     in property <string> camera-profile-warning;
     in property <bool> camera-profiles-any;
     // Every camera's profiles listed: a view of the list, kept in the
@@ -3971,11 +3992,12 @@ export component App inherits Window {
     // thumb still keeps off the frames.
     out property <length> strip-h: root.strip-hidden ? 0px : root.strip-pad + root.strip-cell-h + root.strip-foot;
     /// Filmstrip header bar height; collapses with the strip.
-    out property <length> strip-head-h: root.strip-hidden ? 0px : 34px;
+    /// None under Studio, whose toolbar shows and hides the strip.
+    out property <length> strip-head-h: root.strip-hidden || Theme.mac ? 0px : 34px;
     /// Combined height of the filmstrip and its header bar.
     out property <length> strip-room: root.strip-h + root.strip-head-h;
     /// Bottom expand handle height when the filmstrip is hidden.
-    out property <length> edge-b: root.strip-hidden && !root.lightbox ? Theme.edge-handle : 0px;
+    out property <length> edge-b: root.strip-hidden && !root.lightbox && !Theme.mac ? Theme.edge-handle : 0px;
     callback recent-cleared();
     pure function all-hidden() -> bool {
         return root.left-hidden && root.right-hidden && root.strip-hidden;
@@ -4031,12 +4053,16 @@ export component App inherits Window {
             && (root.tab-kept.left || root.tab-kept.right || root.tab-kept.strip));
     /// Left edge of the main body: the module strip, plus the left edge
     /// handle while the panel is hidden (none in the lightbox).
-    out property <length> edge-l: root.foot-l + (root.left-hidden && !root.lightbox ? Theme.edge-handle : 0px);
+    out property <length> edge-l: root.foot-l + (root.left-hidden && !root.lightbox && !Theme.mac ? Theme.edge-handle : 0px);
     /// Left edge of the filmstrip: module strip only (the left handle stops above the filmstrip).
-    out property <length> foot-l: root.chrome-away ? 0px : Theme.sidebar-strip;
-    out property <length> edge-r: root.chrome-away ? 0px : Theme.sidebar-strip;
+    /// Under Studio no strips: its toolbar has the workspaces and the
+    /// panes' switches, and the right pane Develop's tools (note studio-themes-and-their-tokens).
+    out property <length> foot-l: root.chrome-away || Theme.mac ? 0px : Theme.sidebar-strip;
+    out property <length> edge-r: root.chrome-away || Theme.mac ? 0px : Theme.sidebar-strip;
     /// Top bar height; the side strips and body start below it.
-    out property <length> top-h: root.chrome-away ? 0px : Theme.top-bar;
+    /// Under Studio the bar is the Mac toolbar, the title bar's height
+    /// and the traffic lights' place.
+    out property <length> top-h: root.chrome-away ? 0px : Theme.mac ? Theme.toolbar-height : Theme.top-bar;
     /// What Tab put away and will bring back. Rust holds the rule
     /// (`panes.rs`).
     property <Panes> tab-kept;
@@ -5233,6 +5259,21 @@ export component App inherits Window {
                             if (!root.sheet-open()) { root.sync-quick-asked(); }
                         }
                     }
+                    // Under Studio Develop's tools under the scopes, where
+                    // the other themes have the strip at the window's edge.
+                    if Theme.mac && root.workspace == "develop" && !root.frozen: HorizontalLayout {
+                        padding-left: Theme.inset-panel;
+                        padding-right: Theme.inset-panel;
+                        padding-bottom: Theme.space-2;
+                        StudioTools {
+                            entries: root.develop-tools;
+                            foot: root.develop-tool-foot;
+                            dots: root.develop-tool-dots;
+                            absent: root.film-shown ? "" : "film";
+                            lit: root.tool-lit;
+                            chosen(id) => { root.tool-chosen(id); keys.focus(); }
+                        }
+                    }
                 }
                 if root.frozen && root.selected >= 0: HorizontalLayout {
                     padding-left: Theme.space-1;
@@ -5741,6 +5782,8 @@ export component App inherits Window {
                                     camera-profile <=> root.camera-profile;
                                     camera-profile-rows: root.camera-profile-rows;
                                     camera-profile-note: root.camera-profile-note;
+                                    camera-profile-folder: root.camera-profile-folder;
+                                    camera-profile-folder-opened => { root.camera-profile-folder-opened(); }
                                     camera-profile-warning: root.camera-profile-warning;
                                     camera-profiles-any: root.camera-profiles-any;
                                     camera-profiles-all <=> root.camera-profiles-all;
@@ -5854,6 +5897,7 @@ export component App inherits Window {
                                     reset-live: root.section-resets.mixer;
                                     reset-clicked => { root.section-reset(section); }
                                     collapsed-mixer <=> root.collapsed-mixer;
+                                    hues: root.picture-hues;
                                     opened-alone => { root.alone-with-masks(); }
                                     picking <=> root.picking;
                                     pick-started(a) => { root.pick-started(a); }
@@ -6701,7 +6745,7 @@ export component App inherits Window {
             root.aspect-settle-due = true;
         }
     }
-    if root.strip-hidden && !root.lightbox: bottom-strip := EdgeStrip {
+    if root.strip-hidden && !root.lightbox && !Theme.mac: bottom-strip := EdgeStrip {
         x: root.foot-l;
         y: root.height - root.edge-b;
         width: root.width - root.foot-l - root.edge-r;
@@ -6993,8 +7037,8 @@ export component App inherits Window {
         }
         VerticalLayout {
         // The panel's head: the module's name and, last, the button
-        // that shuts the panel.
-        SideHead {
+        // that shuts the panel. Under Studio none: the toolbar shuts it.
+        if !Theme.mac: SideHead {
             title: root.workspace == "develop" ? @tr("DEVELOP") : @tr("LIBRARY");
             // Library's way to a folder, left of the collapse.
             if root.workspace != "develop": left-open := PanelButton {
@@ -7573,7 +7617,7 @@ export component App inherits Window {
     // strip, from the top bar down to the filmstrip. Open, the panel
     // shuts from its head. Drawn before the strips, so their hover
     // cards, which reach out over it, stay on top.
-    if root.left-hidden && !root.lightbox: left-handle := EdgeStrip {
+    if root.left-hidden && !root.lightbox && !Theme.mac: left-handle := EdgeStrip {
         x: root.foot-l;
         y: root.top-h;
         width: Theme.edge-handle;
@@ -7589,7 +7633,7 @@ export component App inherits Window {
     SidebarStrip {
         x: 0;
         y: root.top-h;
-        visible: !root.chrome-away;
+        visible: !root.chrome-away && !Theme.mac;
         width: root.foot-l;
         height: root.height - root.top-h;
         // Left module strip landmark for screen readers
@@ -7606,7 +7650,7 @@ export component App inherits Window {
     SidebarStrip {
         x: root.width - root.edge-r;
         y: root.top-h;
-        visible: !root.chrome-away;
+        visible: !root.chrome-away && !Theme.mac;
         width: root.edge-r;
         height: root.height - root.top-h;
         right: true;
@@ -7623,6 +7667,8 @@ export component App inherits Window {
     top-bar := TopBar {
         x: 0;
         y: 0;
+        draggable: Theme.mac && root.unified-titlebar;
+        drag => { root.drag-window(); }
         visible: !root.chrome-away;
         width: root.width;
         height: root.top-h;
@@ -7674,6 +7720,38 @@ export component App inherits Window {
             if (what == "guide") { root.guide-asked(); root.menu-done(); }
             if (what == "report") { root.report-asked(); root.menu-done(); }
         }
+    }
+    // Studio's toolbar over the bar's left and middle (note studio-themes-and-their-tokens).
+    if Theme.mac && !root.chrome-away: StudioBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.top-h;
+        unified-titlebar: root.unified-titlebar;
+        workspace: root.workspace;
+        left-hidden: root.left-hidden;
+        right-hidden: root.right-hidden;
+        strip-hidden: root.strip-hidden;
+        // The Library: the folder, its path under it. Develop: the frame
+        // and, light after it, its folder; under them what it was shot
+        // at and with, where the other themes have it at the panel's head.
+        title: root.workspace == "library" ? root.open-folder-name : root.file-name;
+        title-more: root.workspace == "library" ? "" : root.open-folder-name;
+        subtitle: root.workspace == "library" ? root.open-folder-path
+            : root.shot-exposure == "" ? root.shot-camera
+            : root.shot-camera == "" ? root.shot-exposure
+            : root.shot-exposure + "  ·  " + root.shot-camera;
+        undo-shown: root.workspace == "develop";
+        can-undo: root.can-undo && !root.frozen;
+        can-redo: root.can-redo && !root.frozen;
+        right-room: top-bar.right-room;
+        undo => { root.undo-edit(); keys.focus(); }
+        redo => { root.redo-edit(); keys.focus(); }
+        settings => { root.settings-asked(); }
+        workspace-picked(w) => { root.workspace-asked(w); keys.focus(); }
+        left-toggled => { root.left-hidden = !root.left-hidden; root.panes-by-hand(true, false, false); keys.focus(); }
+        right-toggled => { root.right-hidden = !root.right-hidden; root.panes-by-hand(false, true, false); keys.focus(); }
+        strip-toggled => { root.strip-hidden = !root.strip-hidden; root.panes-by-hand(false, false, true); keys.focus(); }
     }
     // An outcome with nothing wrong in it goes by itself.
     Timer {
