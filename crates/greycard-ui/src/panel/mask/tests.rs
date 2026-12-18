@@ -1624,7 +1624,7 @@ fn a_sky_comes_from_its_button_and_takes_picks() {
         assert!(st.develop.placing.is_none());
     }
     assert_eq!(app.get_component_kind(), "Sky");
-    assert_eq!(app.get_status(), "finding the sky");
+    assert_eq!(app.get_status(), "finding the sky...");
 
     app.invoke_add_shape("Sky".into(), "Add".into());
     assert_eq!(app.get_placing(), "Sky");

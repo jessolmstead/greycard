@@ -1115,6 +1115,8 @@ impl State {
                 choosing: None,
                 part_pending: None,
                 landscape_pending: None,
+                people_asked: false,
+                landscape_asked: false,
                 landscape_offer: None,
                 part_asks: HashMap::new(),
                 part_dismissed: Default::default(),
