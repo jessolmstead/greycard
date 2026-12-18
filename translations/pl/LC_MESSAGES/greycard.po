@@ -5080,9 +5080,8 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "Balans bieli z neutralnego obszaru: pipeta"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
+msgid "Toggle Masks panel"
 msgstr ""
-"Nowa maska z gradientem liniowym, umieszczonym następnym przeciągnięciem"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
@@ -9035,10 +9034,6 @@ msgstr ""
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "{name} could not be fetched: {message}"
 msgstr "nie udało się pobrać {name}: {message}"
-
-#: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "maluj; przewijaj, by zmienić rozmiar; Esc kończy"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"

@@ -321,7 +321,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Shift+E | Effects: vignette, grain, bloom, halation, diffusion, and lens blur, and back |
 | Shift+F | Film: the negative and the paper it is printed on, and back |
 | W | White balance from a neutral patch: the pipette |
-| M | New mask with a Linear, placed by the next drag |
+| M | Toggle Masks panel |
 | Shift+M | New mask with a Radial, placed by the next drag |
 | [ ] | Brush size, smaller and bigger |
 | Shift+[ Shift+] | Brush feather, less and more |

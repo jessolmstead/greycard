@@ -462,11 +462,7 @@ pub(crate) const TABLE: &[Group] = &[
                 &["W"],
                 marked::tr!("White balance from a neutral patch: the pipette"),
             ),
-            act(
-                "linear-mask",
-                &["M"],
-                marked::tr!("New mask with a Linear, placed by the next drag"),
-            ),
+            act("masks-panel", &["M"], marked::tr!("Toggle Masks panel")),
             act(
                 "radial-mask",
                 &["Shift+M"],
@@ -863,6 +859,7 @@ impl Keymap {
     pub(crate) fn from_saved(saved: &BTreeMap<String, String>) -> Self {
         let mut map = Self::default();
         for (id, text) in saved {
+            let id = renamed(id);
             let taken = if text.trim().is_empty() {
                 map.clear(id)
             } else {
@@ -1468,6 +1465,18 @@ fn log_conflicts(map: &Keymap) {
             others.join("; ")
         );
     }
+}
+
+/// Legacy action ids from older settings files mapped to their current ids.
+/// If both exist in settings, the current id takes precedence.
+const RENAMED: &[(&str, &str)] = &[("linear-mask", "masks-panel")];
+
+/// Resolve a potentially legacy action id to its current id in `TABLE`.
+fn renamed(id: &str) -> &str {
+    RENAMED
+        .iter()
+        .find(|(old, _)| *old == id)
+        .map_or(id, |(_, new)| *new)
 }
 
 /// The bindings settings.json keeps, put in force and on both sheets.

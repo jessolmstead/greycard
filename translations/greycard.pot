@@ -4847,7 +4847,7 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
+msgid "Toggle Masks panel"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -8394,10 +8394,6 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "{name} could not be fetched: {message}"
-msgstr ""
-
-#: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs

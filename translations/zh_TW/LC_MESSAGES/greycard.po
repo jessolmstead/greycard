@@ -4939,8 +4939,8 @@ msgid "White balance from a neutral patch: the pipette"
 msgstr "從中性色塊取白平衡：滴管"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "New mask with a Linear, placed by the next drag"
-msgstr "新增線性漸層遮色片，由下一次拖曳放置"
+msgid "Toggle Masks panel"
+msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "New mask with a Radial, placed by the next drag"
@@ -8472,10 +8472,6 @@ msgstr "無法取得 GPU 主體模型（{message}）；改為提供原始模型"
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "{name} could not be fetched: {message}"
 msgstr "無法取得 {name}：{message}"
-
-#: crates/greycard-ui/src/panel/mask.rs
-msgid "paint; scroll for size; Esc to finish"
-msgstr "繪製；捲動以調整大小；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "click to add, right-click to exclude, or drag a box; Esc to finish"
