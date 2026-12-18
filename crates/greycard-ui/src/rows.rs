@@ -2142,7 +2142,10 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     let next = FromRow::of(row);
     let edited = from.edited != next.edited || from.versions != next.versions;
     let rewritten = from.sidecar != next.sidecar || from.develop_key != next.develop_key;
-    let turned = from.turns != next.turns || edited || from.exported != next.exported;
+    let turned = from.turns != next.turns
+        || edited
+        || from.exported != next.exported
+        || from.edit_marks != next.edit_marks;
     *from = next;
     // Whether each cell shows an edit, and under what key, as the row
     // now says.
@@ -3311,6 +3314,7 @@ mod camera_frames {
             camera_stars: None,
             camera_words: None,
             gcd: false,
+            marks: Default::default(),
         }
     }
 

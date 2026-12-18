@@ -4470,6 +4470,8 @@ pub(crate) struct Summary {
     pub(crate) turns: u8,
     /// The sidecar records an export.
     pub(crate) exported: bool,
+    /// Crop and learned-denoise flags from the parsed edit (default if unread).
+    pub(crate) marks: crate::EditMarks,
     /// The edit's learned blend when the sidecar has an edit to read it
     /// from, judged against the frame's ISO when the row is written
     /// (`edited` leaves it out).
@@ -4510,6 +4512,8 @@ pub(crate) struct VersionSummary {
     pub(crate) made: u64,
     pub(crate) edited: bool,
     pub(crate) exported: bool,
+    /// Crop and learned-denoise flags from the version's edit.
+    pub(crate) marks: crate::EditMarks,
     /// The version's learned blend, judged at the write as version 0's.
     pub(crate) blend: Option<f32>,
     pub(crate) develop_key: Option<u64>,
@@ -4911,6 +4915,17 @@ fn summary_of(
             // Each version as the editor shows it, as version 0 is.
             // One whose masks wait on the frame's shape is no picture to
             // key, and something is in it.
+            // Derive edit marks before `line.ready()` drops edits whose masks still wait on
+            // frame geometry, matching version 0 and `frame_edit_marks`.
+            let marks = if v.current.is_some() {
+                sidecar
+                    .line(Some(&v.id))
+                    .map(|line| crate::EditMarks::of(line.current()))
+                    .or_else(|| v.current.as_ref().map(crate::EditMarks::of))
+                    .unwrap_or_default()
+            } else {
+                crate::EditMarks::default()
+            };
             if v.current.is_some()
                 && let Some(line) = sidecar.line(Some(&v.id))
             {
@@ -4931,6 +4946,7 @@ fn summary_of(
                     None => edited.then_some(0),
                 },
                 blend: v.current.as_ref().map(|c| c.noise.learned_strength),
+                marks,
                 uncropped: v
                     .current
                     .as_ref()
@@ -4950,6 +4966,11 @@ fn summary_of(
         })
         .collect();
     let (camera_stars, camera_words) = kept(got.into_inner());
+    let marks = if p.current.is_some() {
+        crate::EditMarks::of(sidecar.current())
+    } else {
+        crate::EditMarks::default()
+    };
     // Said of an edit read; the mark of one unread takes no frame.
     let uncropped = p.current.is_some() && sidecar.current().geometry.crop.is_none();
     let by_ratio = matches!(
@@ -4960,6 +4981,7 @@ fn summary_of(
         meta: sidecar.meta,
         edited,
         exported: p.exported,
+        marks,
         blend: p.current.as_ref().map(|c| c.noise.learned_strength),
         turns: crate::pack_turns(sidecar.line.current().geometry.shown_turns(sidecar.turn)),
         develop_key,
@@ -5020,7 +5042,7 @@ fn write_meta(tx: &Transaction<'_>, id: i64, seen: Seen<'_>) -> Result<()> {
         "UPDATE files SET sidecar = ?, sidecar_hash = ?, sidecar_mtime = ?, rating = ?, \
          flag = ?, label = ?, keywords = ?, edited = ?, turns = ?, exported = ?, \
          develop_key = ?, shift = ?, camera_stars = COALESCE(?, camera_stars), \
-         camera_words = COALESCE(?, camera_words) WHERE id = ?",
+         camera_words = COALESCE(?, camera_words), edit_marks = ? WHERE id = ?",
     )?
     .execute(params![
         sidecar.and_then(|s| s.path.as_deref().map(path_bytes)),
@@ -5040,6 +5062,7 @@ fn write_meta(tx: &Transaction<'_>, id: i64, seen: Seen<'_>) -> Result<()> {
             .camera_words
             .as_ref()
             .map(|w| serde_json::to_string(w).unwrap_or_else(|_| "{}".into())),
+        summary.marks.pack(),
         id
     ])?;
     tx.prepare_cached("DELETE FROM keywords WHERE file = ?")?
@@ -5081,7 +5104,7 @@ fn write_versions(
         .execute(params![id])?;
     let mut insert = tx.prepare_cached(
         "INSERT OR IGNORE INTO versions (file, version, name, made, position, edited, \
-         exported, develop_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+         exported, develop_key, edit_marks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
     for (position, v) in versions.iter().enumerate() {
         let edited = v.edited || v.blend.is_some_and(|b| !crate::blend_is_default(b, iso));
@@ -5095,6 +5118,7 @@ fn write_versions(
             i64::from(v.exported),
             v.develop_key
                 .map(|k| framed(k, v.uncropped, v.by_ratio, camera) as i64),
+            v.marks.pack(),
         ])?;
     }
     Ok(())
@@ -8429,6 +8453,8 @@ pub(crate) mod tests {
                      ALTER TABLE files DROP COLUMN camera_words; \
                      ALTER TABLE files DROP COLUMN style_recipe; \
                      ALTER TABLE files DROP COLUMN bracket; ALTER TABLE files DROP COLUMN shot; \
+                     ALTER TABLE files DROP COLUMN edit_marks; \
+                     ALTER TABLE versions DROP COLUMN edit_marks; \
                      PRAGMA user_version = 21;",
                 )
                 .unwrap();
@@ -13196,6 +13222,105 @@ pub(crate) mod tests {
         assert_eq!(others, ["a7.tif", "r6.tif"]);
         // The other files have none.
         assert!(version_rows(&lib, &dir, &dir.join("a7.tif")).is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Index rows store crop and learned-denoise flags for both the file and its versions.
+    #[test]
+    fn edit_marks_are_stored_on_file_and_version_rows() {
+        let _held = lens_name_held();
+        let dir = scratch("edit-marks");
+        let (r5, r6, _a7) = shoot(&dir);
+        let mut cropped = greycard_edit::Edit::for_picture();
+        cropped.geometry.crop = Some(greycard_edit::geometry::Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+        });
+        let mut cleaned = greycard_edit::Edit::for_picture();
+        cleaned.noise.enabled = true;
+        cleaned.noise.learned = greycard_edit::Learned::Fast;
+        // Create a denoised version, then replace the file's own edit with a crop.
+        let mut s = Sidecar {
+            line: greycard_edit::Line::of(cleaned, 0).unwrap(),
+            ..Sidecar::default()
+        };
+        let clean = s.new_version(None, Some("Clean")).unwrap();
+        assert!(s.record(cropped));
+        s.save(&r5).unwrap();
+        let mut lit = greycard_edit::Edit::for_picture();
+        lit.light.exposure = 0.5;
+        Sidecar {
+            line: greycard_edit::Line::of(lit, 0).unwrap(),
+            ..Sidecar::default()
+        }
+        .save(&r6)
+        .unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let marks = |cropped, denoised| crate::EditMarks { cropped, denoised };
+        assert_eq!(row_of(&lib, &r5).marks, marks(true, false));
+        let versions = version_rows(&lib, &dir, &r5);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].id, clean);
+        assert_eq!(versions[0].marks, marks(false, true));
+        assert_eq!(row_of(&lib, &r6).marks, marks(false, false));
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Upgrading from schema 35 adds `edit_marks` to `files` and `versions` and re-indexes sidecars once.
+    #[test]
+    fn schema_35_migration_adds_and_backfills_edit_marks() {
+        let _held = lens_name_held();
+        let dir = scratch("edit-marks-35");
+        let (r5, _r6, _a7) = shoot(&dir);
+        let mut cleaned = greycard_edit::Edit::for_picture();
+        cleaned.noise.enabled = true;
+        cleaned.noise.learned = greycard_edit::Learned::Fast;
+        let mut cropped = greycard_edit::Edit::for_picture();
+        cropped.geometry.angle = 2.0;
+        let mut s = Sidecar {
+            line: greycard_edit::Line::of(cleaned, 0).unwrap(),
+            ..Sidecar::default()
+        };
+        let clean = s.new_version(None, Some("Clean")).unwrap();
+        assert!(s.record(cropped));
+        s.save(&r5).unwrap();
+        let db = dir.join("library.sqlite");
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&dir, &mut quiet()).unwrap();
+            assert!(row_of(&lib, &r5).marks.cropped);
+            assert!(version_rows(&lib, &dir, &r5)[0].marks.denoised);
+            // Simulate a schema 35 database without edit_marks.
+            lib.conn
+                .execute_batch(
+                    "ALTER TABLE files DROP COLUMN edit_marks;
+                     ALTER TABLE versions DROP COLUMN edit_marks;
+                     PRAGMA user_version = 35;",
+                )
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        assert!(!row_of(&lib, &r5).marks.cropped, "not filled yet");
+        assert!(
+            !version_rows(&lib, &dir, &r5)[0].marks.denoised,
+            "not filled yet"
+        );
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        assert!(row_of(&lib, &r5).marks.cropped, "filled by re-index");
+        let versions = version_rows(&lib, &dir, &r5);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].id, clean);
+        assert!(versions[0].marks.denoised, "version filled by re-index");
+        drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

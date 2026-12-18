@@ -125,7 +125,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 35;
+pub const SCHEMA_VERSION: i32 = 36;
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -496,6 +496,11 @@ const MIGRATIONS: &[(i32, &str)] = &[
         34,
         "UPDATE files SET lift = NULL WHERE lower(name) LIKE '%.dng';",
     ),
+    // Re-read sidecars once to populate `edit_marks` on `files` and `versions`.
+    (
+        35,
+        "UPDATE files SET sidecar_hash = NULL WHERE sidecar IS NOT NULL;",
+    ),
 ];
 
 /// The columns a step adds, by the version it steps from: added before
@@ -503,30 +508,31 @@ const MIGRATIONS: &[(i32, &str)] = &[
 /// step met again (a library a build of this schema wrote and an older
 /// one marked back) adds nothing twice. The steps before these add
 /// theirs in their statements.
-const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
-    (16, "camera_frame", "TEXT"),
-    (21, "lift", "REAL"),
-    (22, "camera_stars", "INTEGER"),
-    (23, "style_failed", "TEXT"),
-    (23, "exif_unread", "INTEGER"),
-    (24, "own_render", "INTEGER NOT NULL DEFAULT 0"),
-    (28, "camera_words", "TEXT"),
-    (32, "style_recipe", "TEXT"),
-    (33, "bracket", "TEXT"),
-    (33, "shot", "INTEGER"),
+const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
+    (16, "files", "camera_frame", "TEXT"),
+    (21, "files", "lift", "REAL"),
+    (22, "files", "camera_stars", "INTEGER"),
+    (23, "files", "style_failed", "TEXT"),
+    (23, "files", "exif_unread", "INTEGER"),
+    (24, "files", "own_render", "INTEGER NOT NULL DEFAULT 0"),
+    (28, "files", "camera_words", "TEXT"),
+    (32, "files", "style_recipe", "TEXT"),
+    (33, "files", "bracket", "TEXT"),
+    (33, "files", "shot", "INTEGER"),
+    (35, "files", "edit_marks", "INTEGER NOT NULL DEFAULT 0"),
+    (35, "versions", "edit_marks", "INTEGER NOT NULL DEFAULT 0"),
 ];
 
-/// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
-/// lacks it.
+/// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table.
 fn add_columns(tx: &rusqlite::Transaction<'_>, from: i32) -> rusqlite::Result<()> {
-    for (_, name, kind) in COLUMNS_ADDED.iter().filter(|(v, ..)| *v == from) {
+    for (_, table, name, kind) in COLUMNS_ADDED.iter().filter(|(v, ..)| *v == from) {
         let there: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = ?)",
-            [name],
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            [table, name],
             |r| r.get(0),
         )?;
         if !there {
-            tx.execute_batch(&format!("ALTER TABLE files ADD COLUMN {name} {kind};"))?;
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind};"))?;
         }
     }
     Ok(())
@@ -683,7 +689,8 @@ CREATE TABLE IF NOT EXISTS files (
     camera_words  TEXT,
     style_recipe  TEXT,
     bracket       TEXT,
-    shot          INTEGER
+    shot          INTEGER,
+    edit_marks    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -706,6 +713,7 @@ CREATE TABLE IF NOT EXISTS versions (
     edited      INTEGER NOT NULL DEFAULT 0,
     exported    INTEGER NOT NULL DEFAULT 0,
     develop_key INTEGER,
+    edit_marks  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (file, version)
 );
 "
@@ -787,11 +795,11 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     files.keywords, files.edited, files.turns, files.exported, files.iso, files.sidecar_hash, \
     files.develop_key, \
     (SELECT json_group_array(json_array(v.version, v.name, v.made, v.edited, v.exported, \
-     v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
+     v.develop_key, v.edit_marks) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
     files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
     files.lift, files.camera_stars, files.own_render, files.camera_words, \
-    files.sidecar IS NOT NULL";
+    files.sidecar IS NOT NULL, files.edit_marks";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -858,6 +866,43 @@ pub fn line_marks(
         || !line.current_exports.is_empty()
         || line.history.iter().any(|s| !s.exports.is_empty());
     (edited, exported)
+}
+
+/// Per-edit crop/straighten and learned-denoise flags stored in the index (`edit_marks`)
+/// so thumbnails can display them before the sidecar is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditMarks {
+    /// True when the edit crops or straightens the frame.
+    pub cropped: bool,
+    /// True when learned denoise is active.
+    pub denoised: bool,
+}
+
+impl EditMarks {
+    /// Derive marks from `edit`.
+    pub fn of(edit: &greycard_edit::Edit) -> Self {
+        let g = &edit.geometry;
+        let crops = g
+            .crop
+            .is_some_and(|c| c.x > 1e-3 || c.y > 1e-3 || c.w < 0.999 || c.h < 0.999);
+        EditMarks {
+            cropped: crops || g.angle.abs() > 1e-3,
+            denoised: edit.noise.tier().is_some(),
+        }
+    }
+
+    /// Pack into the `edit_marks` bitmask column.
+    pub(crate) fn pack(self) -> i64 {
+        i64::from(self.cropped) | (i64::from(self.denoised) << 1)
+    }
+
+    /// Unpack from the `edit_marks` bitmask column.
+    pub(crate) fn unpack(bits: i64) -> Self {
+        EditMarks {
+            cropped: bits & 1 != 0,
+            denoised: bits & 2 != 0,
+        }
+    }
 }
 
 /// The index, open.
@@ -1330,6 +1375,8 @@ pub struct RowMeta {
     /// sidecar out of reach must not lose. A pass that cannot look at
     /// the `.gcd` leaves it as it was (`index::sidecar_of`).
     pub gcd: bool,
+    /// Crop and learned-denoise flags for the file's edit.
+    pub marks: EditMarks,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -1348,6 +1395,8 @@ pub struct VersionRow {
     pub exported: bool,
     /// As [`RowMeta::develop_key`], of the version's edit.
     pub develop_key: Option<u64>,
+    /// Crop and learned-denoise flags for this version's edit.
+    pub marks: EditMarks,
 }
 
 /// The `versions` column of [`META_COLUMNS`]: a JSON array of arrays,
@@ -1371,6 +1420,7 @@ fn version_rows(json: Option<String>) -> Vec<VersionRow> {
                 edited: a.get(3)?.as_i64().unwrap_or(0) != 0,
                 exported: a.get(4)?.as_i64().unwrap_or(0) != 0,
                 develop_key: a.get(5)?.as_i64().map(|k| k as u64),
+                marks: EditMarks::unpack(a.get(6).and_then(|m| m.as_i64()).unwrap_or(0)),
             })
         })
         .collect()
@@ -3478,6 +3528,7 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
             .get::<_, Option<String>>(from + 22)?
             .map(|j| Box::new(words_of_column(&j))),
         gcd: row.get::<_, i64>(from + 23)? != 0,
+        marks: EditMarks::unpack(row.get(from + 24)?),
     })
 }
 
