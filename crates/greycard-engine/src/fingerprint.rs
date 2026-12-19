@@ -97,7 +97,9 @@ fn of_set(settings: &Settings, build: &str) -> String {
         quality,
         long_edge,
         space,
-        embed_profile,
+        // What is written, not what the switch says: off writes no
+        // profile only in sRGB (`Settings::embeds_profile`).
+        embed_profile: _,
         sharpen,
         metadata,
         border,
@@ -116,7 +118,7 @@ fn of_set(settings: &Settings, build: &str) -> String {
         }
         Output::Unusable { path, .. } => h.text("unusable", &path.to_string_lossy()),
     }
-    h.flag("embed", *embed_profile);
+    h.flag("embed", settings.embeds_profile());
     h.text("sharpen", sharpen.name());
     h.text("metadata", metadata.name());
     match border {
@@ -500,6 +502,60 @@ mod tests {
             assert_ne!(*print, base, "{what}");
         }
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The fingerprint holds the profile as written: in a space but
+    /// sRGB the switch's off writes it all the same, so off and on are
+    /// one file there (and a file written before without it is written
+    /// again); in sRGB they are two.
+    #[test]
+    fn the_fingerprint_takes_the_profile_as_written() {
+        let build = "0.12.0 (1111111)";
+        let embed = |space: greycard_render::export::Space, on: bool| {
+            of_set(
+                &Settings {
+                    space: space.into(),
+                    embed_profile: on,
+                    ..Settings::default()
+                },
+                build,
+            )
+        };
+        use greycard_render::export::Space;
+        // sRGB's prints as they were before the rule (94376f17e^), on
+        // and off: no sRGB export is written again. They hold the
+        // version (`SOFTWARE`) and the process, which a bump of either
+        // changes for every print alike, so they are held at the ones
+        // they were taken at: 9's before the rule, 10's when the
+        // process was raised, and 11's when it was raised again.
+        let pins = match greycard_edit::PROCESS {
+            9 => Some((
+                "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373",
+                "33817f1e5f9f3fae1b598b179c3ac3bb772bfbcbedbe46d64f78be767963b294",
+            )),
+            10 => Some((
+                "34ad29bf435ba24f8fa4c08145db09234bd74c6457e0818285282ab4e68966ca",
+                "eab6429e76e7566abc58775933a0fda61e28785e415d91ab153a1397eb707ae3",
+            )),
+            11 => Some((
+                "a371bebc7e3934f26cf5a61116438ffa5051e360700285aaa6eaee57eabb0b28",
+                "86597d3d74a5e2d3994fc6d75d28ffebff8a7661206a122242096b13b3b2dd0f",
+            )),
+            _ => None,
+        };
+        if greycard_render::export::SOFTWARE == "greycard 0.14.1"
+            && let Some((on, off)) = pins
+        {
+            assert_eq!(embed(Space::Srgb, true), on);
+            assert_eq!(embed(Space::Srgb, false), off);
+        }
+        for space in Space::ALL.into_iter().chain(Space::GREY) {
+            if space == Space::Srgb {
+                assert_ne!(embed(space, false), embed(space, true));
+            } else {
+                assert_eq!(embed(space, false), embed(space, true), "{}", space.name());
+            }
+        }
     }
 
     /// Another commit of the same version, the lens database the worker

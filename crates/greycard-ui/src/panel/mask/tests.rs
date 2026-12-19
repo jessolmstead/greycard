@@ -4639,6 +4639,73 @@ fn esc_puts_a_shapes_handles_down_and_its_row_brings_them_back() {
     assert!(app.get_handles_down(), "the next Esc is the handles'");
 }
 
+/// With no tool in hand and the handles already down (or on a shape
+/// with no handles), Esc steps out of the chosen mask back to Global,
+/// staying on the Masks tab. A held repeat is ignored so putting a
+/// tool or the handles down does not skip straight to Global.
+#[test]
+fn esc_steps_out_of_a_mask_to_global() {
+    use crate::testing::press;
+    use slint::platform::{Key, WindowEvent};
+    let shape = Shape::Linear {
+        from: [0.5, 0.3],
+        to: [0.5, 0.45],
+    };
+    let (app, state, _worker, _base) = body_setup(shape.clone());
+    {
+        let st = state.borrow();
+        show_edit(&st, &st.develop.edit, &app, st.develop.target);
+    }
+    let esc = slint::SharedString::from(Key::Escape);
+    draw_handles(&app, &state, &shape);
+    app.set_mask_kind("Linear".into());
+    assert_eq!(app.get_target(), 1);
+
+    // First Esc puts handles down; a held repeat stays on the mask.
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert!(app.get_handles_down(), "first Esc put the handles down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc.clone() });
+
+    // Second Esc leaves the mask for Global, staying on the Masks tab.
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "second Esc stepped out to Global");
+    assert_eq!(state.borrow().develop.target, None);
+    assert_eq!(app.get_panel_tab(), "Masks");
+    assert!(!app.get_handles_down());
+
+    // A mask whose chosen shape has no handles exits on a single Esc.
+    app.invoke_target_changed(1);
+    assert_eq!(app.get_target(), 1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Subject".into());
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "single Esc left a handleless mask");
+
+    // Putting a tool down and holding Esc does not leave the mask either.
+    app.invoke_target_changed(1);
+    app.set_mask_handles(ModelRc::new(VecModel::default()));
+    app.set_mask_kind("Brush".into());
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert_eq!(app.get_placing(), "Brush");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: esc.clone() });
+    assert_eq!(app.get_placing(), "", "Esc put the brush down");
+    assert_eq!(app.get_target(), 1, "still on the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: esc.clone() });
+    assert_eq!(app.get_target(), 1, "repeat did not leave the mask");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: esc });
+    press(&app, Key::Escape);
+    assert_eq!(app.get_target(), 0, "next fresh Esc left the mask");
+}
+
 /// The view points of `shape`'s handles, as the render step draws
 /// them.
 fn draw_handles(app: &App, state: &Rc<Shared>, shape: &Shape) {
@@ -6030,4 +6097,122 @@ fn a_text_field_has_its_menu_and_its_cross() {
         "Sea",
         "the keys are still its own"
     );
+}
+
+/// How long the window takes over one move of a slider inside a mask
+/// of many brush strokes: the whole of `view_changed`, from the panel
+/// read to the save's timer set going, each mask of `STROKES` strokes
+/// of `POINTS` points. Two runs: one slider moved at every change (a
+/// drag, keys, the wheel), and two sliders in turn (each change another
+/// setting than the last), each `MOVES` times past `WARM`; and two
+/// sliders four moves in turn, a hand going between them within the
+/// rest. Not a check, a measure: ignored, and run by
+/// hand, in release, single-threaded so the runs do not share the CPU:
+///
+/// cargo nextest run --release -p greycard-ui --run-ignored only \
+///   -E 'test(a_move_in_a_mask_of_many_strokes_timed)' --no-capture
+#[test]
+#[ignore = "a measure, run by hand in release"]
+fn a_move_in_a_mask_of_many_strokes_timed() {
+    const STROKES: [usize; 4] = [10, 100, 1000, 3000];
+    const POINTS: usize = 50;
+    const WARM: usize = 20;
+    const MOVES: usize = 200;
+
+    let rest = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+        slint::platform::update_timers_and_animations();
+    };
+    // Median, 90th percentile, mean and max, in microseconds.
+    let summary = |mut us: Vec<f64>| {
+        us.sort_by(f64::total_cmp);
+        let at = |q: f64| us[((us.len() - 1) as f64 * q).round() as usize];
+        let mean = us.iter().sum::<f64>() / us.len() as f64;
+        (at(0.5), at(0.9), mean, *us.last().unwrap())
+    };
+    println!(
+        "{:>7} {:>11} {:>10} {:>10} {:>10} {:>10} {:>10}",
+        "strokes", "run", "median µs", "p90 µs", "mean µs", "max µs", "rest µs"
+    );
+    for strokes in STROKES {
+        let app = window(1);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        app.invoke_select(0);
+        app.set_panel_tab("Masks".into());
+        app.invoke_new_mask();
+        app.invoke_target_changed(1);
+        {
+            let mut st = state.borrow_mut();
+            let brush = Component {
+                shape: Shape::Brush {
+                    strokes: (0..strokes)
+                        .map(|s| greycard_edit::brush::Stroke {
+                            points: (0..POINTS)
+                                .map(|p| {
+                                    let t = (s * POINTS + p) as f32 * 0.618;
+                                    [t.sin().abs(), t.cos().abs()]
+                                })
+                                .collect(),
+                            radius: 0.02,
+                            feather: 0.5,
+                            flow: 1.0,
+                            op: Default::default(),
+                        })
+                        .collect(),
+                },
+                ..Component::default()
+            };
+            st.develop.edit.adjustments[0].mask.components = vec![brush];
+        }
+        // The mask recorded with its strokes, as a painted mask is.
+        app.set_exposure(0.05);
+        app.invoke_view_changed();
+        rest();
+        assert_eq!(
+            state.borrow().develop.edit.adjustments[0]
+                .mask
+                .components
+                .len(),
+            1
+        );
+        let mut value = 0.1f32;
+        let mut timed = |two: bool, warm: usize, moves: usize| {
+            let mut us = Vec::with_capacity(moves);
+            for i in 0..warm + moves {
+                value += 0.001;
+                if two && i % 2 == 1 {
+                    app.set_contrast(value);
+                } else {
+                    app.set_exposure(value);
+                }
+                let at = std::time::Instant::now();
+                app.invoke_view_changed();
+                let took = at.elapsed().as_secs_f64() * 1e6;
+                if i >= warm {
+                    us.push(took);
+                }
+            }
+            // The step the rest records, after the run.
+            let at = std::time::Instant::now();
+            rest();
+            (summary(us), at.elapsed().as_secs_f64() * 1e6)
+        };
+        for (name, two, warm, moves) in [
+            // First, on a short history, as a hand coming to the mask.
+            ("four turns", true, 0, 4),
+            ("one slider", false, WARM, MOVES),
+            ("two sliders", true, WARM, MOVES),
+        ] {
+            let ((median, p90, mean, max), rested) = timed(two, warm, moves);
+            println!(
+                "{strokes:>7} {name:>11} {median:>10.1} {p90:>10.1} {mean:>10.1} {max:>10.1} {rested:>10.1}"
+            );
+        }
+        let st = state.borrow();
+        let line = &st.sidecars[0];
+        let last = line.current().adjustments[0].mask.components.len();
+        assert_eq!(last, 1, "the strokes are in the recorded state");
+    }
 }

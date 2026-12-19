@@ -1818,28 +1818,34 @@ export component App inherits Window {
     in-out property <bool> halation-enabled: true;
     in-out property <bool> diffusion-enabled: true;
     in-out property <bool> lens-blur-enabled: false;
-    // The film simulation (`greycard_edit::Film`): its section shows only
-    // where the film data is on this machine; `film-acting` while it
-    // prints the picture, which takes the display curve's and the look's
-    // place, so those rest.
+    // The film simulation (`greycard_edit::Film`): its controls show
+    // only where the film data is on this machine, and its section
+    // offers the data's download in their place where the data can be
+    // offered (`film-offered`, the start's read of it answered);
+    // `film-acting` while it prints the picture, which takes the display
+    // curve's and the look's place, so those rest.
     in property <bool> film-available: false;
+    in property <bool> film-offered: false;
     in property <bool> film-known: true;
     in-out property <bool> film-enabled: false;
     // As the develop builds its stage: on a raw alone, with the data,
     // both stocks, and a base recorded or a match that did not fail.
     property <bool> film-acting: root.film-available && root.film-enabled && root.film-known && root.raw-input;
-    // The Film tab and its strip button are there only with the data
-    // and a raw.
-    out property <bool> film-shown: root.film-available && root.raw-input;
+    // The Film tab and its strip button are there only with a raw, and
+    // the data or its offer.
+    out property <bool> film-shown: (root.film-available || root.film-offered) && root.raw-input;
     in-out property <string> film-negative;
     in-out property <string> film-paper;
     in property <string> film-negative-name;
     in property <string> film-paper-name;
     in property <[MenuOption]> film-negatives;
     in property <[MenuOption]> film-papers;
+    // The film is a slide, scanned: no paper, its menu stands down.
+    in property <bool> film-scanned: false;
     in-out property <float> film-exposure: 0;
     in-out property <bool> film-halation: true;
     in-out property <bool> film-grain: true;
+    in-out property <string> film-filter: "none";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -2440,6 +2446,9 @@ export component App inherits Window {
     callback level-end(length, length, length, length);
     /// The Straighten button: the picture's dominant line leveled.
     callback straightened();
+    /// The PERSPECTIVE section's Auto button: the turn, the tilts, and
+    /// the shear set from the picture's own lines.
+    callback perspective-auto();
     /// A stroke of the perspective guide, its two ends. Those before
     /// the last are kept by Rust in source pixels, not here in view
     /// pixels: the view can zoom, pan or change file between strokes.
@@ -2609,7 +2618,7 @@ export component App inherits Window {
     // Follow global on to no offset.
     callback local-wb-slider-reset(string);
     in-out property <bool> denoise: false;
-    in-out property <float> denoise-strength: 1.5;
+    in-out property <float> denoise-strength: 1.0;
     // The learned denoiser's tier by name, "off" for the engine's own.
     in-out property <string> denoise-learned: "off";
     in property <[string]> denoise-tiers;
@@ -2723,21 +2732,30 @@ export component App inherits Window {
     in-out property <bool> lens-profile-on: true;
     in-out property <bool> lens-distortion: true;
     in-out property <bool> lens-ca: true;
-    // The frame's aberration is measured on its mosaic, and the
-    // profile's stands down: the switch has nothing to do.
+    // The frame's aberration can be measured on its mosaic: the
+    // automatic correction there, whatever the profile has.
     in property <bool> lens-ca-measured: false;
+    // The frame's file corrects its own shading (a DNG's gain maps).
+    in property <bool> lens-file-shading: false;
     in-out property <bool> lens-vignetting: true;
-    // Which corrections the profile picked has for the frame: a switch
-    // with nothing to apply stands down, its setting kept.
+    // Which corrections the profile picked has for the frame: Auto with
+    // nothing to apply cannot be picked, its setting kept.
     in property <bool> lens-has-distortion: true;
     in property <bool> lens-has-ca: true;
     in property <bool> lens-has-vignetting: true;
     in-out property <float> lens-manual: 0;
     in-out property <float> lens-ca-red: 0;
     in-out property <float> lens-ca-blue: 0;
+    // The aberration's corrections picked, auto or manual; empty for
+    // none picked, which is auto: the automatic one and the amounts.
+    in-out property <string> lens-ca-mode: "";
     in-out property <bool> lens-auto-scale: true;
     in-out property <float> lens-scale: 1;
     in-out property <bool> lens-defringe: false;
+    // Its hue windows shown: the window's, not the edit's.
+    in-out property <bool> lens-defringe-advanced: false;
+    in-out property <bool> lens-picker-open: true;
+    in-out property <bool> lens-picker-set: false;
     in-out property <float> lens-defringe-radius: 2;
     in-out property <float> lens-defringe-threshold: 13;
     // The two hue windows the pass is gated on: a center on the Oklab
@@ -2805,6 +2823,7 @@ export component App inherits Window {
     // The chosen profile carries a tone curve, and whether it renders
     // in the display curve's place (the edit's `camera.tone_curve`).
     in property <bool> camera-profile-has-curve;
+    in property <bool> camera-profile-own-render;
     in-out property <bool> camera-tone-curve;
     callback camera-profile-picked();
     callback camera-profile-group-toggled(string);
@@ -3099,6 +3118,12 @@ export component App inherits Window {
     /// viewport take a denser scrim, so they read on it as on black.
     property <bool> canvas-light: root.canvas-colors[root.canvas-choice].to-hsv().value > 0.5;
     callback canvas-changed();
+    /// The canvas's keys: 0 the next shade, 1 white and back, 2 black
+    /// and back (`panel::viewport::canvas_keyed`).
+    callback canvas-key(int);
+    /// The shade a white or black key goes back to, -1 for none: set
+    /// by those keys, let go of by any other choice of the canvas.
+    in-out property <int> canvas-back: -1;
     /// Picture pixels past 100% drawn as blocks, at whole zooms only;
     /// off, the view past 100% is smooth.
     in-out property <bool> actual-pixels: false;
@@ -3274,6 +3299,8 @@ export component App inherits Window {
     in property <ModelLine> film-data-line;
     in property <string> film-data-fetch-label: "";
     in property <bool> film-data-fetch-enabled: false;
+    // What the data is, as the FILM section says it in its offer.
+    in property <string> film-data-panel-purpose: "";
     callback film-data-fetch();
     // Where the models are kept: the folder's line, whether it is one
     // chosen (Use default shows), whether it can be changed now (no
@@ -3320,6 +3347,9 @@ export component App inherits Window {
     in property <[string]> export-profile-labels: [];
     callback export-profile-choose();
     in-out property <bool> export-embed: true;
+    /// The export's file is not sRGB, so its profile is written
+    /// whatever Embed profile says (deliver.rs `show_embed`).
+    in property <bool> export-embed-forced: false;
     in-out property <string> export-sharpen: "Standard";
     /// What an export does when a file of that name is already there.
     in-out property <string> export-on-exists: "Increment";
@@ -4377,6 +4407,16 @@ export component App inherits Window {
                 if (!e.repeat) { root.set-collapsed(); }
                 return accept;
             }
+            // The canvas's shades, wherever it is the surround: the
+            // Loupe, Develop, Compare, and the lightbox, not the grid,
+            // which has its own ground. Once for a held key.
+            if ((chord == "Shift+L" || chord == "Ctrl+B" || chord == "Ctrl+Shift+B")
+                && !root.sheet-open() && (!root.grid-open || root.lightbox)) {
+                if (!e.repeat) {
+                    root.canvas-key(chord == "Shift+L" ? 0 : chord == "Ctrl+B" ? 1 : 2);
+                }
+                return accept;
+            }
             // The lightbox: L in and out, Return to the loupe on the
             // frame chosen and Return, Escape or L back from there,
             // Escape out to the grid, G to the grid, plus and minus
@@ -4579,12 +4619,23 @@ export component App inherits Window {
                 if (!e.repeat) { root.import-stop(); }
                 return accept;
             }
-            // Last of Escape's: the chosen linear or radial's handles
-            // put down, so the picture is seen without them.
+            // The chosen linear or radial's handles put down, so the
+            // picture is seen without them.
             if (chord == "Esc" && !root.handles-down && root.mask-handles.length > 0
                 && (root.mask-kind == "Linear" || root.mask-kind == "Radial")
                 && !root.tool-in-hand() && !Typing.editing && !root.sheet-open() && !root.grid-open) {
                 root.handles-down = true;
+                return accept;
+            }
+            // Last of Escape's: with the handles away (or a shape with
+            // none), step out of the chosen mask back to Global, staying
+            // on the Masks tab. Held, one press at a time so putting a
+            // tool or the handles down does not jump straight to Global.
+            if (chord == "Esc" && root.target > 0 && root.panel-tab == "Masks"
+                && !root.tool-in-hand() && !root.menu-shown()
+                && !Typing.editing && Typing.boxes == 0
+                && !root.sheet-open() && !root.grid-open) {
+                if (!e.repeat) { root.target-changed(0); }
                 return accept;
             }
             // C, Lightroom's Compare key: from the grid, the lightbox,
@@ -6073,6 +6124,7 @@ export component App inherits Window {
                                     lens-distortion <=> root.lens-distortion;
                                     lens-ca <=> root.lens-ca;
                                     lens-ca-measured: root.lens-ca-measured;
+                                    lens-file-shading: root.lens-file-shading;
                                     lens-vignetting <=> root.lens-vignetting;
                                     lens-has-distortion: root.lens-has-distortion;
                                     lens-has-ca: root.lens-has-ca;
@@ -6080,9 +6132,13 @@ export component App inherits Window {
                                     lens-manual <=> root.lens-manual;
                                     lens-ca-red <=> root.lens-ca-red;
                                     lens-ca-blue <=> root.lens-ca-blue;
+                                    lens-ca-mode <=> root.lens-ca-mode;
                                     lens-auto-scale <=> root.lens-auto-scale;
                                     lens-scale <=> root.lens-scale;
                                     lens-defringe <=> root.lens-defringe;
+                                    lens-defringe-advanced <=> root.lens-defringe-advanced;
+                                    lens-picker-open <=> root.lens-picker-open;
+                                    lens-picker-set <=> root.lens-picker-set;
                                     lens-defringe-radius <=> root.lens-defringe-radius;
                                     lens-defringe-threshold <=> root.lens-defringe-threshold;
                                     lens-defringe-purple-center <=> root.lens-defringe-purple-center;
@@ -6343,6 +6399,7 @@ export component App inherits Window {
                                     geometry-changed => { root.geometry-changed(); }
                                     geometry-reset => { root.geometry-reset(); }
                                     guide-dropped => { root.guide-dropped(); }
+                                    perspective-auto => { root.perspective-auto(); }
                                     focus-keys => { keys.focus(); }
                                 }
                             }
@@ -6402,7 +6459,7 @@ export component App inherits Window {
                             }
                         }
                         // The Film tab: the film simulation, a raw's,
-                        // where its data is here (`film-shown`); one
+                        // where its data is here or offered (`film-shown`); one
                         // section for now, laid out as a stack so more
                         // can join it.
                         if root.shown-tab == "Film" && root.film-shown: film-stack := SectionStack {
@@ -6429,7 +6486,7 @@ export component App inherits Window {
                                     reorder-moved(x, y) => { film-stack.move(x, y); }
                                     reorder-ended(commit) => { return film-stack.end(commit); }
                                     one-of-panel: !root.grid-open;
-                                    has-reset: true;
+                                    has-reset: root.film-available;
                                     reset-live: root.section-resets.film;
                                     reset-clicked => { root.section-reset(section); }
                                     film-enabled <=> root.film-enabled;
@@ -6440,10 +6497,18 @@ export component App inherits Window {
                                     film-paper-name: root.film-paper-name;
                                     film-negatives: root.film-negatives;
                                     film-papers: root.film-papers;
+                                    film-scanned: root.film-scanned;
                                     film-exposure <=> root.film-exposure;
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
+                                    film-filter <=> root.film-filter;
                                     develop-changed => { root.develop-changed(); }
+                                    available: root.film-available;
+                                    data-line: root.film-data-line;
+                                    data-purpose: root.film-data-panel-purpose;
+                                    fetch-label: root.film-data-fetch-label;
+                                    fetch-enabled: root.film-data-fetch-enabled;
+                                    fetch => { root.film-data-fetch(); }
                                 }
                             }
                         }
@@ -8145,6 +8210,7 @@ export component App inherits Window {
         export-profile-labels: root.export-profile-labels;
         export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
+        export-embed-forced: root.export-embed-forced;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;

@@ -7,6 +7,7 @@ design note behind it.
 
 ### Interface
 
+- Resizing the window while the first photo develops no longer leaves letters missing from the interface until a restart (issue 737)
 - The filmstrip gains a bar with its source, a count, marks for the selection, and the filter, and shows under Library's grid. Thanks to @alanqchen (PR 650, [§926](https://github.com/jessolmstead/greycard/blob/master/docs/notes/926-the-filmstrip-bar.md))!
 - Moving diagonally into a submenu no longer closes it, it waits a moment before closing, and one opened by a click stays open. Thanks to @alanqchen (PR 649, [§930](https://github.com/jessolmstead/greycard/blob/master/docs/notes/930-submenu-aim-and-pinning.md))!
 - Library's filter sections stay open separately over the grid and over the Loupe and Compare, so opening them in the grid no longer covers the Loupe.
@@ -55,6 +56,7 @@ design note behind it.
 - The German translation was revised by a native speaker: over two hundred strings filled or corrected, and long lines shortened.
 - **Hide panel arrows until hovered** is gone from Settings, since no arrow floats over the picture anymore (PR 680).
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
+- Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
 
 ### Develop
 
@@ -65,6 +67,8 @@ design note behind it.
 - The vignette's center can be moved: press **Pick center** in the Vignette section and click the picture. Thanks to @jeffreycjohnson (PR 702, [§933](https://github.com/jessolmstead/greycard/blob/master/docs/notes/933-a-center-for-the-vignette.md))!
 - A held Detail slider at fit draws a reduced picture as it moves, so the drag keeps up on big frames. Thanks to @haecksenwerk (PR 683, [§934](https://github.com/jessolmstead/greycard/blob/master/docs/notes/934-a-held-detail-slider-draws-reduced.md))!
 - A DNG that states its own brightness (a phone's, a Leica's, a Pentax's, a converter's) opens at it, as Lightroom shows it; edits already made keep theirs (issue 532, [§931](https://github.com/jessolmstead/greycard/blob/master/docs/notes/931-a-dngs-own-brightness.md)).
+- A drone's or converter's DNG applies its own shading map and offers its tone curve, so it no longer opens flat and green; DNG previews are made again once (issue 422). Thanks to @Taaanos (PR 438, [§962](https://github.com/jessolmstead/greycard/blob/master/docs/notes/962-a-dngs-gain-map-after-the-demosaic-and-its-tone-curve-alone.md))!
+- **Vignetting** set to **Off** also leaves out a DNG's own shading map, so the frame shows as shot; the row offers **Auto** when the file has one.
 - One failed GPU readback no longer leaves the window developing on the CPU until a restart (issue 694).
 - X-Trans exports on Apple GPUs no longer show stray colored specks now and then (issue 666). Thanks to @aviyn (PR 697, [§929](https://github.com/jessolmstead/greycard/blob/master/docs/notes/929-mosaic-strips-end-on-whole-blocks.md))!
 - X-Trans frames get a fourth demosaic method, **mimizan**: fewer false color speckles than Markesteijn, slower, and run on the GPU where there is one. Thanks to @jeffreycjohnson (PRs 670 and 701, [§927](https://github.com/jessolmstead/greycard/blob/master/docs/notes/927-mimizans-x-trans-demosaic.md), [§935](https://github.com/jessolmstead/greycard/blob/master/docs/notes/935-mimizan-on-the-gpu.md))!
@@ -95,13 +99,21 @@ design note behind it.
   [§877](https://github.com/jessolmstead/greycard/blob/master/docs/notes/877-lens-blur-on-the-gpu.md)).
 - Bloom, Halation, and Diffusion are new effects: a lens's glow, a film's red fringe, and a mist filter's veil
   ([§874](https://github.com/jessolmstead/greycard/blob/master/docs/notes/874-bloom-halation-and-diffusion.md)).
-- Develop has a Film tab (Shift+F): a negative and the paper it is printed on, from spektrafilm's data, downloaded on request in Settings
+- Develop has a Film tab (Shift+F): a negative and the paper it is printed on, from spektrafilm's data, downloaded on request from the tab or Settings
   ([§917](https://github.com/jessolmstead/greycard/blob/master/docs/notes/917-the-film-tab-and-the-first-cuts-leftovers.md)).
+- The Film tab offers the slide films too (Velvia 100, Provia 100F, Ektachrome 100, Kodachrome 64), scanned with no paper
+  ([§953](https://github.com/jessolmstead/greycard/blob/master/docs/notes/953-the-films-slides-and-black-and-white.md)).
+- The Film tab has three black and white stocks, Double-X 5222, Tri-X Reversal 7266, and print film 2302, printed neutral; press Download again to get them
+- The Film tab's stock and paper menus group their stocks under headings: color negative, slide, black and white, paper, and print film
+  ([§958](https://github.com/jessolmstead/greycard/blob/master/docs/notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md)).
+- The Film tab has a **Filter** menu for a colored filter on the lens: yellow, orange, red, green, or blue
+  ([§955](https://github.com/jessolmstead/greycard/blob/master/docs/notes/955-a-filter-on-the-lens-and-a-neutral-black-and-white-print.md)).
 - A large fill over a plain backdrop or sky, as at a frame's corner, comes out as that smooth surface, without a ghost of what was removed; kept fills are made again once
   ([§943](https://github.com/jessolmstead/greycard/blob/master/docs/notes/943-a-deep-hole-over-a-smooth-surface.md)).
 - A Best fill wider than 4,096 pixels, as on a 100 MP frame, is made by the generative remove where it gave blurred blocks before
   ([§916](https://github.com/jessolmstead/greycard/blob/master/docs/notes/916-the-remove-for-a-window-of-any-size.md)).
 - On integrated graphics that share the machine's memory, the generative remove keeps to half of it and no longer runs the machine out
+- A generative remove could crash when its model was opened while another model ran on the GPU; the models now take turns ([§961](https://github.com/jessolmstead/greycard/blob/master/docs/notes/961-one-turn-at-a-time-on-the-models-device.md))
   ([§871](https://github.com/jessolmstead/greycard/blob/master/docs/notes/871-the-generative-remove-on-any-unified-memory.md)).
 - Moving a mask's Opacity no longer switches Show mask off; the mask's other sliders still do (issue 471).
 - In a build with `nikon-he`, a Nikon High Efficiency raw is decoded by the curve its own file states, and about ten times quicker
@@ -119,9 +131,21 @@ design note behind it.
   [§948](https://github.com/jessolmstead/greycard/blob/master/docs/notes/948-the-denoise-cache-read-in-one-pass.md))!
 - Developing a turned frame, or one with a camera profile, is faster: up to 45% off the move into the working space. Thanks to @jeffreycjohnson (PR 730,
   [§949](https://github.com/jessolmstead/greycard/blob/master/docs/notes/949-a-faster-move-into-the-working-space.md))!
+- Stepping back to a recent frame, or onto one developed ahead, no longer decodes its raw file again. Thanks to @Ragua1 (PR 740,
+  [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
+- The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
+  [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
+- The LENS section has a row for each lens fault with its own Auto, Manual, or Off, and chromatic aberration correction can be turned off. Thanks to @jeffreycjohnson (PR 732,
+  [§959](https://github.com/jessolmstead/greycard/blob/master/docs/notes/959-a-row-for-each-lens-fault.md))!
+- Saving an edit of the open frame holds up the next slider move for less time: its preview and thumbnails are shrunk on the graphics card first. Thanks to @jeffreycjohnson (PR 754,
+  [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
 
 ### Library
 
+- A DNG's thumbnail and preview read only the preview's part of the file, about a twentieth of it, which is quicker over a network share
+  ([§952](https://github.com/jessolmstead/greycard/blob/master/docs/notes/952-a-dngs-preview-read-by-its-pieces.md)).
+- A folder added to the library is indexed right away, ahead of the launch's re-check of large folders already known (issue 389)
+  ([§950](https://github.com/jessolmstead/greycard/blob/master/docs/notes/950-roots-never-walked-go-first.md)).
 - Thumbnails and previews made in the background wait their turn for memory, so a folder of very large scans no longer gets the editor killed (issue 328)
   ([§947](https://github.com/jessolmstead/greycard/blob/master/docs/notes/947-a-memory-gate-on-background-decodes.md)).
 - A frame whose sidecar this build cannot read develops under default settings instead of staying black, and keeps its warning. Thanks to @nickwoo (PR 691)!
@@ -165,6 +189,10 @@ design note behind it.
   [§919](https://github.com/jessolmstead/greycard/blob/master/docs/notes/919-persistent-date-sequences-for-import-names.md))!
 - On a network share, a picked frame shows its own preview at once, or an empty view, never another frame's picture (issues 615, 648).
 - A build with Nikon HE support indexes an HE frame from its head again, not the whole file (issue 716).
+- Removing a frame from the open collection, by the menu or **B**, moves on to the next frame, not back to the first (issue 742).
+- The jobs list keeps showing Index Photos while a slow network share's folders are still being read, instead of dropping the row early.
+- A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
+  [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 
 ### Camera match
 
@@ -188,6 +216,8 @@ design note behind it.
 
 ### Export
 
+- An export in a wide or grey color space always carries its profile, so it no longer looks flat elsewhere; **Embed profile** decides only for sRGB (issue 555)
+  ([§951](https://github.com/jessolmstead/greycard/blob/master/docs/notes/951-the-profile-always-embedded-outside-srgb.md)).
 - An **Export** button in the top bar opens quick JPEG exports, recent presets, and the Export menu from any module; Develop's **Export...** button is gone. Thanks to @alanqchen (PR 685, [§945](https://github.com/jessolmstead/greycard/blob/master/docs/notes/945-the-export-menu-in-the-top-bar.md))!
 - `greycard develop --dng` with `--ai-denoise` writes the learned denoiser's result into the DNG, where only the preview was denoised (issue 433). Thanks to @jcl4e (PR 413)!
 - A GPS position added to a frame's XMP sidecar by a geotagger, such as GeoSetter, goes into the export's GPS tags (issue 574)
@@ -207,6 +237,7 @@ design note behind it.
 
 - A panorama swept with the camera on its side is stitched, where it was refused as going over 360 degrees around (issue 681).
 - Two frames one above the other are laid flat or on a cylinder about their own turn, which changes such a panorama's shape a little.
+- Lining a merge's frames up is 8 to 15% quicker, with the same result. Thanks to @Ragua1 (PR 765, [§963](https://github.com/jessolmstead/greycard/blob/master/docs/notes/963-the-registration-warps-rows-out-of-the-closure.md))!
 
 ## 0.14.1, 2026-12-12
 

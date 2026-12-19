@@ -19,6 +19,7 @@ pub mod rawler_backend;
 mod sequence;
 mod sparse;
 pub mod style;
+pub(crate) mod tiff_budget;
 mod transparency;
 pub mod xmp_crop;
 
@@ -526,11 +527,15 @@ pub fn may_be_dng(path: &Path) -> bool {
 /// levels, 2026-11-19.
 /// 2: a monochrome plane's `FixBadPixelsConstant` and
 /// `FixBadPixelsList` repaired, before the masks' tap, 2026-11-24.
-pub const DNG_DECODE: &str = "dng-decode-2";
+/// 3: `OpcodeList3`'s gain maps applied after the demosaic, so a
+/// file's lens profile vignetting stands down, 2026-12-17; and with the
+/// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
+/// unreleased between the two, so one version.
+pub const DNG_DECODE: &str = "dng-decode-3";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:
 /// the names of the fills kept under them, for their removal.
-pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1"];
+pub const EARLIER_DNG_DECODES: &[&str] = &["linearization-1", "dng-decode-2"];
 
 /// Whether the file at `path` is of a kind [`camera_frame_path`] can
 /// find a frame in, by its name alone: what spares every other file a
@@ -975,6 +980,28 @@ pub fn dng_shape_from(
     file: impl std::io::Read + std::io::Seek,
 ) -> Result<rawler_backend::DngShape> {
     rawler_backend::dng_shape_from(file)
+}
+
+/// A DNG's preview found in its pieces from `file`, `len` bytes long,
+/// and the bytes read; `None` for a file read whole instead. A panic
+/// not caught (the fuzz target's); see
+/// `rawler_backend::dng_preview_in_pieces_from`.
+pub fn dng_preview_in_pieces_from(
+    file: impl std::io::Read + std::io::Seek,
+    len: u64,
+    want: rawler_backend::PreviewSize,
+) -> std::io::Result<(Option<rawler_backend::Preview>, u64)> {
+    rawler_backend::dng_preview_in_pieces_from(file, len, want)
+}
+
+/// The preview a raw's whole bytes give, as the preview read takes it
+/// from a file read whole: the one the pieces must match. A panic not
+/// caught (the fuzz target's).
+pub fn preview_whole_from(
+    bytes: &[u8],
+    want: rawler_backend::PreviewSize,
+) -> Result<Option<(image::RgbImage, Orientation)>> {
+    rawler_backend::preview_whole_from(bytes, want)
 }
 
 /// [`stance_path_unmapped`] without ever reading a raw whole: from its

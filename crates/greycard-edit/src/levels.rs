@@ -38,12 +38,7 @@ pub struct Level {
 pub const NEGATIVE_LEVEL: u32 = 24;
 
 /// The level of a linear gradient's curvature.
-///
-/// PLACEHOLDER (issue 512): the maintainer gives this number in the
-/// pull request. 29 is only the next free one, so the tables and their
-/// tests hold until then; it is said here alone, beside the fixtures of
-/// a newer build's files, which stand one past the highest level.
-pub const CURVATURE_LEVEL: u32 = 29;
+pub const CURVATURE_LEVEL: u32 = 31;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -201,6 +196,22 @@ pub const LEVELS: &[Level] = &[
         name: "look_lut.enabled",
         holds: |e| !e.look_lut.enabled && !e.look_lut.lut.is_none(),
     },
+    // 2026-12-16: a mode picked for the lateral aberration. An
+    // earlier build runs what the mode holds back, the aberration
+    // measured on the mosaic, and would drop the choice.
+    Level {
+        level: 29,
+        name: "Lens::ca_mode",
+        holds: |e| e.lens.ca_mode.is_some(),
+    },
+    // 2026-12-17: the file's own `ProfileToneCurve` on a DNG with no
+    // gain table map (`Edit::own_tone_curve`). A build at 29 draws the
+    // frame without it and would drop it.
+    Level {
+        level: 30,
+        name: "own_tone_curve",
+        holds: |e| e.own_tone_curve,
+    },
     // 2026-12-18: a linear gradient bent, in a mask switched off or not.
     // A build before it draws the gradient straight and would drop the
     // curvature. A straight one holds nothing.
@@ -213,6 +224,14 @@ pub const LEVELS: &[Level] = &[
                 .flat_map(|a| &a.mask.components)
                 .any(|c| c.shape.is_curved())
         },
+    },
+    // 2026-12-18: a filter in front of the film's lens, the film on or
+    // off. A build at 28 reads the edit without it, prints the frame
+    // unfiltered, and would drop it.
+    Level {
+        level: 32,
+        name: "film.filter",
+        holds: |e| e.film.filter != crate::LensFilter::None,
     },
 ];
 
@@ -443,6 +462,25 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
+    /// A filter in front of the film's lens holds level 32, the film on
+    /// or off; none holds nothing of it, and a film beside it only 21.
+    #[test]
+    fn a_film_filter_holds_level_32_on_or_off() {
+        let mut edit = Edit::default();
+        edit.film.enabled = true;
+        assert_eq!(write_floor([&edit]), 21);
+        for &f in crate::LensFilter::ALL {
+            edit.film.filter = f;
+            let want = if f == crate::LensFilter::None { 21 } else { 32 };
+            assert_eq!(write_floor([&edit]), want, "{f:?}");
+        }
+        edit.film.filter = crate::LensFilter::Red;
+        edit.film.enabled = false;
+        assert_eq!(write_floor([&edit]), 32);
+        let level = LEVELS.iter().find(|l| l.level == 32).unwrap();
+        assert!((level.holds)(&edit));
+    }
+
     /// An edit with a Depth shape, switched off or not, holds level 12,
     /// and with a Roughness besides still 12; one without holds less.
     #[test]
@@ -538,6 +576,20 @@ mod tests {
         edit.camera.tone_curve = true;
         edit.camera.profile = crate::camera::ProfileChoice::Named("Natural".into());
         assert!(write_floor([&edit]) < 17);
+    }
+
+    /// An embedded DNG's own tone curve (without a gain table map) holds
+    /// level 30 and counts as a develop.
+    #[test]
+    fn the_files_own_tone_curve_holds_level_30() {
+        let mut edit = Edit {
+            own_tone_curve: true,
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), 30);
+        assert!(!edit.develops_as(&Edit::default()));
+        edit.own_tone_curve = false;
+        assert!(write_floor([&edit]) < 30);
     }
 
     #[test]

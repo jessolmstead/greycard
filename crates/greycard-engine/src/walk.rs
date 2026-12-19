@@ -23,7 +23,7 @@ use greycard_core::develop::retouch::Region;
 use greycard_core::develop::sharpen::{
     SharpenOptions, SharpenStats, sharpen_delta, sharpen_with_delta, sharpen_with_mask,
 };
-use greycard_core::develop::warp::{WarpPlacement, apply_warps};
+use greycard_core::develop::warp::apply_post_ops;
 use greycard_core::develop::xtrans::Passes;
 use greycard_core::develop::{
     self as core_develop, DemosaicMethod, DevelopSettings, Prepared, demosaic_prepared_until,
@@ -208,8 +208,9 @@ pub struct Meta {
     /// dithered (`export::Settings::dither`).
     pub eight_bit: bool,
     /// The tone curve of the frame's own render, for a raw that offers
-    /// one (`RawFrame::own_render`): what the finish renders with when
-    /// the edit asks for that render (`ProfileTone::of`).
+    /// one (`RawFrame::own_render`), else the file's own
+    /// `ProfileToneCurve` (`RawFrame::own_tone_curve`): what the finish
+    /// renders with when the edit asks for either (`ProfileTone::of`).
     pub own_curve: Option<Arc<greycard_core::tone_curve::ToneCurve>>,
     /// A removal made below its size for the card's memory is in the
     /// picture ([`Models::stepped_down`]): carried with it, so an export
@@ -2253,7 +2254,7 @@ fn start(
                 monochrome: frame.layout == SensorLayout::Monochrome,
                 range_shift: None,
                 eight_bit: false,
-                own_curve: frame.own_curve(),
+                own_curve: frame.own_curve().or_else(|| frame.own_tone_curve()),
                 stepped_down: false,
                 depth: None,
             },
@@ -2522,17 +2523,24 @@ fn attempt(
                     retried,
                 );
                 // The ops a failed run got through keep their times, and
-                // the rest is the step's that failed; a run declined at
-                // once took none worth a word.
-                if run.is_err() {
+                // the rest is the step's that failed, named however short:
+                // a failure can come before any wait (a read back refused
+                // at its map), and a warm shader cache leaves the step
+                // little else. A run declined at once, or asked to give
+                // way, took none worth a word.
+                if let Err(e) = &run {
                     let done: f64 = seconds[timed..].iter().map(|t| t.seconds).sum();
                     let name = match i + places.len() - placed {
                         at if at < end => steps_name(steps, at),
                         _ => "download",
                     };
                     let mut lost = StageTime::since(name, On::GivenUp, started);
-                    lost.seconds -= done;
-                    if lost.seconds >= StageTime::WORTH_SAYING {
+                    lost.seconds = (lost.seconds - done).max(0.0);
+                    let declined = matches!(
+                        e,
+                        greycard_gpu::Error::Unsupported(_) | greycard_gpu::Error::GaveWay
+                    );
+                    if !declined || lost.seconds >= StageTime::WORTH_SAYING {
                         seconds.push(lost);
                     }
                 }
@@ -3005,8 +3013,10 @@ fn plain_for_pair(
             }
             Err(e) => lent.failed = Some(e),
         }
+        // A failure is named however short; a decline only when it
+        // took long enough to show.
         let lost = StageTime::since(NAME, On::GivenUp, started);
-        if lost.seconds >= StageTime::WORTH_SAYING {
+        if lent.failed.is_some() || lost.seconds >= StageTime::WORTH_SAYING {
             times.push(lost);
         }
         started = Instant::now();
@@ -3196,7 +3206,7 @@ fn cpu_op(
                     prepared.width,
                     prepared.height,
                     &model,
-                    options,
+                    &prepared.denoise_options(options),
                     prepared.monochrome,
                 )
                 .map_err(failed)?;
@@ -3205,23 +3215,46 @@ fn cpu_op(
         Stage::HighlightFill(_) | Stage::HighlightStandIn(_) => {
             unreachable!("the walk runs the highlight fill itself (`fill_op`)")
         }
-        Stage::Warp(options) => {
-            let at = WarpPlacement::binned(options.area, st.meta.bin);
-            match &mut st.buf {
-                Buf::Camera { prepared, rgb } => {
-                    apply_warps(rgb, prepared.width, prepared.height, at, &options.warps);
-                }
-                Buf::CameraPair {
-                    prepared,
-                    network,
-                    plain,
-                } => {
-                    apply_warps(network, prepared.width, prepared.height, at, &options.warps);
-                    apply_warps(plain, prepared.width, prepared.height, at, &options.warps);
-                }
-                _ => unreachable!("the file's warp is camera RGB's"),
+        Stage::Warp(options) => match &mut st.buf {
+            Buf::Camera { prepared, rgb } => {
+                let limit = prepared.warp_limit();
+                apply_post_ops(
+                    rgb,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
             }
-        }
+            Buf::CameraPair {
+                prepared,
+                network,
+                plain,
+            } => {
+                let limit = prepared.warp_limit();
+                apply_post_ops(
+                    network,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
+                apply_post_ops(
+                    plain,
+                    prepared.width,
+                    prepared.height,
+                    options.area,
+                    st.meta.bin,
+                    limit,
+                    &options.ops,
+                );
+            }
+            _ => unreachable!("the file's warp is camera RGB's"),
+        },
         Stage::IntoWorking {
             orientation,
             gain_table,
@@ -3326,11 +3359,8 @@ fn cpu_op(
                 lens_in_camera(plain, prepared.width, prepared.height, corrections);
             }
             _ => {
-                let mut image = owned(working(&mut st.buf));
-                for c in corrections {
-                    image = greycard_core::develop::lens::correct(&image, c).0;
-                }
-                st.buf = Buf::Working(Arc::new(image));
+                let image = working(&mut st.buf);
+                st.buf = Buf::Working(lens_working(image, corrections));
             }
         },
         Stage::Defringe(options) => {
@@ -3513,6 +3543,25 @@ fn lens_in_camera(
     }
 }
 
+/// `corrections` made of the working picture `image`. A picture
+/// something else holds too, such as the learned denoiser's at full
+/// strength, is read where it lies and corrected into a new one, not
+/// copied first. One nothing else holds is vignetted in place when the
+/// correction moves no pixel.
+fn lens_working(
+    mut image: Arc<WorkingImage>,
+    corrections: &[greycard_core::develop::lens::LensCorrection],
+) -> Arc<WorkingImage> {
+    use greycard_core::develop::lens;
+    for c in corrections {
+        image = Arc::new(match Arc::try_unwrap(image) {
+            Ok(own) => lens::correct_owned(own, c).0,
+            Err(shared) => lens::correct(&shared, c).0,
+        });
+    }
+    image
+}
+
 /// A run of stages on the device, `i..end` of `steps`: the CA and the
 /// lens one at a time on pictures in memory, the Detail section and the
 /// sharpen as one run with one upload at its head and the device's
@@ -3611,7 +3660,7 @@ fn device_run(
                     prepared.width,
                     prepared.height,
                     &model,
-                    options,
+                    &prepared.denoise_options(options),
                     &terms,
                 )?;
             }
@@ -4784,14 +4833,16 @@ mod tests {
         let mut frame = (*frame_of(96, 64, [1.0, 1.0])).clone();
         let mut lens = greycard_core::opcodes::WarpPlane::identity();
         (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
-        frame.dng.warps = vec![greycard_core::opcodes::Warp {
-            planes: vec![lens],
-            center_x: 0.48,
-            center_y: 0.53,
-            reciprocal: false,
-        }];
+        frame.dng.post = vec![greycard_core::opcodes::PostOp::Warp(
+            greycard_core::opcodes::Warp {
+                planes: vec![lens],
+                center_x: 0.48,
+                center_y: 0.53,
+                reciprocal: false,
+            },
+        )];
         let warped = Arc::new(frame.clone());
-        frame.dng.warps.clear();
+        frame.dng.post.clear();
         let plain = Arc::new(frame);
         let mut edit = Edit::default();
         edit.sharpen.enabled = false;
@@ -4854,6 +4905,192 @@ mod tests {
             &mut Kept::new(),
         );
         assert!(picture(&reduced).data.iter().all(|v| v.is_finite()));
+    }
+
+    /// A DNG's `OpcodeList3` gain map, before its warp as the file
+    /// lists them, is walked as core's develop runs it, to the bit, and
+    /// moves the picture; the reduced walk takes it on its binned
+    /// picture as well.
+    #[test]
+    fn a_files_gain_map_is_walked_as_cores_develop_runs_it() {
+        use greycard_core::opcodes::{GainMap, PostOp, Warp, WarpPlane};
+        let (w, h) = (96, 64);
+        let mut frame = (*frame_of(w, h, [1.0, 1.0])).clone();
+        let mut lens = WarpPlane::identity();
+        (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
+        let warp = PostOp::Warp(Warp {
+            planes: vec![lens],
+            center_x: 0.48,
+            center_y: 0.53,
+            reciprocal: false,
+        });
+        // Brighter toward the corners, and each color by its own.
+        let gains = (0..3)
+            .flat_map(|v| (0..3).map(move |x| (v, x)))
+            .flat_map(|(v, x)| {
+                let edge = u8::from(v != 1) + u8::from(x != 1);
+                [1.0, 1.1, 1.2].map(|c| c + 0.3 * f32::from(edge))
+            })
+            .collect();
+        let map = GainMap {
+            top: 0,
+            left: 0,
+            bottom: h as u32,
+            right: w as u32,
+            plane: 0,
+            planes: 3,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 3,
+            points_h: 3,
+            spacing_v: 0.5,
+            spacing_h: 0.5,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 3,
+            gains,
+        };
+        frame.dng.post = vec![PostOp::GainMap(map), warp.clone()];
+        let shaded = Arc::new(frame.clone());
+        frame.dng.post = vec![warp];
+        let unshaded = Arc::new(frame);
+        let mut edit = Edit::default();
+        edit.sharpen.enabled = false;
+        let steps = stages::stages(
+            &edit,
+            &Purpose::Viewport,
+            &Input::Raw(shaded.clone()).facts(0),
+            None,
+        );
+        assert!(
+            steps.ops().any(|s| s.name() == "the file's warp"),
+            "the map is in the file's step"
+        );
+        let walked = walk_cpu(
+            &edit,
+            &Purpose::Viewport,
+            &Input::Raw(shaded.clone()),
+            0,
+            &mut Kept::new(),
+        );
+        let Some(Stage::Prepare(prepare)) = steps.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        let ca = steps.ops().find_map(|s| match s {
+            Stage::Ca(o) => Some(*o),
+            _ => None,
+        });
+        let settings = DevelopSettings {
+            chromatic_aberration: ca,
+            ..prepare.settings.clone()
+        };
+        let want = core_develop::develop(&shaded, &settings).unwrap().image;
+        let got = picture(&walked);
+        assert!(got.data == want.data, "the walk is core's develop");
+        let plain = walk_cpu(
+            &edit,
+            &Purpose::Viewport,
+            &Input::Raw(unshaded),
+            0,
+            &mut Kept::new(),
+        );
+        assert!(
+            picture(&plain).data != got.data,
+            "the gain map moved nothing"
+        );
+
+        let reduced = walk_cpu(
+            &edit,
+            &Purpose::Reduced,
+            &Input::Raw(shaded),
+            0,
+            &mut Kept::new(),
+        );
+        assert!(picture(&reduced).data.iter().all(|v| v.is_finite()));
+    }
+
+    /// Vignetting Off leaves a DNG's own shading as shot: its gain
+    /// maps, in either list, are walked out and its warp kept, so the
+    /// picture is the same file's with no map, full and reduced; and a
+    /// base the maps went into is not taken for it, nor its for Auto.
+    #[test]
+    fn vignetting_off_walks_the_file_without_its_gain_maps() {
+        use greycard_core::opcodes::{GainMap, MosaicOp, PostOp, Warp, WarpPlane};
+        let (w, h) = (96, 64);
+        let mut frame = (*frame_of(w, h, [1.0, 1.0])).clone();
+        let mut lens = WarpPlane::identity();
+        (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
+        let warp = PostOp::Warp(Warp {
+            planes: vec![lens],
+            center_x: 0.48,
+            center_y: 0.53,
+            reciprocal: false,
+        });
+        frame.dng.post = vec![warp.clone()];
+        let unshaded = Input::Raw(Arc::new(frame.clone()));
+        // Brighter toward the corners, on every plane.
+        let map = |planes: u32| GainMap {
+            top: 0,
+            left: 0,
+            bottom: h as u32,
+            right: w as u32,
+            plane: 0,
+            planes,
+            row_pitch: 1,
+            col_pitch: 1,
+            points_v: 3,
+            points_h: 3,
+            spacing_v: 0.5,
+            spacing_h: 0.5,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            map_planes: 1,
+            gains: (0..9)
+                .map(|i| 1.0 + 0.2 * f32::from(u8::from(i / 3 != 1) + u8::from(i % 3 != 1)))
+                .collect(),
+        };
+        frame.dng.mosaic = vec![MosaicOp::GainMap(map(1))];
+        frame.dng.post = vec![PostOp::GainMap(map(3)), warp];
+        let shaded = Input::Raw(Arc::new(frame));
+        let mut auto = Edit::default();
+        auto.sharpen.enabled = false;
+        let mut off = auto.clone();
+        off.lens.vignetting = false;
+
+        let steps = stages::stages(&off, &Purpose::Viewport, &shaded.facts(0), None);
+        let Some(Stage::Warp(warp)) = steps.ops().find(|s| s.name() == "the file's warp") else {
+            panic!("the warp stays")
+        };
+        assert!(warp.ops.iter().all(|op| matches!(op, PostOp::Warp(_))));
+        let Some(Stage::Prepare(prepare)) = steps.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        assert!(!prepare.settings.file_shading);
+
+        for purpose in [Purpose::Viewport, Purpose::Reduced] {
+            let mut kept = Kept::new();
+            let shaded_auto = walk_cpu(&auto, &purpose, &shaded, 0, &mut kept);
+            let shaded_off = walk_cpu(&off, &purpose, &shaded, 0, &mut kept);
+            let plain_off = walk_cpu(&off, &purpose, &unshaded, 0, &mut Kept::new());
+            let plain_auto = walk_cpu(&auto, &purpose, &unshaded, 0, &mut Kept::new());
+            assert!(
+                picture(&shaded_off).data == picture(&plain_off).data,
+                "{purpose:?}: Off is the file without its maps"
+            );
+            assert!(
+                picture(&plain_off).data == picture(&plain_auto).data,
+                "{purpose:?}: nothing to leave on a file with no map"
+            );
+            assert!(
+                picture(&shaded_auto).data != picture(&shaded_off).data,
+                "{purpose:?}: the maps act under Auto"
+            );
+            let again = walk_cpu(&auto, &purpose, &shaded, 0, &mut kept);
+            assert!(
+                picture(&again).data == picture(&shaded_auto).data,
+                "{purpose:?}: Auto again is Auto's picture"
+            );
+        }
     }
 
     /// The give-way is asked before each stage, and a walk told to
@@ -8090,5 +8327,82 @@ mod tests {
             "reduced, one mired, spread: {}",
             spread(&reduced, &reduced_mired)
         );
+    }
+
+    mod lens_stage {
+        use greycard_core::develop::lens::{self, Distortion, LensCorrection, Vignetting};
+
+        use super::*;
+
+        /// The Sigma 50mm f/1.4 DG HSM | A's vignetting at f/2.8: a
+        /// correction that moves no pixel.
+        const VIGNETTING: LensCorrection = LensCorrection {
+            distortion: None,
+            chromatic_aberration: None,
+            vignetting: Some(Vignetting {
+                k: [-0.3100, -0.1997, 0.2306],
+            }),
+            radius_scale: 1.0,
+            vignetting_scale: 1.0,
+            scale: lens::Scale::Auto,
+        };
+
+        /// A picture `w` by `h` whose samples differ by pixel and
+        /// channel.
+        fn picture(w: usize, h: usize) -> WorkingImage {
+            let mut image = WorkingImage::new(w, h);
+            for (i, v) in image.data.iter_mut().enumerate() {
+                *v = 0.1 + (i % 97) as f32 * 0.01;
+            }
+            image
+        }
+
+        /// The picture's bits, so that a NaN or a signed zero counts.
+        fn bits(image: &WorkingImage) -> Vec<u32> {
+            image.data.iter().map(|v| v.to_bits()).collect()
+        }
+
+        /// `corrections` made of `image` one after another by `correct`.
+        fn corrected(image: &WorkingImage, corrections: &[LensCorrection]) -> WorkingImage {
+            corrections
+                .iter()
+                .fold(image.clone(), |image, c| lens::correct(&image, c).0)
+        }
+
+        #[test]
+        fn a_picture_nothing_else_holds_is_vignetted_where_it_lies() {
+            // One correction: after two, a copy could land where the
+            // freed picture was and pass for it.
+            let corrections = [VIGNETTING];
+            let want = corrected(&picture(97, 61), &corrections);
+            let image = Arc::new(picture(97, 61));
+            let at = image.data.as_ptr();
+            let out = lens_working(image, &corrections);
+            assert_eq!(out.data.as_ptr(), at);
+            assert_eq!(bits(&out), bits(&want));
+        }
+
+        #[test]
+        fn a_picture_held_twice_is_corrected_into_a_new_one_and_left_as_it_was() {
+            let moving = LensCorrection {
+                distortion: Some(Distortion::Poly3 { k1: -0.05 }),
+                ..VIGNETTING
+            };
+            assert!(moving.moves() && !VIGNETTING.moves());
+            for first in [VIGNETTING, moving] {
+                let corrections = [first, VIGNETTING];
+                let image = Arc::new(picture(97, 61));
+                // The second holder, as the kept pair holds the learned
+                // denoiser's picture at full strength.
+                let kept = Arc::clone(&image);
+                let before = bits(&kept);
+                let want = corrected(&kept, &corrections);
+                let out = lens_working(image, &corrections);
+                assert!(!Arc::ptr_eq(&out, &kept));
+                assert_eq!(Arc::strong_count(&kept), 1);
+                assert_eq!(bits(&kept), before);
+                assert_eq!(bits(&out), bits(&want));
+            }
+        }
     }
 }
