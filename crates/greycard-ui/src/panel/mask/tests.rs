@@ -4650,6 +4650,7 @@ fn esc_steps_out_of_a_mask_to_global() {
     let shape = Shape::Linear {
         from: [0.5, 0.3],
         to: [0.5, 0.45],
+        curvature: 0.0,
     };
     let (app, state, _worker, _base) = body_setup(shape.clone());
     {
