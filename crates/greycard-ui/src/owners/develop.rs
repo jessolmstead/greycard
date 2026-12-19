@@ -126,6 +126,10 @@ pub(crate) struct Develop {
     /// change that moves another setting records it first, so two
     /// settings moved within the rest are two steps.
     pub(crate) moving: Option<crate::panel::edit::Moving>,
+    /// How long, in milliseconds, each change since the last rest took
+    /// to find the settings it moved (`edit::step_a_setting`): summed up
+    /// in the log at the rest, and kept only while the log takes debug.
+    pub(crate) checked: Vec<f64>,
     /// The image the viewport shows, in pixels, for fit and zoom.
     pub(crate) image_size: (u32, u32),
     /// The size each of the last few files opened develops at before

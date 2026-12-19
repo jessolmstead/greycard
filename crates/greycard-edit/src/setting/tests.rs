@@ -213,3 +213,72 @@ fn leads_to(path: &str, pointer: &str) -> bool {
             .zip(&keys)
             .all(|(s, k)| s == k || (s.starts_with('#') && k.parse::<usize>().is_ok()))
 }
+
+/// A mask's shapes, compared as they are and kept out of its JSON
+/// ([`adjustment`]), give the settings the whole mask's JSON gives: a
+/// shape moved, added, taken out or all of them gone, alone and with a
+/// slider, the mask's switch, its Refine edge or its opacity (which
+/// left out at their defaults make their objects one setting).
+#[test]
+fn a_masks_shapes_kept_out_of_its_json_are_found_as_in_it() {
+    let a = populated();
+    let by_json = |x: &Edit, y: &Edit| {
+        let mut out = BTreeSet::new();
+        for (p, q) in x.adjustments.iter().zip(&y.adjustments) {
+            let path = vec![Seg::Key("adjustments".into()), Seg::Id(p.id.to_string())];
+            diff(&value(p), &value(q), path, &mut out);
+        }
+        out.into_iter().map(|s| s.path()).collect::<Vec<_>>()
+    };
+    let brush = Component {
+        shape: Shape::Brush {
+            strokes: vec![crate::brush::Stroke {
+                points: vec![[0.2, 0.2], [0.3, 0.3]],
+                radius: 0.02,
+                feather: 0.5,
+                flow: 1.0,
+                op: Default::default(),
+            }],
+        },
+        ..Default::default()
+    };
+    type Change = Box<dyn Fn(&mut crate::Adjustment)>;
+    let shapes: [Change; 5] = [
+        Box::new(|_| {}),
+        Box::new(|m| {
+            if let Shape::Linear { to, .. } = &mut m.mask.components[0].shape {
+                to[0] = 0.5;
+            }
+        }),
+        Box::new(move |m| m.mask.components.push(brush.clone())),
+        Box::new(|m| m.mask.components[0].invert = true),
+        Box::new(|m| m.mask.components.clear()),
+    ];
+    let others: [Change; 6] = [
+        Box::new(|_| {}),
+        Box::new(|m| m.look.light.exposure = 0.3),
+        Box::new(|m| m.mask.invert = true),
+        Box::new(|m| m.mask.refine = 0.4),
+        Box::new(|m| m.opacity = 1.0),
+        Box::new(|m| m.name = "Painted".into()),
+    ];
+    let mut checked = 0;
+    for shape in &shapes {
+        for other in &others {
+            let mut b = a.clone();
+            shape(&mut b.adjustments[0]);
+            other(&mut b.adjustments[0]);
+            if b == a {
+                continue;
+            }
+            assert_eq!(paths(&a, &b), by_json(&a, &b));
+            assert_eq!(paths(&b, &a), by_json(&b, &a));
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 29);
+    // A shape moved is the one setting of the shapes.
+    let mut b = a.clone();
+    b.adjustments[0].mask.components[0].invert = true;
+    assert_eq!(paths(&a, &b), ["adjustments/#7/mask/components"]);
+}

@@ -177,7 +177,8 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
     section!(own_render, "own_render");
     section!(own_tone_curve, "own_tone_curve");
     // The masks a mask at a time, so a slider on one costs that one's
-    // JSON, its strokes and all, and not every mask's.
+    // JSON, and not every mask's; and that without its shapes
+    // ([`adjustment`]).
     if *adjustments != b.adjustments {
         let key = Seg::Key("adjustments".to_string());
         let ids = |l: &[crate::Adjustment]| l.iter().map(|a| a.id).collect::<Vec<_>>();
@@ -185,7 +186,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
             for (x, y) in adjustments.iter().zip(&b.adjustments) {
                 if x != y {
                     let path = vec![key.clone(), Seg::Id(x.id.to_string())];
-                    diff(&value(x), &value(y), path, &mut out);
+                    adjustment(x, y, path, &mut out);
                 }
             }
         } else {
@@ -196,6 +197,52 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
         }
     }
     out.into_iter().collect()
+}
+
+/// The settings that differ between masks `x` and `y`, the same ids,
+/// at `path`, into `out`: as [`diff`] finds them in their JSON, but with
+/// the mask's shapes left out of it, the same empty list on both sides,
+/// and compared as they are. The shapes are what makes a mask heavy (a
+/// brush's strokes, thousands of points), and a slider on the mask
+/// moves none of them: made into JSON at every move, they cost a
+/// painted mask tens of milliseconds a move.
+///
+/// Shapes that differ are one setting, `mask/components`, as [`diff`]
+/// would find them: a shape carries no id, so their list is never
+/// looked into. Unless what moved with them is already one setting
+/// that holds them (the mask whose keys differ, or the adjustment).
+fn adjustment(
+    x: &crate::Adjustment,
+    y: &crate::Adjustment,
+    path: Vec<Seg>,
+    out: &mut BTreeSet<Setting>,
+) {
+    // Every field named, so a field added to either is a compile error
+    // here until it is in the JSON or compared beside it.
+    let bare = |a: &crate::Adjustment| crate::Adjustment {
+        id: a.id,
+        name: a.name.clone(),
+        enabled: a.enabled,
+        mask: crate::mask::Mask {
+            components: Vec::new(),
+            invert: a.mask.invert,
+            refine: a.mask.refine,
+        },
+        look: a.look.clone(),
+        opacity: a.opacity,
+    };
+    diff(&value(&bare(x)), &value(&bare(y)), path.clone(), out);
+    if x.mask.components != y.mask.components {
+        let mut path = path;
+        path.extend(["mask", "components"].map(|k| Seg::Key(k.to_string())));
+        let shapes = Setting {
+            path,
+            structural: false,
+        };
+        if !out.iter().any(|s| s.holds(&shapes)) {
+            out.insert(shapes);
+        }
+    }
 }
 
 /// `t` as JSON, its numbers as the file writes them.
