@@ -470,8 +470,10 @@ fn homogeneity(@builtin(global_invocation_id) id: vec3<u32>) {
             // `y - 1u` to `y + 1u` for one of no iterations (X3557) and
             // drops it (issue 600).
             for (var r = 0u; r < 3u; r++) {
+                let row = y + r - 1u;
                 for (var c = 0u; c < 3u; c++) {
-                    count += select(0u, 1u, drv_at(t, d, y + r - 1u, x + c - 1u) <= tr);
+                    let col = x + c - 1u;
+                    count += select(0u, 1u, drv_at(t, d, row, col) <= tr);
                 }
             }
         }
@@ -534,8 +536,9 @@ fn output(@builtin(global_invocation_id) id: vec3<u32>) {
         let plane = (t.z * ndir + d) * u32(PLANE);
         // Counted from constants, as in `homogeneity` (issue 600).
         for (var r = 0u; r < 5u; r++) {
+            let row = plane + (y + r - 2u) * TS;
             for (var c = 0u; c < 5u; c++) {
-                sum += homo[plane + (y + r - 2u) * TS + x + c - 2u];
+                sum += homo[row + x + c - 2u];
             }
         }
         hm[d] = sum;
