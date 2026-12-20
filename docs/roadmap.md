@@ -186,18 +186,11 @@ What we mean to build, in no order within a theme.
 - [ ] A DNG's own embedded hue map and look table on the embedded
       route, which reads the matrices only (§639); a Pixel 9's own
       render stays 9 to 13 ΔE00 from its preview without it (§808).
-      With it, a DNG's tone curve offered where the file has no gain
-      table, and a GainMap in OpcodeList3 applied after the demosaic:
-      Adobe-converted drone DNGs open flat and green without the
-      three (issue 422; PR 438 builds the tone curve and the
-      GainMap). An Oppo's linear DNG, likely a gain table with no
+      The tone curve alone and the GainMap in OpcodeList3 are in
+      (§962); the hue map and look table are what is left of issue
+      422. An Oppo's linear DNG, likely a gain table with no
       tone curve as a Galaxy's is (§839), wants checking on a file
       (issue 222)
-- [ ] The monitor's own profile on Windows: read it from WCS, so
-      "System" means the display rather than sRGB, as colord does on
-      Linux and ColorSync on a Mac (§428). Today the viewport falls
-      back to sRGB there unless an ICC file is picked by hand, which a
-      wide-gamut monitor makes wrong (§137)
 - [ ] The guided plane's halo at a hard edge, measured; darktable's
       exposure-independent guided filter if it shows (§85)
 - [ ] A picture with a grey ICC profile read by its curve, not as
@@ -500,9 +493,8 @@ What we mean to build, in no order within a theme.
       (the owner, 2026-11-29)
 - [ ] White balance presets from the camera's own, where a maker
       note carries them (Canon, Nikon), under the fixed six (§636)
-- [ ] History said by the setting: a step for each setting touched,
-      not one named for its section when two move within the rest;
-      then Compress history beside Clear history, a step kept for
+- [ ] Compress history beside Clear history (a step for each setting
+      touched landed as §967), a step kept for
       each setting by its last change, never past a preset, a sync, a
       paste, an export, or a mask added. Compress makes states where
       Clear only removes them, so the sidecars' join is settled first
@@ -1015,9 +1007,6 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 
 ### Color, tone, and camera matching
 
-- [ ] System and File display profiles differ with the same profile
-      picked (issue 53): waits on the reporter's profile; a table-based
-      monitor profile is the lead
 - [ ] A DNG's forward matrix dropped when it contradicts its color
       matrix and the file has no profile tables, in place of naming
       CHDK (issue 201); waits on Adobe-converted DNGs to calibrate

@@ -1,6 +1,6 @@
 //! The FILM section: the film simulation's switch, its two stocks (the
-//! paper standing down for a slide, which is scanned), its Exposure,
-//! and its two switches, between the panel and the edit
+//! paper standing down for a slide, which is scanned), the filter in
+//! front of the lens, its Exposure, and its two switches, between the panel and the edit
 //! (`greycard_edit::Film`, the engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use greycard_edit::Film;
+use greycard_edit::{Film, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -91,22 +91,52 @@ fn pack_here() -> Option<Arc<Pack>> {
 /// Offer the section from `pack`: its menus, and the open frame's
 /// stocks named.
 pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
-    let options = |stocks: Vec<film::Stock>| {
-        ModelRc::new(VecModel::from(
-            stocks
-                .into_iter()
-                .map(|s| MenuOption {
-                    key: s.id.into(),
-                    label: s.name.into(),
-                })
-                .collect::<Vec<_>>(),
-        ))
-    };
-    app.set_film_negatives(options(film::films(&pack)));
-    app.set_film_papers(options(film::papers(&pack)));
+    app.set_film_negatives(ModelRc::new(VecModel::from(options(&film::films(&pack)))));
+    app.set_film_papers(ModelRc::new(VecModel::from(options(&film::papers(&pack)))));
     PACK.with(|p| *p.borrow_mut() = Some(pack));
     app.set_film_available(true);
     show_stocks(app, &current(app));
+}
+
+/// A stock menu's lines: the stocks by group (`film::grouped`), each
+/// group under a heading where the menu has more than one; a heading
+/// is a line nothing picks.
+fn options(stocks: &[film::Stock]) -> Vec<MenuOption> {
+    let groups = film::grouped(stocks);
+    let headed = groups.len() > 1;
+    let mut out = Vec::new();
+    for (kind, group) in groups {
+        if headed {
+            out.push(MenuOption {
+                key: SharedString::new(),
+                label: heading(kind).into(),
+                head: true,
+            });
+        }
+        out.extend(group.into_iter().map(|s| MenuOption {
+            key: s.id.into(),
+            label: s.name.into(),
+            head: false,
+        }));
+    }
+    out
+}
+
+/// The heading over a group of stocks in the film and paper menus.
+fn heading(kind: film::Kind) -> String {
+    use film::Kind;
+    match kind {
+        // Film tab: a heading in the film stock menu over the color negative films
+        Kind::ColorNegative => crate::tr!("COLOR NEGATIVE"),
+        // Film tab: a heading in the film stock menu over the slide films
+        Kind::Slide => crate::tr!("SLIDE"),
+        // Film tab: a heading in the paper menu over the color papers
+        Kind::Paper => crate::tr!("PAPER"),
+        // Film tab: a heading in the paper menu over the color print films
+        Kind::PrintFilm => crate::tr!("PRINT FILM"),
+        // Film tab: a heading in the film stock and paper menus over the black and white stocks
+        Kind::BlackAndWhite => crate::tr!("BLACK AND WHITE"),
+    }
 }
 
 /// The film as the panel holds it now, its base the edit's.
@@ -129,6 +159,7 @@ pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_exposure(film.exposure);
     app.set_film_halation(film.halation);
     app.set_film_grain(film.grain);
+    app.set_film_filter(film.filter.name().into());
     show_stocks(app, film);
 }
 
@@ -181,6 +212,7 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
         exposure: crate::panel::edit::read_at(app.get_film_exposure(), base.exposure, 100.0),
         halation: app.get_film_halation(),
         grain: app.get_film_grain(),
+        filter: LensFilter::from_name(&app.get_film_filter()),
     };
     if f == *base {
         return f;
@@ -310,14 +342,17 @@ fn landed(app: &App, (negative, paper): &Pair, found: Result<f32, String>) {
             .current
             .and_then(|c| st.line(c))
             .is_some_and(|l| l.current().film != st.develop.edit.film);
-    let film = &mut st.develop.edit.film;
     if let Ok(b) = found
-        && film.negative == *negative
-        && film.paper == *paper
-        && film.base.is_none()
         && unrecorded
     {
-        st.develop.edit.film.base = Some(b);
+        // Into the panel as the last change left it too: a change since
+        // that moves another setting records that one's step, which the
+        // base is of, and not the change's own.
+        crate::panel::edit::landed_under_panel(&mut st, |e| {
+            if e.film.negative == *negative && e.film.paper == *paper && e.film.base.is_none() {
+                e.film.base = Some(b);
+            }
+        });
     }
     show_stocks(app, &st.develop.edit.film.clone());
 }

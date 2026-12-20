@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -303,7 +303,8 @@ export component NoiseSection inherits Section {
         // greycard_edit::Noise::STRENGTH_MIN and STRENGTH_MAX.
         minimum: 0.1;
         maximum: 3;
-        default: 1.5;
+        // greycard_edit::Noise::STRENGTH_NEW.
+        default: 1.0;
         step: 0.05;
         steps: Steps.twentieths;
         value <=> root.denoise-strength;
@@ -1202,6 +1203,23 @@ export component FilmSection inherits Section {
     in-out property <float> film-exposure;
     in-out property <bool> film-halation;
     in-out property <bool> film-grain;
+    // The filter in front of the lens, by `greycard_edit::LensFilter`'s
+    // names.
+    in-out property <string> film-filter: "none";
+    property <[MenuOption]> filter-options: [
+        { key: "none", label: @tr("None") },
+        { key: "yellow", label: @tr("Yellow") },
+        { key: "orange", label: @tr("Orange") },
+        { key: "red", label: @tr("Red") },
+        { key: "green", label: @tr("Green") },
+        { key: "blue", label: @tr("Blue") },
+    ];
+    property <int> filter-index: root.film-filter == "yellow" ? 1
+        : root.film-filter == "orange" ? 2
+        : root.film-filter == "red" ? 3
+        : root.film-filter == "green" ? 4
+        : root.film-filter == "blue" ? 5
+        : 0;
     callback develop-changed();
     // Whether the film data is here. Without it the section offers the
     // download in its place, said as Settings' Models category says it
@@ -1299,6 +1317,30 @@ export component FilmSection inherits Section {
             options: root.film-papers;
             selected(id) => {
                 root.film-paper = id;
+                root.develop-changed();
+            }
+        }
+    }
+    if root.available: HorizontalLayout {
+        padding-bottom: Theme.space-1;
+        film-filter-words := Text {
+            accessible-role: none;
+            width: LabelColumn.width;
+            // Film: the colored filter in front of the lens
+            text: @tr("Filter");
+            color: root.film-enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        film-filter-menu := DropdownButton {
+            accessible-name: film-filter-words.text;
+            enabled: root.film-enabled;
+            text: root.filter-options[root.filter-index].label;
+            current: root.film-filter;
+            options: root.filter-options;
+            selected(id) => {
+                root.film-filter = id;
                 root.develop-changed();
             }
         }
@@ -1607,41 +1649,27 @@ export component NegativeSection inherits Section {
         text: (root.negative-balance-b >= 0 ? "+" : "") + round(root.negative-balance-b * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
     }
-    // The points in density; the frame measures them while Auto is
-    // on, so the sliders rest then.
-    black-slider := EditSlider {
-        label: @tr("Black");
+    // The points in density, the black the low end and the white the
+    // high, the white kept a step over the black; the frame measures
+    // them while Auto is on, so the slider rests then.
+    points-slider := RangeSlider {
+        // Negative: the slider whose two handles are the black and the white point
+        label: @tr("Points");
+        low-label: @tr("Black");
+        high-label: @tr("White");
         enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
         minimum: 0;
         maximum: 4;
-        default: 0;
+        low-default: 0;
+        high-default: 2;
+        gap: 0.05;
         step: 0.05;
         steps: Steps.twentieths;
-        value <=> root.negative-black;
-        text: round(root.negative-black * 100) / 100;
-        changed(v) => {
-            if (root.negative-white <= v) {
-                root.negative-white = min(4, v + 0.05);
-            }
-            root.develop-changed();
-        }
-    }
-    white-slider := EditSlider {
-        label: @tr("White");
-        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
-        minimum: 0;
-        maximum: 4;
-        default: 2;
-        step: 0.05;
-        steps: Steps.twentieths;
-        value <=> root.negative-white;
-        text: round(root.negative-white * 100) / 100;
-        changed(v) => {
-            if (v <= root.negative-black) {
-                root.negative-black = max(0, v - 0.05);
-            }
-            root.develop-changed();
-        }
+        low <=> root.negative-black;
+        high <=> root.negative-white;
+        low-text: round(root.negative-black * 100) / 100;
+        high-text: round(root.negative-white * 100) / 100;
+        changed(black, white) => { root.develop-changed(); }
     }
     Toggle {
         label: @tr("Auto black and white points");

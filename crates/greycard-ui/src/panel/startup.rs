@@ -1146,6 +1146,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_mask_line_angles(ModelRc::from(
         state.borrow().develop.mask_line_angles.clone(),
     ));
+    app.set_mask_line_curves(ModelRc::from(
+        state.borrow().develop.mask_line_curves.clone(),
+    ));
     app.set_mask_boxes(ModelRc::from(state.borrow().develop.mask_boxes.clone()));
     app.set_mask_picks(ModelRc::from(state.borrow().develop.mask_picks.clone()));
     app.set_person_boxes(ModelRc::from(state.borrow().develop.person_boxes.clone()));
@@ -2288,10 +2291,14 @@ pub(crate) fn profile_tone(
     // render, whose curve is the open frame's; on a DCP, for its curve.
     let key = (
         edit.camera.profile.clone(),
-        edit.camera.wants_tone_curve() || edit.wants_own_render(),
+        edit.camera.wants_tone_curve() || edit.wants_own_render() || edit.wants_own_tone_curve(),
     );
     if st.develop.profile_tone_for.as_ref() != Some(&key) {
-        let own_curve = st.develop.frame.as_ref().and_then(|(f, _)| f.own_curve());
+        let own_curve = st
+            .develop
+            .frame
+            .as_ref()
+            .and_then(|(f, _)| f.own_curve().or_else(|| f.own_tone_curve()));
         st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
             edit,
             &greycard_edit::ForFrame {

@@ -1240,7 +1240,8 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
         .take(finish::MAX_LOCALS)
         .map(|a| {
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
-            let mut local = finish::Local::of(a, rasters, white).with_depth(learned.depth.as_ref());
+            let mut local =
+                finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {
@@ -1670,24 +1671,44 @@ pub struct Origin {
 
 /// What a frame's meta says for its exports: its title, its caption,
 /// and its location, as [`Rights::with_frame`] reads them, its
-/// keywords ([`Rights::with_keywords`]), and its
-/// stars and its label's name as the sidecar's XMP writes them
-/// ([`Rights::with_marks`]). A reject is not said, nor written as the
-/// sidecar's `-1`: as with Lightroom, a flag stays with the catalog.
+/// keywords as flat words ([`Rights::with_keywords`], every part of a
+/// path, as Lightroom exports its parents) with their paths beside
+/// them in Lightroom's form ([`Rights::with_hierarchy`]), its stars and
+/// its label's name as the sidecar's XMP writes them
+/// ([`Rights::with_marks`]), and its position, for the GPS directory
+/// ([`Rights::with_position`]), or its position withheld, which leaves
+/// the camera's out ([`Rights::with_position_withheld`]). A reject is
+/// not said, nor written as the sidecar's `-1`: as with Lightroom, a
+/// flag stays with the catalog. With nothing said of the position here,
+/// the worker reads another tool's from the XMP beside the frame
+/// (`queue::Frame::take_position`).
 /// The author and the copyright are the settings'.
 pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
     let label = match meta.label {
         greycard_edit::meta::Label::None => "",
         l => l.name(),
     };
-    Rights::default()
+    let said = Rights::default()
         .with_frame(
             &meta.title,
             &meta.caption,
             [&meta.sublocation, &meta.city, &meta.state, &meta.country],
         )
-        .with_keywords(meta.keywords.iter().map(String::as_str))
-        .with_marks(meta.rating, label)
+        .with_keywords(
+            greycard_edit::meta::flat_words(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
+        .with_hierarchy(
+            greycard_edit::meta::lightroom_paths(&meta.keywords)
+                .iter()
+                .map(String::as_str),
+        )
+        .with_marks(meta.rating, label);
+    match meta.position {
+        Some(greycard_edit::meta::Place::Withheld) => said.with_position_withheld(),
+        place => said.with_position(place.and_then(|p| p.at()).map(Into::into)),
+    }
 }
 
 impl Settings {
@@ -2992,6 +3013,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.2, 0.0],
                         to: [0.6, 0.0],
+                        curvature: 0.0,
                     },
                     ..Component::default()
                 }],
@@ -4111,6 +4133,57 @@ mod tests {
 
         let (packet, _) = packet_of(meta(&[]), "none.jpg");
         assert!(!packet.contains("subject"), "{packet}");
+
+        // A path goes in as its flat words, every part, with
+        // Lightroom's paths beside them in the XMP.
+        let items_of = |packet: &str, prop: &str| -> Vec<String> {
+            let (open, close) = (format!("<{prop}>"), format!("</{prop}>"));
+            let inner = packet
+                .split_once(open.as_str())
+                .and_then(|(_, rest)| rest.split_once(close.as_str()))
+                .map(|(s, _)| s)
+                .unwrap_or_else(|| panic!("no {prop}: {packet}"));
+            inner
+                .split("<rdf:li>")
+                .skip(1)
+                .map(|li| li.split_once("</rdf:li>").unwrap().0.to_string())
+                .collect()
+        };
+        let paths = meta(&["Places/Scotland/Skye", "Sea"]);
+        let (packet, exif) = packet_of(paths.clone(), "paths.jpg");
+        assert_eq!(
+            items_of(&packet, "dc:subject"),
+            ["Places", "Scotland", "Skye", "Sea"]
+        );
+        assert_eq!(
+            items_of(&packet, "lr:hierarchicalSubject"),
+            ["Places|Scotland|Skye", "Sea"]
+        );
+        assert!(packet.contains(r#"xmlns:lr="http://ns.adobe.com/lightroom/1.0/""#));
+        let xp: Vec<u8> = "Places;Scotland;Skye;Sea\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        assert!(exif.windows(xp.len()).any(|w| w == xp), "XPKeywords");
+        // Plain words make no paths.
+        let (packet, _) = packet_of(meta(&["Sea", "Rocks"]), "plain.jpg");
+        assert!(!packet.contains("hierarchicalSubject"), "{packet}");
+
+        // And under no metadata, none of them.
+        let bare = Settings {
+            metadata: Metadata::None,
+            ..settings.clone()
+        };
+        let path = dir.join("bare.jpg");
+        let origin = Origin {
+            said: paths,
+            ..Default::default()
+        };
+        write(&rendered, &bare, &path, Some(&metadata), &origin).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        for word in [&b"hierarchicalSubject"[..], b"Scotland"] {
+            assert!(!bytes.windows(word.len()).any(|w| w == word));
+        }
         crate::testing::remove_dir_retry(&dir);
     }
 
@@ -4145,6 +4218,28 @@ mod tests {
                 assert_eq!(name, label.name());
             }
         }
+    }
+
+    /// A frame's position is said for its GPS directory; withheld, none
+    /// is said and the camera's is left out; with neither, nothing is
+    /// said of where.
+    #[test]
+    fn a_frames_position_is_said_or_withheld() {
+        use greycard_edit::meta::{Place, Position};
+        let here = Position::new(50.829612, -0.857104, Some(3.2));
+        let placed = greycard_edit::Meta {
+            position: here.map(Place::At),
+            ..Default::default()
+        };
+        assert_eq!(said_of(&placed).position, here.map(Into::into));
+        assert!(said_of(&placed).says_where());
+        let withheld = said_of(&greycard_edit::Meta {
+            position: Some(Place::Withheld),
+            ..Default::default()
+        });
+        assert!(withheld.position.is_none() && withheld.position_withheld);
+        assert!(withheld.says_where());
+        assert!(!said_of(&greycard_edit::Meta::default()).says_where());
     }
 
     /// A frame's title, caption, and location in every format, under
