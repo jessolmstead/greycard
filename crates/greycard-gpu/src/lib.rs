@@ -254,6 +254,15 @@ pub fn instance_on(backends: wgpu::Backends) -> wgpu::Instance {
     make_instance(descriptor)
 }
 
+/// [`instance_on`] with
+/// [`wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`] enabled.
+pub fn instance_on_noncompliant(backends: wgpu::Backends) -> wgpu::Instance {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.backends = backends;
+    descriptor.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+    make_instance(descriptor)
+}
+
 fn make_instance(descriptor: wgpu::InstanceDescriptor) -> wgpu::Instance {
     static MAKING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = MAKING
@@ -272,11 +281,108 @@ pub fn adapters(backends: wgpu::Backends) -> Vec<wgpu::AdapterInfo> {
         .collect()
 }
 
+/// The listed non-compliant GPUs ([`on_noncompliant_list`]) wgpu finds
+/// on `backends` with
+/// [`wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`] set:
+/// asked after [`adapters`] finds no hardware GPU, before falling back
+/// to a software adapter. None where nothing on the list can be here,
+/// without loading a driver.
+pub fn adapters_noncompliant(backends: wgpu::Backends) -> Vec<wgpu::AdapterInfo> {
+    noncompliant_listed(backends)
+        .iter()
+        .map(wgpu::Adapter::get_info)
+        .collect()
+}
+
+fn noncompliant_listed(backends: wgpu::Backends) -> Vec<wgpu::Adapter> {
+    if !NONCOMPLIANT_LIST
+        .iter()
+        .any(|l| l.os == std::env::consts::OS && l.arch == std::env::consts::ARCH)
+    {
+        return Vec::new();
+    }
+    pollster::block_on(instance_on_noncompliant(backends).enumerate_adapters(backends))
+        .into_iter()
+        .filter(|a| on_noncompliant_list(&a.get_info()).is_some())
+        .collect()
+}
+
+/// A GPU whose driver does not report conformance (wgpu hides it unless
+/// asked) that greycard tries by itself, after testing on it: matched
+/// on what [`wgpu::AdapterInfo`] reports. Any other is tried only with
+/// [`WGPU_ALLOW_NONCOMPLIANT`] set by hand, which is how one is
+/// tested and then added here.
+struct Listed {
+    /// What it is, for the log.
+    what: &'static str,
+    /// [`std::env::consts`]' names of the system it runs on.
+    os: &'static str,
+    arch: &'static str,
+    backend: wgpu::Backend,
+    /// The adapter's name starts with this.
+    name: &'static str,
+    /// The driver's name or its info says this, in any case.
+    driver: &'static str,
+}
+
+/// The list. Apple's GPUs under Mesa's Asahi Vulkan drivers (Honeykrisp,
+/// and the Borealis fork, whose 0.0.0.0 conformance wgpu hides): tested
+/// on an M4 ("Apple M4 (G16G B1)", Borealis Mesa 27.0.0-devel, Fedora
+/// 44 aarch64).
+const NONCOMPLIANT_LIST: &[Listed] = &[Listed {
+    what: "Apple GPU under Mesa on Linux aarch64",
+    os: "linux",
+    arch: "aarch64",
+    backend: wgpu::Backend::Vulkan,
+    name: "Apple M",
+    driver: "mesa",
+}];
+
+/// What the entry of [`NONCOMPLIANT_LIST`] `info` matches on this
+/// system says it is, or `None` where it is on no entry.
+pub fn on_noncompliant_list(info: &wgpu::AdapterInfo) -> Option<&'static str> {
+    listed_on(info, std::env::consts::OS, std::env::consts::ARCH).map(|l| l.what)
+}
+
+/// The entry of [`NONCOMPLIANT_LIST`] `info` matches, on `os` and `arch`.
+fn listed_on(info: &wgpu::AdapterInfo, os: &str, arch: &str) -> Option<&'static Listed> {
+    NONCOMPLIANT_LIST.iter().find(|l| {
+        l.os == os
+            && l.arch == arch
+            && l.backend == info.backend
+            && info.device_type != wgpu::DeviceType::Cpu
+            && info.name.starts_with(l.name)
+            && (info.driver.to_lowercase().contains(l.driver)
+                || info.driver_info.to_lowercase().contains(l.driver))
+    })
+}
+
+/// Whether [`adapter`] should look for a listed non-compliant GPU:
+/// whenever the compliant attempt found no adapter at all, or only a CPU
+/// software adapter.
+fn needs_noncompliant_gpu(kind: Option<wgpu::DeviceType>) -> bool {
+    !matches!(kind, Some(k) if k != wgpu::DeviceType::Cpu)
+}
+
+fn request_on(instance: &wgpu::Instance) -> Result<wgpu::Adapter> {
+    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference:
+            wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance),
+        ..Default::default()
+    }))
+    .map_err(|_| Error::NoAdapter)
+}
+
 /// The adapter a device of our own is made on: the one
 /// `WGPU_ADAPTER_NAME` names where it is set, else the one wgpu takes
 /// for the power preference `WGPU_POWER_PREF` names, high performance
-/// where it names none, as the window asks for its own. Its kind is the
-/// caller's to judge: a software one (lavapipe, WARP) comes back too.
+/// where it names none, as the window asks for its own. Where that is
+/// no hardware GPU (none at all, or only a software one), a GPU on
+/// [`NONCOMPLIANT_LIST`] is taken if there is one, unless
+/// [`WGPU_ALLOW_NONCOMPLIANT`] is set (wgpu then had its say already) or
+/// `WGPU_ADAPTER_NAME` names one by hand, which the window keeps to as
+/// well. Its kind is the caller's to judge: a software one (lavapipe,
+/// WARP) comes back too.
 fn adapter() -> Result<wgpu::Adapter> {
     let instance = instance();
     if let Ok(name) = std::env::var(WGPU_ADAPTER_NAME) {
@@ -286,12 +392,25 @@ fn adapter() -> Result<wgpu::Adapter> {
             .find(|a| a.get_info().name.to_lowercase().contains(&name))
             .ok_or(Error::NoAdapter);
     }
-    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference:
-            wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::HighPerformance),
-        ..Default::default()
-    }))
-    .map_err(|_| Error::NoAdapter)
+    let first = request_on(&instance);
+    let first_kind = first.as_ref().ok().map(|a| a.get_info().device_type);
+    if needs_noncompliant_gpu(first_kind)
+        && may_try_noncompliant(|name| std::env::var_os(name))
+        && let Some(found) = noncompliant_listed(wgpu::Backends::all())
+            .into_iter()
+            .next()
+    {
+        let info = found.get_info();
+        log::info!(
+            "greycard-gpu: no compliant GPU; using {} ({:?}, {}), non-compliant, on greycard's list as {}",
+            info.name,
+            info.backend,
+            info.driver_info,
+            on_noncompliant_list(&info).unwrap_or_default()
+        );
+        return Ok(found);
+    }
+    first
 }
 
 /// A device of our own on `adapter`, with the limits the ops want.
@@ -314,6 +433,19 @@ pub const SLINT_WGPU_CPU: &str = "SLINT_WGPU_CPU";
 
 /// The variable wgpu reads to take the adapter it names.
 pub const WGPU_ADAPTER_NAME: &str = "WGPU_ADAPTER_NAME";
+
+/// The variable wgpu reads to allow adapters on non-compliant native
+/// drivers (such as Vulkan drivers reporting conformance 0.0.0.0).
+pub const WGPU_ALLOW_NONCOMPLIANT: &str = "WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER";
+
+/// Whether greycard may look for a GPU on its list of non-compliant
+/// ones when no compliant hardware GPU was found: only when
+/// [`WGPU_ALLOW_NONCOMPLIANT`] is unset in the environment `var` reads.
+/// Set to `1`, wgpu already allowed every one on the first try; set to
+/// `0`, the user opted out.
+pub fn may_try_noncompliant(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    var(WGPU_ALLOW_NONCOMPLIANT).is_none()
+}
 
 /// Set beside [`SLINT_WGPU_CPU`] where a greycard set it, so a greycard
 /// started from one does not read it as asked for by hand.
@@ -1349,6 +1481,101 @@ mod tests {
         assert!(asked_by_hand(env(&[SLINT_WGPU_CPU])));
         assert!(!asked_by_hand(env(&[SLINT_WGPU_CPU, SLINT_WGPU_CPU_OURS])));
         assert!(asked_by_hand(env(&[WGPU_ADAPTER_NAME])));
+    }
+
+    /// Listed non-compliant GPUs are tried as a fallback only when the
+    /// user did not set `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` (to
+    /// `1` or `0`), and only when the compliant attempt found no
+    /// hardware GPU.
+    #[test]
+    fn noncompliant_fallback_honors_the_env_and_compliant_gpus() {
+        use wgpu::DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu};
+        let env = |value: Option<&'static str>| {
+            move |name: &str| {
+                (name == WGPU_ALLOW_NONCOMPLIANT)
+                    .then_some(value)
+                    .flatten()
+                    .map(std::ffi::OsString::from)
+            }
+        };
+        assert!(may_try_noncompliant(env(None)));
+        assert!(!may_try_noncompliant(env(Some("1"))));
+        assert!(!may_try_noncompliant(env(Some("0"))));
+        assert!(needs_noncompliant_gpu(None));
+        assert!(needs_noncompliant_gpu(Some(Cpu)));
+        for kind in [DiscreteGpu, IntegratedGpu, VirtualGpu, Other] {
+            assert!(!needs_noncompliant_gpu(Some(kind)), "{kind:?}");
+        }
+    }
+
+    fn info(
+        name: &str,
+        driver: &str,
+        driver_info: &str,
+        backend: wgpu::Backend,
+        device_type: wgpu::DeviceType,
+    ) -> wgpu::AdapterInfo {
+        wgpu::AdapterInfo {
+            name: name.into(),
+            driver: driver.into(),
+            driver_info: driver_info.into(),
+            ..wgpu::AdapterInfo::new(device_type, backend)
+        }
+    }
+
+    /// The list takes the Apple GPU under Mesa on Linux aarch64, as the
+    /// M4 it was tested on reports it, and nothing else: not on another
+    /// system, another backend, another driver or vendor, nor a CPU.
+    #[test]
+    fn the_noncompliant_list_takes_what_was_tested_alone() {
+        use wgpu::Backend::{Gl, Vulkan};
+        use wgpu::DeviceType::{Cpu, IntegratedGpu};
+        let m4 = info(
+            "Apple M4 (G16G B1)",
+            "Borealis",
+            "Mesa 27.0.0-devel",
+            Vulkan,
+            IntegratedGpu,
+        );
+        assert!(listed_on(&m4, "linux", "aarch64").is_some());
+        let m1 = info(
+            "Apple M1 (G13G B1)",
+            "Honeykrisp",
+            "Mesa 25.1.0",
+            Vulkan,
+            IntegratedGpu,
+        );
+        assert!(listed_on(&m1, "linux", "aarch64").is_some());
+        assert!(listed_on(&m4, "linux", "x86_64").is_none());
+        assert!(listed_on(&m4, "macos", "aarch64").is_none());
+        let others = [
+            info(
+                "Apple M4 (G16G B1)",
+                "Borealis",
+                "Mesa 27.0.0-devel",
+                Gl,
+                IntegratedGpu,
+            ),
+            info(
+                "Apple M4 (G16G B1)",
+                "MoltenVK",
+                "1.2",
+                Vulkan,
+                IntegratedGpu,
+            ),
+            info("Mali-G610", "panvk", "Mesa 25.0", Vulkan, IntegratedGpu),
+            info("llvmpipe (LLVM 19)", "llvmpipe", "Mesa 25.0", Vulkan, Cpu),
+            info(
+                "Apple M4 (G16G B1)",
+                "Borealis",
+                "Mesa 27.0.0-devel",
+                Vulkan,
+                Cpu,
+            ),
+        ];
+        for other in &others {
+            assert!(listed_on(other, "linux", "aarch64").is_none(), "{other:?}");
+        }
     }
 
     /// A context for the read backs' tests, or `None` where there is

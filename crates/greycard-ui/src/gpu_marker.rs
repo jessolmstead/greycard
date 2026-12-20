@@ -105,6 +105,19 @@
 //! after it in the process: a software adapter drawing proves nothing
 //! of the GPU. A renderer set up clears the count.
 //!
+//! A GPU on greycard's list of non-compliant ones
+//! (`greycard_gpu::on_noncompliant_list`), which Slint selects on only
+//! after its first select found no compliant GPU, is untested beyond
+//! the machines it was listed from, and its driver can die in the
+//! setup as any can. Before that select the marker gains
+//! `noncompliant: setup`; a start that dies (or hangs and is killed)
+//! with it there, or whose event loop ends in an error before the
+//! renderer is set up, leaves `noncompliant: died`, and starts from then
+//! on skip the GPU and draw in software, until the file is deleted. Such
+//! a death is the GPU's alone, never counted against the backends. A
+//! select on it that comes back an error is no death: the start goes on
+//! to the software adapter, and the next start tries the GPU again.
+//!
 //! The file is written to a part file beside it and renamed over it,
 //! so a kill inside the write never leaves half a marker; a file cut
 //! short anyway (an older build's, written in place) reads as none.
@@ -153,6 +166,33 @@ impl Backend {
     }
 }
 
+/// A listed non-compliant GPU, in the marker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NonCompliant {
+    /// This start is setting up on it: beside a setup line on a start
+    /// read, a death there.
+    Setup,
+    /// A start died or failed setting up on it: skipped.
+    Died,
+}
+
+impl NonCompliant {
+    fn name(self) -> &'static str {
+        match self {
+            NonCompliant::Setup => "setup",
+            NonCompliant::Died => "died",
+        }
+    }
+
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "setup" => Some(NonCompliant::Setup),
+            "died" => Some(NonCompliant::Died),
+            _ => None,
+        }
+    }
+}
+
 /// What the marker file holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Marker {
@@ -168,6 +208,8 @@ pub struct Marker {
     /// Deaths in a row on the backend a death sends the next start
     /// back to; a file without the line (0.12's and before) has none.
     pub kept: u32,
+    /// A listed non-compliant GPU set up on, or died on.
+    pub noncompliant: Option<NonCompliant>,
 }
 
 /// Deaths in a row on the backend a start is sent back to, after which
@@ -197,6 +239,9 @@ impl Marker {
         if self.kept > 0 {
             text.push_str(&format!("kept: {}\n", self.kept));
         }
+        if let Some(nc) = self.noncompliant {
+            text.push_str(&format!("noncompliant: {}\n", nc.name()));
+        }
         text
     }
 
@@ -222,9 +267,22 @@ impl Marker {
                 marker.drew.retain(|b| *b == Backend::Dx12);
             } else if let Some(n) = line.strip_prefix("kept:") {
                 marker.kept = n.trim().parse().unwrap_or(0);
+            } else if let Some(name) = line.strip_prefix("noncompliant:") {
+                marker.noncompliant = NonCompliant::parse(name.trim());
             }
         }
         marker
+    }
+
+    /// The marker as a later start reads it: a setup on a listed
+    /// non-compliant GPU beside a setup line is a death of that GPU's
+    /// alone, so the setup line goes and the GPU is counted dead; one
+    /// without a setup line was set up past, and goes.
+    fn settled(mut self) -> Self {
+        if self.noncompliant == Some(NonCompliant::Setup) {
+            self.noncompliant = self.setup.take().map(|_| NonCompliant::Died);
+        }
+        self
     }
 }
 
@@ -270,6 +328,16 @@ pub struct Plan {
     /// The backend this start tries once, after deaths in a row on the
     /// other.
     pub retry: Option<Backend>,
+    /// Whether a start died on a listed non-compliant GPU: skipped.
+    pub skip_noncompliant: bool,
+}
+
+/// `a` and `b` said in one line, either alone where the other is none.
+fn joined(a: Option<String>, b: Option<String>) -> Option<String> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+        (a, b) => a.or(b),
+    }
 }
 
 /// The choice, from the marker's text (`None` for no file), whether
@@ -286,21 +354,46 @@ pub fn decide(
 ) -> Plan {
     let mut marker = found.and_then(Marker::read).unwrap_or_default();
     if live {
+        // The live start's setup, a non-compliant GPU's among them.
         marker.setup = None;
+        if marker.noncompliant == Some(NonCompliant::Setup) {
+            marker.noncompliant = None;
+        }
     }
+    let nc_died_now = marker.noncompliant == Some(NonCompliant::Setup) && marker.setup.is_some();
+    marker = marker.settled();
+    let skip_noncompliant = marker.noncompliant == Some(NonCompliant::Died);
+    let (nc_warn, nc_info) = if nc_died_now {
+        (
+            Some(String::from(
+                "the last start died during GPU setup on a non-compliant GPU on greycard's list; starts skip it from now on",
+            )),
+            None,
+        )
+    } else if skip_noncompliant {
+        (
+            None,
+            Some(String::from(
+                "a start died during GPU setup on a non-compliant GPU on greycard's list; skipped",
+            )),
+        )
+    } else {
+        (None, None)
+    };
     if let Some(by_hand) = by_hand {
         return Plan {
             env: Env::Leave,
             now: File::Leave,
             made: File::Leave,
-            warn: marker.setup.map(|b| {
+            warn: joined(marker.setup.map(|b| {
                 format!(
                     "the last start died during GPU setup on the {} backends; {WGPU_BACKEND}={by_hand} is set by hand, so this start takes it",
                     b.name()
                 )
-            }),
-            info: None,
+            }), nc_warn),
+            info: nc_info,
             retry: None,
+            skip_noncompliant,
         };
     }
     // The last start's setup line is a death, unless on a backend that
@@ -375,6 +468,9 @@ pub fn decide(
         ),
         (None, Some(Backend::Default)) => (None, None),
     };
+    let warn = joined(warn, nc_warn);
+    let info = joined(info, nc_info);
+    let noncompliant = skip_noncompliant.then_some(NonCompliant::Died);
     // A death the live start counted is its to say.
     if live {
         return Plan {
@@ -384,6 +480,7 @@ pub fn decide(
             warn: None,
             info,
             retry: None,
+            skip_noncompliant,
         };
     }
     Plan {
@@ -396,23 +493,31 @@ pub fn decide(
             died: died.clone(),
             drew: marker.drew.clone(),
             kept: if retry.is_some() { 0 } else { kept },
+            noncompliant,
         }),
         // The default backends working leave nothing to remember; the
         // fallback working is kept, with its proof it draws, so the next
         // start goes there too, and a death there is not held against it.
         // Counted dead before (a try from both dead), it is no longer.
+        // A non-compliant GPU died on stays skipped either way.
         made: match backend {
+            Backend::Default if noncompliant.is_some() => File::Write(Marker {
+                noncompliant,
+                ..Marker::default()
+            }),
             Backend::Default => File::Remove,
             Backend::Dx12 => File::Write(Marker {
                 setup: None,
                 died: died.into_iter().filter(|b| *b != Backend::Dx12).collect(),
                 drew: vec![Backend::Dx12],
                 kept: 0,
+                noncompliant,
             }),
         },
         warn,
         info,
         retry,
+        skip_noncompliant,
     }
 }
 
@@ -441,6 +546,7 @@ pub fn after_fallback_error(died: &[Backend]) -> Marker {
         died,
         drew: Vec::new(),
         kept: 0,
+        noncompliant: None,
     }
 }
 
@@ -607,6 +713,10 @@ struct Pending {
     /// The backend tried once after deaths in a row on the other, where
     /// this start is such a try.
     retry: Option<Backend>,
+    /// The marker on disk through the select, where this start wrote it.
+    now: Option<Marker>,
+    /// Whether this start set up on a listed non-compliant GPU.
+    on_noncompliant: bool,
 }
 
 /// How a start with no renderer set up ended, short of dying.
@@ -652,6 +762,21 @@ fn at_end(end: End, we_set: bool, found: Option<&str>, made: &File, retry: bool)
     }
 }
 
+/// What the marker is left as when a start set up on a listed
+/// non-compliant GPU ends with no renderer set up, where that differs
+/// from [`at_end`]: an event loop that failed counts the GPU as failed,
+/// as a death would, so the next start skips it. A panic is left to
+/// [`at_end`], the setup line and `noncompliant: setup` read as a death.
+fn at_end_noncompliant(end: End, found: Option<&str>) -> Option<File> {
+    (end == End::RunFailed).then(|| {
+        File::Write(Marker {
+            setup: None,
+            noncompliant: Some(NonCompliant::Died),
+            ..found.map(Marker::parse).unwrap_or_default()
+        })
+    })
+}
+
 /// The marker a try that failed leaves: as found, less the death the
 /// try was made on and its count, so the start after goes back to the
 /// backend it left (a pin, or the default with both dead) and counts
@@ -685,6 +810,12 @@ impl Pending {
         let found = read_found(&path);
         let plan = decide(found.as_deref(), live, by_hand, fallback);
         apply(&path, &plan.now);
+        // Put back as a later start reads it: a death on a non-compliant
+        // GPU stays that GPU's.
+        let found = found.map(|text| match Marker::parse(&text) {
+            m if m.noncompliant == Some(NonCompliant::Setup) => m.settled().text(),
+            _ => text,
+        });
         let pending = Pending {
             path,
             made: plan.made.clone(),
@@ -692,6 +823,11 @@ impl Pending {
             owned,
             _lock: lock.flatten(),
             retry: plan.retry,
+            now: match &plan.now {
+                File::Write(marker) => Some(marker.clone()),
+                _ => None,
+            },
+            on_noncompliant: false,
         };
         (pending, plan)
     }
@@ -716,16 +852,46 @@ impl Pending {
     /// [`at_end`] has it, and the lock let go.
     fn ended(self, how: End, we_set: bool) {
         if self.owned {
+            let left = self
+                .on_noncompliant
+                .then(|| at_end_noncompliant(how, self.found.as_deref()))
+                .flatten()
+                .unwrap_or_else(|| {
+                    at_end(
+                        how,
+                        we_set,
+                        self.found.as_deref(),
+                        &self.made,
+                        self.retry.is_some(),
+                    )
+                });
+            apply(&self.path, &left);
+        }
+    }
+
+    /// Before the select on a listed non-compliant GPU: the marker
+    /// gains `noncompliant: setup`, so a death from here is that GPU's.
+    fn noncompliant_setup(&mut self) {
+        self.on_noncompliant = true;
+        if let (true, Some(now)) = (self.owned, &self.now) {
             apply(
                 &self.path,
-                &at_end(
-                    how,
-                    we_set,
-                    self.found.as_deref(),
-                    &self.made,
-                    self.retry.is_some(),
-                ),
+                &File::Write(Marker {
+                    noncompliant: Some(NonCompliant::Setup),
+                    ..now.clone()
+                }),
             );
+        }
+    }
+
+    /// The select on a listed non-compliant GPU an error, no death: the
+    /// marker back as it was before it, for the software adapter next.
+    fn noncompliant_select_failed(&mut self) {
+        if !std::mem::take(&mut self.on_noncompliant) {
+            return;
+        }
+        if let (true, Some(now)) = (self.owned, &self.now) {
+            apply(&self.path, &File::Write(now.clone()));
         }
     }
 
@@ -737,7 +903,8 @@ impl Pending {
             return;
         }
         let (now, found) = after_select_failed(self.found.as_deref());
-        apply(&self.path, &File::Write(now));
+        apply(&self.path, &File::Write(now.clone()));
+        self.now = Some(now);
         self.found = Some(found);
         self.made = File::Remove;
         self.retry = None;
@@ -784,8 +951,11 @@ pub fn default_select_failed() {
 /// here, which a start that ends with an error leaves (the same, less
 /// the setup it did not die in). A device made after it leaves nothing.
 fn after_select_failed(found: Option<&str>) -> (Marker, String) {
-    let died = found.map(Marker::parse).unwrap_or_default().died;
-    let now = after_fallback_error(&died);
+    let found = found.map(Marker::parse).unwrap_or_default();
+    let now = Marker {
+        noncompliant: found.noncompliant.map(|_| NonCompliant::Died),
+        ..after_fallback_error(&found.died)
+    };
     let found = Marker {
         setup: None,
         ..now.clone()
@@ -829,6 +999,41 @@ fn take_pending() -> Option<Pending> {
         .take()
 }
 
+/// Whether this start skips the listed non-compliant GPUs, a start
+/// having died on one.
+static SKIP_NONCOMPLIANT: AtomicBool = AtomicBool::new(false);
+
+/// Whether a start died setting up on a listed non-compliant GPU, so
+/// this one skips it: said in the log at the start.
+pub fn noncompliant_skipped() -> bool {
+    SKIP_NONCOMPLIANT.load(Ordering::Relaxed)
+}
+
+/// Before Slint's select on a listed non-compliant GPU: a death from
+/// here until the renderer is set up is that GPU's, and the next start
+/// skips it.
+pub fn noncompliant_setup() {
+    if let Some(p) = PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+    {
+        p.noncompliant_setup();
+    }
+}
+
+/// The select on a listed non-compliant GPU an error: no death, and
+/// what follows (the software adapter) is not the GPU's.
+pub fn noncompliant_select_failed() {
+    if let Some(p) = PENDING
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_mut()
+    {
+        p.noncompliant_select_failed();
+    }
+}
+
 /// Held by the window's start: dropped with no renderer set up, it
 /// leaves the marker as [`at_end`] has it, a panic unwinding through
 /// it as a death.
@@ -861,6 +1066,7 @@ fn start_at(path: Option<PathBuf>, fallback: Option<Backend>) -> Guard {
     };
     let by_hand = by_hand_in(|name| std::env::var_os(name));
     let (pending, plan) = Pending::begin(path, by_hand.as_deref(), fallback);
+    SKIP_NONCOMPLIANT.store(plan.skip_noncompliant, Ordering::Relaxed);
     let path = &pending.path;
     if let Some(warn) = &plan.warn {
         // Every warning reports a death or a pin kept: the starts where
@@ -992,6 +1198,7 @@ mod tests {
             died: died.to_vec(),
             drew: drew.to_vec(),
             kept: 0,
+            noncompliant: None,
         }
     }
 
@@ -1926,5 +2133,103 @@ mod tests {
             assert!(uncaught.is_some(), "{seed:?}");
             assert_eq!(left(seed.as_ref(), fallback, true), uncaught, "{seed:?}");
         }
+    }
+
+    /// A start that died setting up on a listed non-compliant GPU: the
+    /// GPU is skipped from then on, said, and the death is its alone,
+    /// never the backends', on Windows no pin to DX12.
+    #[test]
+    fn a_death_on_a_noncompliant_gpu_skips_it_and_not_the_backends() {
+        let died_there = Marker {
+            noncompliant: Some(NonCompliant::Setup),
+            ..m(Some(Default), &[], &[])
+        };
+        for fallback in [LINUX, WINDOWS] {
+            let plan = decide(Some(&died_there.text()), false, None, fallback);
+            assert!(plan.skip_noncompliant, "{fallback:?}");
+            assert_eq!(plan.env, Env::Clear, "{fallback:?}");
+            assert!(
+                plan.warn
+                    .as_deref()
+                    .is_some_and(|w| w.contains("non-compliant"))
+            );
+            let skipped = Marker {
+                noncompliant: Some(NonCompliant::Died),
+                ..Marker::default()
+            };
+            assert_eq!(
+                now_of(&plan),
+                Marker {
+                    setup: Some(Default),
+                    ..skipped.clone()
+                }
+            );
+            // Drawn in software after it: still skipped.
+            assert_eq!(plan.made, File::Write(skipped.clone()));
+            // Every later start skips it, said at info.
+            let later = decide(Some(&skipped.text()), false, None, fallback);
+            assert!(later.skip_noncompliant);
+            assert_eq!(later.warn, None);
+            assert!(later.info.is_some());
+            assert_eq!(later.made, File::Write(skipped.clone()));
+        }
+    }
+
+    /// A start drawn on a listed non-compliant GPU leaves nothing, and
+    /// a second start while the first sets up on one reads no death.
+    #[test]
+    fn a_noncompliant_setup_that_draws_or_is_live_is_no_death() {
+        let plan = decide(None, false, None, LINUX);
+        assert!(!plan.skip_noncompliant);
+        assert_eq!(plan.made, File::Remove);
+        let live = Marker {
+            noncompliant: Some(NonCompliant::Setup),
+            ..m(Some(Default), &[], &[])
+        };
+        let plan = decide(Some(&live.text()), true, None, LINUX);
+        assert!(!plan.skip_noncompliant);
+        assert_eq!((plan.warn, plan.info), (None, None));
+    }
+
+    /// An event loop that failed on a listed non-compliant GPU counts
+    /// it as failed; any other end is [`at_end`]'s.
+    #[test]
+    fn a_failed_run_on_a_noncompliant_gpu_skips_it() {
+        assert_eq!(
+            at_end_noncompliant(End::RunFailed, None),
+            Some(File::Write(Marker {
+                noncompliant: Some(NonCompliant::Died),
+                ..Marker::default()
+            }))
+        );
+        for end in [End::Returned, End::RunEnded, End::Panicked] {
+            assert_eq!(at_end_noncompliant(end, None), None, "{end:?}");
+        }
+    }
+
+    /// On disk: the setup line written before the select on the GPU,
+    /// taken back when that select is an error, and a start that died
+    /// with it there read as the GPU's death.
+    #[test]
+    fn the_noncompliant_line_is_written_around_its_select() {
+        let dir = scratch("gpu-marker-noncompliant");
+        let (mut start, _) = Pending::begin(path_under(&dir), None, LINUX);
+        start.noncompliant_setup();
+        let on = on_disk(&dir).expect("on disk");
+        assert_eq!(on.noncompliant, Some(NonCompliant::Setup));
+        assert_eq!(on.setup, Some(Default));
+        start.noncompliant_select_failed();
+        assert_eq!(on_disk(&dir).and_then(|m| m.noncompliant), None);
+        start.noncompliant_setup();
+        // Dies here: no code of ours runs, the lock goes with the
+        // process.
+        drop(start);
+        let (next, plan) = Pending::begin(path_under(&dir), None, LINUX);
+        assert!(plan.skip_noncompliant);
+        // Returning early puts back the GPU's death, not the backends'.
+        next.ended(End::Returned, false);
+        let left = on_disk(&dir).expect("on disk");
+        assert_eq!(left.setup, None);
+        assert_eq!(left.noncompliant, Some(NonCompliant::Died));
     }
 }
