@@ -1150,9 +1150,39 @@ pub(crate) fn show_demosaic(
             .map(|d| slint::SharedString::from(d.name()))
             .collect::<Vec<_>>(),
     )));
+    app.set_demosaics_per_row(demosaics_per_row(&choices));
     app.set_demosaic(shown.name().into());
     app.set_demosaic_hint(hint.into());
     app.set_demosaic_stored(stored.name().into());
+}
+
+/// The most letters of names one row of the menu takes: at the
+/// panel's narrowest a row of 48 (X-Trans's Markesteijns) fills it to
+/// the pixel in one font and runs past it in a wider one, so a row is
+/// held to 40, a sixth under, and the names wrap onto more rows.
+const DEMOSAIC_ROW_LETTERS: usize = 40;
+
+/// The most choices a row of the menu holds: two, so a mosaic's
+/// methods pair off in rows alike on Bayer and X-Trans, each blend
+/// beside the next, and Bayer's two blends on a row of their own.
+const DEMOSAIC_ROW_MOST: usize = 2;
+
+/// How many of `choices` a row of the menu holds: the most, up to
+/// [`DEMOSAIC_ROW_MOST`], whose rows, filled in order, each keep to
+/// [`DEMOSAIC_ROW_LETTERS`]; 0 when that is all of them, one row.
+pub(crate) fn demosaics_per_row(choices: &[Demosaic]) -> i32 {
+    let fits = |per: usize| {
+        choices
+            .chunks(per)
+            .all(|row| row.iter().map(|d| d.name().len()).sum::<usize>() <= DEMOSAIC_ROW_LETTERS)
+    };
+    match (1..=choices.len().min(DEMOSAIC_ROW_MOST))
+        .rev()
+        .find(|&per| fits(per))
+    {
+        Some(per) if per < choices.len() => per as i32,
+        _ => 0,
+    }
 }
 
 /// The menu's choices, its selection and its hint for `stored` on a
@@ -1298,8 +1328,23 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         }
         let which = app.get_component().max(0) as usize;
         if let Some(c) = a.mask.components.get_mut(which) {
-            if let Shape::Radial { feather, .. } = &mut c.shape {
-                *feather = app.get_mask_feather().clamp(0.0, 1.0);
+            match &mut c.shape {
+                Shape::Radial { feather, .. } => {
+                    *feather = app.get_mask_feather().clamp(0.0, 1.0);
+                }
+                // Not held to the slider's range, which the slider and
+                // the wheel keep themselves: one past it, from a file,
+                // is no edit by being looked at. Moved to where the
+                // slider shows 0 (under half its unit, a fiftieth), it
+                // is exactly 0: a hair off it would be a curved
+                // gradient, which an older build opens read-only.
+                Shape::Linear { curvature, .. } => {
+                    let moved = app.get_mask_curvature();
+                    if moved != *curvature {
+                        *curvature = if moved.abs() < 0.01 { 0.0 } else { moved };
+                    }
+                }
+                _ => {}
             }
             crate::panel::mask::read_range(&mut c.shape, app);
         }

@@ -139,8 +139,12 @@ pub(crate) struct Develop {
     /// more than one, so a frame still on screen while the next opens
     /// keeps its size.
     pub(crate) opened_sizes: Vec<(PathBuf, Option<(u32, u32)>)>,
-    /// Display pixels per image pixel; 0 means fit to the view.
+    /// Display pixels per image pixel; 0 means the default view (Fit or Fill).
     pub(crate) zoom: f32,
+    /// Whether the default view (`zoom == 0`) fills the viewport instead of fitting.
+    pub(crate) fill: bool,
+    /// Whether crop mode is active (keeps the default view on Fit so edges and handles stay visible).
+    pub(crate) crop_mode: bool,
     /// The mat: a band of the canvas around the fitted picture, by
     /// its key, kept in the settings.
     pub(crate) mat: bool,
@@ -519,6 +523,9 @@ pub(crate) struct Develop {
     pub(crate) mask_handles: Rc<VecModel<Pt>>,
     /// A linear's lines on the view, one a handle, degrees.
     pub(crate) mask_line_angles: Rc<VecModel<f32>>,
+    /// A curved linear's lines on the view, one a handle, as a Path's
+    /// commands; none for a straight one.
+    pub(crate) mask_line_curves: Rc<VecModel<slint::SharedString>>,
     /// An object's boxes and picks on the view.
     pub(crate) mask_boxes: Rc<VecModel<MaskBox>>,
     pub(crate) mask_picks: Rc<VecModel<MaskPick>>,

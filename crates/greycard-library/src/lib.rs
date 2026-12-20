@@ -125,7 +125,31 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = 36;
+pub const SCHEMA_VERSION: i32 = EDIT_MARKS_FROM + 1;
+
+/// The version the step that reads keywords again for their paths
+/// steps from: the one number to change when the step is renumbered.
+/// Every row with keywords, and every row with an XMP beside it and no
+/// `.gcd`, has its sidecar read once more, since a build before read a
+/// packet's keywords from its flat list alone (`dc:subject`) and the
+/// row holds the leaves; and every file's embedded words that named
+/// keywords are read again likewise. Nothing else of the file is read.
+pub(crate) const KEYWORD_PATHS_FROM: i32 = 37;
+
+/// The version the step that adds `edit_marks` steps from: the one
+/// number to change when the step is renumbered, [`SCHEMA_VERSION`]
+/// following it.
+pub(crate) const EDIT_MARKS_FROM: i32 = 38;
+
+/// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
+/// only where they named keywords: a packet that holds paths and no
+/// `dc:subject` (only `lr:hierarchicalSubject`, or only
+/// `digiKam:TagsList`) was read before as no keywords, and this step
+/// does not read it again. We accept that: Adobe's tools always write
+/// `dc:subject`, and digiKam writes both; a re-index reads it.
+const KEYWORD_PATHS_STEP: &str = "UPDATE files SET sidecar_hash = NULL
+         WHERE sidecar_hash IS NOT NULL AND (sidecar IS NULL OR keywords <> '[]');
+     UPDATE files SET camera_words = NULL WHERE camera_words LIKE '%\"keywords\":[\"%';";
 
 /// `taken_at`'s expression, one text for [`SCHEMA`] and the step from
 /// schema 11 both: `taken` moved by `shift` seconds, worked out by
@@ -301,12 +325,53 @@ macro_rules! taken_at {
 /// its folder reads its maker note once and nothing else of the file;
 /// until then Stack bursts reads the sequence of an unread row itself.
 ///
+/// Schema 35 adds nothing: a DNG's own `BaselineExposure` now goes into
+/// its lift, so every DNG row's lift is read again, once.
+///
 /// Schema 36 adds `gps_lat`, `gps_lon` and `gps_alt`: where the
 /// camera's GPS put the frame (`Probe::gps`), NULL for none, so the
 /// geotag sheet knows which frames have a position without reading a
 /// header. Where the step adds them,
 /// it marks every row's EXIF unread ([`WHEN_ADDED`]), and the next
 /// pass over its folder reads each file's head again, once.
+///
+/// Schema 37 adds `made_from`: the frame a picture is an export of ours
+/// from, as its packet's `greycard:Source` names it
+/// (`greycard_edit_io::xmp::made_from`), empty for a file whose packet
+/// was read and names none, and NULL where it was never looked for (a
+/// raw, a row from before, a head that would not read): what
+/// keeps an export named as the camera's JPEG out of the pairs
+/// ([`pairs::COMPANION_SQL`]) and the bursts. It is read with the words
+/// (`camera_words`), from the same packet in the same read, and written
+/// with them, so it says something only where they are read. The step
+/// marks unread the words of each JPEG, TIFF, and PNG row (the kinds an
+/// export is written as that the index lists) that has a raw of its stem
+/// in its folder, the one place the mark says anything, so the next pass
+/// over its folder reads that file's packet once, a few pieces of its
+/// head, and nothing else; a picture with no raw of its stem and a raw's
+/// row are not touched, nor is any file hashed. A picture left NULL that
+/// a raw of its stem comes beside later is read the same way by the
+/// first pass over its folder to find the raw there. It adds
+/// `sidecar_size` too, the length of the `.gcd` the row was read from,
+/// so a delete can take a raw's row as its sidecar's word only while the
+/// `.gcd` is of the size and the time the row has ([`Mark`]); a row from
+/// before, NULL there, has its `.gcd` read once more by the next pass
+/// over its folder, which reads it anyway to hash it. And it adds
+/// `sidecar_unsure`, set where the `.gcd` would not read whole or a
+/// newer build wrote it, so a delete asks that sidecar itself rather
+/// than take the row's word that it records no export.
+/// Until that pass a plain-named export beside its raw is paired as it
+/// was before.
+///
+/// Schema 38 adds nothing: keywords are kept as paths, so the rows
+/// that hold them are read again, once ([`KEYWORD_PATHS_FROM`]).
+///
+/// Schema 39 adds `edit_marks` to `files` and `versions`: whether the
+/// edit crops and whether it uses learned denoise ([`EditMarks`]), so
+/// a thumbnail shows both before its sidecar is read. Where the step
+/// adds them, it clears the sidecar's hash of each row that can carry
+/// a mark (an edited frame, or one with versions), and the next pass
+/// reads those sidecars once ([`WHEN_ADDED`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -507,51 +572,130 @@ const MIGRATIONS: &[(i32, &str)] = &[
     // (`COLUMNS_ADDED`); where they are added, every row's EXIF is
     // read again once (`WHEN_ADDED`).
     (35, ""),
+    // `made_from` comes in NULL (`COLUMNS_ADDED`); the packet it is read
+    // from is read again, with the words, for every picture an export
+    // may be that has a raw of its stem beside it, the one place the
+    // mark says anything (`stemkey`, against the raws' keys gathered
+    // once). A picture with no raw of its stem is left as it was.
+    (
+        36,
+        "UPDATE files SET camera_words = NULL
+             WHERE (lower(name) LIKE '%.jpg' OR lower(name) LIKE '%.jpeg'
+                 OR lower(name) LIKE '%.tif' OR lower(name) LIKE '%.tiff'
+                 OR lower(name) LIKE '%.png')
+               AND stemkey(folder, name) IN
+                   (SELECT pairkey(pr.folder, pr.name, 'raw') FROM files AS pr);",
+    ),
+    (KEYWORD_PATHS_FROM, KEYWORD_PATHS_STEP),
+    // `edit_marks` comes in 0 on `files` and `versions`
+    // (`COLUMNS_ADDED`); where it is added, the sidecars that can carry
+    // a mark are read again once (`WHEN_ADDED`).
+    (EDIT_MARKS_FROM, ""),
 ];
 
 /// The statements a step runs only where it added its columns
 /// ([`COLUMNS_ADDED`]): a read again of what the columns are for, which
 /// a library that already has them (one a build of this schema wrote
 /// and an older one marked back) has made already.
-const WHEN_ADDED: &[(i32, &str)] = &[(35, "UPDATE files SET exif_unread = 1;")];
+///
+/// The `edit_marks` step reads again only the sidecars that can carry a
+/// mark: a frame with no edit has neither crop nor learned denoise (no
+/// start of a new edit has either), so a row neither edited nor with
+/// versions is left as it was.
+const WHEN_ADDED: &[(i32, &str)] = &[
+    (35, "UPDATE files SET exif_unread = 1;"),
+    (
+        EDIT_MARKS_FROM,
+        "UPDATE files SET sidecar_hash = NULL WHERE sidecar IS NOT NULL
+             AND (edited <> 0 OR id IN (SELECT file FROM versions));",
+    ),
+];
 
 /// The columns a step adds, by the version it steps from: added before
 /// the step's statements, and only where the table lacks them, so a
 /// step met again (a library a build of this schema wrote and an older
 /// one marked back) adds nothing twice. The steps before these add
 /// theirs in their statements.
-const COLUMNS_ADDED: &[(i32, &str, &str)] = &[
-    (16, "camera_frame", "TEXT"),
-    (21, "lift", "REAL"),
-    (22, "camera_stars", "INTEGER"),
-    (23, "style_failed", "TEXT"),
-    (23, "exif_unread", "INTEGER"),
-    (24, "own_render", "INTEGER NOT NULL DEFAULT 0"),
-    (28, "camera_words", "TEXT"),
-    (32, "style_recipe", "TEXT"),
-    (33, "bracket", "TEXT"),
-    (33, "shot", "INTEGER"),
-    (35, "gps_lat", "REAL"),
-    (35, "gps_lon", "REAL"),
-    (35, "gps_alt", "REAL"),
+const COLUMNS_ADDED: &[(i32, &str, &str, &str)] = &[
+    (16, "files", "camera_frame", "TEXT"),
+    (21, "files", "lift", "REAL"),
+    (22, "files", "camera_stars", "INTEGER"),
+    (23, "files", "style_failed", "TEXT"),
+    (23, "files", "exif_unread", "INTEGER"),
+    (24, "files", "own_render", "INTEGER NOT NULL DEFAULT 0"),
+    (28, "files", "camera_words", "TEXT"),
+    (32, "files", "style_recipe", "TEXT"),
+    (33, "files", "bracket", "TEXT"),
+    (33, "files", "shot", "INTEGER"),
+    (35, "files", "gps_lat", "REAL"),
+    (35, "files", "gps_lon", "REAL"),
+    (35, "files", "gps_alt", "REAL"),
+    (36, "files", "made_from", "TEXT"),
+    (36, "files", "sidecar_size", "INTEGER"),
+    (36, "files", "sidecar_unsure", "INTEGER"),
+    (
+        EDIT_MARKS_FROM,
+        "files",
+        "edit_marks",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
+    (
+        EDIT_MARKS_FROM,
+        "versions",
+        "edit_marks",
+        "INTEGER NOT NULL DEFAULT 0",
+    ),
 ];
 
-/// [`COLUMNS_ADDED`]'s for the step from `from`, each where `files`
-/// lacks it; whether any was added.
+/// Add any columns in [`COLUMNS_ADDED`] for migration `from` that are missing from their table,
+/// and return whether any was added.
 fn add_columns(tx: &rusqlite::Transaction<'_>, from: i32) -> rusqlite::Result<bool> {
     let mut added = false;
-    for (_, name, kind) in COLUMNS_ADDED.iter().filter(|(v, ..)| *v == from) {
-        let there: bool = tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('files') WHERE name = ?)",
-            [name],
-            |r| r.get(0),
-        )?;
-        if !there {
-            tx.execute_batch(&format!("ALTER TABLE files ADD COLUMN {name} {kind};"))?;
+    for (_, table, name, kind) in COLUMNS_ADDED.iter().filter(|(v, ..)| *v == from) {
+        if !has_column(tx, table, name)? {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind};"))?;
             added = true;
         }
     }
     Ok(added)
+}
+
+/// Whether `table` has the column `name`.
+fn has_column(tx: &rusqlite::Transaction<'_>, table: &str, name: &str) -> rusqlite::Result<bool> {
+    tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+        [table, name],
+        |r| r.get(0),
+    )
+}
+
+/// The first step whose columns a library stamped past it is checked
+/// for ([`first_step`]). A test build that numbered the `edit_marks`
+/// step 36 (now [`EDIT_MARKS_FROM`]) stamped its libraries 37 without
+/// step 36's own columns, and a library at 37 or 38 is told from one
+/// that had step 36 by them. Every step from here runs again safely:
+/// each adds only what is missing and marks rows to read again.
+const CHECKED_FROM: i32 = 36;
+
+/// The step a library at `version` is brought up from: `version`, or
+/// the first step from [`CHECKED_FROM`] before it whose columns the
+/// library lacks, so it is walked again from there. Only a library at
+/// 37 or 38 is checked, the versions that test build, or a build of
+/// master over its library, could have stamped, and only the steps
+/// before [`EDIT_MARKS_FROM`]'s: any other library is brought up from
+/// its own version, so a later step that drops or renames one of these
+/// columns never rewinds one.
+fn first_step(tx: &rusqlite::Transaction<'_>, version: i32) -> rusqlite::Result<i32> {
+    if !(37..=38).contains(&version) {
+        return Ok(version);
+    }
+    let checked = CHECKED_FROM..version.min(EDIT_MARKS_FROM + 1);
+    for (from, table, name, _) in COLUMNS_ADDED.iter().filter(|(v, ..)| checked.contains(v)) {
+        if !has_column(tx, table, name)? {
+            return Ok(*from);
+        }
+    }
+    Ok(version)
 }
 
 /// The index's own facts about itself, by name: `develop_keys`, what
@@ -708,7 +852,11 @@ CREATE TABLE IF NOT EXISTS files (
     shot          INTEGER,
     gps_lat       REAL,
     gps_lon       REAL,
-    gps_alt       REAL
+    gps_alt       REAL,
+    made_from     TEXT,
+    sidecar_size  INTEGER,
+    sidecar_unsure INTEGER,
+    edit_marks    INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS files_folder ON files(folder);
 CREATE INDEX IF NOT EXISTS files_hash ON files(hash);
@@ -731,6 +879,7 @@ CREATE TABLE IF NOT EXISTS versions (
     edited      INTEGER NOT NULL DEFAULT 0,
     exported    INTEGER NOT NULL DEFAULT 0,
     develop_key INTEGER,
+    edit_marks  INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (file, version)
 );
 "
@@ -812,11 +961,11 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     files.keywords, files.edited, files.turns, files.exported, files.iso, files.sidecar_hash, \
     files.develop_key, \
     (SELECT json_group_array(json_array(v.version, v.name, v.made, v.edited, v.exported, \
-     v.develop_key) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
+     v.develop_key, v.edit_marks) ORDER BY v.position) FROM versions v WHERE v.file = files.id), \
     files.taken_at, CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END, files.shift, \
     files.focus, CASE WHEN files.style_read <> 0 THEN COALESCE(files.camera_frame, '') END, \
     files.lift, files.camera_stars, files.own_render, files.camera_words, files.gps_lat, \
-    files.gps_lon, files.gps_alt, files.sidecar IS NOT NULL";
+    files.gps_lon, files.gps_alt, files.sidecar IS NOT NULL, files.edit_marks";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -883,6 +1032,43 @@ pub fn line_marks(
         || !line.current_exports.is_empty()
         || line.history.iter().any(|s| !s.exports.is_empty());
     (edited, exported)
+}
+
+/// Per-edit crop/straighten and learned-denoise flags stored in the index (`edit_marks`)
+/// so thumbnails can display them before the sidecar is read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EditMarks {
+    /// True when the edit crops or straightens the frame.
+    pub cropped: bool,
+    /// True when learned denoise is active.
+    pub denoised: bool,
+}
+
+impl EditMarks {
+    /// Derive marks from `edit`.
+    pub fn of(edit: &greycard_edit::Edit) -> Self {
+        let g = &edit.geometry;
+        let crops = g
+            .crop
+            .is_some_and(|c| c.x > 1e-3 || c.y > 1e-3 || c.w < 0.999 || c.h < 0.999);
+        EditMarks {
+            cropped: crops || g.angle.abs() > 1e-3,
+            denoised: edit.noise.tier().is_some(),
+        }
+    }
+
+    /// Pack into the `edit_marks` bitmask column.
+    pub(crate) fn pack(self) -> i64 {
+        i64::from(self.cropped) | (i64::from(self.denoised) << 1)
+    }
+
+    /// Unpack from the `edit_marks` bitmask column.
+    pub(crate) fn unpack(bits: i64) -> Self {
+        EditMarks {
+            cropped: bits & 1 != 0,
+            denoised: bits & 2 != 0,
+        }
+    }
 }
 
 /// The index, open.
@@ -1362,6 +1548,8 @@ pub struct RowMeta {
     /// sidecar out of reach must not lose. A pass that cannot look at
     /// the `.gcd` leaves it as it was (`index::sidecar_of`).
     pub gcd: bool,
+    /// Crop and learned-denoise flags for the file's edit.
+    pub marks: EditMarks,
 }
 
 /// One version of a file as the index mirrors it from the sidecar: what
@@ -1380,6 +1568,8 @@ pub struct VersionRow {
     pub exported: bool,
     /// As [`RowMeta::develop_key`], of the version's edit.
     pub develop_key: Option<u64>,
+    /// Crop and learned-denoise flags for this version's edit.
+    pub marks: EditMarks,
 }
 
 /// The `versions` column of [`META_COLUMNS`]: a JSON array of arrays,
@@ -1403,6 +1593,7 @@ fn version_rows(json: Option<String>) -> Vec<VersionRow> {
                 edited: a.get(3)?.as_i64().unwrap_or(0) != 0,
                 exported: a.get(4)?.as_i64().unwrap_or(0) != 0,
                 develop_key: a.get(5)?.as_i64().map(|k| k as u64),
+                marks: EditMarks::unpack(a.get(6).and_then(|m| m.as_i64()).unwrap_or(0)),
             })
         })
         .collect()
@@ -1527,6 +1718,34 @@ impl KeyPaths {
             _ => canonical_file(path),
         }
     }
+}
+
+/// What the index last knew of a file for telling an export of ours
+/// from the camera's JPEG ([`Library::marks_in`]): the file's size and
+/// time when read, whether its packet was read (`camera_words`) and the
+/// frame it names (`made_from`), and of a raw whether its sidecar
+/// records an export and the `.gcd` it had then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mark {
+    pub size: u64,
+    /// As [`mtime_of`] gives it.
+    pub mtime: i64,
+    /// The packet was read under this schema and the mark looked for
+    /// in it (`made_from` not NULL: empty for none), so `made_from` says
+    /// something. A row from before, or one whose head would not read,
+    /// leaves the file to be read.
+    pub read: bool,
+    pub made_from: Option<String>,
+    /// The sidecar records an export, on the frame or on a version.
+    pub exported: bool,
+    /// A `.gcd` was found, of the time `sidecar_mtime` and the length
+    /// `sidecar_size`.
+    pub sidecar: bool,
+    pub sidecar_mtime: Option<i64>,
+    pub sidecar_size: Option<u64>,
+    /// The `.gcd` would not read whole, or a newer build wrote it: its
+    /// exports are not the row's to say.
+    pub sidecar_unsure: bool,
 }
 
 /// A folder's path as the index keys it (canonical, or as near as the
@@ -1837,6 +2056,25 @@ impl Library {
                 })
             },
         )?;
+        conn.create_scalar_function(
+            "stemkey",
+            2,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| {
+                // Any file's folder and name to the key [`pairs::pair_key`]
+                // gives a raw of the same stem there, whatever the file's
+                // kind (`pairs::any_stem_key`).
+                use rusqlite::types::ValueRef;
+                Ok(match (ctx.get_raw(0), ctx.get_raw(1)) {
+                    (ValueRef::Blob(folder), ValueRef::Text(name)) => {
+                        let name = String::from_utf8_lossy(name);
+                        pairs::any_stem_key(folder, Path::new(&*name))
+                    }
+                    _ => None,
+                })
+            },
+        )?;
         Ok(())
     }
 
@@ -1908,7 +2146,8 @@ impl Library {
                     });
                 }
                 Judgement::ToMake if now.migrates() => {
-                    for (from, sql) in MIGRATIONS.iter().filter(|(v, _)| *v >= now.version) {
+                    let start = first_step(&tx, now.version)?;
+                    for (from, sql) in MIGRATIONS.iter().filter(|(v, _)| *v >= start) {
                         log::info!(
                             "{}: schema version {from} brought up to {}",
                             path.display(),
@@ -2816,18 +3055,60 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    /// What the index last knew of each file in these folders
+    /// (canonical, as the index keys them) for telling an export of ours
+    /// ([`Mark`]), by its path as the index keys it: what a delete asks
+    /// rather than reading every JPEG's head and every raw's sidecar on
+    /// the window's thread.
+    pub fn marks_in(&self, folders: &[PathBuf]) -> Result<HashMap<PathBuf, Mark>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path, size, mtime, made_from IS NOT NULL, nullif(made_from, ''), \
+             exported OR EXISTS (SELECT 1 FROM versions AS v \
+                                 WHERE v.file = files.id AND v.exported), \
+             sidecar IS NOT NULL, sidecar_mtime, sidecar_size, \
+             coalesce(sidecar_unsure, 0) <> 0 FROM files \
+             WHERE folder = ? AND missing_since IS NULL",
+        )?;
+        let mut out = HashMap::new();
+        for folder in folders {
+            let rows = stmt.query_map(params![path_bytes(folder)], |r| {
+                Ok((
+                    path_from_bytes(&r.get::<_, Vec<u8>>(0)?),
+                    Mark {
+                        size: r.get::<_, i64>(1)? as u64,
+                        mtime: r.get(2)?,
+                        read: r.get(3)?,
+                        made_from: r.get(4)?,
+                        exported: r.get(5)?,
+                        sidecar: r.get(6)?,
+                        sidecar_mtime: r.get(7)?,
+                        sidecar_size: r.get::<_, Option<i64>>(8)?.map(|n| n as u64),
+                        sidecar_unsure: r.get(9)?,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (path, mark) = row?;
+                out.insert(path, mark);
+            }
+        }
+        Ok(out)
+    }
+
     /// The camera's JPEGs beside raws in these folders (canonical, as
     /// the index keys them), raw by raw, by [`pairs::pair`] over the
-    /// rows the index last found there: what a view listed from the
-    /// index knows its frames' companions by, with no folder read.
-    /// Nothing when the JPEGs are listed apart.
+    /// rows the index last found there, its exports of ours
+    /// (`made_from`) in no pair: what a view listed from the index knows
+    /// its frames' companions by, with no folder read. Nothing when the
+    /// JPEGs are listed apart.
     pub fn companions_in(&self, folders: &[PathBuf]) -> Result<Vec<(PathBuf, Vec<PathBuf>)>> {
         if self.jpegs_apart {
             return Ok(Vec::new());
         }
-        let mut stmt = self
-            .conn
-            .prepare_cached("SELECT path FROM files WHERE folder = ? AND missing_since IS NULL")?;
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT path FROM files WHERE folder = ? AND missing_since IS NULL \
+                 AND coalesce(made_from, '') = ''",
+        )?;
         let mut out = Vec::new();
         for folder in folders {
             let paths = stmt
@@ -2835,7 +3116,7 @@ impl Library {
                     r.get::<_, Vec<u8>>(0).map(|b| path_from_bytes(&b))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            out.extend(pairs::pair(paths, false).companions);
+            out.extend(pairs::pair_where(paths, false, |_, _| false).companions);
         }
         Ok(out)
     }
@@ -3519,6 +3800,7 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
             row.get(from + 25)?,
         ),
         gcd: row.get::<_, i64>(from + 26)? != 0,
+        marks: EditMarks::unpack(row.get(from + 27)?),
     })
 }
 

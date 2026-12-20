@@ -68,9 +68,10 @@ pub(crate) struct DevelopArgs {
     #[arg(long, default_value_t = 0.0, allow_hyphen_values = true)]
     exposure: f64,
     /// Demosaic algorithm: amaze-vng4, rcd-vng4, amaze, rcd, vng4 or
-    /// bilinear for a Bayer raw; markesteijn-3, markesteijn-1, mimizan or
-    /// bilinear for X-Trans. Left out, the raw's mosaic's default (amaze-vng4,
-    /// markesteijn-3); one the mosaic does not take is refused
+    /// bilinear for a Bayer raw; markesteijn-3-bilinear, markesteijn-3,
+    /// markesteijn-1, mimizan-bilinear, mimizan or bilinear for X-Trans.
+    /// Left out, the raw's mosaic's default (amaze-vng4,
+    /// markesteijn-3-bilinear); one the mosaic does not take is refused
     #[arg(long)]
     demosaic: Option<DemosaicMethod>,
     /// Camera profile: a DCP in the profile directory by name, a path to
@@ -1384,6 +1385,7 @@ fn run_develop(
             frame.dng.has_gain_maps(),
         ))
         .over_measured_ca(developed.chromatic_aberration.is_some());
+    let headroom = greycard_edit::baseline::shown(greycard_edit::baseline::headroom(&frame));
     let sharpened = correct_and_sharpen(
         &mut developed.image,
         (&frame.make, &frame.model, &frame.shot, true),
@@ -1392,14 +1394,10 @@ fn run_develop(
         lens,
         db.as_ref(),
         detail,
-        after.dehaze,
-        targets.dehaze_map.as_deref(),
         // A merge's levels read as its reference frame's.
-        after.sharpen.map(|o| {
-            o.at_headroom(greycard_edit::baseline::shown(
-                greycard_edit::baseline::headroom(&frame),
-            ))
-        }),
+        after.dehaze.map(|o| o.at_headroom(headroom)),
+        targets.dehaze_map.as_deref(),
+        after.sharpen.map(|o| o.at_headroom(headroom)),
         developed.sharpen_radius,
         developed.clip_level,
     )?;
@@ -1929,7 +1927,7 @@ mod tests {
         let bayer = SensorLayout::Cfa(CfaPattern::rggb());
         assert_eq!(
             demosaic_for(&xtrans, None).unwrap(),
-            DemosaicMethod::Markesteijn3
+            DemosaicMethod::Markesteijn3Bilinear
         );
         assert_eq!(
             demosaic_for(&bayer, None).unwrap(),
@@ -1945,7 +1943,8 @@ mod tests {
         assert_eq!(
             refused,
             "--demosaic amaze is not a demosaic for this raw's 6x6 (X-Trans) mosaic; \
-             it takes markesteijn-3, markesteijn-1, mimizan, bilinear"
+             it takes markesteijn-3-bilinear, markesteijn-3, markesteijn-1, mimizan-bilinear, \
+             mimizan, bilinear"
         );
         assert!(demosaic_for(&bayer, Some(DemosaicMethod::Markesteijn3)).is_err());
     }
@@ -2178,7 +2177,7 @@ mod tests {
             level_scale: 1.0,
             pixels_per_site: 1.0,
         };
-        let dehazing = DehazeOptions { amount: 0.6 };
+        let dehazing = DehazeOptions::new(0.6);
         let mut got = source.clone();
         let shot = Shot::default();
         correct_and_sharpen(

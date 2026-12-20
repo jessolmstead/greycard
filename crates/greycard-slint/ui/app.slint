@@ -171,6 +171,13 @@ export component App inherits Window {
     callback zoom-fill();
     in property <string> zoom-mode: "fit";
     in property <float> zoom-level: 1;
+    /// Default view preference in the Navigator: "fit" or "fill".
+    in-out property <string> fit-pref: "fit";
+    /// The Navigator's third button's zoom, following a zoom by hand.
+    in-out property <float> user-zoom: 1.0;
+    /// Where a click on the picture or the Navigator's frame zooms to:
+    /// 1:1 until a level is picked from the Navigator's list. Kept.
+    in-out property <float> click-zoom: 1.0;
     callback zoom-at(float, float, float);
     /// Full screen, or back to the window as it was (`window_fit`).
     callback full-screen-toggled();
@@ -239,10 +246,13 @@ export component App inherits Window {
     /// it current first when it is not in the selection
     /// (`selection::right_click`), and fills the menu's checks.
     callback frame-menu-asked(int);
-    /// The words over a frame's picture in the strip or the grid, by its
+    /// The words over a frame's picture in the grid, by its
     /// row, asked as they go up: its name and what the index knows of
     /// its taking (`picture_tip`).
     callback picture-tip(int) -> string;
+    /// A cell's name cut short in its middle to the room it has, given
+    /// the name's whole width: its start and its end kept.
+    pure callback elide-name(string, length, length) -> string;
     /// How many frames the menu acts on.
     in property <int> menu-count: 1;
     /// How many of them a paste goes onto.
@@ -369,6 +379,10 @@ export component App inherits Window {
     callback stack-unmake();
     callback stack-toggle();
     callback stack-badge(int);
+    /// A rating or a flag set by a click on a strip or grid cell's own
+    /// line, by its row: "rating" with 0 to 5, "flag" with 0 to 2. It
+    /// acts as the frame menu's does, on the set the cell is in.
+    callback cell-meta(int, string, int);
     callback stack-top(bool);
     callback stack-step(int);
     callback stack-remove();
@@ -433,13 +447,16 @@ export component App inherits Window {
     changed strip-photo => { root.strip-sized(); }
     in property <length> strip-ring: 2px;
     in property <length> strip-pad: 12px;
+    /// The room over the cells, under the strip's bar: less than the
+    /// pad at the row's ends, a cell's own top line standing between
+    /// the bar and its picture.
+    property <length> strip-top-pad: 6px;
     property <length> strip-foot: max(root.strip-pad, ScrollBars.band - 2px);
-    /// A cell's height: the picture in its ring with the `space-1` for
-    /// a color label's band, and under the ring, 2 px clear of it, the
-    /// name's line, 13 px for its 11 px text and a `space-1` under it
-    /// for the descenders.
+    /// A cell's height: the picture in its ring and the lines above and
+    /// below it (16 px each, 2 px clear of it): the name above, the
+    /// stars, flag and stack below.
     property <length> strip-cell-h: root.strip-photo + root.strip-cell-rest;
-    property <length> strip-cell-rest: 2 * root.strip-ring + Theme.space-1 + 2px + 13px + Theme.space-1;
+    property <length> strip-cell-rest: 2 * root.strip-ring + 36px;
     /// The strip's cells, each its picture's shape: where a row's cell
     /// is along the row, how long the row is, the rows a scroll shows,
     /// and the scroll that shows a row, asked of the arithmetic in
@@ -447,6 +464,9 @@ export component App inherits Window {
     /// asks again when a shape comes in.
     pure callback strip-place(int, int) -> StripPlace;
     pure callback strip-length(int) -> length;
+    /// The words a rest on the strip's row `row` puts up: its file's
+    /// name and when it was taken.
+    pure callback strip-cell-info(int) -> string;
     pure callback strip-shown(length, length, int) -> StripSpan;
     pure callback strip-reveal-to(length, length, int, int) -> length;
     /// How far the strip is scrolled along, and its width: what Rust
@@ -535,7 +555,7 @@ export component App inherits Window {
     /// the layout here and the arithmetic there cannot drift apart.
     in property <length> grid-gap: 4px;
     in property <length> grid-pad: 12px;
-    in property <length> grid-label: 22px;
+    in property <length> grid-label: 38px;
     /// The sheet's size, mirrored out of it so the reveal and the
     /// report read the same numbers Rust is given. Writable so a
     /// test can lay the grid out on a backend that never does.
@@ -544,8 +564,8 @@ export component App inherits Window {
     /// How far down the sheet is scrolled, logical pixels. Out for
     /// the tests.
     out property <length> grid-scroll: 0px;
-    /// The pitch a wheel's notch is a third of: a row of 3:2 frames,
-    /// the grid's common row, or the lightbox's square tiles' row.
+    /// The pitch a wheel's notch is a third of: the grid's square row,
+    /// or the lightbox's square tiles' row.
     pure callback grid-common-pitch(length) -> length;
     property <length> grid-row: root.lightbox ? root.tile-cell + root.grid-label + root.grid-gap
         : root.grid-common-pitch(root.tile-cell);
@@ -566,11 +586,14 @@ export component App inherits Window {
     in property <length> grid-head-h: 28px;
     property <[int]> grid-head-at: root.lightbox ? [] : root.grid-head-rows;
     /// The rows' shapes' layout, by number: Rust moves it on when a
-    /// picture's shape comes in, and every question of the layout
-    /// passes it so its binding asks again. -1 in the lightbox, whose
-    /// tiles are square.
+    /// picture's shape comes in, and every question of the strip's
+    /// layout passes it so its binding asks again.
     in property <int> grid-shape: 0;
-    property <int> grid-shape-at: root.lightbox ? -1 : root.grid-shape;
+    // The grid's rows are square, as the lightbox's tiles are: every
+    // row one known height whatever the pictures' shapes, so nothing
+    // moves as they come in. The strip alone takes the shapes
+    // (`grid-shape`).
+    property <int> grid-shape-at: -1;
     /// Where a frame sits: its column, its row, the headings above it,
     /// its row's top, and its picture's room; asked with the cell, the
     /// columns, the headings, and the layout's number.
@@ -1413,6 +1436,8 @@ export component App inherits Window {
     out property <string> tip-text;
     property <length> tip-x;
     property <length> tip-y;
+    /// The tip's foot is at `tip-y`, for a tip above what it names.
+    property <bool> tip-up;
     changed left-hidden => { root.tip-text = ""; }
     changed right-hidden => {
         root.tip-text = "";
@@ -1436,7 +1461,10 @@ export component App inherits Window {
     // What a TipArea has to say, from the controls' own global, and the
     // panel scrolled from under the pointer takes it down.
     property <int> tips-serial: Tips.serial;
-    changed tips-serial => { root.tip-at(Tips.text, Tips.x, Tips.y); }
+    changed tips-serial => {
+        root.tip-at(Tips.text, Tips.x, Tips.y);
+        root.tip-up = Tips.up;
+    }
     changed panel-scroll => { root.tip-text = ""; }
     // A scroll or a re-flow moves cells without destroying the one
     // under a still pointer (a whole-window jump, which does, comes
@@ -1452,6 +1480,7 @@ export component App inherits Window {
         root.tip-text = text;
         root.tip-x = x;
         root.tip-y = y;
+        root.tip-up = false;
     }
     /// The root sheet: a root's name, from its row's menu. The path
     /// is the root's, and the folder's own name is what an empty name
@@ -1801,6 +1830,9 @@ export component App inherits Window {
     in-out property <float> mask-opacity: 1;
     in-out property <bool> has-feather: false;
     in-out property <float> mask-feather: 0.5;
+    // The chosen linear's curvature (`mask::Shape::Linear`), the
+    // slider's and the wheel's over its middle handle.
+    in-out property <float> mask-curvature: 0;
     // The chosen shape's window when it is a luminance or a color
     // range: Oklab lightness 0 to 1; Oklch hue and widths in degrees,
     // chroma in Oklab's units (`mask::Shape`).
@@ -1846,8 +1878,9 @@ export component App inherits Window {
     // As the develop builds its stage: on a raw alone, with the data,
     // both stocks, and a base recorded or a match that did not fail.
     property <bool> film-acting: root.film-available && root.film-enabled && root.film-known && root.raw-input;
-    // The Film tab and its strip button are there only with a raw, and
-    // the data or its offer.
+    // The FILM section is there only with a raw, and the data or its
+    // offer. Its tab and strip button are there always, for the
+    // NEGATIVE section above it, which wants neither.
     out property <bool> film-shown: (root.film-available || root.film-offered) && root.raw-input;
     in-out property <string> film-negative;
     in-out property <string> film-paper;
@@ -2292,6 +2325,7 @@ export component App inherits Window {
     in-out property <[PersonBox]> person-boxes: [];
     in-out property <float> mask-angle: 0;
     in-out property <[float]> mask-line-angles: [];
+    in-out property <[string]> mask-line-curves: [];
     in-out property <float> mask-rx: 0;
     in-out property <float> mask-ry: 0;
     in-out property <float> mask-feather-scale: 0.5;
@@ -2362,13 +2396,6 @@ export component App inherits Window {
     }
     // The tab shown changed, by a tab or by a frame frozen in the export
     // queue: Find a lens, if it had the focus, is gone with its section.
-    // A frame the Film tab is not shown for (a picture, or no data)
-    // leaves it for Edit.
-    changed film-shown => {
-        if (!root.film-shown && root.panel-tab == "Film") {
-            root.tab-chosen("Develop");
-        }
-    }
     changed shown-tab => {
         root.turn-sliders-gone();
         Typing.lens-filter = false;
@@ -2800,6 +2827,9 @@ export component App inherits Window {
     in-out property <string> demosaic: "amaze-vng4";
     // The open raw's mosaic's choices, its default first.
     in property <[string]> demosaics;
+    // How many of them a row holds: two for a mosaic's methods, on
+    // Bayer and X-Trans alike; 0 for one row.
+    in property <int> demosaics-per-row: 0;
     // What the edit stores. The menu shows the choice resolved for the
     // open raw's mosaic; only a pick changes what is stored.
     in-out property <string> demosaic-stored: "amaze-vng4";
@@ -4017,7 +4047,7 @@ export component App inherits Window {
         root.left-most = max(240px, root.width / 3);
         root.right-most = max(334px, root.width / 3);
         root.strip-photo-most = max(root.strip-photo-default,
-            root.height / 3 - root.strip-pad - root.strip-cell-rest - root.strip-foot);
+            root.height / 3 - root.strip-top-pad - root.strip-cell-rest - root.strip-foot);
         // And the rows a menu fed from a list shows, and the room
         // for a submenu.
         MenuFit.window-height = root.height;
@@ -4040,7 +4070,7 @@ export component App inherits Window {
     changed right-w => { LabelColumn.panel-width = root.right-w; }
     // The strip's foot grows with the scroll bar's size, so a wider
     // thumb still keeps off the frames.
-    out property <length> strip-h: root.strip-hidden ? 0px : root.strip-pad + root.strip-cell-h + root.strip-foot;
+    out property <length> strip-h: root.strip-hidden ? 0px : root.strip-top-pad + root.strip-cell-h + root.strip-foot;
     /// Filmstrip header bar height; collapses with the strip.
     out property <length> strip-head-h: root.strip-hidden ? 0px : 34px;
     /// Combined height of the filmstrip and its header bar.
@@ -4983,10 +5013,9 @@ export component App inherits Window {
                 if (!e.repeat && root.selected >= 0) { root.tool-chosen("effects"); }
                 return accept;
             }
-            // Shift+F: Film panel where it is shown, or collapse the right
-            // sidebar if active.
+            // Shift+F: Film panel, or collapse the right sidebar if active.
             if (!root.grid-open && !root.cull-mode && !root.frozen && chord == "Shift+F") {
-                if (!e.repeat && root.selected >= 0 && root.film-shown) { root.tool-chosen("film"); }
+                if (!e.repeat && root.selected >= 0) { root.tool-chosen("film"); }
                 return accept;
             }
             // Develop tool keys: C/R toggles Crop, W starts white-balance
@@ -5201,6 +5230,9 @@ export component App inherits Window {
                     all-people => { root.all-people(); }
                     mask-angle <=> root.mask-angle;
                     mask-line-angles <=> root.mask-line-angles;
+                    mask-line-curves <=> root.mask-line-curves;
+                    mask-curvature <=> root.mask-curvature;
+                    mask-curved => { root.view-changed(); }
                     mask-rx <=> root.mask-rx;
                     mask-ry <=> root.mask-ry;
                     mask-feather-scale <=> root.mask-feather-scale;
@@ -5629,6 +5661,7 @@ export component App inherits Window {
                                     mask-opacity <=> root.mask-opacity;
                                     has-feather <=> root.has-feather;
                                     mask-feather <=> root.mask-feather;
+                                    mask-curvature <=> root.mask-curvature;
                                     lum-low <=> root.lum-low;
                                     lum-high <=> root.lum-high;
                                     lum-low-feather <=> root.lum-low-feather;
@@ -5725,38 +5758,6 @@ export component App inherits Window {
                                     match-progress: root.match-progress;
                                     match-asked => { root.match-asked(); }
                                     view-changed => { root.view-changed(); }
-                                }
-                                // Global only: a mask carries a look, and a
-                                // picture is a negative or it is not, so this one
-                                // is not offered on the Masks tab.
-                                if section == "negative" && root.shown-tab == "Develop": NegativeSection {
-                                    reorderable: develop-stack.movable;
-                                    reorder-started => { develop-stack.start(i); }
-                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
-                                    reorder-ended(commit) => { return develop-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.negative;
-                                    reset-clicked => { root.section-reset(section); }
-                                    collapsed-negative <=> root.collapsed-negative;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    negative-enabled <=> root.negative-enabled;
-                                    negative-film-type <=> root.negative-film-type;
-                                    negative-base-r <=> root.negative-base-r;
-                                    negative-base-g <=> root.negative-base-g;
-                                    negative-base-b <=> root.negative-base-b;
-                                    negative-base-source <=> root.negative-base-source;
-                                    negative-base-color: root.negative-base-color;
-                                    negative-exposure <=> root.negative-exposure;
-                                    negative-balance-r <=> root.negative-balance-r;
-                                    negative-balance-g <=> root.negative-balance-g;
-                                    negative-balance-b <=> root.negative-balance-b;
-                                    negative-black <=> root.negative-black;
-                                    negative-white <=> root.negative-white;
-                                    negative-auto-black-white <=> root.negative-auto-black-white;
-                                    develop-changed => { root.develop-changed(); }
-                                    apply-to-roll => { root.negative-apply-to-roll(); }
                                 }
                                 if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
@@ -6317,6 +6318,7 @@ export component App inherits Window {
                                     source-note: root.source-note;
                                     demosaic <=> root.demosaic;
                                     demosaics: root.demosaics;
+                                    per-row: root.demosaics-per-row;
                                     menu-hint: root.demosaic-hint;
                                     picked(v) => { root.demosaic-picked(v); }
                                     hot-pixels <=> root.hot-pixels;
@@ -6495,14 +6497,13 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        // The Film tab: the film simulation, a raw's,
-                        // where its data is here or offered (`film-shown`); one
-                        // section for now, laid out as a stack so more
-                        // can join it.
-                        if root.shown-tab == "Film" && root.film-shown: film-stack := SectionStack {
+                        // The Film tab: the negative's conversion, on
+                        // every frame, and the film simulation, a raw's,
+                        // where its data is here or offered (`film-shown`).
+                        if root.shown-tab == "Film": film-stack := SectionStack {
                             view: "film";
                             count: root.film-order.length;
-                            movable: root.film-order.length > 1;
+                            movable: true;
                             viewport-x: panel-view.absolute-position.x;
                             viewport-y: panel-view.absolute-position.y;
                             viewport-width: panel-view.width;
@@ -6517,7 +6518,41 @@ export component App inherits Window {
                                 index: i;
                                 drag: film-stack.state;
                                 consider(at, top) => { film-stack.consider(at, top); }
-                                if section == "film": FilmSection {
+                                // The scan made a positive, first: it comes
+                                // before any film look, and a raw's or a
+                                // picture's, with the film data or without.
+                                // Global only: a picture is a negative or it
+                                // is not, so it is not offered on the Masks tab.
+                                if section == "negative": NegativeSection {
+                                    reorderable: film-stack.movable;
+                                    reorder-started => { film-stack.start(i); }
+                                    reorder-moved(x, y) => { film-stack.move(x, y); }
+                                    reorder-ended(commit) => { return film-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.negative;
+                                    reset-clicked => { root.section-reset(section); }
+                                    collapsed-negative <=> root.collapsed-negative;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    negative-enabled <=> root.negative-enabled;
+                                    negative-film-type <=> root.negative-film-type;
+                                    negative-base-r <=> root.negative-base-r;
+                                    negative-base-g <=> root.negative-base-g;
+                                    negative-base-b <=> root.negative-base-b;
+                                    negative-base-source <=> root.negative-base-source;
+                                    negative-base-color: root.negative-base-color;
+                                    negative-exposure <=> root.negative-exposure;
+                                    negative-balance-r <=> root.negative-balance-r;
+                                    negative-balance-g <=> root.negative-balance-g;
+                                    negative-balance-b <=> root.negative-balance-b;
+                                    negative-black <=> root.negative-black;
+                                    negative-white <=> root.negative-white;
+                                    negative-auto-black-white <=> root.negative-auto-black-white;
+                                    develop-changed => { root.develop-changed(); }
+                                    apply-to-roll => { root.negative-apply-to-roll(); }
+                                }
+                                if section == "film" && root.film-shown: FilmSection {
                                     reorderable: film-stack.movable;
                                     reorder-started => { film-stack.start(i); }
                                     reorder-moved(x, y) => { film-stack.move(x, y); }
@@ -6770,7 +6805,8 @@ export component App inherits Window {
             frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
             frame-drag-ended => { root.frame-drag-ended(); }
             stack-clicked(r) => { root.stack-badge(r); }
-            picture-tip(r) => { return root.picture-tip(r); }
+            cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
+            cell-info(r, h) => { return root.strip-cell-info(r); }
             menu-shown => { return root.menu-shown(); }
             ctrl-click-menu: root.ctrl-click-menu;
             menu-at: root.grid-open ? -1 : root.menu-at;
@@ -6778,7 +6814,7 @@ export component App inherits Window {
             shape: root.grid-shape;
             strip-photo: root.strip-photo;
             strip-ring: root.strip-ring;
-            strip-pad: root.strip-pad;
+            strip-pad: root.strip-top-pad;
             cell-h: root.strip-cell-h;
             strip-place(r, s) => { return root.strip-place(r, s); }
             strip-length(s) => { return root.strip-length(s); }
@@ -6884,8 +6920,10 @@ export component App inherits Window {
         }
         frame-menu(r, x, y) => { root.frame-menu-at(r, x, y); }
         stack-clicked(r) => { root.stack-badge(r); }
+        cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
         picture-tip(r) => { return root.picture-tip(r); }
         menu-shown => { return root.menu-shown(); }
+        elide-name(n, a, f) => { return root.elide-name(n, a, f); }
         side-visit(back) => { root.visit-folder(back); }
         ctrl-click-menu: root.ctrl-click-menu;
         menu-at: root.menu-at;
@@ -7151,6 +7189,9 @@ export component App inherits Window {
                 levels-shown <=> root.zoom-menu-shown;
                 zoom-mode: root.zoom-mode;
                 zoom-level: root.zoom-level;
+                fit-pref <=> root.fit-pref;
+                user-level <=> root.user-zoom;
+                click-level <=> root.click-zoom;
                 zoom-at(x, y, z) => { root.zoom-at(x, y, z); }
             }
         }
@@ -7727,8 +7768,6 @@ export component App inherits Window {
         entries: root.workspace == "develop" ? root.develop-tools : root.library-tools;
         foot: root.workspace == "develop" ? root.develop-tool-foot : [];
         dots: root.workspace == "develop" ? root.develop-tool-dots : [];
-        // The Film tab's button only where the tab is.
-        absent: root.film-shown ? "" : "film";
         lit: root.tool-lit;
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }
@@ -8660,7 +8699,7 @@ export component App inherits Window {
     // the pointer rests on a name.
     if root.tip-text != "" && !root.sheet-open(): Rectangle {
         x: max(0px, min(root.tip-x, root.width - self.width - Theme.space-1));
-        y: max(0px, min(root.tip-y, root.height - self.height - Theme.space-1));
+        y: max(0px, min(root.tip-up ? root.tip-y - self.height : root.tip-y, root.height - self.height - Theme.space-1));
         width: min(tip-label.preferred-width + 2 * Theme.space-2, root.width);
         height: tip-label.preferred-height + 2 * Theme.space-1;
         background: Theme.raised;

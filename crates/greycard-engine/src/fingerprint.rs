@@ -187,6 +187,7 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         title,
         caption,
         keywords,
+        hierarchy,
         sublocation,
         city,
         state,
@@ -220,6 +221,13 @@ fn rights(h: &mut Fields, what: &str, r: &Rights) {
         h.num("keywords", keywords.len() as u64);
         for k in keywords {
             h.text("keyword", k);
+        }
+    }
+    // Only when there are any, as the keywords.
+    if !hierarchy.is_empty() {
+        h.num("keyword paths", hierarchy.len() as u64);
+        for k in hierarchy {
+            h.text("keyword path", k);
         }
     }
     // Only when there is one, as the keywords.
@@ -338,6 +346,18 @@ mod tests {
         let mut tagged = meta.clone();
         tagged.set_keywords(vec!["harbor".into()]);
         assert_ne!(of(&s, &frame(&source, &tagged)), base, "the keywords");
+        // The same flat words, one list a path: the paths are written
+        // too, so they print.
+        let mut flat = meta.clone();
+        flat.set_keywords(vec!["Places".into(), "Skye".into()]);
+        let mut path = meta.clone();
+        path.set_keywords(vec!["Places/Skye".into()]);
+        assert_eq!(said_of(&flat).keywords, said_of(&path).keywords);
+        assert_ne!(
+            of(&s, &frame(&source, &flat)),
+            of(&s, &frame(&source, &path)),
+            "the paths"
+        );
         let rejected = Meta {
             flag: Flag::Reject,
             ..meta.clone()
@@ -537,8 +557,8 @@ mod tests {
         // and off: no sRGB export is written again. They hold the
         // version (`SOFTWARE`) and the process, which a bump of either
         // changes for every print alike, so they are held at the ones
-        // they were taken at: 9's before the rule, 10's when the
-        // process was raised, and 11's when it was raised again.
+        // they were taken at: 9's before the rule, and each later
+        // process's when it was raised.
         let pins = match greycard_edit::PROCESS {
             9 => Some((
                 "1f19f0ffddb612c85f3c5c83b1096bd3e209a35ea5ea1db27855754738e2b373",
@@ -551,6 +571,18 @@ mod tests {
             11 => Some((
                 "a371bebc7e3934f26cf5a61116438ffa5051e360700285aaa6eaee57eabb0b28",
                 "86597d3d74a5e2d3994fc6d75d28ffebff8a7661206a122242096b13b3b2dd0f",
+            )),
+            12 => Some((
+                "d8622126ea3f1f14e5729b8943474bd5148a3d5dc610887c742b6fc34e4a4ccb",
+                "ecb5fee01c77397911f8295f338f9cd94047ebd73e796e79ba0b11d12772ecbd",
+            )),
+            13 => Some((
+                "887e63b79b8768d25e720585eaf791c8d3554ab443b0b8eef935e4a72252c099",
+                "d2eda67374c5ac2c81f61a2ee6baad335d5b632b12197208177d82487296589d",
+            )),
+            14 => Some((
+                "851b341fdbc8c75d12e91230f1d3d4b5d0f093bd3b23c5d5f79e964031864e51",
+                "7e1f073fd8eab65898445f3f04df0ba1fa10ede12d51e607d95e93f0deaf5386",
             )),
             _ => None,
         };

@@ -204,7 +204,7 @@ and `name` to an empty string.
 The edit also has `version` (the edit schema, currently `10`) and
 `process` (the rendering version). If `process` is omitted from an
 edit object, the reader uses `1`; a newly created edit uses the current
-process, `11`. These are metadata, not selectable preset controls.
+process, `15`. These are metadata, not selectable preset controls.
 Before 1.0, `process` only records which rendering the preset was made
 with; this build renders it using its own current rendering.
 
@@ -251,7 +251,7 @@ with; this build renders it using its own current rendering.
 | `effects` | `bloom`, `halation`, and `diffusion`, each with its own `enabled`: light spread in the scene before the tone curve, doing nothing while every `amount` is `0`; an effect switched off acts as its `amount` at `0`. Bloom's and Halation's `amount` is the share of the light over the threshold spread (for Halation, the strength of its second exposure); `radius` is a standard deviation as a fraction of the frame's long edge; `threshold` is in stops over a diffuse white. Halation's `hue` is the Oklab hue in degrees it returns in. Diffusion's `amount` is the share of all the light spread, and its `radius` is as above. Values past the editor's ranges are clamped when used. |
 | `lens_blur` | `enabled`, `amount`, `focus`, `range`, `boost`, and `shape`: a shallow depth of field from the frame's depth. `amount` is the deepest blur behind the focus, as a share of the largest; `focus` is the disparity in focus, from near `1` toward infinity at `0`, or `null` for Auto, found on the frame when it is developed; `range` is the relative defocus still in focus; `boost` is how far a lone light is raised before the blur. `shape` is `round`, the only shape so far. A preset does not carry `focus`: applying one sets the frame's focus to Auto. |
 | `film` | `enabled`, `negative`, `paper`, `base`, `exposure`, `halation`, `grain`, and `filter`: a film simulation, a negative printed on a paper, in the display curve's place. `negative` and `paper` are stock ids of the film data (`kodak_portra_400`, `kodak_portra_endura`); a stock the film data lacks renders the frame without the film and is kept as written. When `negative` names a slide film it is scanned, not printed, and `paper` is kept and unused. `base` is the print exposure, in stops, that lands mid grey where the display curve puts it, recorded when the pair was chosen; `null` matches it when the frame is developed. `exposure` is the print's brightness on top of it, in stops. `halation` and `grain` are switches. `filter` is a colored filter in front of the lens, `none`, `yellow`, `orange`, `red`, `green`, or `blue`; a neutral grey exposes the film as without it. |
-| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, `markesteijn-3`, or `mimizan`. The frame's mosaic determines which methods can run. |
+| `demosaic` | `amaze-vng4`, `rcd-vng4`, `amaze`, `rcd`, `vng4`, `bilinear`, `markesteijn-1`, `markesteijn-3`, `markesteijn-3-bilinear`, `mimizan`, or `mimizan-bilinear`. The frame's mosaic determines which methods can run. |
 | `hot_pixels` | `off`, `normal`, or `aggressive`: how hard the hot pixel repair looks. `normal` takes a photosite far out from its own color's neighbors when the other colors round it sit at their background; `aggressive` also lowers the threshold on a frame dense with defects (a long exposure), takes a defect that bleeds slightly into the next photosite, and takes a defect of several photosites of one color. Left out at `normal`. |
 | `highlight_fill` | A learned highlight-fill version name, or `null` when off. |
 
@@ -352,7 +352,7 @@ guided filter; it is a setting, not a stored refined raster.
 
 | Kind | Fields |
 |---|---|
-| `linear` | `from` and `to`: two points defining the gradient. |
+| `linear` | `from` and `to`: two points defining the gradient; and an optional `curvature`, usually from `-2` to `2`, that bends it into a parabola (`0`, the default, is straight). |
 | `radial` | `center`, `radius` (two radii), `angle` in degrees, and `feather` from `0` to `1`. |
 | `brush` | `strokes`: an ordered array of brush strokes. |
 | `subject`, `background` | No additional fields. |
@@ -388,6 +388,7 @@ and `refine: 0`. A component defaults to `enabled: true`,
 `[0,1]`. A stroke defaults to no points, `radius: 0.05`,
 `feather: 0.5`, `flow: 1`, and `op: "add"`. A sky's omitted `picks`
 and an omitted `person` are respectively an empty array and `null`.
+An omitted `curvature` is `0`, a straight gradient.
 Other shape fields shown in the table are required for that kind; a
 known `kind` missing a required field causes the whole preset to be
 refused. An unknown `kind` reads as an unknown shape and is dropped on
@@ -533,7 +534,7 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].mask.components[].shape{color}` | `chroma`, `chroma_feather`, `hue`, `hue_feather`, `kind`, `width` |
 | `adjustments[].mask.components[].shape{depth}` | `far`, `far_feather`, `kind`, `near`, `near_feather` |
 | `adjustments[].mask.components[].shape{landscape}` | `group`, `kind` |
-| `adjustments[].mask.components[].shape{linear}` | `from`, `kind`, `to` |
+| `adjustments[].mask.components[].shape{linear}` | `curvature`, `from`, `kind`, `to` |
 | `adjustments[].mask.components[].shape{luminance}` | `high`, `high_feather`, `kind`, `low`, `low_feather` |
 | `adjustments[].mask.components[].shape{object}` | `boxes`, `kind`, `picks` |
 | `adjustments[].mask.components[].shape{object}.picks[]` | `pos`, `positive` |

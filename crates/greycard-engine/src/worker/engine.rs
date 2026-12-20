@@ -616,7 +616,7 @@ pub(super) fn run(
                     shelf.size_for(
                         crate::memory::pixels(&b.facts),
                         super::shelf::Gpu::of(gpu.as_ref()),
-                        super::shelf::Uses::of(edit),
+                        super::shelf::Uses::of_frame(edit, &b.facts),
                     );
                 }
                 // What the remove holds between fills on unified memory,
@@ -1847,7 +1847,7 @@ pub(super) fn run(
                         on_shelf.size_for(
                             crate::memory::pixels(&opened.walked().facts(0)),
                             super::shelf::Gpu::of(gpu.as_ref()),
-                            super::shelf::Uses::of(&edit),
+                            super::shelf::Uses::of_frame(&edit, &opened.walked().facts(0)),
                         );
                         let left_decode = input.clone().zip(left_metadata).zip(left_ends).map(
                             |((input, metadata), ends)| Decoded {
@@ -3317,8 +3317,8 @@ pub(super) fn swap_base(
 
 /// The open frame's base set aside for the frame `coming` to be
 /// opened under `edit` at `turn`: what the frame in hand kept put on
-/// the shelf as the frame `leaving`'s, its learned pair with it, and
-/// the coming frame's taken back from the shelf when it is there for
+/// the shelf as the frame `leaving`'s, and the coming frame's taken
+/// back from the shelf when it is there for
 /// the same file with a base the walk of `edit` at `turn` starts from,
 /// the engine's own path standing in for the learned denoiser where
 /// `stands_in` says it would for an edit ([`stands_in`]): for the

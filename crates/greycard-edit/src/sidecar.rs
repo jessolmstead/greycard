@@ -3471,6 +3471,7 @@ mod before_versions {
             hash: "0123456789abcdef".into(),
             // A mark from before the location was read.
             place: false,
+            paths: false,
         });
         s.absorbed = vec!["00112233445566778899aabbccddeeff".into()];
         s.advance(&sync::Stamp {
@@ -3626,6 +3627,7 @@ mod before_versions {
             Shape::Linear {
                 from: [0.1, 0.2],
                 to: [0.3, 0.9],
+                curvature: 0.0,
             },
             Shape::Radial {
                 center: [0.48, 0.42],

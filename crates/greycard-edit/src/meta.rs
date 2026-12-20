@@ -521,15 +521,24 @@ fn keywords<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     Ok(normalize(loose::<D, Vec<String>>(d)?))
 }
 
-/// Trimmed, the empty ones dropped, the first of each kept. Two
-/// keywords that differ only in case are one keyword: a folder with
-/// both "Sunset" and "sunset" in it is a mistake nobody makes on
-/// purpose and nobody enjoys finding later.
+/// Trimmed, the empty ones dropped, the first of each kept, and
+/// nothing else: a stored keyword is never rewritten as it is read, so
+/// a file's word or a path written by an earlier build stays exactly as
+/// it was. Two keywords that differ only in case are one keyword: a
+/// folder with both "Sunset" and "sunset" in it is a mistake nobody
+/// makes on purpose and nobody enjoys finding later. Typed words are
+/// put in their form where they are typed ([`keyword`]).
+///
+/// [`same`] is equality after lowercasing, so the words already kept
+/// are a set of their lowercase forms: a file's list, which is
+/// untrusted and read for every frame as a folder opens, reads in time
+/// in proportion to its length.
 fn normalize(words: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(words.len());
+    let mut seen = std::collections::HashSet::with_capacity(words.len());
     for word in words {
         let word = word.trim();
-        if word.is_empty() || out.iter().any(|k| k.eq_ignore_ascii_case(word)) {
+        if word.is_empty() || !seen.insert(word.to_lowercase()) {
             continue;
         }
         out.push(word.to_string());
@@ -608,23 +617,24 @@ impl Meta {
         self.rating = stars.min(STARS);
     }
 
-    /// Put a keyword on, at the end; false when it is already there
-    /// or is nothing but space.
+    /// Put a keyword on as typed, at the end, in the form the meta keeps
+    /// ([`keyword`]); false when it is already there or is nothing but
+    /// space and slashes.
     pub fn add_keyword(&mut self, word: &str) -> bool {
-        let word = word.trim();
-        if word.is_empty() || self.keywords.iter().any(|k| k.eq_ignore_ascii_case(word)) {
+        let word = keyword(word);
+        if word.is_empty() || self.keywords.iter().any(|k| fold(k) == fold(&word)) {
             return false;
         }
-        self.keywords.push(word.to_string());
+        self.keywords.push(word);
         true
     }
 
-    /// Take a keyword off, whatever its case; false when it was not
-    /// there.
+    /// Take a keyword off, whatever its case or its path's spelling;
+    /// false when it was not there.
     pub fn remove_keyword(&mut self, word: &str) -> bool {
-        let word = word.trim();
+        let word = fold(word);
         let before = self.keywords.len();
-        self.keywords.retain(|k| !k.eq_ignore_ascii_case(word));
+        self.keywords.retain(|k| fold(k) != word);
         self.keywords.len() != before
     }
 
@@ -1214,8 +1224,10 @@ impl Change {
     pub fn settled<'a>(self, frames: impl IntoIterator<Item = &'a Meta>) -> Change {
         let label = match self {
             Change::Label(label) => label,
-            Change::AddKeywords(words) => return Change::AddKeywords(normalize(words)),
-            Change::RemoveKeyword(word) => return Change::RemoveKeyword(word.trim().to_string()),
+            Change::AddKeywords(words) => {
+                return Change::AddKeywords(normalize(words.iter().map(|w| keyword(w)).collect()));
+            }
+            Change::RemoveKeyword(word) => return Change::RemoveKeyword(keyword(&word)),
             Change::Text(field, text) => return Change::Text(field, typed(field, &text)),
             _ => return self,
         };
@@ -1352,17 +1364,259 @@ pub fn shared<'a>(frames: impl IntoIterator<Item = &'a Meta>) -> Shared {
     }
 }
 
-/// A keyword under the rule that keeps two of them apart: ASCII's
-/// case folded, as [`Meta::add_keyword`] compares them, and nothing
-/// else, so a word met here and a word on a frame agree on whether
-/// they are one.
+/// A keyword under the rule that keeps two of them apart: in its
+/// typed form ([`keyword`]), its case folded ([`same`]), as
+/// [`Meta::add_keyword`] compares them, and nothing else, so a word met
+/// here and a word on a frame agree on whether they are one.
 pub fn fold(word: &str) -> String {
-    word.trim().to_ascii_lowercase()
+    keyword(word).to_lowercase()
+}
+
+/// Whether two keywords, words, or paths are one under the keywords'
+/// one case rule: Unicode's lower case, so `Ä` and `ä` are one, as the
+/// exports' caps (`greycard_core::exif::hierarchy`) and the index's
+/// filter (`ulower`) have them.
+pub fn same(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
+}
+
+/// A keyword's parts, as the meta keeps a path (§72): the string split
+/// at each `/` that is not escaped, `\/` within a part a slash of its
+/// own and `\\` a backslash, each part trimmed and the empty ones
+/// dropped. `Places/Scotland/Skye` is three parts; `AC\/DC` is one,
+/// `AC/DC`. A backslash before anything else is itself.
+pub fn parts(keyword: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut part = String::new();
+    let mut chars = keyword.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if matches!(chars.peek(), Some('/' | '\\')) => {
+                part.push(chars.next().unwrap_or('\\'));
+            }
+            '/' => out.push(std::mem::take(&mut part)),
+            c => part.push(c),
+        }
+    }
+    out.push(part);
+    out.into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect()
+}
+
+/// Parts into one keyword as the meta keeps it: each trimmed, the empty
+/// ones dropped, a `\` or a `/` within one escaped, joined with `/`.
+/// [`parts`] the other way.
+pub fn join_parts<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> String {
+    parts
+        .into_iter()
+        .map(|p| p.as_ref().trim().replace('\\', "\\\\").replace('/', "\\/"))
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// A keyword as typed into one of our fields, in the form the meta
+/// keeps: `/` makes levels, `\/` is a slash within one and `\\` a
+/// backslash, the parts trimmed and the empty ones dropped.
+/// `Places / Skye/` and `Places//Skye` are both `Places/Skye`. Empty for
+/// nothing but space and slashes. Only what is typed is read so; a word
+/// from a file is one part whatever it holds ([`literal`]).
+pub fn keyword(typed: &str) -> String {
+    join_parts(parts(typed))
+}
+
+/// A word from a file as one keyword of one part, whatever slashes it
+/// holds: `AC/DC`, `f/2.8`, and `https://example.com` each stay a word,
+/// kept escaped (`AC\/DC`).
+pub fn literal(word: &str) -> String {
+    join_parts([word])
+}
+
+/// A keyword as it is shown: its escapes read, so `AC\/DC` shows as
+/// `AC/DC` and `Places/Skye` as itself.
+pub fn shown(keyword: &str) -> String {
+    let mut out = String::with_capacity(keyword.len());
+    let mut chars = keyword.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if matches!(chars.peek(), Some('/' | '\\')) => {
+                out.push(chars.next().unwrap_or('\\'));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The flat words of a keyword list, as `dc:subject` and every tool
+/// that knows no hierarchy want them: each part of each keyword, the
+/// ancestors as well as the leaf, its escapes read, once each under
+/// [`fold`]'s case rule, in the order first met. `Places/Scotland/Skye`
+/// and `AC\/DC` are `Places`, `Scotland`, `Skye`, and `AC/DC`.
+pub fn flat_words(keywords: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for word in keywords.iter().flat_map(|k| parts(k)) {
+        if !out.iter().any(|w| same(w, &word)) {
+            out.push(word);
+        }
+    }
+    out
+}
+
+/// Whether a keyword list needs its paths written beside the flat
+/// words: a keyword with a parent, or a part holding a slash of its
+/// own, which `dc:subject` alone cannot tell from a path.
+pub fn has_paths(keywords: &[String]) -> bool {
+    keywords.iter().any(|k| {
+        let p = parts(k);
+        p.len() > 1 || p.iter().any(|part| part.contains('/'))
+    })
+}
+
+/// The keywords as Lightroom keeps their paths (`lr:hierarchicalSubject`):
+/// none unless [`has_paths`], so a list of plain words is written as it
+/// always was; and then every keyword, in the keywords' order, its
+/// parts joined with `|` and a plain word as itself. The plain words go
+/// in too so the list reads back whole and in order: a plain word that
+/// is also a part of a path would otherwise read as implied by it. An
+/// ancestor is not an entry of its own unless it is a keyword of its
+/// own. Once each under [`same`]'s case rule. A part holding `|` is
+/// written as it is, and read back by matching the entry against the
+/// flat words, which hold the part whole (`Music|A|B` beside `A|B`); a
+/// part with a `|` whose pieces are also words of their own reads back
+/// split there (`crate::xmp`'s reader, in greycard-edit-io).
+pub fn lightroom_paths(keywords: &[String]) -> Vec<String> {
+    if !has_paths(keywords) {
+        return Vec::new();
+    }
+    let mut out: Vec<String> = Vec::new();
+    for keyword in keywords {
+        let entry = parts(keyword).join("|");
+        if !entry.is_empty() && !out.iter().any(|e| same(e, &entry)) {
+            out.push(entry);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`normalize`] as it was before the set: every word against
+    /// every kept one.
+    fn normalize_pairwise(words: Vec<String>) -> Vec<String> {
+        let mut out: Vec<String> = Vec::with_capacity(words.len());
+        for word in words {
+            let word = word.trim();
+            if word.is_empty() || out.iter().any(|k| same(k, word)) {
+                continue;
+            }
+            out.push(word.to_string());
+        }
+        out
+    }
+
+    /// A small deterministic generator, so the lists are the same on
+    /// every run.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % n as u64) as usize
+        }
+    }
+
+    /// Pieces whose case forms collide in every way we know of: plain
+    /// ASCII, ß, the dotted and dotless i, the final sigma, bars,
+    /// slashes, escapes, padding, and nothing at all.
+    const PIECES: &[&str] = &[
+        "Sunset",
+        "sunset",
+        "SUNSET",
+        "Straße",
+        "STRASSE",
+        "strasse",
+        "straße",
+        "İstanbul",
+        "i̇stanbul",
+        "istanbul",
+        "ISTANBUL",
+        "ıI",
+        "ΟΔΟΣ",
+        "οδος",
+        "οδοσ",
+        "Οδός",
+        "a|b",
+        "A|B",
+        "a | b",
+        "AC\\/DC",
+        "ac\\/dc",
+        "x/y",
+        "X / y",
+        " ",
+        "",
+        "\t",
+        "  pad  ",
+        "Pad",
+        "Places",
+        "places",
+        "Skye",
+        "SKYE",
+    ];
+
+    fn generated(rng: &mut Rng, len: usize) -> Vec<String> {
+        (0..len)
+            .map(|_| {
+                let levels = 1 + rng.below(4);
+                let parts: Vec<&str> = (0..levels)
+                    .map(|_| PIECES[rng.below(PIECES.len())])
+                    .collect();
+                let sep = [" / ", "/", "|"][rng.below(3)];
+                parts.join(sep)
+            })
+            .collect()
+    }
+
+    /// The set keeps exactly what the pairwise scan kept: the same
+    /// words, in the same order, each in the spelling met first.
+    #[test]
+    fn normalize_keeps_what_the_pairwise_scan_kept() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for round in 0..4000 {
+            let len = rng.below(40);
+            let words = generated(&mut rng, len);
+            assert_eq!(
+                normalize(words.clone()),
+                normalize_pairwise(words.clone()),
+                "round {round}: {words:?}"
+            );
+        }
+    }
+
+    /// A list of two hundred thousand words, more than any real file
+    /// holds, normalizes: the pairwise scan took minutes at a tenth of
+    /// that.
+    #[test]
+    fn normalize_reads_a_huge_list() {
+        let words: Vec<String> = (0..200_000)
+            .map(|n| {
+                if n % 3 == 0 {
+                    format!("Word {n}")
+                } else {
+                    format!("word {}", n - n % 3)
+                }
+            })
+            .collect();
+        let out = normalize(words);
+        assert_eq!(out.len(), 200_000 / 3 + 1);
+        assert_eq!(out[1], "Word 3");
+    }
 
     /// The browser's badges are drawn from these numbers in
     /// `app.slint`, so they are part of the meta's contract and not
@@ -1384,6 +1638,109 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), codes.len(), "{codes:?}");
+    }
+
+    fn words(list: &[&str]) -> Vec<String> {
+        list.iter().map(|w| w.to_string()).collect()
+    }
+
+    #[test]
+    fn a_path_splits_and_joins_with_its_parts_trimmed() {
+        assert_eq!(
+            parts(" Places / Scotland//Skye/ "),
+            ["Places", "Scotland", "Skye"]
+        );
+        assert_eq!(parts("Sea"), ["Sea"]);
+        assert!(parts(" / ").is_empty());
+        assert_eq!(parts(r"Music/AC\/DC"), ["Music", "AC/DC"]);
+        assert_eq!(parts(r"a\\/b"), [r"a\", "b"]);
+        assert_eq!(parts(r"a\b|c"), [r"a\b|c"]);
+        assert_eq!(join_parts([" Places", "", "Skye "]), "Places/Skye");
+        assert_eq!(join_parts(["Music", "AC/DC", r"a\b"]), r"Music/AC\/DC/a\\b");
+        for k in [r"Music/AC\/DC", r"x\\y/z", "Sea"] {
+            assert_eq!(join_parts(parts(k)), k);
+        }
+        assert_eq!(shown(r"Music/AC\/DC"), "Music/AC/DC");
+        assert_eq!(literal("https://example.com"), r"https:\/\/example.com");
+        assert_eq!(
+            parts(&literal("https://example.com")),
+            ["https://example.com"]
+        );
+    }
+
+    #[test]
+    fn a_keyword_is_kept_in_one_form_whatever_was_typed() {
+        for typed in [
+            "Places/Skye",
+            "Places//Skye",
+            " Places / Skye ",
+            "Places/Skye/",
+            "/Places/Skye",
+        ] {
+            assert_eq!(keyword(typed), "Places/Skye", "{typed:?}");
+        }
+        assert_eq!(keyword("  Sea "), "Sea");
+        assert_eq!(keyword(r"AC\/DC"), r"AC\/DC");
+        assert_eq!(keyword("A|B"), "A|B", "only a slash makes levels");
+        assert_eq!(keyword(" / "), "");
+        let mut meta = Meta::default();
+        assert!(meta.add_keyword(" Places / Skye "));
+        assert!(!meta.add_keyword("PLACES//skye"));
+        assert!(meta.add_keyword(r"AC\/DC"));
+        assert!(meta.add_keyword(" Places / Mull/ "));
+        assert_eq!(meta.keywords, ["Places/Skye", r"AC\/DC", "Places/Mull"]);
+        assert!(meta.remove_keyword("places // mull"));
+        assert!(!meta.remove_keyword("AC/DC"), "a path, not the word");
+        assert!(meta.remove_keyword(r"ac\/dc"));
+        assert_eq!(meta.keywords, ["Places/Skye"]);
+        // A batch's words are settled to the same form.
+        let settled = Change::RemoveKeyword(" Places / Skye ".into()).settled(std::iter::empty());
+        assert_eq!(settled, Change::RemoveKeyword("Places/Skye".into()));
+        let settled =
+            Change::AddKeywords(words(&["a / b", "A/B", "c"])).settled(std::iter::empty());
+        assert_eq!(settled, Change::AddKeywords(words(&["a/b", "c"])));
+        assert_eq!(fold(" Places / SKYE "), fold("places/skye"));
+        // What a file held is kept as it was: only trimmed.
+        let mut meta = Meta::default();
+        meta.set_keywords(words(&[" Places / Skye ", "AC/DC", "ac/dc"]));
+        assert_eq!(meta.keywords, ["Places / Skye", "AC/DC"]);
+        let json = r#"{"keywords":["Places//Skye","f/2.8 "]}"#;
+        let read: Meta = serde_json::from_str(json).unwrap();
+        assert_eq!(read.keywords, ["Places//Skye", "f/2.8"]);
+    }
+
+    #[test]
+    fn flat_words_are_every_part_once_whatever_its_case() {
+        let keywords = words(&[
+            "Places/Scotland/Skye",
+            "Sea",
+            "places/Wales",
+            "SKYE",
+            r"AC\/DC",
+        ]);
+        assert_eq!(
+            flat_words(&keywords),
+            ["Places", "Scotland", "Skye", "Sea", "Wales", "AC/DC"]
+        );
+        // A keyword with no parent is its own one word.
+        assert_eq!(flat_words(&words(&["Sea"])), ["Sea"]);
+    }
+
+    #[test]
+    fn lightroom_paths_are_every_keyword_once_one_has_a_parent() {
+        let keywords = words(&["Sea", "Places/Scotland/Skye", "places/scotland/skye"]);
+        assert_eq!(lightroom_paths(&keywords), ["Sea", "Places|Scotland|Skye"]);
+        let keywords = words(&["Places", "Places/Skye"]);
+        assert_eq!(lightroom_paths(&keywords), ["Places", "Places|Skye"]);
+        // A slash within a word needs the paths too, or the flat word
+        // could not be told from a path.
+        assert_eq!(
+            lightroom_paths(&words(&[r"AC\/DC", "Sea"])),
+            ["AC/DC", "Sea"]
+        );
+        // With no parent anywhere, none: plain words are written as
+        // they always were.
+        assert!(lightroom_paths(&words(&["Sea", "Rocks"])).is_empty());
     }
 
     #[test]

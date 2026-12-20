@@ -82,8 +82,6 @@ and Diffusion, and a Lens blur by the picture's depth.
       "Auto black and white points", "Use this base for the roll",
       "Raw scans and 16-bit TIFFs only.", "Film base", "Black and
       white points", and the dropper's hint
-- [ ] The Negative section moved into the Film tab, with its guide
-      page (§937)
 - [ ] The Look switch's history words signed off (§938): "Look on",
       "Look off"
 - [ ] The side panels' words signed off (§939): "LIBRARY", "DEVELOP",
@@ -191,11 +189,6 @@ What we mean to build, in no order within a theme.
       422. An Oppo's linear DNG, likely a gain table with no
       tone curve as a Galaxy's is (§839), wants checking on a file
       (issue 222)
-- [ ] The monitor's own profile on Windows: read it from WCS, so
-      "System" means the display rather than sRGB, as colord does on
-      Linux and ColorSync on a Mac (§428). Today the viewport falls
-      back to sRGB there unless an ICC file is picked by hand, which a
-      wide-gamut monitor makes wrong (§137)
 - [ ] The guided plane's halo at a hard edge, measured; darktable's
       exposure-independent guided filter if it shows (§85)
 - [ ] A picture with a grey ICC profile read by its curve, not as
@@ -498,9 +491,8 @@ What we mean to build, in no order within a theme.
       (the owner, 2026-11-29)
 - [ ] White balance presets from the camera's own, where a maker
       note carries them (Canon, Nikon), under the fixed six (§636)
-- [ ] History said by the setting: a step for each setting touched,
-      not one named for its section when two move within the rest;
-      then Compress history beside Clear history, a step kept for
+- [ ] Compress history beside Clear history (a step for each setting
+      touched landed as §967), a step kept for
       each setting by its last change, never past a preset, a sync, a
       paste, an export, or a mask added. Compress makes states where
       Clear only removes them, so the sidecars' join is settled first
@@ -690,9 +682,6 @@ What we mean to build, in no order within a theme.
       file's levels and starts early (weight 0.62 against 1.0 five
       stops under grey at 1.55 stops); decide where the highlight
       fade sits with it (§741)
-- [ ] Dehaze on a merge with headroom: the guide's epsilon is off by
-      the headroom squared (69 times on a 3 stop HDR merge), so the
-      transmission is softer and halos wider (§741)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
 - [ ] A bracket finder: a burst whose EXIF exposures step marked as a

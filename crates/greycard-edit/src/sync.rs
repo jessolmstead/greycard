@@ -4740,6 +4740,7 @@ mod tests {
             len: 1,
             hash: "0".into(),
             place: true,
+            paths: true,
         };
         l.xmp = Some(mark.clone());
         l.turn_owed = None;

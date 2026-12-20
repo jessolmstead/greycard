@@ -11,6 +11,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Camera match: why a fit's lightness falls at mid-grey at all (a
+      Classic Neg set at DR100 refused at 0.0052 against the 0.005
+      limit) when the current fit should fall by none; waits on more
+      Classic Neg sets from testers (PR 715, 2026-12-18)
 - [ ] 'System' follows the monitor the window is on, for two monitors
       with different profiles (issue 53, 2026-10-29)
 - [ ] Ricoh GR, the rest (§891): the monotones, Bleach Bypass, HDR
@@ -151,6 +155,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Masks, fill, and models
 
+- [ ] Show mask as the mask itself in black and white, white where it
+      acts, chosen beside the red, for judging an edge (issue 734)
 - [ ] Adding to and taking from an AI mask made obvious: a mask holds
       shapes with Add and Subtract, so a brush stroke can add to a Sky
       mask or cut from it, and an experienced tester could not find
@@ -207,10 +213,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A large generative fill beside film grain: scaled into the
       1024 window and back, it comes out softer than the scan around
       it (discussion 59, 2026-11-23)
-- [ ] A Curvature on the Linear mask that bends the gradient into an arc
-      with the fade following it, set by a slider or the wheel over the
-      middle handle, zero as today, as darktable's gradient mask has
-      (issue 512)
 - [ ] A Remove for each downloaded model in Settings, Models, to free
       its space (issue 378)
 - [ ] A Cancel for a model download under way, which today cannot be
@@ -226,6 +228,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       it, in place of brushing the frame in (pixls, 2026-12-18)
 - [ ] A mask's Opacity set from the masks list, without opening the mask
       (pixls, 2026-12-18)
+- [ ] An Object shape pasted or synced finds the thing it picked on
+      the other frame, rather than the same spots (issue 770)
 
 ### Develop tools and film
 
@@ -426,9 +430,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       selected frames (issue 106)
 - [ ] A strength for a preset, 0 to 100, taking each slider it carries
       part way from the frame's value (issue 222)
-- [ ] Perspective from four lines at once, both axes in one guide, or
-      detected lines with a choice of vertical, horizontal, or full
-      (issue 630)
 - [ ] While cropping at Free, the crop's current ratio shown and the
       nearest common one named, and more named ratios in the Aspect
       list, such as the golden ratio (discussion 588)
@@ -455,6 +456,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       restarts, and named sets of checks to pick from; today it opens on
       the defaults and only a paste or a middle click takes the last
       ones, for the session (issue 726)
+- [ ] A preset renamed from its right-click menu, and a save under a
+      name already in use asks before writing over it (issue 811)
 
 ### Library, sidecars, culling, and search
 
@@ -541,13 +544,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A click that zooms to 1:1 in Cull's loupe and compare, as it
       does in Develop (asked by a tester); in compare a click chooses
       the frame today, so the zoom needs a gesture of its own there
-- [ ] Geotagging from a GPX track: the camera's UTC offset, a manual
-      offset for a clock left on the wrong time, a matching tolerance,
-      the position written to the sidecar and the XMP, as digiKam and
-      darktable do; a preview of the matches before anything is
-      written, the position shown in the info panel, and a position
-      copied to other frames from the frame menu; no map at first
-      (issue 318)
 - [ ] The sidecar written at the oldest schema that holds the edit,
       so an older build reads a newer build's file until a field it
       lacks is used; today a newer version is refused outright
@@ -635,11 +631,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The METADATA section's fields chosen in Settings, shown as one
       plain list whatever IPTC section each belongs to (issue 106,
       2026-12-06)
-- [ ] Stars, flag, and label set by the mouse on the picture's own
-      marks: five outline stars when none is set, a click to rate and
-      the same click to clear, and beside them pick and reject as
-      buttons, for whoever does not use the keys; in the grid too
-      (issue 123, 2026-11-12)
+- [ ] A color label set by the mouse on a thumbnail, as stars and
+      flags are since §988 (issue 123, 2026-11-12)
 - [ ] A record of the frames ever imported, so a frame deleted from
       disk is not copied again from the same card, behind a switch on
       the Import sheet (issues 539 and 645)
@@ -678,6 +671,20 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Sigma X3F raws (the Merrills) listed in the Library by their
       embedded preview, though not developed, so a folder of them never
       looks empty (issue 706)
+- [ ] People, from issue 351's notes: face regions (MWG, box and name)
+      written into exports as an option, off by default, never the
+      raw's sidecar; a stable person ID behind the names; scanning
+      apart from labeling, unknown apart from unconfirmed, bulk
+      confirms that never freeze the window (issue 351, 2026-12-19)
+- [ ] Each face's box drawn on the picture while naming in the people
+      review view, so the person named is plain in a frame of several
+      (issue 351)
+- [ ] A choice of the name a new XMP sidecar gets, IMG_0001.xmp or
+      IMG_0001.ext.xmp as digiKam and darktable write; one already
+      there keeps its name (issue 779)
+- [ ] A raw's camera JPEG parted into a frame of its own for that pair
+      alone, from its +JPEG mark, as unstacking does; and the RAW+JPEG
+      switch from the Library, for a folder or all (issue 807)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -714,8 +721,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       `.greycard` where nothing there would be mistaken for it or
       written over, or by a setting (issues 343 and 468). Such a
       JPEG beside its raw is then one frame with it under Raw + JPEG's
-      One frame, which pairs by name alone: the pairing has to tell
-      an export from the camera's JPEG first (issue 469)
+      One frame, which pairs by name alone; the pairing tells an
+      export from the camera's JPEG since §972 (issue 469)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is (asked by a tester; a small audience)
@@ -802,6 +809,12 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] The Export menu kept off the picture or made movable: today it
       sits over the frame in the middle of the window, with no drag
       (Facebook, 2026-12-17)
+- [ ] Exported keywords also written where Immich reads tags
+      (TagsList, HierarchicalSubject, IPTC Keywords), checked against
+      Immich first (issue 351)
+- [ ] Several export presets checked at once in the Export menu, in
+      groups that check together, each written as its own set on the
+      selection (discussion 774)
 
 ### Speed and memory
 
@@ -893,11 +906,21 @@ Requests nobody has agreed to yet. A line here is not a promise.
       keeps settings, library, cache, models, and logs in a Data folder
       there; the library's roots are full paths, so a new drive letter
       still means adding them again (issue 687)
+- [ ] On Windows, the engine's ai::card test
+      an_export_waits_for_1024_before_it_falls_to_512 fails and the
+      headless export tests lock up in one process (pull request 773)
 
 ### The interface
 
+- [ ] The failure messages rewritten so they survive translation, after
+      the patterns in issue 792: the rules in ui-words.md first, then
+      the pieces glued at run time, then by area, then the German
+      catalog (issue 792)
 - [ ] Opening the crop keeps the current zoom and position, so Draw can
       start a crop at that magnification (issue 770)
+- [ ] A Favorites tab: a star in a section's heading puts it in a tab
+      of the user's own, in an order of its own, remembered between
+      sessions (discussion 771)
 - [ ] Rulers along the picture's edges with guides dragged from them,
       hidden or cleared at will, and the crop's margins read in pixels
       or percent (discussion 759)
@@ -962,7 +985,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A setting changed by a held key and the wheel, a two-finger
       scroll, or a drag, its value shown over the picture, as
       Capture One's Speed Editing and RapidRaw's (issue 375,
-      discussion 303); R, W, M, and O are taken
+      discussion 303); R, W, M, and O are taken; its sliders the
+      user's own choice (issue 804)
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)
@@ -1082,9 +1106,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       through the window, with or beside the Mac's menu bar (issue 647)
 - [ ] Why V does nothing in Cull on Developed told to the user; new
       words (issue 643)
-- [ ] A key and a button that switch the canvas between the chosen
-      color and White, for checking an edit against a white page
-      (issue 569)
 - [ ] Cull as a mode of its own beside Library and Loupe, with the
       grid's double-click opening whichever the user picks (discussion
       602; PR 638 reworks this)
@@ -1112,6 +1133,22 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A translation file loaded at startup in place of the built-in
       catalog, so a translator can see their work in the program without
       a build (an email, 2026-12-16)
+- [ ] A crop shrunk by a turn grows back to the size set when the
+      angle comes back and it fits again (issue 770)
+- [ ] Tabs of one's own in Develop, named, with sections chosen from
+      Edit, Effects, and Film, built-in tabs hidden, and the tabs
+      reordered (discussion 788)
+- [ ] A setting for the plain wheel to zoom the picture, in either
+      direction, for a Mac's smooth-scrolling mouse (issue 793)
+- [ ] The Info tab's size line shows the size after the crop, as an
+      export at full size writes it (issue 801)
+- [ ] A focused slider marked more plainly than the thin ring on its
+      handle (issue 804)
+- [ ] A key held while dragging a crop's corner switches between the
+      shape Aspect holds and a free one, for that drag, as Capture One
+      does (issue 770)
+- [ ] Text crisp at a Scale other than 100% on a 1x display, as a
+      Mac on a 1440p monitor runs (issue 809)
 
 ## Leftovers
 
@@ -1339,6 +1376,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The DNG neutral rests on the R6 Mark II's 0.36 alone: read an
       Adobe DNG of an R5 Mark II for its tag; looks fitted on
       DNG-shooting bodies were fitted at the old brightness (§931)
+- [ ] A test that a virtual copy's develop key in the index takes a file's decode version in, for a DNG and an ARW (§981); and a raw with no embedded preview keeps its quick-develop thumbnail across a decode change.
+- [ ] Sizes a file claims, checked before rawler allocates (the 2026-12-20 fuzz crash): the raw image of a DNG (data in the file for uncompressed and lossless JPEG, and a cap near a gigapixel), its masks, and a Sinar STI thumbnail are still unchecked; the fix belongs upstream in rawler's decode_strips and decode_tiles, and a patch is written.
+- [ ] A root thumbnail over 16 megapixels is refused: check a phone DNG whose only preview is a full-size root (a 48 MP ProRAW), and raise the cap for compressed roots if one is.
 
 ### Masks, fill, and models
 
@@ -1476,6 +1516,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The film's data is one store for the whole process, so a UI test
       of a raw under a film cannot run beside the others; the Exposure
       and Light switch tests under the Film use a picture instead
+- [ ] The Film tab on every frame (§982): a test that Shift+F opens it on a picture; the tool's translator comment and the Shift+F keys line name only the film look; NEGATIVE shows a drag handle where it is the tab's only section.
+- [ ] The Negative stretches each channel between its points and then applies one gamma to all three, so a film whose red contrast is under its green's shows magenta shadows (§983): stretch in density, each channel between its own points, then one gamma; a new process.
+- [ ] The Negative's dim channel: samples at zero in the raw become huge positives and ring yellow in a downscaled export (§983); replace samples at the floor or far under their neighbors' median before the log.
+- [ ] The Negative's blue points come from colored content, not neutrals (§983): try a neutral-axis estimate over the cells.
+- [ ] The Negative's auto points (§983): a leak wider than the holder's edge band, or light through the film over 0.1% of the picture, still stands for the clearest film; bright detail smaller than a cell no longer sets the white; the grid is not mirror-symmetric.
 
 ### Library, sidecars, culling, and search
 
@@ -1617,6 +1662,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       camera JPEG until the next step; and stepping through
       thousands of them can push edited frames' kept pictures out of
       the cache
+- [ ] Keywords read from a sidecar (the 2026-12-20 fuzz failure): `flat_words` and `lightroom_paths` still compare every pair of words on a save; a Lightroom-style packet with a `|` inside a part and parts left out of dc:subject still reads back differently after a write, so the weekly fuzz may report it again; a test for the leaf check in `Said::held` on an Adobe packet.
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -1682,8 +1728,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] An export's History record matched by the state's id, not by
       the edit as shown: a frame turned after it was queued gets no
       record today (history-step-back's reviews)
-- [ ] The 35 mm equivalent focal length kept from HEIC and PNG sources,
-      and carried by merges and stacks (pull request 454)
+- [ ] The 35 mm equivalent focal length kept from HEIC sources, and
+      carried by merges and stacks (pull request 454)
 - [ ] `with_packet` writes an XMP packet's length as a `u16` unchecked:
       the fields' bounds keep it under 65,504 bytes today, and a guard
       would hold it there whatever is added (issue 498's review)
@@ -1692,6 +1738,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Speed and memory
 
+- [ ] The shelf's pairs (§980): tests for `room_to_make` evicting two bases while pairs are held and for
+      `pushes_out_where` popping a paired frame not kept (both mutations pass today), and a frame whose
+      strength a sync changed served from its kept pair, not dropped
 - [ ] On Metal one viewport variant (look table, profile curve, and
       gamut together) draws through the full shader, at the speed
       before variants; unmeasured. The cause reads as Metal's fast

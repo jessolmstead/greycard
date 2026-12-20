@@ -7,6 +7,7 @@ design note behind it.
 
 ### Interface
 
+- On Windows, **System** in the Monitor section reads the display's own color profile, where it showed sRGB before (issue 53, [§968](https://github.com/jessolmstead/greycard/blob/master/docs/notes/968-the-monitors-profile-on-windows.md)).
 - Resizing the window while the first photo develops no longer leaves letters missing from the interface until a restart (issue 737)
 - The filmstrip gains a bar with its source, a count, marks for the selection, and the filter, and shows under Library's grid. Thanks to @alanqchen (PR 650, [§926](https://github.com/jessolmstead/greycard/blob/master/docs/notes/926-the-filmstrip-bar.md))!
 - Moving diagonally into a submenu no longer closes it, it waits a moment before closing, and one opened by a click stays open. Thanks to @alanqchen (PR 649, [§930](https://github.com/jessolmstead/greycard/blob/master/docs/notes/930-submenu-aim-and-pinning.md))!
@@ -57,10 +58,22 @@ design note behind it.
 - **Hide panel arrows until hovered** is gone from Settings, since no arrow floats over the picture anymore (PR 680).
 - The app's words are held to one vocabulary: frame, folder, keyword, menu, panel, selected, delete, offline, and full words in place of contractions.
 - Escape with no tool in hand and no mask handles showing steps out of the mask to Global. Thanks to @BartTheeuwes (PR 747, issue 686)!
+- **Shift+L** steps the canvas through its shades, and **Ctrl+B** and **Ctrl+Shift+B** set white and black and go back on a second press (issue 569). Thanks to @jcl4e (PR 738, [§965](https://github.com/jessolmstead/greycard/blob/master/docs/notes/965-the-canvas-from-the-keys.md))!
+- Old `.part` files are removed only from greycard's own model folders, never from a chosen folder that holds other things. Thanks to @GinIsTheAnswer (PR 795, [§986](https://github.com/jessolmstead/greycard/blob/master/docs/notes/986-the-part-sweep-only-in-greycards-folders.md))!
+- Choosing a models folder whose mark is a link no longer writes over the file the link points to. Thanks to @GinIsTheAnswer (PR 797, [§985](https://github.com/jessolmstead/greycard/blob/master/docs/notes/985-a-models-mark-that-is-a-link.md))!
+- Thumbnails in the grid and the filmstrip share one cell: name and file kind above, stars and flags below, set by a click. Thanks to @alanqchen (PR 717, [§988](https://github.com/jessolmstead/greycard/blob/master/docs/notes/988-the-thumbnail-cell.md))!
+- **Fill** chosen in the Navigator stays the default view across frames, and a click on the photo zooms to the Navigator's level (issue 777). Thanks to @alanqchen (PR 781)!
 
 ### Develop
 
-- Develop has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md))!
+- X-Trans frames develop without colored streaks in flat skies and walls by default, and a Mimizan blend joins the **Demosaic** menu. Thanks to @jeffreycjohnson (PRs 764 and 787, [§979](https://github.com/jessolmstead/greycard/blob/master/docs/notes/979-the-x-trans-demosaic-blended-where-flat.md))!
+- The **Demosaic** menu lays its methods out in rows of two, the same on Bayer and X-Trans raws.
+- Sony raws saved at the M or S size develop at the camera's white balance; saturated warm colors came out red or pink before.
+- The Linear mask has a **Curvature** that bends its gradient into an arc, by its slider or the wheel over the middle handle (issue 512). Thanks to @haecksenwerk (PR 743, [§974](https://github.com/jessolmstead/greycard/blob/master/docs/notes/974-a-curvature-on-the-linear-mask.md))!
+- A Depth shape's Near and Far are one **Range** row with two handles, and the Negative section's Black and White one **Points** row. Thanks to @TobiasGrothmann (PR 751, [§975](https://github.com/jessolmstead/greycard/blob/master/docs/notes/975-a-range-slider.md))!
+- A damaged DNG or NEF whose thumbnail claims an impossible size is passed over; it could close greycard without a word.
+- A Nikon Z6III raw from firmware 2.01 opens: its file ends in a block of zeros that was taken for a half-copied file (issue 760).
+- The Film tab has a Negative section that turns a camera scan of a color or black and white negative into a positive, from a sampled film base. Thanks to @nickwoo (PR 690, [§937](https://github.com/jessolmstead/greycard/blob/master/docs/notes/937-negative-conversion.md), [§982](https://github.com/jessolmstead/greycard/blob/master/docs/notes/982-the-negative-section-in-the-film-tab.md))!
 - **Four lines** in Perspective straightens uprights and levels at once, setting the angle, both tilts, and the shear (issue 630). Thanks to @jeffreycjohnson (PR 722, [§944](https://github.com/jessolmstead/greycard/blob/master/docs/notes/944-a-guide-of-four-lines.md))!
 - The develop log times every stage, says where it ran, and sums the processor, GPU, and model time. Thanks to @jeffreycjohnson (PR 723, [§946](https://github.com/jessolmstead/greycard/blob/master/docs/notes/946-the-develop-line-times-every-stage.md))!
 - The Look section has a switch in its header that turns the look off and keeps your choice and strength. Thanks to @jeffreycjohnson (PR 703, [§938](https://github.com/jessolmstead/greycard/blob/master/docs/notes/938-a-switch-on-the-look-section.md))!
@@ -126,6 +139,7 @@ design note behind it.
 - A color Lightroom preset laid over a black and white picture turns it back to color, as in Lightroom; import older presets again to get this (issue 712, [§941](https://github.com/jessolmstead/greycard/blob/master/docs/notes/941-a-lightroom-presets-color-treatment-carried.md)).
 - Under a camera profile's tone curve, Whites near +2 no longer overflows into white or black patches; it stops just short. Thanks to @Ragua1 (PR 644, issue 640)!
 - The view and the export agree again at two edges: Whites near its top on a very bright frame, and a black with a hue under a color curve or a look table, which now stays black.
+- The profiled denoise no longer lifts the shadows, reads a textured frame's noise lower, and starts at a gentler Strength; edits already made keep theirs. Thanks to @jeffreycjohnson (PR 763, [§964](https://github.com/jessolmstead/greycard/blob/master/docs/notes/964-the-profiled-denoise-read-right.md))!
 - On an AMD or Intel integrated GPU the learned denoiser works in smaller tiles, which should stop it losing the graphics device (issues 625, 663).
 - A develop whose learned denoiser's answer is already cached reads it about a third faster. Thanks to @jeffreycjohnson (PR 731,
   [§948](https://github.com/jessolmstead/greycard/blob/master/docs/notes/948-the-denoise-cache-read-in-one-pass.md))!
@@ -133,15 +147,23 @@ design note behind it.
   [§949](https://github.com/jessolmstead/greycard/blob/master/docs/notes/949-a-faster-move-into-the-working-space.md))!
 - Stepping back to a recent frame, or onto one developed ahead, no longer decodes its raw file again. Thanks to @Ragua1 (PR 740,
   [§956](https://github.com/jessolmstead/greycard/blob/master/docs/notes/956-the-decode-kept-on-the-shelf.md))!
+- Frames left under the learned denoiser take 63% less memory when it runs short, so more frames stay ready. Thanks to @Ragua1 (PR 789,
+  [§978](https://github.com/jessolmstead/greycard/blob/master/docs/notes/978-the-shelf-without-the-learned-pair.md), [§980](https://github.com/jessolmstead/greycard/blob/master/docs/notes/980-the-pair-kept-while-the-shelf-has-room.md))!
 - The lens correction on the CPU no longer copies the picture when it corrects only the vignetting. Thanks to @Ragua1 (PR 741,
   [§957](https://github.com/jessolmstead/greycard/blob/master/docs/notes/957-the-lens-correction-without-a-copy.md))!
 - The LENS section has a row for each lens fault with its own Auto, Manual, or Off, and chromatic aberration correction can be turned off. Thanks to @jeffreycjohnson (PR 732,
   [§959](https://github.com/jessolmstead/greycard/blob/master/docs/notes/959-a-row-for-each-lens-fault.md))!
 - Saving an edit of the open frame holds up the next slider move for less time: its preview and thumbnails are shrunk on the graphics card first. Thanks to @jeffreycjohnson (PR 754,
   [§960](https://github.com/jessolmstead/greycard/blob/master/docs/notes/960-the-edits-pictures-shrunk-on-the-card.md))!
+- **Auto** in PERSPECTIVE sets the correction from the picture's own straight lines, upright and level (issue 630). Thanks to @jeffreycjohnson (PR 755, [§966](https://github.com/jessolmstead/greycard/blob/master/docs/notes/966-perspective-from-the-pictures-own-lines.md))!
+- Moving two sliders one after the other records two history steps, so Undo takes back one at a time (issue 436). Thanks to @iblazhko (PR 745, [§967](https://github.com/jessolmstead/greycard/blob/master/docs/notes/967-one-setting-a-history-step.md))!
+- A step between frames no longer waits while greycard frees the frames and learned pairs it lets go of. Thanks to @Ragua1 (PR 814, [§990](https://github.com/jessolmstead/greycard/blob/master/docs/notes/990-the-shelfs-frees-off-the-worker.md))!
 
 ### Library
 
+- Keywords nest as paths such as **Places/Scotland/Skye**, read from and written to the XMP of Lightroom, digiKam, and darktable, and to exports (issue 505, [§973](https://github.com/jessolmstead/greycard/blob/master/docs/notes/973-keyword-paths-in-xmp-and-exports.md)).
+- An export written beside its raw is told from the camera's JPEG, so pairing, delete, and move treat it as an export (issue 469, [§972](https://github.com/jessolmstead/greycard/blob/master/docs/notes/972-greycards-own-exports-told-from-a-cameras-jpeg.md)).
+- **Geotag from GPX** on the frame menu places the selected frames from a GPS track, with a preview of every match first; positions can be copied, pasted, and cleared (issue 318). Thanks to @arnold-c (PR 619, [§969](https://github.com/jessolmstead/greycard/blob/master/docs/notes/969-geotagging-from-a-gpx-track.md))!
 - A DNG's thumbnail and preview read only the preview's part of the file, about a twentieth of it, which is quicker over a network share
   ([§952](https://github.com/jessolmstead/greycard/blob/master/docs/notes/952-a-dngs-preview-read-by-its-pieces.md)).
 - A folder added to the library is indexed right away, ahead of the launch's re-check of large folders already known (issue 389)
@@ -193,6 +215,8 @@ design note behind it.
 - The jobs list keeps showing Index Photos while a slow network share's folders are still being read, instead of dropping the row early.
 - A file with a damaged directory no longer takes tens of GB as the library reads it; it is listed as unreadable (issue 328,
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
+- A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
+- A folder copied into a large library root on Windows shows up in about a second, where it waited on a walk of its parent folder. Thanks to @dtrtuser (PR 799, [§989](https://github.com/jessolmstead/greycard/blob/master/docs/notes/989-a-folders-own-modify-is-not-a-change.md))!
 
 ### Camera match
 
@@ -216,6 +240,7 @@ design note behind it.
 
 ### Export
 
+- An export from a PNG keeps the 35 mm equivalent focal length when the PNG's metadata carries one. Thanks to @julianajuliano (PR 773)!
 - An export in a wide or grey color space always carries its profile, so it no longer looks flat elsewhere; **Embed profile** decides only for sRGB (issue 555)
   ([§951](https://github.com/jessolmstead/greycard/blob/master/docs/notes/951-the-profile-always-embedded-outside-srgb.md)).
 - An **Export** button in the top bar opens quick JPEG exports, recent presets, and the Export menu from any module; Develop's **Export...** button is gone. Thanks to @alanqchen (PR 685, [§945](https://github.com/jessolmstead/greycard/blob/master/docs/notes/945-the-export-menu-in-the-top-bar.md))!
@@ -238,6 +263,8 @@ design note behind it.
 - A panorama swept with the camera on its side is stitched, where it was refused as going over 360 degrees around (issue 681).
 - Two frames one above the other are laid flat or on a cylinder about their own turn, which changes such a panorama's shape a little.
 - Lining a merge's frames up is 8 to 15% quicker, with the same result. Thanks to @Ragua1 (PR 765, [§963](https://github.com/jessolmstead/greycard/blob/master/docs/notes/963-the-registration-warps-rows-out-of-the-closure.md))!
+- Dehaze on an HDR merge works at its reference frame's levels, so edges stay sharp and halos no wider than on a single frame. Thanks to @BartTheeuwes (PR 810, [§984](https://github.com/jessolmstead/greycard/blob/master/docs/notes/984-dehaze-on-a-merge-with-headroom.md))!
+- A merge refuses a link where its hidden work folder goes, instead of emptying the folder the link points to. Thanks to @GinIsTheAnswer (PR 794, [§987](https://github.com/jessolmstead/greycard/blob/master/docs/notes/987-a-merges-work-folder-is-never-a-link.md))!
 
 ## 0.14.1, 2026-12-12
 

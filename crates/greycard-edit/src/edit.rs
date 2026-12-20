@@ -1488,6 +1488,7 @@ mod tests {
                     shape: Shape::Linear {
                         from: [0.5, 0.0],
                         to: [0.5, 0.4],
+                        curvature: 0.0,
                     },
                     ..Default::default()
                 }],
@@ -1709,10 +1710,7 @@ mod tests {
             other.settings(&crate::NoStores)
         );
         assert!(edit.detail.dehaze_options().is_none());
-        assert_eq!(
-            other.detail.dehaze_options(),
-            Some(DehazeOptions { amount: 0.5 })
-        );
+        assert_eq!(other.detail.dehaze_options(), Some(DehazeOptions::new(0.5)));
         // The section's switch takes the dehaze with it.
         other.detail.enabled = false;
         assert!(other.detail.dehaze_options().is_none());

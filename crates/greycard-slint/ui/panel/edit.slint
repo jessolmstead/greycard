@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, EditSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -1380,6 +1380,9 @@ export component DemosaicSection inherits Section {
     in property <string> source-note;
     in-out property <string> demosaic;
     in property <[string]> demosaics;
+    // How many choices a row holds, for names too long for one line;
+    // 0 for one row.
+    in property <int> per-row: 0;
     // Why the menu rests (the raw's mosaic not read yet), or "".
     in property <string> menu-hint;
     // A pick from the menu: the window stores it in the edit.
@@ -1399,6 +1402,7 @@ export component DemosaicSection inherits Section {
         tab-stop: false;
         name: @tr("Demosaic");
         options: root.demosaics;
+        per-row: root.per-row;
         enabled: root.menu-hint == "";
         current <=> root.demosaic;
         selected(v) => { root.picked(v); }
@@ -1649,41 +1653,27 @@ export component NegativeSection inherits Section {
         text: (root.negative-balance-b >= 0 ? "+" : "") + round(root.negative-balance-b * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
     }
-    // The points in density; the frame measures them while Auto is
-    // on, so the sliders rest then.
-    black-slider := EditSlider {
-        label: @tr("Black");
+    // The points in density, the black the low end and the white the
+    // high, the white kept a step over the black; the frame measures
+    // them while Auto is on, so the slider rests then.
+    points-slider := RangeSlider {
+        // Negative: the slider whose two handles are the black and the white point
+        label: @tr("Points");
+        low-label: @tr("Black");
+        high-label: @tr("White");
         enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
         minimum: 0;
         maximum: 4;
-        default: 0;
+        low-default: 0;
+        high-default: 2;
+        gap: 0.05;
         step: 0.05;
         steps: Steps.twentieths;
-        value <=> root.negative-black;
-        text: round(root.negative-black * 100) / 100;
-        changed(v) => {
-            if (root.negative-white <= v) {
-                root.negative-white = min(4, v + 0.05);
-            }
-            root.develop-changed();
-        }
-    }
-    white-slider := EditSlider {
-        label: @tr("White");
-        enabled: root.negative-enabled && !root.negative-auto-black-white && root.negative-film-type != "slide";
-        minimum: 0;
-        maximum: 4;
-        default: 2;
-        step: 0.05;
-        steps: Steps.twentieths;
-        value <=> root.negative-white;
-        text: round(root.negative-white * 100) / 100;
-        changed(v) => {
-            if (v <= root.negative-black) {
-                root.negative-black = max(0, v - 0.05);
-            }
-            root.develop-changed();
-        }
+        low <=> root.negative-black;
+        high <=> root.negative-white;
+        low-text: round(root.negative-black * 100) / 100;
+        high-text: round(root.negative-white * 100) / 100;
+        changed(black, white) => { root.develop-changed(); }
     }
     Toggle {
         label: @tr("Auto black and white points");

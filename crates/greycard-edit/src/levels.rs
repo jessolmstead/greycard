@@ -42,6 +42,9 @@ pub struct Level {
 /// stage, so an older build shows the identical picture.
 pub const NEGATIVE_LEVEL: u32 = 24;
 
+/// The level of a linear gradient's curvature.
+pub const CURVATURE_LEVEL: u32 = 31;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -214,14 +217,42 @@ pub const LEVELS: &[Level] = &[
         name: "own_tone_curve",
         holds: |e| e.own_tone_curve,
     },
+    // 2026-12-18: a linear gradient bent, in a mask switched off or not.
+    // A build before it draws the gradient straight and would drop the
+    // curvature. A straight one holds nothing.
+    Level {
+        level: CURVATURE_LEVEL,
+        name: "Shape::Linear.curvature",
+        holds: |e| {
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| c.shape.is_curved())
+        },
+    },
     // 2026-12-18: a filter in front of the film's lens, the film on or
     // off. A build at 28 reads the edit without it, prints the frame
-    // unfiltered, and would drop it. 31 is promised
-    // (`PROMISED`, in the tests).
+    // unfiltered, and would drop it.
     Level {
         level: 32,
         name: "film.filter",
         holds: |e| e.film.filter != crate::LensFilter::None,
+    },
+    // 2026-12-18: a demosaic blended with bilinear (Markesteijn's or
+    // Mimizan's) stored, chosen or carried by a sync. An earlier build
+    // reads the name as its default (`newer_loose`), develops an
+    // X-Trans frame with Markesteijn alone, and would write the default
+    // over it. Its default resolving to the blend stores nothing, and
+    // holds nothing.
+    Level {
+        level: 33,
+        name: "Demosaic, blended with bilinear",
+        holds: |e| {
+            matches!(
+                e.demosaic,
+                crate::Demosaic::Markesteijn3Bilinear | crate::Demosaic::MimizanBilinear
+            )
+        },
     },
 ];
 
@@ -327,7 +358,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[31];
+    const PROMISED: &[u32] = &[];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -415,17 +446,18 @@ mod tests {
         assert_eq!(write_floor([&edit]), VERSION);
     }
 
-    /// The Mimizan demosaic holds level 25; every other choice holds
-    /// none, and a film beside it still 25.
+    /// The Mimizan demosaic holds level 25 and either blended with
+    /// bilinear 33; every other choice holds none, and a film beside
+    /// Mimizan still 25.
     #[test]
-    fn the_mimizan_demosaic_holds_level_25() {
+    fn the_later_demosaics_hold_their_levels() {
         let mut edit = Edit::default();
         for d in crate::Demosaic::ALL {
             edit.demosaic = *d;
-            let want = if *d == crate::Demosaic::Mimizan {
-                25
-            } else {
-                VERSION
+            let want = match d {
+                crate::Demosaic::Mimizan => 25,
+                crate::Demosaic::Markesteijn3Bilinear | crate::Demosaic::MimizanBilinear => 33,
+                _ => VERSION,
             };
             assert_eq!(write_floor([&edit]), want, "{d:?}");
         }
@@ -635,6 +667,33 @@ mod tests {
         edit.geometry.angle = 5.0;
         edit.geometry.crop = Some(crate::geometry::Crop::of([0.1, 0.1, 0.5, 0.5]));
         assert_eq!(write_floor([&edit]), 13);
+    }
+
+    /// A curved linear gradient holds the curvature's level, switched
+    /// off or not and bent either way; a straight one holds none.
+    #[test]
+    fn a_curved_linear_holds_its_level_and_a_straight_one_none() {
+        let mut edit = Edit::default();
+        edit.adjustments.push(crate::Adjustment {
+            mask: crate::mask::Mask {
+                components: vec![crate::mask::Component::default()],
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        assert_eq!(write_floor([&edit]), VERSION);
+        for bent in [0.5, -0.01] {
+            for enabled in [true, false] {
+                let c = &mut edit.adjustments[0].mask.components[0];
+                c.enabled = enabled;
+                c.shape = crate::mask::Shape::Linear {
+                    from: [0.5, 0.2],
+                    to: [0.5, 0.4],
+                    curvature: bent,
+                };
+                assert_eq!(write_floor([&edit]), CURVATURE_LEVEL);
+            }
+        }
     }
 
     /// An edit with the Negative section on holds its level, even
