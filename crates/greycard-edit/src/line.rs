@@ -634,28 +634,28 @@ pub(crate) struct Redo {
 
 /// A run of the history Compress history makes shorter
 /// ([`Line::compress_history`]): the states after `from` up to `to`,
-/// indices among the history with the current state last, made of
-/// `made` and the state at `to`.
+/// indices among the history with the current state last, made of one
+/// state for each of `groups` but the last, and the state at `to`.
 struct Compressed {
     from: usize,
     to: usize,
-    made: Vec<Edit>,
+    groups: Vec<Vec<setting::Setting>>,
 }
 
-/// The states the run from state `from` to state `to` is compressed to,
-/// before the state at `to`, which ends it as it is: one state for each
-/// step that last moved one of the run's settings, the settings that
-/// step moved last at their last value and the ones still to move at
-/// their first. None when that comes out no shorter, or a state would
-/// not be made whole (which [`setting::put_back`] never fails at for
-/// two states with the same masks and patches; checked all the same).
-/// `moved` is what each step moved, the step into state `j` at `j`.
-fn compress_run(
+/// The settings the run from state `from` to state `to` is compressed
+/// to, a group for each step that last moved one of them, oldest first:
+/// one state a group, the settings that step moved last at their last
+/// value and the ones still to move at their first. None when that
+/// comes out no shorter. Worked out from what each step moved alone
+/// (`moved`, the step into state `j` at `j`) and nothing built, so the
+/// frame menu can ask it of every run as it opens; [`build_run`] makes
+/// the states.
+fn plan_run(
     states: &[(&Edit, Option<&str>, bool)],
     moved: &[Vec<setting::Setting>],
     from: usize,
     to: usize,
-) -> Option<Vec<Edit>> {
+) -> Option<Vec<Vec<setting::Setting>>> {
     let (base, end) = (states[from].0, states[to].0);
     let settings = setting::outermost(moved[from + 1..=to].iter().flatten().cloned());
     // What the run moved and left moved, so a setting brought back
@@ -672,16 +672,21 @@ fn compress_run(
         last.entry(at).or_default().push(s);
     }
     let groups: Vec<Vec<setting::Setting>> = last.into_values().collect();
-    if groups.len() >= to - from {
-        return None;
-    }
-    // Each state is the end with the settings still to move put back
-    // at the start's values; with all of them put back it is the start
-    // again, as a check that nothing is lost on the way.
+    (groups.len() < to - from).then_some(groups)
+}
+
+/// The states a run planned by [`plan_run`] is made of, before the state
+/// at its end, `end`, which ends it as it is; `base` is the state that
+/// starts it. Each is the end with the settings still to move put back
+/// at the start's values ([`setting::put_back`], a round trip of the
+/// whole edit each). None when a state would not be made whole, which
+/// `put_back` never fails at for two states with the same masks and
+/// patches; checked all the same, with all of them put back making the
+/// start again.
+fn build_run(base: &Edit, end: &Edit, groups: &[Vec<setting::Setting>]) -> Option<Vec<Edit>> {
     let all: Vec<setting::Setting> = groups.iter().flatten().cloned().collect();
     let start = setting::put_back(end, &all, base)?;
     if !setting::moved(&start, base).is_empty() {
-        log::warn!("compress history: a run whose settings do not make its start again is left");
         return None;
     }
     (1..groups.len())
@@ -690,6 +695,45 @@ fn compress_run(
             setting::put_back(end, &later, base)
         })
         .collect()
+}
+
+/// The export and hand-over records `from`'s states took, onto the
+/// states of `to` with the same ids, each record once: what an Undo or
+/// a Redo of a Compress history does before it puts the other history
+/// in place, so a record that landed while one was in place is not lost
+/// with it. A record lands only on a state both histories hold: a state
+/// with records, or one a job holds, stays where it is with its id
+/// ([`Line::compress_history`]); a step, a move, or a join drops the
+/// compress's Undo and Redo; and an export made meanwhile is made from
+/// the current state, which neither history holds. One that finds no
+/// state all the same is said in the log.
+fn carry_records(from: &[Step], to: &mut [Step]) {
+    for step in from {
+        if step.exports.is_empty() && step.handed.is_empty() {
+            continue;
+        }
+        let Some(target) = step
+            .id
+            .as_ref()
+            .and_then(|id| to.iter_mut().find(|t| t.id.as_ref() == Some(id)))
+        else {
+            log::warn!(
+                "compress history: {} export or hand-over records on a state the other history does not hold are left",
+                step.exports.len() + step.handed.len()
+            );
+            continue;
+        };
+        for e in &step.exports {
+            if !target.exports.contains(e) {
+                target.exports.push(e.clone());
+            }
+        }
+        for h in &step.handed {
+            if !target.handed.contains(h) {
+                target.handed.push(h.clone());
+            }
+        }
+    }
 }
 
 /// The repair sources chosen for a line's patches, by [`source_key`].
@@ -2860,6 +2904,8 @@ impl Line {
             self.cleared.remove(id);
         }
         if compressed {
+            let mut history = history;
+            carry_records(&self.history, &mut history);
             let history = std::mem::replace(&mut self.history, history);
             self.clear_redo = Some(Redo {
                 order: Order::next(),
@@ -2890,9 +2936,11 @@ impl Line {
 
     /// Whether Compress history has anything to take
     /// ([`Self::compress_history`]): a run of steps it would make
-    /// fewer. `held` as there.
+    /// fewer. `held` as there. Asked as the frame menu opens, so it
+    /// builds no state: the first run found shorter is enough
+    /// ([`plan_run`]).
     pub fn can_compress_history(&self, held: &[Edit]) -> bool {
-        self.recorded && !self.compressed(held).is_empty()
+        self.recorded && !self.compressed(held, true).is_empty()
     }
 
     /// Compress history: each setting left with one step, its last
@@ -2932,7 +2980,24 @@ impl Line {
         if !self.recorded {
             return false;
         }
-        let runs = self.compressed(held);
+        // Each run's states built now, a run whose states would not be
+        // made left as it is.
+        let runs: Vec<(usize, usize, Vec<Edit>)> = self
+            .compressed(held, false)
+            .into_iter()
+            .filter_map(|r| {
+                let Some(made) = build_run(self.state_at(r.from), self.state_at(r.to), &r.groups)
+                else {
+                    log::warn!(
+                        "compress history: the states from {} to {} would not be made whole; the run is left",
+                        r.from,
+                        r.to
+                    );
+                    return None;
+                };
+                Some((r.from, r.to, made))
+            })
+            .collect();
         if runs.is_empty() {
             return false;
         }
@@ -2945,7 +3010,7 @@ impl Line {
         let mut runs = runs.into_iter().peekable();
         let mut i = 0;
         while i < old.len() {
-            let Some(run) = runs.next_if(|r| r.from == i) else {
+            let Some((_, to, made)) = runs.next_if(|r| r.0 == i) else {
                 history.push(old[i].clone());
                 i += 1;
                 continue;
@@ -2953,7 +3018,7 @@ impl Line {
             // The state that starts the run stays; the ones after it
             // up to the one that ends it are made anew.
             history.push(old[i].clone());
-            for edit in run.made {
+            for edit in made {
                 let written = Written::at(turn);
                 let mut edit = edit;
                 self.strip_sources(&mut edit, &written);
@@ -2976,7 +3041,7 @@ impl Line {
                 step.written.fill_sources(&mut step.edit, &self.sources);
                 history.push(step);
             }
-            i = run.to;
+            i = to;
         }
         let kept: std::collections::HashSet<&str> = history
             .iter()
@@ -3021,7 +3086,9 @@ impl Line {
             self.cleared.insert(id.clone(), now);
         }
         cap_tombstones(&mut self.cleared);
-        let old = std::mem::replace(&mut self.history, again.history);
+        let mut history = again.history;
+        carry_records(&self.history, &mut history);
+        let old = std::mem::replace(&mut self.history, history);
         self.clear_undo = Some(Box::new(Cleared {
             history: old,
             redo: Vec::new(),
@@ -3032,10 +3099,17 @@ impl Line {
         true
     }
 
+    /// The state at `i` among the history, the current one last, as
+    /// [`Self::compressed`] counts them.
+    fn state_at(&self, i: usize) -> &Edit {
+        self.history.get(i).map_or(&self.current, |s| &s.edit)
+    }
+
     /// The runs of the history [`Self::compress_history`] would make
-    /// shorter, oldest first, each with the states it would be made of
-    /// in place of its own.
-    fn compressed(&self, held: &[Edit]) -> Vec<Compressed> {
+    /// shorter, oldest first, each with the settings it would be made
+    /// of in place of its own ([`plan_run`]); with `first`, the first
+    /// such run alone, for whether there is any.
+    fn compressed(&self, held: &[Edit], first: bool) -> Vec<Compressed> {
         // The states oldest first, the current one last, each with
         // whether it stays where it is.
         let states: Vec<(&Edit, Option<&str>, bool)> = self
@@ -3075,9 +3149,12 @@ impl Line {
         let mut from = 0;
         for to in (1..=last).filter(|&i| stays[i]) {
             if to - from >= 2
-                && let Some(made) = compress_run(&states, &moved, from, to)
+                && let Some(groups) = plan_run(&states, &moved, from, to)
             {
-                runs.push(Compressed { from, to, made });
+                runs.push(Compressed { from, to, groups });
+                if first {
+                    break;
+                }
             }
             from = to;
         }

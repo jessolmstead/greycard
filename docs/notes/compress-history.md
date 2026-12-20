@@ -60,6 +60,37 @@ Redo puts the compressed history back as it was rather than computing
 it again. Both are held as Clear history's are, for the session, and
 gone at a step, a move through the history, or a join.
 
+Each swaps one whole history for the other, so a record that lands
+between them would go with the history it landed on: an export queued
+at the compress that finishes before the Undo, or one that finishes
+between the Undo and the Redo. So before each swap the export and
+hand-over records are carried onto the history coming back, state by
+state, by id, each once. A record can only land on a state both
+histories hold: the state a job still out holds stays where it is with
+its id, a state with records stays too, and an export made meanwhile is
+made from the current state, which neither history holds and neither
+swap touches. One that finds no state all the same is said in the log.
+
+## The menu's check
+
+The frame menu asks whether there is anything to compress each time it
+opens. Building the states is the dear part: each is a round trip of
+the whole edit through JSON (`put_back`), and on a mask of many brush
+strokes that is tens of milliseconds a state. So the work is split. A
+run is planned from what each step moved alone: which settings it is
+made of, and whether that comes out shorter. The menu asks the plan,
+and stops at the first run found shorter; the states are built only
+when Compress history is chosen. Timed on a mask of 50-point brush
+strokes under 30 steps of three settings (release build), the menu's
+check took 5.8, 58, and 186 ms at 100, 1000, and 3000 strokes, and now
+takes 0.5, 2.2, and 5.8 ms, `moved` over the steps. The compress itself
+is as before, 11, 108, and 380 ms, once, when chosen.
+
+A plan does not know that a state would fail to build, which
+`put_back` never does for two states with the same masks and patches
+and which is checked all the same; the menu would then offer a
+compress that leaves that run as it is, and says so in the log.
+
 ## The join
 
 A compressed copy and the copies of the sidecar that still have the
@@ -117,8 +148,10 @@ populated edit moved and put back; a compress of the six steps above,
 with the ids, the parents, and the tombstones; a history with nothing
 to compress; a setting brought back; the preset, the export, the job,
 and the mask added each staying where they are; undone steps and
-snapshots kept; Undo and Redo twice over; a compress saved and read
-back; the four joins, with the join's checks; and the compressed copy
+snapshots kept; Undo and Redo twice over; an export and a hand-over
+landing after the compress, and more after its Undo, on their state
+through the Undo, the Redo, and the Undo again; a compress saved and
+read back; the four joins, with the join's checks; and the compressed copy
 joined with an older one that still has the steps, untouched or rated
 before or after the compress, either way round and again once the join
 is written to both, ending with the compressed history, no step lost

@@ -274,6 +274,65 @@ fn undo_takes_a_compress_back_and_redo_does_it_again() {
     assert_eq!(looks(&s).len(), 3, "an ordinary step back");
 }
 
+/// An export and a hand-over whose jobs were still out at the compress
+/// land on their state after it: Undo puts the history from before back
+/// with the records on that state, and Redo puts the compressed one back
+/// with them too. Records that land after the Undo are carried back by
+/// the Redo the same way.
+#[test]
+fn records_landing_after_a_compress_stay_through_its_undo_and_redo() {
+    let exported = |at: u64| Exported {
+        file: format!("/out/IMG_{at}.jpg"),
+        preset: None,
+        at,
+        fingerprint: None,
+        bytes: None,
+        hash: None,
+    };
+    let handed = |at: u64| crate::HandedOver {
+        app: "Retoucher".into(),
+        at,
+    };
+    let mut s = Sidecar::default();
+    s.record(look(1.0, 0.0, 0.0));
+    s.record(look(2.0, 0.0, 0.0));
+    let kept = s.current().clone();
+    s.record(look(2.0, 0.2, 0.0));
+    s.record(look(3.0, 0.2, 0.0));
+    s.record(look(3.0, 0.4, 0.0));
+    let records = |s: &Sidecar| {
+        let step = s
+            .history
+            .iter()
+            .find(|st| *st.edit() == kept)
+            .expect("the jobs' state stays");
+        (step.exports.clone(), step.handed.clone())
+    };
+    // The jobs hold their state through the compress, and land after.
+    assert!(s.compress_history(std::slice::from_ref(&kept)));
+    let compressed = looks(&s);
+    assert!(s.record_export(&kept, exported(1)));
+    assert!(s.record_handed(&kept, handed(2)));
+    let first = (vec![exported(1)], vec![handed(2)]);
+    assert_eq!(records(&s), first);
+
+    assert!(s.undo());
+    assert!(looks(&s).len() > compressed.len(), "the steps back");
+    assert_eq!(records(&s), first, "carried back by the Undo");
+    // More land while the history from before is in place.
+    assert!(s.record_export(&kept, exported(3)));
+    assert!(s.record_handed(&kept, handed(4)));
+    let all = (vec![exported(1), exported(3)], vec![handed(2), handed(4)]);
+    assert_eq!(records(&s), all);
+
+    assert!(s.redo());
+    assert_eq!(looks(&s), compressed);
+    assert_eq!(records(&s), all, "carried on by the Redo");
+    // And back again, each record still once.
+    assert!(s.undo());
+    assert_eq!(records(&s), all);
+}
+
 /// Saved and read back, the compressed history is the file's, ids,
 /// parents, and tombstones; its Undo was the session's.
 #[test]

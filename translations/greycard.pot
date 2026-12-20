@@ -1843,10 +1843,6 @@ msgid "Reset to original"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/frame-menu.slint
-msgid "Compress history"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Clear history"
 msgstr ""
 
