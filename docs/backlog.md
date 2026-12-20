@@ -83,6 +83,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Raw development: cameras, lenses, and image quality
 
+- [ ] An RW2's GPS, and the EXIF kept only in its embedded JPEG,
+      read: rawler reads the raw's own first directory alone, so a
+      Lumix S1R II export loses its position; the fix goes upstream
+      (issue 800)
 - [ ] A staggered mosaic (a Fuji S100FS's 4x2 RGBGBGRG, as a RAF
       or a converted DNG) developed: a demosaic for the staggered
       grid, and the file's `DefaultScale` read. It is refused today
@@ -982,11 +986,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       the same detail (discussion 311, 2026-12-03); and the zoom and
       the place carried to the next frame, to find the sharpest of a
       series at 1:1, as Lightroom does (issue 540)
-- [ ] A setting changed by a held key and the wheel, a two-finger
-      scroll, or a drag, its value shown over the picture, as
-      Capture One's Speed Editing and RapidRaw's (issue 375,
-      discussion 303); R, W, M, and O are taken; its sliders the
-      user's own choice (issue 804)
 - [ ] The white balance's Auto button showing the preset last chosen
       from its menu: a tester took the menu for a drop-down and saw
       it "restore to Auto" (pixls)
@@ -1517,10 +1516,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       of a raw under a film cannot run beside the others; the Exposure
       and Light switch tests under the Film use a picture instead
 - [ ] The Film tab on every frame (§982): a test that Shift+F opens it on a picture; the tool's translator comment and the Shift+F keys line name only the film look; NEGATIVE shows a drag handle where it is the tab's only section.
-- [ ] The Negative stretches each channel between its points and then applies one gamma to all three, so a film whose red contrast is under its green's shows magenta shadows (§983): stretch in density, each channel between its own points, then one gamma; a new process.
-- [ ] The Negative's dim channel: samples at zero in the raw become huge positives and ring yellow in a downscaled export (§983); replace samples at the floor or far under their neighbors' median before the log.
-- [ ] The Negative's blue points come from colored content, not neutrals (§983): try a neutral-axis estimate over the cells.
 - [ ] The Negative's auto points (§983): a leak wider than the holder's edge band, or light through the film over 0.1% of the picture, still stands for the clearest film; bright detail smaller than a cell no longer sets the white; the grid is not mirror-symmetric.
+- [ ] The Negative's grey line (§991) takes a warm light on a white ground for grey: a sunset or a tungsten room with little sky loses up to a stop of its warmth in blue, as the percentiles alone lose most of it; no cheap guard held in review.
+- [ ] The Negative's grey line (§991) under a moving crop: the points still step when the only grey leaves the crop (0.9 stops in a forest with a 5% grey strip), and by 0.25 to 0.35 stops at three steps beside a wall of one hue; a frame that is one hue reads 0.4 to 1.2 stops off in blue.
+- [ ] The Negative's tests (§991) take 19 s where they took 5: the two crop tests convert whole frames and could run on smaller ones.
 
 ### Library, sidecars, culling, and search
 
@@ -1943,6 +1942,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The indexer's serve loop holds seven pieces of state for
       passes put by, walks kept, and looks owed: one record a job
       if a fourth lifecycle comes (issue 231's reviews)
+- [ ] The FXC loop check (PR 822) misses a `loop` with its own break test, a counter started outside the loop's block, an offset of an offset, and a base through a cast.
 - [ ] The FXC guard trusts a counted loop whatever its step or size:
       a step that is not constant, a body that moves the counter, or
       a count FXC gives up on for size all pass, and a dynamic read of

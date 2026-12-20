@@ -63,6 +63,8 @@ design note behind it.
 - Choosing a models folder whose mark is a link no longer writes over the file the link points to. Thanks to @GinIsTheAnswer (PR 797, [§985](https://github.com/jessolmstead/greycard/blob/master/docs/notes/985-a-models-mark-that-is-a-link.md))!
 - Thumbnails in the grid and the filmstrip share one cell: name and file kind above, stars and flags below, set by a click. Thanks to @alanqchen (PR 717, [§988](https://github.com/jessolmstead/greycard/blob/master/docs/notes/988-the-thumbnail-cell.md))!
 - **Fill** chosen in the Navigator stays the default view across frames, and a click on the photo zooms to the Navigator's level (issue 777). Thanks to @alanqchen (PR 781)!
+- Radial and Linear shapes gain feather and rotation handles on the picture, every shape shows a pin, and Delete removes the selected shape. Thanks to @alanqchen (PR 733)!
+- **M** shows or hides the Masks tab, where it started a mask with a Linear before; Shift+M still starts one with a Radial.
 
 ### Develop
 
@@ -117,6 +119,7 @@ design note behind it.
 - The Film tab offers the slide films too (Velvia 100, Provia 100F, Ektachrome 100, Kodachrome 64), scanned with no paper
   ([§953](https://github.com/jessolmstead/greycard/blob/master/docs/notes/953-the-films-slides-and-black-and-white.md)).
 - The Film tab has three black and white stocks, Double-X 5222, Tri-X Reversal 7266, and print film 2302, printed neutral; press Download again to get them
+- Seven more black and white stocks join the Film tab with the film data, among them HP5 Plus, Tri-X 400, T-MAX 100, and Ilford Multigrade RC paper. Thanks to @fmontagut (PR 786)!
 - The Film tab's stock and paper menus group their stocks under headings: color negative, slide, black and white, paper, and print film
   ([§958](https://github.com/jessolmstead/greycard/blob/master/docs/notes/958-the-black-and-white-stocks-fetched-beside-the-film-data.md)).
 - The Film tab has a **Filter** menu for a colored filter on the lens: yellow, orange, red, green, or blue
@@ -217,6 +220,7 @@ design note behind it.
   [§954](https://github.com/jessolmstead/greycard/blob/master/docs/notes/954-a-files-directories-judged-before-they-are-read.md)).
 - A keyword with a `|` inside it keeps its parent across a reload, and its path goes into an export's metadata.
 - A folder copied into a large library root on Windows shows up in about a second, where it waited on a walk of its parent folder. Thanks to @dtrtuser (PR 799, [§989](https://github.com/jessolmstead/greycard/blob/master/docs/notes/989-a-folders-own-modify-is-not-a-change.md))!
+- A move leaves a frame where it is when one of its sidecars, XMPs, or JPEGs is a link or not a file. Thanks to @GinIsTheAnswer (PR 796, [§992](https://github.com/jessolmstead/greycard/blob/master/docs/notes/992-a-move-checks-every-file-of-a-frame.md))!
 
 ### Camera match
 
