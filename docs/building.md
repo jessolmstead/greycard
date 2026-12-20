@@ -337,6 +337,14 @@ built it already, run `cargo clean --release -p lcms2-sys` first. The
 AppImage runs the editor, and `--cli` as its first argument runs the
 command line instead.
 
+`scripts/linux-packages.sh` turns the same staging directory into
+`target/dist/greycard-<version>-<arch>-linux.rpm` and `.deb`, which the
+release ships too, with nFPM fetched pinned and checked into
+`target/nfpm/`; `LINUX_PACKAGE_FORMATS=deb` (or `rpm`) builds one.
+`scripts/linux-packages-check.sh <package>` installs one in a clean
+Ubuntu or Fedora container, starts both binaries, and removes it, as
+the release does on its runner; it needs docker.
+
 ## Before you send a change
 
 The same three the CI runs, all clean:

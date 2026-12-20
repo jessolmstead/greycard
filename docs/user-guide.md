@@ -26,7 +26,8 @@ Opening, culling, developing, and exporting.
 - **Without a GPU** greycard still opens, and says so in the status
   line at the start, once more after the first develop, and in the
   log. A 24 MP frame takes about 14 s on a 2012 quad-core.
-- **On Linux**, the tarball and the AppImage both need glibc 2.35.
+- **On Linux**, the tarball, the AppImage, and the `.deb` and `.rpm`
+  all need glibc 2.35.
   The learned denoiser, the AI masks, and the generative remove need
   2.38, the floor of the runtime under them; on an older system the
   rest of the editor works without them.
@@ -34,10 +35,10 @@ Opening, culling, developing, and exporting.
   A Mac's graphics memory is its memory.
 - **On Windows on ARM**, take the `aarch64-windows` files. It is a new
   build and not yet tried on a real machine.
-- **On ARM64 Linux**, take the `aarch64-linux` tarball or the
-  `linux-aarch64` AppImage. The AI features run on the CPU alone, and
-  the generative remove is greyed. It is a new build and not yet tried
-  on a real machine.
+- **On ARM64 Linux**, take the `aarch64-linux` tarball, `.deb`, or
+  `.rpm`, or the `linux-aarch64` AppImage. The AI features run on the
+  CPU alone, and the generative remove is greyed. It is a new build and
+  not yet tried on a real machine.
 - **A 4 GB card** develops; when it runs short, greycard lets go of
   what it can make again.
 - **The disk** holds the program (under 200 MB unpacked) and its
@@ -96,6 +97,13 @@ editor:
 Download the file for your system from the
 [releases page](https://github.com/jessolmstead/greycard/releases).
 
+- **Linux, with a package manager:** on Debian, Ubuntu, and their
+  kin, `sudo apt install ./greycard-<version>-x86_64-linux.deb`; on
+  Fedora and its kin, `sudo dnf install ./greycard-<version>-x86_64-linux.rpm`
+  (`aarch64-linux` on ARM64). It puts greycard in your menus and in
+  **Open with**, and `greycard` and `greycard-ui` on your Path, and
+  `sudo apt remove greycard` or `sudo dnf remove greycard` takes it
+  away.
 - **Linux:** unpack the `.tar.gz` and run `sh install.sh` in its
   folder. `sh uninstall.sh` removes it.
 - **Linux, without installing:** `greycard-<version>-linux-x86_64.AppImage`
