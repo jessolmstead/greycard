@@ -30,8 +30,8 @@ pub enum Picture {
 impl Picture {
     pub fn name(self) -> &'static str {
         match self {
-            Picture::Color => "color",
-            Picture::BlackWhite => "black and white",
+            Picture::Color => "Color image",
+            Picture::BlackWhite => "B&W image",
         }
     }
 
@@ -97,9 +97,9 @@ impl Case {
     pub fn name(self) -> String {
         let grain = match self.color {
             GrainColor::Shared => "color",
-            GrainColor::Mono => "monochrome",
+            GrainColor::Mono => "mono",
         };
-        format!("{} picture, {grain} grain", self.picture.name())
+        format!("{}, {grain} grain", self.picture.name())
     }
 
     pub fn tones(self) -> Vec<[f32; 3]> {
@@ -415,7 +415,7 @@ fn measure_once(model: &dyn Model, plan: Plan, case: Case) -> Measures {
     });
 
     Measures {
-        name: format!("{}, {}", model.name(), case.name()),
+        name: format!("[{}] {}", case.name(), model.name()),
         case,
         rms,
         length,
@@ -448,6 +448,9 @@ fn measure_once(model: &dyn Model, plan: Plan, case: Case) -> Measures {
 /// the area is many grains. Of monochrome grain, a quarter of color
 /// grain's drawing: the scale is read on the luma, which the grain's
 /// color does not change.
+/// The case the scale is read in.
+pub const SCALE_CASE: Case = Case::COLOR_IMAGE_MONO_GRAIN;
+
 pub fn at_scale(model: &dyn Model, plan: Plan, k: u32) -> (f64, f64, f64, f64) {
     let small_frame = (FRAME.0 / k, FRAME.1 / k);
     assert_eq!((small_frame.0 * k, small_frame.1 * k), FRAME);
@@ -475,8 +478,8 @@ pub fn at_scale(model: &dyn Model, plan: Plan, k: u32) -> (f64, f64, f64, f64) {
                     .map(|p| luma(p.map(|v| v as f64 - GREYS[MID] as f64)))
                     .collect()
             };
-            let a = grain(&model.render(&small, &mid, Case::COLOR_IMAGE_MONO_GRAIN)[0]);
-            let full = grain(&model.render(&large, &mid, Case::COLOR_IMAGE_MONO_GRAIN)[0]);
+            let a = grain(&model.render(&small, &mid, SCALE_CASE)[0]);
+            let full = grain(&model.render(&large, &mid, SCALE_CASE)[0]);
             let b: Vec<f64> = (0..s * s)
                 .map(|i| {
                     let (x, y) = (i % s, i / s);

@@ -488,10 +488,14 @@ fn todays_grain_meets_every_requirement() {
             );
         }
         let scale = judge_scale(&today(kind, 1.0, 0.5, 0.5), plan);
-        for v in [controls, scale] {
-            println!("{} {v}", kind.name());
+        for (v, case) in [
+            (controls, Case::COLOR_IMAGE_COLOR_GRAIN),
+            (scale, SCALE_CASE),
+        ] {
+            let name = format!("[{}] greycard-today: {}", case.name(), kind.name());
+            println!("{name}: {v}");
             if !v.pass {
-                failed.push(format!("{}: {v}", kind.name()));
+                failed.push(format!("{name}: {v}"));
             }
         }
     }
@@ -551,7 +555,12 @@ fn report_every_model() {
         Box::new(today(Kind::Cubic, 1.0, 0.5, 0.5)),
         Box::new(Analytic::default()),
     ] {
-        println!("{}: {}", m.name(), judge_scale(m.as_ref(), plan));
+        println!(
+            "[{}] {}: {}",
+            SCALE_CASE.name(),
+            m.name(),
+            judge_scale(m.as_ref(), plan)
+        );
     }
 
     println!(
@@ -584,7 +593,8 @@ fn report_every_model() {
     let point = flawed(Flaw::PointSampled);
     let v = judge_scale(&point, plan);
     println!(
-        "{}: {v}\n  self-test: Scale {} PointSampled",
+        "[{}] {}: {v}\n  self-test: Scale {} PointSampled",
+        SCALE_CASE.name(),
         point.name(),
         if v.pass { "MISSED" } else { "caught" }
     );

@@ -71,7 +71,9 @@ mod models;
 #[cfg(test)]
 mod tests;
 
-pub use measure::{Case, GREYS, GrainColor, Measures, Model, Plan, at_scale, measure, measure_on};
+pub use measure::{
+    Case, GREYS, GrainColor, Measures, Model, Plan, SCALE_CASE, at_scale, measure, measure_on,
+};
 pub use models::{Analytic, Flaw, Reference, Today};
 
 /// Uniform: the local energy's mean correlation, 4 to 16 grain lengths
@@ -232,8 +234,7 @@ fn color(m: &Measures) -> Verdict {
         id: "Color",
         pass: correlated && balanced,
         detail: format!(
-            "{}: channel correlations {:.3} {:.3} {:.3} ({band}), deviations {:.3} {:.3} {:.3} of their mean (within {CHANNEL_BALANCE} + {:.3})",
-            m.case.name(),
+            "channel correlations {:.3} {:.3} {:.3} ({band}), deviations {:.3} {:.3} {:.3} of their mean (within {CHANNEL_BALANCE} + {:.3})",
             c[0],
             c[1],
             c[2],

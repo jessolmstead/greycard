@@ -281,14 +281,14 @@ takes about 4 s in a release build; a debug build is slower many times
 over. It fails today, and is meant to until the grain is rebuilt.
 
 It prints every setting's report as it goes, then the failures, one a
-line, as the model and its case, the characteristic, its figures, and
-the band:
+line, as the case in brackets, the model, the characteristic, its
+figures, and the band:
 
 ```text
 74 failed:
-greycard-today: Cubic amount 1 size 0.5 roughness 0.5, color picture, color grain: Gaussian FAIL: excess kurtosis 1.62 ((-0.3, 1.0)), near zero 9.5% (≤ 6%)
+[Color image, color grain] greycard-today: Cubic amount 1 size 0.5 roughness 0.5: Gaussian FAIL: excess kurtosis 1.62 ((-0.3, 1.0)), near zero 9.5% (≤ 6%)
 …
-Cubic: Scale FAIL: 1/2: deviation 1.55, length 0.94; 1/4: deviation 2.77, length 0.97 ((0.8, 1.25))
+[Color image, mono grain] greycard-today: Cubic: Scale FAIL: 1/2: deviation 1.55, length 0.94; 1/4: deviation 2.77, length 0.97 ((0.8, 1.25))
 ```
 
 The count is the measure of a rebuild's progress: 74 on master at d360bd69.
@@ -322,10 +322,13 @@ read, not passed. It comes in two parts:
   Gaussian, and its steps between neighbors uneven. Those FAILs are
   expected, and say nothing against the reference.
 
-Each block is one model in one case:
+Each block is one model in one case, the case first, in brackets:
+`Color image, color grain`, `Color image, mono grain`, or `B&W image,
+mono grain`. Scale, judged across sizes, is a line of its own with
+the case it is read in, as are Controls in the full check.
 
 ```text
-reference: amount 1 size 0.5 roughness 0.5, color picture, color grain
+[Color image, color grain] reference: amount 1 size 0.5 roughness 0.5
   deviation 0.0244, length 1.36 px, spread 0.582, patches 128 px
   tone deviation 0.05:0.0035 0.1:0.0083 … 0.95:0.0006
   Uniform pass: energy correlation 0.0001 (|·| ≤ 0.02), far correlation 0.0000 (|·| ≤ 0.02)
