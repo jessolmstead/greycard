@@ -931,8 +931,8 @@ fn the_first_themes_keep_the_blue_on_the_curve_and_the_picture() {
 }
 
 /// The theme row: a click puts its palette in force at once, the
-/// window's `Theme` with it, and a name the settings do not know
-/// goes back to Charcoal.
+/// window's `Theme` with it, Studio's white ink over its blue among
+/// them, and a name the settings do not know goes back to Charcoal.
 #[test]
 fn the_theme_row_sets_the_palette() {
     let app = crate::testing::window(0);
@@ -970,9 +970,27 @@ fn the_theme_row_sets_the_palette() {
     assert_eq!(theme.get_overlay(), blue);
     assert_ne!(chosen(&theme), charcoal_chosen);
     assert_ne!(theme.get_selection(), theme.get_hover());
+    // Studio: greys of its own under a deeper blue, with white over
+    // it; Studio Light the same in daylight. The marks on the picture
+    // keep the blue in both.
+    let white = slint::Color::from_rgb_u8(0xff, 0xff, 0xff);
+    crate::testing::click_segment(&app, ROW, "Studio");
+    assert_eq!(theme.get_name(), "Studio");
+    assert!(!theme.get_light());
+    assert_ne!(theme.get_surface(), charcoal);
+    assert_ne!(theme.get_accent(), blue);
+    assert_eq!(theme.get_on_accent(), white);
+    assert_eq!(theme.get_overlay(), blue);
+    let studio = theme.get_surface();
+    crate::testing::click_segment(&app, ROW, "Studio Light");
+    assert_eq!(theme.get_name(), "Studio Light");
+    assert!(theme.get_light());
+    assert_ne!(theme.get_surface(), studio);
+    assert_eq!(theme.get_on_accent(), white);
     crate::testing::click_segment(&app, ROW, "Charcoal");
     assert_eq!(app.global::<crate::Theme>().get_surface(), charcoal);
     assert_eq!(theme.get_accent(), blue);
+    assert_ne!(theme.get_on_accent(), white);
     app.set_theme("Mauve".into());
     app.invoke_theme_changed();
     assert_eq!(app.global::<crate::Theme>().get_name(), "Charcoal");

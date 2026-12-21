@@ -20,6 +20,13 @@
 // yellow words step lighter, 1.6:1 from the orange where Charcoal's
 // would be 1.3:1. A slider or a switch at rest fills in
 // text-secondary, 4.6:1 on the track and on a switch that is off.
+//
+// Studio and Studio Light are a cooler pair after the Mac's own
+// appearances, under one deeper blue: text 13.8:1 and 14.5:1 on their
+// panel surfaces, text-secondary 6.3:1 and 5.7:1, text-muted 5.5:1 and
+// 4.6:1, the accent as words 6.2:1 and 5.3:1. White over the blue is
+// 4.7:1, where the dark ink of the others would be 4.0:1, so their ink
+// over an accent fill is white.
 
 struct Tones {
     canvas: color,
@@ -51,6 +58,7 @@ struct Tones {
     selection-ring: color,
     fill: color,
     accent-text: color,
+    on-accent: color,
     selection: color,
     focus-ring: color,
     warn-red: color,
@@ -128,11 +136,12 @@ export global MenuFit {
 }
 
 export global Theme {
-    /// The palette by name: "Charcoal", "Grey", "Light", or "Lambda";
+    /// The palette by name: "Charcoal", "Grey", "Light", "Lambda",
+    /// "Studio", or "Studio Light";
     /// any other reads as Charcoal. Set from the Settings sheet's Theme
     /// row.
     in-out property <string> name: "Charcoal";
-    out property <bool> light: name == "Light";
+    out property <bool> light: name == "Light" || name == "Studio Light";
 
     property <Tones> charcoal: {
         canvas: #0f0f0f, base: #171717, surface: #1e1e1e, raised: #262626,
@@ -145,7 +154,7 @@ export global Theme {
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
         accent-muted: #6ea8ff40, accent-dark: #174a96,
         accent-dark-muted: #174a9666, selection-ring: #6ea8ff99,
-        fill: #6ea8ff, accent-text: #6ea8ff,
+        fill: #6ea8ff, accent-text: #6ea8ff, on-accent: #101010,
         selection: #6ea8ff26, focus-ring: #6ea8ff99,
         warn-red: #e0645c, warn-yellow: #dcb63c, ok-green: #55b46e,
         scrollbar-thumb: #a0a0a0, scrollbar-thumb-hover: #c4c4c4,
@@ -162,7 +171,7 @@ export global Theme {
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
         accent-muted: #6ea8ff40, accent-dark: #174a96,
         accent-dark-muted: #174a9666, selection-ring: #6ea8ff99,
-        fill: #6ea8ff, accent-text: #6ea8ff,
+        fill: #6ea8ff, accent-text: #6ea8ff, on-accent: #101010,
         selection: #6ea8ff26, focus-ring: #6ea8ff99,
         warn-red: #f29a93, warn-yellow: #dcb63c, ok-green: #55b46e,
         scrollbar-thumb: #b0b0b0, scrollbar-thumb-hover: #d4d4d4,
@@ -179,7 +188,7 @@ export global Theme {
         accent: #6ea8ff, accent-hover: #8dbbff, accent-pressed: #5b95ec,
         accent-muted: #6ea8ff40, accent-dark: #174a96,
         accent-dark-muted: #174a9666, selection-ring: #6ea8ff99,
-        fill: #6ea8ff, accent-text: #174a96,
+        fill: #6ea8ff, accent-text: #174a96, on-accent: #101010,
         selection: #1f5fbf38, focus-ring: #174a96,
         warn-red: #a12a22, warn-yellow: #6e5600, ok-green: #1f6531,
         scrollbar-thumb: #666666, scrollbar-thumb-hover: #484848,
@@ -199,15 +208,57 @@ export global Theme {
         accent: #fb7e14, accent-hover: #fc9a48, accent-pressed: #e86b01,
         accent-muted: #fb7e1440, accent-dark: #853800,
         accent-dark-muted: #85380066, selection-ring: #fb7e1499,
-        fill: #a9a9a9, accent-text: #fb7e14,
+        fill: #a9a9a9, accent-text: #fb7e14, on-accent: #101010,
         selection: #fb7e1440, focus-ring: #fb7e1499,
         warn-red: #e0645c, warn-yellow: #eac94a, ok-green: #55b46e,
         scrollbar-thumb: #a0a0a0, scrollbar-thumb-hover: #c4c4c4,
         scrollbar-track: #2c2c2c, scrollbar-track-rest: #2c2c2c,
     };
+    // Studio: neutral greys a hair cool, after the Mac's dark
+    // appearance, a separator as light as the system draws it, and a
+    // deeper blue with white over it (4.7:1, where the dark ink would
+    // be 4.0:1).
+    property <Tones> studio: {
+        canvas: #151517, base: #1c1c1e, surface: #252528, raised: #2e2e32,
+        hover: #38383c, hover-veil: #ffffff12, pressed: #424246,
+        head: #2e2e32, head-hover: #38383c, head-control: #424246, head-control-pressed: #4a4a4e,
+        section-body: #252528, section-divider: #151517,
+        border: #ffffff14, border-strong: #ffffff24, sheet: #151517,
+        text: #f3f3f6, text-secondary: #a6a6ae, text-muted: #9a9aa2,
+        text-strong: #ffffff,
+        accent: #0a6fe6, accent-hover: #2a85f4, accent-pressed: #0861cf,
+        accent-muted: #0a6fe640, accent-dark: #0b4f9e,
+        accent-dark-muted: #0b4f9e66, selection-ring: #0a6fe699,
+        fill: #0a6fe6, accent-text: #5aa9ff, on-accent: #ffffff,
+        selection: #0a6fe640, focus-ring: #409cff99,
+        warn-red: #ff453a, warn-yellow: #ffd60a, ok-green: #32d74b,
+        scrollbar-thumb: #8e8e93, scrollbar-thumb-hover: #aeaeb2,
+        scrollbar-track: #2c2c2e, scrollbar-track-rest: #2c2c2e,
+    };
+    // Studio Light: the same in daylight, light greys under the same
+    // blue.
+    property <Tones> studio-light: {
+        canvas: #d9d9df, base: #f2f2f4, surface: #eeeef1, raised: #ffffff,
+        hover: #e3e3e8, hover-veil: #00000010, pressed: #d8d8de,
+        head: #ffffff, head-hover: #f2f2f4, head-control: #e3e3e8, head-control-pressed: #d8d8de,
+        section-body: #eeeef1, section-divider: #d9d9df,
+        border: #0000001a, border-strong: #00000029, sheet: #e2e2e7,
+        text: #1d1d1f, text-secondary: #5c5c63, text-muted: #6a6a71,
+        text-strong: #000000,
+        accent: #0a6fe6, accent-hover: #2a85f4, accent-pressed: #0861cf,
+        accent-muted: #0a6fe640, accent-dark: #0b4f9e,
+        accent-dark-muted: #0b4f9e66, selection-ring: #0a6fe699,
+        fill: #0a6fe6, accent-text: #0a5fc4, on-accent: #ffffff,
+        selection: #0a6fe626, focus-ring: #0a5fc4,
+        warn-red: #b3261e, warn-yellow: #7a5c00, ok-green: #1f6b34,
+        scrollbar-thumb: #8a8a92, scrollbar-thumb-hover: #6a6a72,
+        scrollbar-track: #dcdce1, scrollbar-track-rest: #dcdce1,
+    };
     property <Tones> now: name == "Light" ? light-palette
         : name == "Grey" ? grey
         : name == "Lambda" ? lambda
+        : name == "Studio" ? studio
+        : name == "Studio Light" ? studio-light
         : charcoal;
 
     // Surfaces, back to front.
@@ -303,9 +354,10 @@ export global Theme {
     // The accent as words, darker on Light where the blue itself
     // would not read.
     out property <color> accent-text: now.accent-text;
-    // Ink over an accent fill (a primary button's words, a tick),
-    // and a switch's knob: the same in every theme.
-    out property <color> on-accent: #101010;
+    // Ink over an accent fill (a primary button's words, a tick):
+    // dark, and white over Studio's deeper blue. A switch's knob: the
+    // same in every theme.
+    out property <color> on-accent: now.on-accent;
     out property <color> knob: #ffffff;
     // Marks drawn on the picture (the compare view's frame, a face
     // guessed, a mask's center, the level and guide lines): the blue in
@@ -331,7 +383,7 @@ export global Theme {
     // under dark ink on the dark themes (5.6:1), Light's darker red
     // under white (7.3:1), where the dark ink was 2.6:1.
     out property <color> warn-fill: root.light ? now.warn-red : root.label-red;
-    out property <color> on-warn: root.light ? #ffffff : root.on-accent;
+    out property <color> on-warn: root.light ? #ffffff : #101010;
     // Excluded-item background tint and resting reject-icon tint derived from
     // `warn-red` so contrast adapts to both dark and Light themes.
     out property <color> danger-surface: now.warn-red.with-alpha(0.16);
