@@ -279,6 +279,7 @@ Each step is named for what it did:
 | A section's switch | "Color tint off" |
 | A section's Reset | "Color tint reset" |
 | One grading wheel | "Color grading shadows 40°" |
+| The grading's harmony | "Color grading harmony Triad", then "Color grading harmony 60°" for a turn, by the anchor's hue |
 | Several sections | "Light, Curves off, Grain" |
 | A preset | "Preset: Warm Negative" |
 | A preset on a selection | "Preset ×3: Warm Negative" |

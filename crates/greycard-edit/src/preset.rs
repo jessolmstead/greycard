@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::grading::Range;
 use crate::migration::refused;
 use crate::{Edit, Error, Result, VERSION, migrate};
 
@@ -347,9 +348,10 @@ impl Section {
 /// A part of a section: one slider, or the few settings that make one
 /// control in the panel, to carry alone, the rest of its section left
 /// as the picture has it. A section with one control has none and goes
-/// whole. The section's own switch is not a part: it goes only with
-/// the whole section, so a part laid over a picture whose section is
-/// off is there, and shows, once the section is on.
+/// whole. The section's own switch is not a part, nor is the rule that
+/// links the grading's wheels: each goes only with the whole section,
+/// so a part laid over a picture whose section is off is there, and
+/// shows, once the section is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Part {
     /// The film base and how it was got, alone: what Use this base
@@ -719,9 +721,12 @@ impl Part {
             CurvesBlueYellow => o.curves.blue_yellow = f.curves.blue_yellow.clone(),
             BlackWhiteWeights => o.bw.weights = f.bw.weights,
             BlackWhiteStrength => o.bw.strength = f.bw.strength,
-            GradingShadows => o.grading.shadows = f.grading.shadows,
-            GradingMidtones => o.grading.midtones = f.grading.midtones,
-            GradingHighlights => o.grading.highlights = f.grading.highlights,
+            // A wheel without the harmony it may stand in, which goes
+            // with the whole section; one laid against the target's
+            // ends that (`Grading::lay_wheel`).
+            GradingShadows => o.grading.lay_wheel(Range::Shadows, &f.grading),
+            GradingMidtones => o.grading.lay_wheel(Range::Midtones, &f.grading),
+            GradingHighlights => o.grading.lay_wheel(Range::Highlights, &f.grading),
             GradingBalance => o.grading.balance = f.grading.balance,
             LensProfile => {
                 o.lens.profile = f.lens.profile;
@@ -2910,6 +2915,52 @@ mod tests {
                 Section::Adjustments,
             ]
         );
+    }
+
+    /// The grading whole carries its harmony, through a file too; one
+    /// wheel carries none, and laid against the target's ends it.
+    #[test]
+    fn the_grading_whole_carries_its_harmony_and_a_wheel_none() {
+        use crate::grading::Range;
+        use crate::harmony::Rule;
+        let linked = |hue: f32, rule| {
+            let mut e = Edit::default();
+            e.grading.shadows.hue = hue;
+            e.grading.shadows.saturation = 0.3;
+            e.grading.harmonize(Some(rule), Range::Shadows);
+            e
+        };
+        let (from, onto) = (linked(60.0, Rule::Triad), linked(200.0, Rule::Analogous));
+        let whole = Preset::from_edit("Triad", &from, &[Section::Grading]);
+        let whole = Preset::from_json(&whole.to_json()).unwrap();
+        for onto in [&onto, &Edit::default()] {
+            let laid = whole.applied(onto);
+            assert_eq!(laid.grading, from.grading);
+            assert!(whole.is_applied(&laid));
+        }
+        // A grading with none takes the target's away with its hues.
+        let mut plain = from.clone();
+        plain.grading.harmonize(None, Range::Shadows);
+        let off = Preset::from_edit("Off", &plain, &[Section::Grading]);
+        assert_eq!(off.applied(&onto).grading, plain.grading);
+
+        let part = |part| {
+            let choice = Choice {
+                parts: vec![part],
+                ..Choice::default()
+            };
+            Preset::between_frames(&from, &choice)
+        };
+        let wheel = part(Part::GradingMidtones);
+        assert_eq!(wheel.edit.grading.harmony, None);
+        assert_eq!(wheel.applied(&Edit::default()).grading.harmony, None);
+        let laid = wheel.applied(&onto);
+        assert_eq!(laid.grading.harmony, None, "the rule is broken: ended");
+        assert_eq!(laid.grading.midtones, from.grading.midtones);
+        assert_eq!(laid.grading.shadows, onto.grading.shadows);
+        assert!(wheel.is_applied(&laid));
+        let balance = part(Part::GradingBalance).applied(&onto);
+        assert_eq!(balance.grading.harmony, onto.grading.harmony, "kept");
     }
 
     /// A preset of the effects' sections, each its own, round trips

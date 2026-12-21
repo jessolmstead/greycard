@@ -6625,6 +6625,7 @@ fn random_look(rng: &mut Rng, p: f32, skip: u32) -> Look {
         midtones: wheel(rng),
         highlights: wheel(rng),
         balance: rng.slider(p, -1.0, 1.0, 0.0),
+        harmony: None,
     };
     if has("grading") {
         look.grading = grading;
@@ -9296,6 +9297,9 @@ fn case_fields(case: &Case, seen: &mut Moved) {
             midtones,
             highlights,
             balance,
+            // Links the wheels while they are edited; the draw never
+            // reads it.
+            harmony: _,
         } = grading;
         mark_off!(
             seen,

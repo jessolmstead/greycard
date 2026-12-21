@@ -83,7 +83,8 @@ The `parts` names are:
   `mixer.aqua`, `mixer.blue`, `mixer.purple`, `mixer.magenta`
 - `black-and-white.weights`, `black-and-white.strength`
 - `grading.shadows`, `grading.midtones`, `grading.highlights`,
-  `grading.balance`
+  `grading.balance` (one wheel carries no harmony, and ends the
+  frame's where it changes a linked wheel's hue)
 - `lens.profile`, `lens.vignetting`,
   `lens.profile-chromatic-aberration`,
   `lens.manual-chromatic-aberration`, `lens.distortion`, `lens.scale`,
@@ -155,6 +156,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `bw.strength` | `1` | 0 to 3 |
 | `grading` wheel `hue`, `saturation` | `0` each | Hue 0 to 360 degrees, saturation 0 to 1 |
 | `grading.balance` | `0` | -1 to 1 |
+| `grading.harmony.swapped` | `false` | `true` or `false` |
 | `tint.hue`, `amount` | `0` each | Hue 0 to 360 degrees, amount 0 to 1 |
 | `noise.profiled`, `strength` | `false`, `1.5` when omitted; a new edit starts at `1` and writes it | Strength 0.1 to 3 |
 | `detail.texture`, `clarity`, `structure`, `dehaze` | `0` each | -1 to 1 |
@@ -222,6 +224,7 @@ with; this build renders it using its own current rendering.
 | `mixer` | `enabled` and eight-element arrays `hue`, `saturation`, `luminance`: red, orange, yellow, green, aqua, blue, purple, magenta. Hue is in Oklab degrees, saturation is a chroma change, luminance is in stops. |
 | `bw` | `enabled`, eight band `weights` in the same order as the mixer, and `strength`. |
 | `grading` | `enabled`, `shadows`, `midtones`, `highlights`, and `balance`. Each range is an object with Oklab `hue` in degrees and `saturation` (Strength) from `0` to `1`; balance runs from `-1` to `1`. |
+| `grading.harmony` | Left out for Off. An object with a `rule` (`monochromatic`, `analogous`, `complementary`, `split_complementary`, or `triad`), the `anchor` wheel (`shadows`, `midtones`, or `highlights`), and `swapped`. It links the wheels while they are edited and draws nothing: the hues come from the wheels, so write them to fit the rule. |
 | `tint` | `enabled`, Oklab `hue` in degrees, and `amount` from `0` to `1`. |
 
 ### White balance, detail, and noise
@@ -513,7 +516,8 @@ denoising, and frame metadata are not preset controls.
 | `adjustments[].look.curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `adjustments[].look.curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `adjustments[].look.detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `adjustments[].look.grading` | `balance`, `enabled`, `highlights`, `midtones`, `shadows` |
+| `adjustments[].look.grading` | `balance`, `enabled`, `harmony`, `highlights`, `midtones`, `shadows` |
+| `adjustments[].look.grading.harmony` | `anchor`, `rule`, `swapped` |
 | `adjustments[].look.grading.highlights` | `hue`, `saturation` |
 | `adjustments[].look.grading.midtones` | `hue`, `saturation` |
 | `adjustments[].look.grading.shadows` | `hue`, `saturation` |
@@ -557,7 +561,8 @@ denoising, and frame metadata are not preset controls.
 | `effects.diffusion` | `amount`, `enabled`, `radius` |
 | `effects.halation` | `amount`, `enabled`, `hue`, `radius`, `threshold` |
 | `film` | `base`, `enabled`, `exposure`, `filter`, `grain`, `halation`, `negative`, `paper` |
-| `grading` | `balance`, `enabled`, `highlights`, `midtones`, `shadows` |
+| `grading` | `balance`, `enabled`, `harmony`, `highlights`, `midtones`, `shadows` |
+| `grading.harmony` | `anchor`, `rule`, `swapped` |
 | `grading.highlights` | `hue`, `saturation` |
 | `grading.midtones` | `hue`, `saturation` |
 | `grading.shadows` | `hue`, `saturation` |

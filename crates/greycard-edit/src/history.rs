@@ -553,17 +553,35 @@ fn local_white(b: &crate::LocalWhite, a: &crate::LocalWhite) -> String {
     }
 }
 
-/// Color grading: its switch, the balance, or the one wheel that
-/// moved, by name, with its hue or its strength when only that did.
+/// Color grading: its switch, its harmony chosen, swapped, or let go,
+/// the balance, a turn of the linked wheels by the anchor's hue after
+/// it, or the one wheel that moved, by name, with its hue or its
+/// strength when only that did.
 fn grading(b: &crate::Grading, a: &crate::Grading) -> String {
     use crate::grading::Range;
     if b.enabled != a.enabled {
         return switched("Color grading", a.enabled);
     }
+    if b.harmony != a.harmony {
+        return match a.harmony {
+            None => "Color grading harmony off".to_string(),
+            Some(h) if b.harmony == Some(h.swap()) => "Color grading harmony swapped".to_string(),
+            Some(h) => format!("Color grading harmony {}", h.rule.title()),
+        };
+    }
     let moved: Vec<Range> = Range::ALL
         .into_iter()
         .filter(|&r| b.wheel(r) != a.wheel(r))
         .collect();
+    if let Some(h) = a.harmony
+        && b.balance == a.balance
+        && moved.len() > 1
+        && Range::ALL
+            .into_iter()
+            .all(|r| h.links(r) == (b.wheel(r).hue != a.wheel(r).hue))
+    {
+        return format!("Color grading harmony {:.0}°", a.wheel(h.anchor).hue);
+    }
     match (moved.as_slice(), b.balance != a.balance) {
         ([], true) => format!("Color grading balance {:+.0}", a.balance * 100.0),
         ([r], false) => {
@@ -1134,6 +1152,50 @@ mod tests {
         let mut off = base.clone();
         off.grading.enabled = false;
         assert_eq!(describe(&base, &off, &[]), "Color grading off");
+        // A harmony chosen, turned by any wheel, swapped, and let go.
+        use crate::{grading::Range, harmony::Rule};
+        let mut triad = two.clone();
+        triad
+            .grading
+            .harmonize(Some(Rule::Triad), Range::Highlights);
+        assert_eq!(describe(&two, &triad, &[]), "Color grading harmony Triad");
+        let mut turned = triad.clone();
+        turned.grading.turn(Range::Shadows, 180.0);
+        turned.grading.shadows.saturation = 0.7;
+        assert_eq!(
+            describe(&triad, &turned, &[]),
+            "Color grading harmony 60°",
+            "the anchor's hue, not the wheel turned"
+        );
+        let mut swapped = turned.clone();
+        swapped.grading.swap();
+        assert_eq!(
+            describe(&turned, &swapped, &[]),
+            "Color grading harmony swapped"
+        );
+        let mut stronger = swapped.clone();
+        stronger.grading.shadows.saturation = 0.2;
+        assert_eq!(
+            describe(&swapped, &stronger, &[]),
+            "Color grading shadows 20%"
+        );
+        let mut let_go = swapped.clone();
+        let_go.grading.harmonize(None, Range::Highlights);
+        assert_eq!(
+            describe(&swapped, &let_go, &[]),
+            "Color grading harmony off"
+        );
+        // Under Complementary a turn is two wheels'; the free one alone
+        // is itself.
+        let mut pair = base.clone();
+        pair.grading
+            .harmonize(Some(Rule::Complementary), Range::Shadows);
+        let mut on = pair.clone();
+        on.grading.turn(Range::Midtones, 200.0);
+        assert_eq!(describe(&pair, &on, &[]), "Color grading harmony 20°");
+        let mut free = pair.clone();
+        free.grading.turn(Range::Highlights, 90.0);
+        assert_eq!(describe(&pair, &free, &[]), "Color grading highlights 90°");
         // And a mask's own tint is named after the mask.
         let mut e = base.clone();
         e.adjustments.push(Adjustment {
