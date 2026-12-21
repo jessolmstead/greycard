@@ -40,6 +40,9 @@ pub enum Flaw {
     Colored,
     /// Color, whatever is asked for: three grains, one a channel.
     IndependentColorChannels,
+    /// Color, whatever is asked for: the grain asked for, stronger in
+    /// red and weaker in blue by a twentieth.
+    Unbalanced,
 }
 
 /// What a grain built to every requirement could look like, for the tests to
@@ -181,6 +184,11 @@ impl Reference {
                 .flatten()
                 .for_each(|v| *v = v.powi(3) / 15f64.sqrt()),
             Flaw::HardEdges => f.iter_mut().flatten().for_each(|v| *v = v.signum()),
+            Flaw::Unbalanced => {
+                for (c, k) in f.iter_mut().zip([1.05, 1.0, 0.95]) {
+                    c.iter_mut().for_each(|v| *v *= k);
+                }
+            }
             _ => {}
         }
         f

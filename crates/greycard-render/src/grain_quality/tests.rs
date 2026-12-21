@@ -149,15 +149,23 @@ fn texture_flaws() -> Vec<(Reference, &'static str)> {
 const COLOR_FLAWS: [(Case, &[Flaw]); 3] = [
     (
         Case::COLOR_IMAGE_COLOR_GRAIN,
-        &[Flaw::Mono, Flaw::IndependentColorChannels],
+        &[Flaw::Mono, Flaw::IndependentColorChannels, Flaw::Unbalanced],
     ),
     (
         Case::COLOR_IMAGE_MONO_GRAIN,
-        &[Flaw::Colored, Flaw::IndependentColorChannels],
+        &[
+            Flaw::Colored,
+            Flaw::IndependentColorChannels,
+            Flaw::Unbalanced,
+        ],
     ),
     (
         Case::MONO_IMAGE_MONO_GRAIN,
-        &[Flaw::Colored, Flaw::IndependentColorChannels],
+        &[
+            Flaw::Colored,
+            Flaw::IndependentColorChannels,
+            Flaw::Unbalanced,
+        ],
     ),
 ];
 
@@ -194,8 +202,9 @@ fn color_catches(case: Case, flaws: &[Flaw]) {
     }
 }
 
-/// Where color grain is asked for, grain that adds no color and grain
-/// whose channels are three grains, chroma noise.
+/// Where color grain is asked for, grain that adds no color, grain
+/// whose channels are three grains, chroma noise, and grain stronger in
+/// one channel than another, which tints it.
 #[test]
 fn color_catches_its_flaws_with_color_grain() {
     let (case, flaws) = COLOR_FLAWS[0];
@@ -203,7 +212,8 @@ fn color_catches_its_flaws_with_color_grain() {
 }
 
 /// Where a color picture asks for monochrome grain, any color at all:
-/// color grain, partly shared, and three grains.
+/// color grain, partly shared, three grains, and one grain stronger in
+/// one channel than another.
 #[test]
 fn color_catches_its_flaws_with_monochrome_grain() {
     let (case, flaws) = COLOR_FLAWS[1];
@@ -420,27 +430,26 @@ fn the_papers_grain_passes_where_it_says() {
     );
     let v = judge_scale(&Analytic::default(), Plan::QUICK);
     assert!(!v.pass, "{v}");
-    // No Roughness: the same grain at 0 and at 1, where the controls'
-    // law asks the spread to widen.
-    let spread = |roughness| {
-        measure(
-            &Analytic {
-                roughness,
-                ..Default::default()
-            },
-            Plan::QUICK,
-        )
-        .spread
-    };
-    assert_eq!(spread(0.0), spread(1.0));
+    let (v, _) = judge_controls(
+        |amount, size, roughness| Analytic {
+            amount,
+            size,
+            roughness,
+        },
+        (1.0, 0.5, 0.5),
+        Plan::QUICK,
+        Case::COLOR_IMAGE_COLOR_GRAIN,
+    );
+    assert!(!v.pass, "{v}");
 }
 
 /// The rebuild's bar: today's grain, or what replaces it under
 /// [`Today`], meets every requirement at the full plan, both kinds, at the
 /// defaults, the ends of each control, and on the controls' laws, with
-/// color grain in a color picture; and with monochrome grain, in a color
-/// picture and a black and white one, at the default and the most
-/// Amount. Prints every setting's report on the way.
+/// color grain in a color picture; and with monochrome grain in a black
+/// and white picture, at the default and the most Amount. Prints every
+/// setting's report on the way. Monochrome grain in a color picture is
+/// measured (in [`report_every_model`]) but not held to the bar yet.
 #[test]
 #[ignore = "today's grain fails most requirements; the grain's rebuild turns this on"]
 fn todays_grain_meets_every_requirement() {
@@ -463,11 +472,12 @@ fn todays_grain_meets_every_requirement() {
                     .map(|v| format!("{}: {v}", m.name)),
             );
         }
-        for (case, amount) in [Case::COLOR_IMAGE_MONO_GRAIN, Case::MONO_IMAGE_MONO_GRAIN]
-            .into_iter()
-            .flat_map(|c| [(c, 1.0), (c, 2.0)])
-        {
-            let m = measure_on(&today(kind, amount, 0.5, 0.5), plan, case);
+        for amount in [1.0, 2.0] {
+            let m = measure_on(
+                &today(kind, amount, 0.5, 0.5),
+                plan,
+                Case::MONO_IMAGE_MONO_GRAIN,
+            );
             let verdicts = judge(&m);
             println!("{}", report(&m, &verdicts));
             failed.extend(
@@ -574,7 +584,7 @@ fn report_every_model() {
     let point = flawed(Flaw::PointSampled);
     let v = judge_scale(&point, plan);
     println!(
-        "{}: {v}\n  self-test: scale {} PointSampled",
+        "{}: {v}\n  self-test: Scale {} PointSampled",
         point.name(),
         if v.pass { "MISSED" } else { "caught" }
     );

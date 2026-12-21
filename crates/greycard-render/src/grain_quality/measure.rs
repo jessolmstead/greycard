@@ -192,7 +192,8 @@ pub struct Measures {
     /// Where the autocorrelation falls to 1/e, pixels.
     pub length: f64,
     /// Uniform: the local energy's correlation with itself, far past the
-    /// grain (4 to 16 lengths): a clump or a thin patch shows as one.
+    /// grain (4 to 16 lengths, fewer for coarse grain): a clump or a thin
+    /// patch shows as one.
     pub energy_corr: f64,
     /// Uniform: the grain's own correlation over the same lags: blotches
     /// show as one. Selwyn's law, a variance that falls as the area it
@@ -225,6 +226,10 @@ pub struct Measures {
     /// Color: correlations between the channels' grain: red and green,
     /// green and blue, red and blue.
     pub channel_corr: [f64; 3],
+    /// Color: each channel's deviation over the three's mean, red, green
+    /// and blue, at mid grey; and its standard error from patch to patch.
+    pub channel_balance: [f64; 3],
+    pub channel_balance_se: [f64; 3],
     /// Controls: the spectrum's spread about its mean frequency, over that
     /// mean.
     pub spread: f64,
@@ -399,6 +404,15 @@ fn measure_once(model: &dyn Model, plan: Plan, case: Case) -> Measures {
             .collect()
     });
     let channel_corr = [(0, 1), (1, 2), (0, 2)].map(|(a, b)| pearson(&channels[a], &channels[b]));
+    let channel_balance = balance(&channels);
+    let each: Vec<[f64; 3]> = patches
+        .iter()
+        .map(|p| balance(&p.channels.each_ref().map(|c| centered(c))))
+        .collect();
+    let channel_balance_se = [0, 1, 2].map(|c| {
+        let m = each.iter().map(|b| b[c]).sum::<f64>() / n;
+        (each.iter().map(|b| (b[c] - m).powi(2)).sum::<f64>() / (n - 1.0) / n).sqrt()
+    });
 
     Measures {
         name: format!("{}, {}", model.name(), case.name()),
@@ -418,6 +432,8 @@ fn measure_once(model: &dyn Model, plan: Plan, case: Case) -> Measures {
         mean_shift,
         mean_shift_se,
         channel_corr,
+        channel_balance,
+        channel_balance_se,
         spread,
         side: s,
     }
@@ -516,6 +532,16 @@ fn shape(values: impl Iterator<Item = f64> + Clone) -> (f64, f64) {
     (m4 / (m2 * m2) - 3.0, near)
 }
 
+/// Each channel's deviation over the three's mean, of grain centered
+/// already.
+fn balance(channels: &[Vec<f64>; 3]) -> [f64; 3] {
+    let sd = channels
+        .each_ref()
+        .map(|c| (c.iter().map(|v| v * v).sum::<f64>() / c.len() as f64).sqrt());
+    let mean = sd.iter().sum::<f64>() / 3.0;
+    sd.map(|v| v / mean)
+}
+
 fn pearson(a: &[f64], b: &[f64]) -> f64 {
     let (mut ab, mut aa, mut bb) = (0.0, 0.0, 0.0);
     for (x, y) in a.iter().zip(b) {
@@ -587,7 +613,9 @@ fn one_over_e(acov: &[f64]) -> f64 {
 }
 
 /// The lags uniformity is read over: 4 to 16 lengths, at least four
-/// pixels out and eight wide, inside the patch's quarter.
+/// pixels out and eight wide, inside the patch's quarter. A patch grows
+/// only until [`LENGTHS_A_PATCH`] fit, so coarse grain's is 24 to 48
+/// lengths across and its lags 3 to 6 out to 6 to 12.
 fn far_lags(length: f64, max: usize) -> (usize, usize) {
     let near = ((4.0 * length).round() as usize).max(4).min(max / 2);
     let far = ((16.0 * length).round() as usize).max(near + 8).min(max);

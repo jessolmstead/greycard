@@ -55,8 +55,10 @@
 //!   channels' grain correlates within [`CHANNEL_CORR`] (color
 //!   negatives 0.17 to 0.64). Monochrome grain, which a black and white
 //!   picture always has and a color one may, is one grain for all
-//!   three channels ([`MONO_CHANNEL_CORR_MIN`]), adding no color. Each
-//!   is measured as its own [`Case`] (issue 772).
+//!   three channels ([`MONO_CHANNEL_CORR_MIN`]), adding no color. In
+//!   either, the grain is as strong in every channel at mid grey
+//!   ([`CHANNEL_BALANCE`]), or it is tinted. Each is measured as its
+//!   own [`Case`] (issue 772).
 //! - **Controls: every setting keeps all of the above.** And each
 //!   control does one thing: the Amount scales the deviation ([`AMOUNT_TOLERANCE`]), the
 //!   Size the length ([`SIZE_TOLERANCE`]), and the Roughness widens the
@@ -72,7 +74,8 @@ mod tests;
 pub use measure::{Case, GREYS, GrainColor, Measures, Model, Plan, at_scale, measure, measure_on};
 pub use models::{Analytic, Flaw, Reference, Today};
 
-/// Uniform: the local energy's mean correlation, 4 to 16 grain lengths out.
+/// Uniform: the local energy's mean correlation, 4 to 16 grain lengths
+/// out (3 to 12 for coarse grain).
 /// A Gaussian field has its correlation squared there, nothing.
 pub const ENERGY_CORR_MAX: f64 = 0.02;
 /// Uniform: the grain's own mean correlation over the same lags.
@@ -110,6 +113,10 @@ pub const CHANNEL_CORR: (f64, f64) = (0.15, 0.75);
 /// Color, of monochrome grain: the least correlation between any two
 /// channels, which are one grain, short of rounding.
 pub const MONO_CHANNEL_CORR_MIN: f64 = 0.999;
+/// Color, of either: how far a channel's deviation at mid grey may be
+/// from the three's mean, a share of it, beyond twice the patches'
+/// standard error.
+pub const CHANNEL_BALANCE: f64 = 0.02;
 /// Controls: the deviation's share off a straight line in the Amount.
 pub const AMOUNT_TOLERANCE: f64 = 0.05;
 /// Controls: the length's share off a straight line in the Size, where the
@@ -202,10 +209,11 @@ pub fn judge(m: &Measures) -> Vec<Verdict> {
 }
 
 /// Color, by the grain's color the case asks for: partly shared, or one
-/// grain.
+/// grain; and in either, as strong in every channel, or the grain
+/// itself is tinted.
 fn color(m: &Measures) -> Verdict {
     let c = m.channel_corr;
-    let (pass, band) = match m.case.color {
+    let (correlated, band) = match m.case.color {
         GrainColor::Shared => (
             c.iter().all(|&v| within(v, CHANNEL_CORR)),
             format!("{CHANNEL_CORR:?}"),
@@ -215,15 +223,24 @@ fn color(m: &Measures) -> Verdict {
             format!("≥ {MONO_CHANNEL_CORR_MIN}"),
         ),
     };
+    let b = m.channel_balance;
+    let balanced = b
+        .iter()
+        .zip(m.channel_balance_se)
+        .all(|(&v, se)| (v - 1.0).abs() <= CHANNEL_BALANCE + 2.0 * se);
     Verdict {
         id: "Color",
-        pass,
+        pass: correlated && balanced,
         detail: format!(
-            "{}: channel correlations {:.3} {:.3} {:.3} ({band})",
+            "{}: channel correlations {:.3} {:.3} {:.3} ({band}), deviations {:.3} {:.3} {:.3} of their mean (within {CHANNEL_BALANCE} + {:.3})",
             m.case.name(),
             c[0],
             c[1],
-            c[2]
+            c[2],
+            b[0],
+            b[1],
+            b[2],
+            2.0 * m.channel_balance_se.iter().copied().fold(0.0, f64::max)
         ),
     }
 }

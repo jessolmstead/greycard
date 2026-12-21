@@ -41,13 +41,13 @@ holds the harness to it, to one 16-bit step.
 
 | Characteristic | What is measured | Band |
 |---|---|---|
-| Uniform | Correlation of the local energy, and of the grain itself, 4 to 16 grain lengths out | \|r\| ≤ 0.02 each |
+| Uniform | Correlation of the local energy, and of the grain itself, 4 to 16 grain lengths out (3 to 12 for coarse grain) | \|r\| ≤ 0.02 each |
 | Gaussian | Excess kurtosis; share of pixels within 0.05σ of zero | −0.3 to 1.0; ≤ 6% |
 | Shapeless | Strongest direction's energy over the weakest; strongest frequency over its ring; kurtosis of the steps between neighbors | ≤ 1.1 beyond 3 standard errors; under chance; ≤ 1.0 |
 | Tonal | Where the deviation peaks; the deviation at 0.1 and 0.8 as a share of the peak; one hump | Peak at encoded 0.25 to 0.7; 0.15 to 0.65 at 0.1 and at 0.8 |
 | Mean | Shift of each channel's mean light, at every patch and Amount | < one 8-bit step (0.13 EV at the darkest patch, 0.02 EV at mid grey), beyond 2 standard errors |
 | Scale | Grain written at ½ and ¼ size against the full size averaged down: deviation and length | Ratios 0.8 to 1.25 |
-| Color | Correlation between each pair of channels, by the grain's color asked for | Color grain 0.15 to 0.75; monochrome grain ≥ 0.999 |
+| Color | Correlation between each pair of channels, by the grain's color asked for; each channel's deviation over the three's mean | Color grain 0.15 to 0.75; monochrome grain ≥ 0.999; deviations within 2% of their mean, beyond 2 standard errors, in either |
 | Controls | Amount ×½ and ×2; Size ×2 and ×4; Roughness 0 to 1; every band at each | Deviation ±5%; length ±20% above 1.5 px; spread ×1.1 or more |
 
 **Uniform: nothing larger than the grain.** A grain's strength is the
@@ -60,8 +60,15 @@ correlation catches blotches, a slow field added to it. A Gaussian
 field's energy is correlated only as far as the grain itself (its
 covariance squared, by Isserlis' theorem), so anything left past four
 lengths is a clump. The lags are 4 to 16 grain lengths, the length
-where the radial autocovariance falls to 1/e. Issue 594's blotches at
-Roughness 100 are clumps in this sense.
+where the radial autocovariance falls to 1/e, where the patch is at
+least 64 lengths across: fine grain, on patches of 128 or 256 pixels.
+Every lag stays inside a quarter of the patch, and a patch grows, by
+doubling, only until 24 lengths fit, so coarse grain is read on a patch
+24 to 48 lengths across, from 3 to 6 lengths out to 6 to 12: 3 to 12 at
+the widest, and narrower still at the largest patch, 1024 pixels.
+Clumps are slow, many lengths across, so the narrower window still
+catches them (the self-test's clumps are eight lengths across). Issue
+594's blotches at Roughness 100 are clumps in this sense.
 
 **Gaussian: no spikes and no gaps.** A pixel's grain is the sum of
 many crystals, so it is close to Gaussian. Film measures 0.1 to 0.6
@@ -146,6 +153,19 @@ band of 0.99 would pass it on two pairs of channels of three. A black
 and white picture's patches are its greys, the face and the sky as
 their luminance.
 
+Correlation alone misses one flaw: the same grain, stronger in one
+channel than another, red at 1.05 and blue at 0.95, correlates at 1.0
+and still tints the grain, its bright grains reddish and its dark ones
+bluish. Partly shared grain has the same gap. So in every case each
+channel's deviation at mid grey, a neutral grey, must be within 2% of
+the three's mean, beyond twice its standard error from patch to patch.
+Monochrome grain is equal to rounding; the reference's color grain
+reads within 0.6%, and today's grain within 0.9%, so the band is not
+what today fails. For color grain the standard error grows with the
+grain: twice it is 0.006 at the default Size and 0.013 on the coarse
+grain of Size 2‰, so there an imbalance under about 3% is within
+chance.
+
 **Controls: each does one thing and keeps the rest.** The Amount
 scales the deviation (within 5% at ×½ and ×2), the Size scales the
 length (within 20% at ×2 and ×4, where the grain is over 1.5 pixels
@@ -177,7 +197,9 @@ and if each measurement catches what it is for. The tests show both:
    tiling, and hard edges (shapeless); a flat tone weight (tonal); no
    mean offset at 200% (mean); point sampling (scale); and for color,
    where color grain is asked for, one grain or three, and where
-   monochrome is, in either picture, color grain or three.
+   monochrome is, in either picture, color grain or three; and in
+   every case, the grain asked for, a twentieth stronger in red and
+   weaker in blue.
 3. **Today's grain fails where it is known to**, its color in each of
    the three cases. These tests are the known bad the bands are held
    to; the rebuild deletes them.
@@ -193,10 +215,12 @@ and if each measurement catches what it is for. The tests show both:
    measurements agree with the literature is a check on them.
 5. **The full check**, `#[ignore]`d: today's grain through every band
    at the full plan, both kinds, at the defaults, the ends of each
-   control, with color grain; and with monochrome grain, in a color
-   picture and a black and white one, at the default and most Amount. It
-   fails today. The change that makes the grain meet the bands turns it
-   on.
+   control, with color grain; and with monochrome grain in a black and
+   white picture, at the default and most Amount. Monochrome grain in a
+   color picture, which the edit does not offer yet, is measured, in
+   the report and the tests above, but left out of the full check for
+   now. It fails today. The change that makes the grain meet the bands
+   turns it on.
 
 ## Running the tests
 
@@ -251,7 +275,8 @@ cargo test --release -p greycard-render --lib \
 ```
 
 Item 5 above: today's grain through every band at the full plan,
-both kinds, every case, the defaults and the ends of each control. It
+both kinds, the defaults and the ends of each control, with color
+grain, and with monochrome grain in a black and white picture. It
 takes about 4 s in a release build; a debug build is slower many times
 over. It fails today, and is meant to until the grain is rebuilt.
 
@@ -260,15 +285,15 @@ line, as the model and its case, the characteristic, its figures, and
 the band:
 
 ```text
-90 failed:
+74 failed:
 greycard-today: Cubic amount 1 size 0.5 roughness 0.5, color picture, color grain: Gaussian FAIL: excess kurtosis 1.62 ((-0.3, 1.0)), near zero 9.5% (≤ 6%)
 …
 Cubic: Scale FAIL: 1/2: deviation 1.55, length 0.94; 1/4: deviation 2.77, length 0.97 ((0.8, 1.25))
 ```
 
-The count is the measure of a rebuild's progress: 90 on master at
-8a237194. Run it before and after a change to the grain. When it
-passes, take its `#[ignore]` off and delete the tests of today's
+The count is the measure of a rebuild's progress: 74 on master at d360bd69.
+Run it before and after a change to the grain. When it passes, take
+its `#[ignore]` off and delete the tests of today's
 grain's failures (item 3), so CI holds the grain to every band from
 then on.
 
@@ -379,7 +404,7 @@ the profiles, that film moved, and the band may want moving with it.
 ## What it finds today
 
 At the defaults (Amount 100%, Size 0.5‰, Roughness 50%), on master at
-8a237194:
+d360bd69:
 
 - **Gaussian**: cubic grain's kurtosis is 1.6 with 9.4% of pixels at
   zero; tabular's 5.6 with 55%. Cubic at Roughness 100 is at 3.4.
@@ -395,7 +420,8 @@ At the defaults (Amount 100%, Size 0.5‰, Roughness 50%), on master at
 - **Shapeless**: tabular grain, and cubic from Size 2‰, have hard
   edges (edge kurtosis 1.8 to 3.9).
 - **Color**: nearly one grain with a tint, correlation 0.93 to 0.99,
-  whatever is asked for. That is too little color for color grain and
+  whatever is asked for, though as strong in each channel (within
+  1%). That is too little color for color grain and
   too much for monochrome. There is no choice of the grain's color
   today, and the grain is added after the black and white conversion,
   so the conversion never reaches it: a black and white picture gets
@@ -499,6 +525,11 @@ print films' projector lamp (2383 and 2393 are left out).
 - Texture is judged on luma at mid grey; color at mid grey too.
 - Scale and controls are judged with monochrome grain in a color
   picture; neither depends on the grain's color.
+- Monochrome grain in a color picture is measured but not in the full
+  check: the edit has no such choice yet.
+- The channels' balance is read at a neutral grey only, and held
+  equal. A film's three layers differ in granularity, so a grain that
+  follows one film's layers would want a band of its own.
 - The GPU grain is not read here. It is checked against the CPU grain
   elsewhere (issue 772, answer 4).
 - The Tonal band is film printed's. A negative scanned and inverted, or
