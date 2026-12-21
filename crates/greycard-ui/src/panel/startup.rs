@@ -653,6 +653,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     crate::panel::crop::overlay::show(&app, &remembered);
     crate::panel::crop::show_aspects(&app, &remembered.crop_saved_aspects);
     app.set_one_section(remembered.one_section);
+    app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
@@ -964,6 +965,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     );
     app.set_xmp_sidecars(state.borrow().window.xmp_sidecars);
     app.set_cull_move_on(state.borrow().culling.cull_move_on);
+    crate::window_fit::menu_bar::show_kept(&app, remembered.menu_bar_shown);
     // The browser's list under the filter asked for, the files it
     // hides left out of the strip and the grid; and the chips, which
     // count the folder whether or not anything is filtered.
@@ -2814,12 +2816,14 @@ fn merged(
         folder_tree_subfolders,
         profiles_all_cameras,
         one_section,
+        strip_centered,
         exported,
         export_recent_presets,
         edit_in,
         cull_move_on,
         loupe_cull,
         cull_developed,
+        menu_bar_shown,
         sort,
         lenses_declined,
         models_asked,
@@ -2908,12 +2912,14 @@ fn merged(
     settings.shared.copyright = copyright;
     settings.shared.models_folder = models_folder;
     settings.one_section = one_section;
+    settings.strip_centered = strip_centered;
     settings.exported = exported;
     settings.export_recent_presets = export_recent_presets;
     settings.edit_in = edit_in;
     settings.cull_move_on = cull_move_on;
     settings.loupe_cull = loupe_cull;
     settings.cull_developed = cull_developed;
+    settings.menu_bar_shown = menu_bar_shown;
     settings.sort = sort;
     settings.lenses_declined = lenses_declined;
     settings.models_asked = models_asked;
@@ -3239,6 +3245,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         shares: crate::panel::shares::read(app),
         // Written as the switch is flipped; the caller keeps the file's.
         one_section: false,
+        // Written as the switch is flipped; the caller keeps the file's.
+        strip_centered: false,
         grid_cell: app.get_grid_cell(),
         // Written as the switch is flipped; the caller keeps the file's.
         grid_wheel: true,
@@ -3274,6 +3282,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as the Loupe's mode and Cull's switch change.
         loupe_cull: false,
         cull_developed: false,
+        // Persisted when the drawn menu bar is toggled.
+        menu_bar_shown: false,
         lenses_declined: false,
         models_asked: false,
         // Written as the RawTherapee offer is answered.

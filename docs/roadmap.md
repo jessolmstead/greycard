@@ -932,6 +932,11 @@ What we mean to build, in no order within a theme.
 - [ ] SignPath's padded version check changed for a version that is
       not six characters long (1.0.0), in `packaging/signpath` and in
       SignPath's copies (§732)
+- [ ] A workflow that refreshes the translation catalogs on master
+      after a merge that changes the window's strings, its tools
+      pinned; after 0.15.0, and only if the batches leave translators
+      behind (master's template may run behind meanwhile; a release
+      branch or a tag fails on one)
 
 ### The interface
 
@@ -973,15 +978,6 @@ What we mean to build, in no order within a theme.
       edit, side by side or split, is there since §863. The full version,
       the reference redeveloped at the viewport's size and following
       a proof, waits for someone to ask
-- [ ] A menu bar: File, Edit, View, Frame and Help through Slint's
-      MenuBar, which the winit backend hands to the native bar on
-      macOS and Windows (muda, already in the build; SLINT_NO_MUDA
-      turns it off for a snapshot) and draws in the window on Linux;
-      each entry a callback the window already has, its chord shown
-      from the keys table so the menus and the help sheet never
-      drift; the app menu with Quit comes with the backend. On all
-      three platforms, the drawn bar on Linux included. Offered by a
-      contributor, macOS first (discussion 89, 2026-11-12)
 - [ ] The UI scale changed live, without a restart: the scale-changed
       event dispatched on the open window, then every cached size
       checked (the window fit, the strip's row heights, the viewport
