@@ -2392,6 +2392,7 @@ fn a_wheel_or_click_zoom_over_the_stand_in_stays_through_a_crop() {
 
     // A click to 1:1, with the edit's crop the right half.
     stand_in_for(&app, &state, 2, (6000, 4000), None);
+    app.set_click_zoom(1.0);
     app.set_geo_has_crop(true);
     app.set_geo_crop_x(0.5);
     app.set_geo_crop_y(0.0);
@@ -4852,15 +4853,16 @@ fn a_frame_deleted_mid_strip_leaves_the_strip_where_it_was() {
     // A new list after it is laid out afresh, from the start.
     crate::cells::set_rows(&app, vec![Default::default(); 30]);
     settle();
-    let fresh = crate::cells::strip_layout(&app).reveal(0.0, app.get_strip_view(), 20);
+    let fresh = crate::cells::strip_layout(&app).reveal_ahead(0.0, app.get_strip_view(), 20);
     assert_eq!(app.get_strip_scroll(), fresh);
 }
 
 /// The selected frame deleted while the wheel had taken it off
 /// screen, or cut it at the edge: the strip moves the least that
-/// shows the frame chosen in its place, and no further.
+/// shows the frame chosen in its place and the frame before it, and
+/// no further.
 #[test]
-fn a_frame_deleted_off_screen_brings_the_next_on_by_the_least() {
+fn a_frame_deleted_off_screen_brings_the_next_on_with_the_frame_before() {
     for away in [false, true] {
         let (app, state, worker) = long_strip(20);
         let layout = crate::cells::strip_layout(&app);
@@ -4873,7 +4875,7 @@ fn a_frame_deleted_off_screen_brings_the_next_on_by_the_least() {
         drop_files(&mut state.borrow_mut(), &app, &worker, &[20], "gone".into());
         settle();
         assert_eq!(app.get_selected(), 20);
-        let (left, _) = crate::cells::strip_layout(&app).place(20).unwrap();
+        let (left, _) = crate::cells::strip_layout(&app).place(19).unwrap();
         assert_eq!(
             app.get_strip_scroll(),
             left - crate::strip::PAD,
@@ -7014,14 +7016,14 @@ fn the_loupe_comes_back_from_library_in_the_mode_it_was_left_in() {
         match back {
             "double-click" => {
                 // The cell's name (the test window's names, not the
-                // files'), as wide as the grid's cell: not the
-                // header's word for the frame, nor the strip's.
+                // files'), the topmost: the grid's, over its picture,
+                // not the strip's under the sheet.
                 let (at, size) = crate::testing::cell_names(&app, "f02.CR3")
                     .iter()
                     .map(|e| (e.absolute_position(), e.size()))
-                    .find(|(_, size)| size.width == app.get_grid_cell())
+                    .min_by(|a, b| a.0.y.total_cmp(&b.0.y))
                     .expect("the grid's cell");
-                let (x, y) = (at.x + size.width / 2.0, at.y - 40.0);
+                let (x, y) = (at.x + size.width / 2.0, at.y + size.height + 40.0);
                 let position = slint::LogicalPosition::new(x, y);
                 let button = slint::platform::PointerEventButton::Left;
                 app.window()
@@ -8258,6 +8260,43 @@ fn the_loupes_1_to_1_is_the_pictures_whatever_copy_stands() {
     }
 }
 
+/// A loupe tile at the default view fits its frame, or with Fill
+/// fills the tile: a 3:2 frame in a square room, and a portrait.
+#[test]
+fn a_loupe_tile_fills_when_fill_is_chosen() {
+    for (drawn, room) in [
+        ((6000u32, 4000u32), (1000u32, 1000u32)),
+        ((4000, 6000), (1500, 1000)),
+    ] {
+        let at = |fill: bool| {
+            let (view, full) = tile_view(
+                drawn,
+                drawn,
+                &Geometry::default(),
+                room,
+                0.0,
+                (drawn.0 as f32 / 2.0, drawn.1 as f32 / 2.0),
+                TileDraw {
+                    fill,
+                    ..TileDraw::default()
+                },
+            );
+            (full.0 * view.zoom, full.1 * view.zoom)
+        };
+        let (fw, fh) = at(false);
+        assert!(
+            fw <= room.0 as f32 + 0.5 && fh <= room.1 as f32 + 0.5,
+            "{drawn:?} fits"
+        );
+        let (lw, lh) = at(true);
+        assert!(
+            lw >= room.0 as f32 - 0.5 && lh >= room.1 as f32 - 0.5,
+            "{drawn:?} fills"
+        );
+        assert!(lw > fw + 1.0 || lh > fh + 1.0, "{drawn:?}");
+    }
+}
+
 /// The camera pictures' size in the turn tests below.
 const TURNED_SOURCE: (u32, u32) = (6000, 4000);
 
@@ -8568,6 +8607,7 @@ fn zooming_in_on_a_stand_in_never_draws_it_smaller_than_the_fit() {
             let own = jpeg.0 as f32;
             let most = own.max(fit);
             let (mx, my) = (view.0 as f32 / scale / 2.0, view.1 as f32 / scale / 2.0);
+            app.set_click_zoom(1.0);
             app.invoke_toggle_zoom(mx, my);
             assert_eq!(state.borrow().develop.zoom, 1.0, "{what}: 1:1 chosen");
             let one = width();

@@ -81,6 +81,13 @@ pub struct Settings {
     /// Whether the fitted picture has a mat, a band of the canvas
     /// around it. Off by default.
     pub mat: bool,
+    /// Whether the default view (`zoom == 0`) fills the viewport instead of fitting.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub zoom_fill: bool,
+    /// The level a click on the picture zooms to, picked from the
+    /// Navigator's list (100% when unset); a zoom by hand never sets it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_zoom: Option<f32>,
     /// Whether the viewport past 100% draws each picture pixel as a
     /// block, at whole zooms only (`magnify::blocked`); off by
     /// default, when it is smooth. Written as the switch is flipped.
@@ -120,6 +127,11 @@ pub struct Settings {
     /// others of its tab. Off by default. Written as the switch is
     /// flipped.
     pub one_section: bool,
+    /// Whether the filmstrip keeps the selected frame at its center,
+    /// as far as the row's ends allow; off, it moves the least that
+    /// shows the frame with one either side (`strip::Layout`). Off by
+    /// default. Written as the switch is flipped.
+    pub strip_centered: bool,
     /// The grid's cell, logical pixels: the zoom it was left at.
     pub grid_cell: f32,
     /// Whether Ctrl and the wheel size the grid's cells. On by
@@ -181,6 +193,15 @@ pub struct Settings {
         skip_serializing_if = "Option::is_none"
     )]
     pub strip_photo: Option<f32>,
+    /// How many rows the Masks tab's list shows before it scrolls, as
+    /// its foot was last dragged; none for as many as the window leaves
+    /// room for. Read leniently: a count that is no positive whole
+    /// number reads as none. The window holds it to its range.
+    #[serde(
+        deserialize_with = "rows_leniently",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub mask_rows: Option<u32>,
     /// Whether a rating, flag or label key in culling moves the
     /// selection on to the next frame. Off by default: the key and
     /// the arrow are two presses until a culler asks for one.
@@ -191,6 +212,10 @@ pub struct Settings {
     /// Whether Cull shows the developed picture rather than the
     /// camera's JPEG. Written as the switch is flipped.
     pub cull_developed: bool,
+    /// Whether the in-window menu bar is pinned visible on Linux (View › Menu
+    /// bar, Ctrl+M, or Settings › Workspace). Defaults to false (hidden until
+    /// Alt is tapped); ignored on macOS and Windows.
+    pub menu_bar_shown: bool,
     /// Whether the lens profiles' download, offered unprompted the
     /// first time a picture opens with no database on the machine,
     /// was answered Not now. It is asked once: from then on the LENS
@@ -685,6 +710,22 @@ where
     Ok(size)
 }
 
+/// A count of rows: a positive whole number, else none, as a size is.
+fn rows_leniently<'de, D>(d: D) -> Result<Option<u32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(d)?;
+    let rows = v
+        .as_u64()
+        .filter(|n| *n > 0)
+        .and_then(|n| u32::try_from(n).ok());
+    if rows.is_none() && !v.is_null() {
+        tracing::warn!("settings: {v} is not a count of rows; the default");
+    }
+    Ok(rows)
+}
+
 /// The left pane's weights by name, a weight that is no number read as
 /// one and a `shares` that is no map as none, so a hand edit never sets
 /// the whole file aside.
@@ -977,6 +1018,8 @@ impl Default for Settings {
             display_monitor: String::new(),
             canvas_color: crate::render::CANVAS_NAMES[0].into(),
             mat: false,
+            zoom_fill: false,
+            user_zoom: None,
             actual_pixels: false,
             keep_zoom: false,
             collapsed: Vec::new(),
@@ -984,6 +1027,7 @@ impl Default for Settings {
             section_orders: Default::default(),
             shares: Default::default(),
             one_section: false,
+            strip_centered: false,
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             info_expanded: false,
@@ -998,9 +1042,11 @@ impl Default for Settings {
             left_width: None,
             right_width: None,
             strip_photo: None,
+            mask_rows: None,
             cull_move_on: false,
             loupe_cull: false,
             cull_developed: false,
+            menu_bar_shown: false,
             lenses_declined: false,
             models_asked: false,
             rawtherapee_answered: Vec::new(),
@@ -1515,6 +1561,43 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    #[test]
+    fn zoom_fill_and_user_zoom_round_trip() {
+        let dir = crate::testing::scratch_dir("settings-zoom-fill");
+        let file = dir.join("settings.json");
+        let mine = Settings {
+            zoom_fill: true,
+            user_zoom: Some(2.0),
+            ..Settings::default()
+        };
+        mine.save_to(&file);
+        let read = Settings::load_from(&file);
+        assert!(read.zoom_fill);
+        assert_eq!(read.user_zoom, Some(2.0));
+        assert!(!Settings::default().zoom_fill);
+        assert_eq!(Settings::default().user_zoom, None);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The switch to keep the selected frame centered in the filmstrip
+    /// round-trips through the file, and a file from before it reads
+    /// off, the strip moving the least.
+    #[test]
+    fn the_strip_centered_switch_round_trips() {
+        let dir = crate::testing::scratch_dir("settings-strip-centered");
+        let file = dir.join("settings.json");
+        let mine = Settings {
+            strip_centered: true,
+            ..Settings::default()
+        };
+        mine.save_to(&file);
+        assert!(Settings::load_from(&file).strip_centered);
+        assert!(!Settings::default().strip_centered);
+        let read: Settings = serde_json::from_str(r#"{"ui_scale": 150}"#).unwrap();
+        assert!(!read.strip_centered);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// The switch to keep the zoom between frames round-trips through
     /// the file, and a file from before it reads off, each frame opening
     /// fitted.
@@ -1639,6 +1722,8 @@ mod tests {
             display_monitor: "PA279CRV".into(),
             canvas_color: "Mid grey".into(),
             mat: true,
+            zoom_fill: true,
+            user_zoom: Some(2.0),
             actual_pixels: true,
             keep_zoom: true,
             collapsed: vec!["grain".into(), "demosaic".into()],
@@ -1646,6 +1731,7 @@ mod tests {
             section_orders: Default::default(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
+            strip_centered: true,
             grid_cell: 256.0,
             grid_wheel: false,
             info_expanded: true,
@@ -1660,9 +1746,11 @@ mod tests {
             left_width: Some(300.0),
             right_width: Some(420.0),
             strip_photo: Some(150.0),
+            mask_rows: Some(4),
             cull_move_on: true,
             loupe_cull: true,
             cull_developed: true,
+            menu_bar_shown: true,
             lenses_declined: true,
             models_asked: true,
             rawtherapee_answered: vec!["/home/x/Pictures/rt".into()],
@@ -2277,19 +2365,27 @@ mod tests {
     #[test]
     fn the_pane_sizes_are_read_leniently_and_written_when_set() {
         let text = serde_json::to_string(&Settings::default()).unwrap();
-        for key in ["left_width", "right_width", "strip_photo"] {
+        for key in ["left_width", "right_width", "strip_photo", "mask_rows"] {
             assert!(!text.contains(key), "{key} in {text}");
         }
         let read: Settings = serde_json::from_str(
-            r#"{"ui_scale": 150, "left_width": 300, "right_width": "wide", "strip_photo": -4}"#,
+            r#"{"ui_scale": 150, "left_width": 300, "right_width": "wide", "strip_photo": -4,
+                "mask_rows": 2.5}"#,
         )
         .unwrap();
         assert_eq!(read.ui_scale, 150);
         assert_eq!(read.left_width, Some(300.0));
         assert_eq!(read.right_width, None);
         assert_eq!(read.strip_photo, None);
+        assert_eq!(read.mask_rows, None);
         let read: Settings = serde_json::from_str(r#"{"left_width": null}"#).unwrap();
         assert_eq!(read.left_width, None);
+        let read: Settings = serde_json::from_str(r#"{"mask_rows": 3}"#).unwrap();
+        assert_eq!(read.mask_rows, Some(3));
+        for zero in [r#"{"mask_rows": 0}"#, r#"{"mask_rows": -2}"#] {
+            let read: Settings = serde_json::from_str(zero).unwrap();
+            assert_eq!(read.mask_rows, None, "{zero}");
+        }
     }
 
     /// A hand-edited weight that is no number reads as one, and a

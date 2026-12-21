@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::tr;
 use greycard_edit::geometry::{
-    self, Aspect, Crop, FourRefused, Geometry, Guide, GuideStroke, GuideTool, Guides, Handle,
-    MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    self, Aspect, Crop, FULL_STRENGTH, FourRefused, Geometry, Guide, GuideStroke, GuideTool,
+    Guides, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -27,6 +27,7 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_horizontal(geometry.horizontal);
     app.set_geo_stretch(geometry.stretch);
     app.set_geo_shear(geometry.shear);
+    app.set_geo_strength(geometry.strength);
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
@@ -1072,6 +1073,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         horizontal: app.get_geo_horizontal().clamp(-MAX_TILT, MAX_TILT),
         stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
         shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
+        strength: app.get_geo_strength().clamp(0.0, FULL_STRENGTH),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -1092,6 +1094,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
 /// or draw in flight, and clear a deferred starting aspect. Returns
 /// whether a drag or draw was in flight.
 fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
+    st.develop.crop_mode = app.get_crop_mode();
     st.develop.zoom = 0.0;
     st.develop.image_size = (0, 0); // re-centered on the next frame
     let turning = turn_dropped(st, app);
@@ -1523,6 +1526,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_horizontal(0.0);
             app.set_geo_stretch(0.0);
             app.set_geo_shear(0.0);
+            app.set_geo_strength(FULL_STRENGTH);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);

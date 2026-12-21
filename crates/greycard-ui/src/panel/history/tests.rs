@@ -875,7 +875,7 @@ fn marks(app: &App, row: usize) -> (bool, bool) {
     (t.edited, t.exported)
 }
 
-/// A saved edit puts the pencil on the frame's cell, a reset takes
+/// A saved edit puts its mark on the frame's cell, a reset takes
 /// it off again whatever history it leaves, and a frame never
 /// touched wears nothing.
 #[test]
@@ -895,10 +895,6 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
         1,
         "drawn once, on the one cell"
     );
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        0
-    );
 
     // Reset: the panel back to the default is a state of its own,
     // and the frame is no longer edited.
@@ -909,9 +905,9 @@ fn a_saved_edit_shows_its_mark_and_a_reset_hides_it() {
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 }
 
-/// An export landing puts its mark on the cell, beside the pencil
-/// when the frame is edited as well, and one that failed puts
-/// none.
+/// An export landing is on the frame's row, beside its edit when the
+/// frame is edited as well, and one that failed is not. The cell draws
+/// no mark for it.
 #[test]
 fn an_export_landing_shows_its_mark() {
     let app = crate::testing::window(2);
@@ -947,20 +943,12 @@ fn an_export_landing_shows_its_mark() {
     );
     assert_eq!(marks(&app, 0), (false, true));
     assert_eq!(marks(&app, 1), (false, false));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 0);
 
-    // Edited as well: both, together.
+    // Edited as well: both on the row, and the edit's mark drawn.
     app.set_exposure(0.5);
     save(&app, &state);
     assert_eq!(marks(&app, 0), (true, true));
-    assert_eq!(
-        crate::testing::count_id(&app, "ThumbMarks::exported-mark"),
-        1
-    );
     assert_eq!(crate::testing::count_id(&app, "ThumbMarks::edited-mark"), 1);
 }
 
@@ -2937,4 +2925,79 @@ fn the_settings_moved_check_is_summed_up_in_the_log_at_each_rest() {
     );
     let mask = format!("over 1 change; mask #{id}, 3 strokes");
     assert!(summed.iter().any(|l| l.ends_with(&mask)), "{said}");
+}
+
+/// Compress history chosen from the frame menu over the open frame `i`,
+/// by a click on its entry; the menu closed after, whatever it did.
+fn choose_compress(app: &App, i: usize) {
+    open_frame_menu(app, i);
+    let title = crate::i18n::text("Compress history");
+    let found: Vec<_> = crate::testing::menu_entries(app)
+        .into_iter()
+        .filter(|e| e.accessible_label().as_deref() == Some(title.as_str()))
+        .collect();
+    assert_eq!(found.len(), 1, "one Compress history in the frame menu");
+    found[0].mock_single_click(slint::platform::PointerEventButton::Left);
+    for _ in 0..5 {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+        slint::platform::update_timers_and_animations();
+    }
+    if app.get_menu_up() {
+        crate::testing::press(app, slint::platform::Key::Escape);
+    }
+    assert!(!app.get_menu_up());
+}
+
+/// Compress history in the frame menu: greyed out on a fresh frame;
+/// chosen over Exposure, Shadows, Exposure, Shadows, Exposure, it
+/// leaves one step a setting, Shadows then Exposure, the edit
+/// unchanged and the sidecar written; Undo puts the steps back, and
+/// Redo compresses again.
+#[test]
+fn the_frame_menu_compresses_the_open_frames_history_and_undo_puts_it_back() {
+    let app = crate::testing::window(2);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
+    app.invoke_select(0);
+    open_frame_menu(&app, 0);
+    assert!(!app.get_menu_can_compress_history());
+    crate::testing::press(&app, slint::platform::Key::Escape);
+
+    for (ev, shadows) in [(0.3, 0.0), (0.3, 0.2), (0.6, 0.2), (0.6, 0.4), (0.9, 0.4)] {
+        app.set_exposure(ev);
+        app.set_shadows(shadows);
+        save(&app, &state);
+    }
+    let looks = |state: &Rc<Shared>| {
+        let st = state.borrow();
+        let s = &st.sidecars[0];
+        s.history
+            .iter()
+            .map(|s| s.edit())
+            .chain([s.current()])
+            .map(|e| (e.light.exposure, e.light.tone.shadows))
+            .collect::<Vec<_>>()
+    };
+    let before = looks(&state);
+    assert_eq!(before.len(), 6);
+    let current = state.borrow().sidecars[0].current().clone();
+    open_frame_menu(&app, 0);
+    assert!(app.get_menu_can_compress_history());
+    crate::testing::press(&app, slint::platform::Key::Escape);
+    choose_compress(&app, 0);
+    assert_eq!(looks(&state), [(0.0, 0.0), (0.0, 0.4), (0.9, 0.4)]);
+    assert_eq!(state.borrow().sidecars[0].current(), &current);
+    assert_eq!(app.get_history_rows().row_count(), 3);
+    assert!(app.get_can_undo());
+    app.invoke_undo();
+    assert_eq!(looks(&state), before);
+    assert_eq!(state.borrow().sidecars[0].current(), &current);
+    assert!(app.get_can_redo());
+    app.invoke_redo();
+    assert_eq!(looks(&state), [(0.0, 0.0), (0.0, 0.4), (0.9, 0.4)]);
+    open_frame_menu(&app, 0);
+    assert!(
+        !app.get_menu_can_compress_history(),
+        "nothing left to compress"
+    );
+    crate::testing::press(&app, slint::platform::Key::Escape);
 }

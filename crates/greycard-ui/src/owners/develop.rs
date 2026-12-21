@@ -139,8 +139,12 @@ pub(crate) struct Develop {
     /// more than one, so a frame still on screen while the next opens
     /// keeps its size.
     pub(crate) opened_sizes: Vec<(PathBuf, Option<(u32, u32)>)>,
-    /// Display pixels per image pixel; 0 means fit to the view.
+    /// Display pixels per image pixel; 0 means the default view (Fit or Fill).
     pub(crate) zoom: f32,
+    /// Whether the default view (`zoom == 0`) fills the viewport instead of fitting.
+    pub(crate) fill: bool,
+    /// Whether crop mode is active (keeps the default view on Fit so edges and handles stay visible).
+    pub(crate) crop_mode: bool,
     /// The mat: a band of the canvas around the fitted picture, by
     /// its key, kept in the settings.
     pub(crate) mat: bool,
@@ -216,6 +220,9 @@ pub(crate) struct Develop {
     /// which scope: a move that reads the same leaves the marks be,
     /// rather than restart their glide to where they already are.
     pub(crate) hover_shown: Option<(scope::Scope, scope::Reading)>,
+    pub(crate) readouts: Vec<crate::panel::viewport::Readout>,
+    /// The readouts' display mode for this run, across photos.
+    pub(crate) readouts_luma_only: bool,
     /// The curve point under the pointer while it is held.
     pub(crate) curve_drag: Option<usize>,
     /// The developed picture's size, the source of the geometry.

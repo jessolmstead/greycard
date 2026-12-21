@@ -1069,6 +1069,8 @@ impl State {
                 image_size: (1, 1),
                 opened_sizes: Vec::new(),
                 zoom: 0.0,
+                fill: false,
+                crop_mode: false,
                 mat: false,
                 center: (0.0, 0.0),
                 seen_told: None,
@@ -1092,6 +1094,8 @@ impl State {
                 curve_drag: None,
                 hover: None,
                 hover_shown: None,
+                readouts: Vec::new(),
+                readouts_luma_only: false,
                 // Nothing until a develop says so: a turn pressed
                 // before one lands must not measure the frame by the
                 // last frame's shape, or by a square.
@@ -1246,6 +1250,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::menu_bar::install(app, &state);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
     panel::filter_columns::install(app, &state);
