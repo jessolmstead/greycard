@@ -108,6 +108,7 @@ fn read_at(path: &str) -> Option<Read> {
         "geometry.crop" => read_crop,
         "adjustments[].look.white_balance" => read_as::<crate::white::LocalWhite>,
         SHAPE => read_as::<mask::Shape>,
+        "grading.harmony" | "adjustments[].look.grading.harmony" => read_as::<crate::Harmony>,
         "adjustments[].mask.components[].shape.picks[]" => read_as::<mask::Pick>,
         "adjustments[].mask.components[].shape.person" => read_as::<mask::Person>,
         "adjustments[].mask.components[].shape.person.signature" => read_as::<mask::Signature>,
@@ -118,7 +119,7 @@ fn read_at(path: &str) -> Option<Read> {
 /// Every path with a rule of its own: for the test that each is one a
 /// state can have.
 #[cfg(test)]
-pub(crate) const RULED: [&str; 13] = [
+pub(crate) const RULED: [&str; 15] = [
     "adjustments",
     "adjustments[].mask.components",
     "adjustments[].mask.components[].shape.strokes",
@@ -128,6 +129,8 @@ pub(crate) const RULED: [&str; 13] = [
     "geometry.aspect",
     "geometry.crop",
     "adjustments[].look.white_balance",
+    "grading.harmony",
+    "adjustments[].look.grading.harmony",
     SHAPE,
     "adjustments[].mask.components[].shape.picks[]",
     "adjustments[].mask.components[].shape.person",

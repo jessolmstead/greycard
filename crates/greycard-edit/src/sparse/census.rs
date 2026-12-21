@@ -60,9 +60,11 @@ use crate::{
     LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
     WhiteBalance,
     camera::ProfileChoice,
+    grading::Range,
     grading::Wheel,
     grain::Grain,
-    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    harmony::{Harmony, Rule},
+    levels::{CURVATURE_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
     look::LutChoice,
 };
 
@@ -154,6 +156,16 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("grading.harmony", HARMONY_LEVEL, "null"),
+    ("adjustments[].look.grading.harmony", HARMONY_LEVEL, "null"),
+    ("enum Rule::Monochromatic", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Analogous", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Complementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::SplitComplementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Triad", HARMONY_LEVEL, "variant"),
+    ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
+    ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
+    ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -729,6 +741,33 @@ fn grading_tree(g: &Grading) -> Value {
         midtones => wheel_tree,
         highlights => wheel_tree,
         balance,
+        harmony => opt_of(harmony_tree),
+    })
+}
+
+fn harmony_tree(h: &Harmony) -> Value {
+    take!(h, Harmony {
+        rule => en_of(rule_enum),
+        anchor => en_of(range_enum),
+        swapped,
+    })
+}
+
+fn rule_enum() -> Enum<Rule> {
+    variants!("Rule", Rule {
+        Rule::Monochromatic => "Monochromatic",
+        Rule::Analogous => "Analogous",
+        Rule::Complementary => "Complementary",
+        Rule::SplitComplementary => "SplitComplementary",
+        Rule::Triad => "Triad",
+    })
+}
+
+fn range_enum() -> Enum<Range> {
+    variants!("Range", Range {
+        Range::Shadows => "Shadows",
+        Range::Midtones => "Midtones",
+        Range::Highlights => "Highlights",
     })
 }
 
@@ -1181,6 +1220,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         radius: 1.2,
         threshold: 0.3,
     };
+    e.grading.harmonize(Some(Rule::Triad), Range::Midtones);
+    e.grading.swap();
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
     e.vignette.center = [0.3, 0.6];
@@ -1258,6 +1299,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     a.opacity = 0.5;
     a.mask.refine = 0.25;
     a.look.tint.enabled = false;
+    a.look
+        .grading
+        .harmonize(Some(Rule::Analogous), Range::Highlights);
     a.look.light.baseline = Some(0.2);
     a.look.light.tone.midtones = -0.1;
     a.look.detail = Detail {
@@ -1879,6 +1923,24 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
             "### Light, color, and curves",
             &[("Channels", "`channels`"), ("Agx", "`agx`")],
         ),
+        "Rule" => (
+            "### Light, color, and curves",
+            &[
+                ("Monochromatic", "`monochromatic`"),
+                ("Analogous", "`analogous`"),
+                ("Complementary", "`complementary`"),
+                ("SplitComplementary", "`split_complementary`"),
+                ("Triad", "`triad`"),
+            ],
+        ),
+        "Range" => (
+            "### Light, color, and curves",
+            &[
+                ("Shadows", "`shadows`"),
+                ("Midtones", "`midtones`"),
+                ("Highlights", "`highlights`"),
+            ],
+        ),
         "Demosaic" => (
             "### Lens, camera, look, and finish",
             &[
@@ -2189,6 +2251,10 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.strength = crate::geometry::FULL_STRENGTH;
         e.own_render = None;
         e.own_tone_curve = false;
+        e.grading.harmony = None;
+        for a in &mut e.adjustments {
+            a.look.grading.harmony = None;
+        }
         e.geometry.past_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();

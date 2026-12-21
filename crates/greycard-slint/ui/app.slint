@@ -15,7 +15,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -2713,6 +2713,10 @@ export component App inherits Window {
     // pixel widths from layout; and which wheel is enlarged, none at -1.
     in property <[image]> grade-images: [];
     in property <[WheelPoint]> grade-markers: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }];
+    // The harmony that links the wheels' hues, and each wheel's place
+    // in it.
+    in property <GradeHarmony> grade-harmony: { rule: "off", free: -1 };
+    in property <[WheelLink]> grade-links: [{}, {}, {}];
     in-out property <float> grade-small-px: 0;
     in-out property <float> grade-big-px: 0;
     in-out property <float> tint-ring-px: 0;
@@ -2728,6 +2732,10 @@ export component App inherits Window {
     callback grade-chose(int);
     callback grade-changed();
     callback grade-reset();
+    // A harmony chosen by its rule's name, from the wheel the sliders
+    // act on, or let go (`off`); and the other two wheels swapped.
+    callback grade-rule(string);
+    callback grade-swap();
     // A tint toward one hue: the section's switch, the hue in Oklab
     // degrees, how far 0 to 1, nothing at 0. The track is the Oklab
     // hue circle at the grading wheels' lightness and chroma, a stop
@@ -7172,6 +7180,8 @@ export component App inherits Window {
                                     grade-balance <=> root.grade-balance;
                                     grade-images: root.grade-images;
                                     grade-markers: root.grade-markers;
+                                    grade-harmony: root.grade-harmony;
+                                    grade-links: root.grade-links;
                                     grade-small-px <=> root.grade-small-px;
                                     grade-big-px <=> root.grade-big-px;
                                     wheel-resized => { root.wheel-resized(); }
@@ -7186,6 +7196,8 @@ export component App inherits Window {
                                     grade-chose(a) => { root.grade-chose(a); }
                                     grade-changed => { root.grade-changed(); }
                                     grade-reset => { root.grade-reset(); }
+                                    grade-rule(name) => { root.grade-rule(name); }
+                                    grade-swap => { root.grade-swap(); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 // A tint toward one hue, the last thing the

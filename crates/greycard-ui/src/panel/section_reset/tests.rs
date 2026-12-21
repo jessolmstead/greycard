@@ -484,6 +484,10 @@ fn color_grading_resets_through_its_header_beside_its_button() {
     edit.grading.balance = 0.5;
     edit.grading.shadows.hue = 200.0;
     edit.grading.shadows.saturation = 0.4;
+    edit.grading.harmonize(
+        Some(greycard_edit::harmony::Rule::Triad),
+        greycard_edit::grading::Range::Shadows,
+    );
     edit.tint.amount = 0.2;
     let (app, state) = open_with(edit.clone());
     let mut expect = edit.clone();

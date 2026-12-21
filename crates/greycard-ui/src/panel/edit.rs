@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use crate::tr;
 use greycard_edit::curve::Channel;
-use greycard_edit::grading::Range;
 use greycard_edit::mask::Shape;
 use greycard_edit::{
     BaseSource, Color, Curves, Demosaic, Edit, Grain, Learned, Light, LocalWhite, Look, Mixer,
@@ -12,8 +11,8 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::panel::assets::{show_looks, show_profiles};
 use crate::panel::color::{
-    band_model, band_values, draw_wheels, grade_model, panel_tint, panel_white, read_grading,
-    show_bw_band, show_grade_range, show_mixer_band, show_tint,
+    band_model, band_values, panel_tint, panel_white, read_grading, show_bw_band, show_grading,
+    show_mixer_band, show_tint,
 };
 use crate::panel::crop::{read_geometry, show_geometry};
 use crate::panel::cull::{control_over_frame, leave_cull};
@@ -1870,14 +1869,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_negative_black(edit.negative.black[0]);
     app.set_negative_white(edit.negative.white[0]);
     app.set_negative_auto_black_white(edit.negative.auto_black_white);
-    app.set_grading_enabled(look.grading.enabled);
-    app.set_grade_hues(grade_model(&Range::ALL.map(|r| look.grading.wheel(r).hue)));
-    app.set_grade_saturations(grade_model(
-        &Range::ALL.map(|r| look.grading.wheel(r).saturation),
-    ));
-    app.set_grade_balance(look.grading.balance);
-    show_grade_range(app);
-    draw_wheels(app);
+    show_grading(app, &look.grading);
     app.set_tint_enabled(look.tint.enabled);
     app.set_tint_hue(look.tint.hue);
     app.set_tint_amount(look.tint.amount);

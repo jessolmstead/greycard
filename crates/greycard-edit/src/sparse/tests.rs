@@ -558,7 +558,7 @@ fn every_enum_a_later_build_may_extend_reads_in_a_newer_file() {
     // and the tag of an enum written as a one-key object renamed.
     let full = full_value(&golden_edits()[2].1);
     let unknown = || Value::String("a_value_from_later".into());
-    let cases: [(&str, Value); 4] = [
+    let cases: [(&str, Value); 6] = [
         ("/lens/chosen", unknown()),
         (
             "/lens/chosen",
@@ -566,6 +566,14 @@ fn every_enum_a_later_build_may_extend_reads_in_a_newer_file() {
         ),
         ("/display_curve", unknown()),
         ("/vignette/place", unknown()),
+        (
+            "/grading/harmony",
+            serde_json::json!({"rule": "a_value_from_later", "anchor": "shadows"}),
+        ),
+        (
+            "/adjustments/0/look/grading/harmony",
+            serde_json::json!({"rule": "triad", "anchor": "a_value_from_later"}),
+        ),
     ];
     for (at, value) in cases {
         let mut v = full.clone();
@@ -584,7 +592,8 @@ fn every_enum_a_later_build_may_extend_reads_in_a_newer_file() {
 #[test]
 fn every_rule_names_a_path_a_state_has() {
     let mut all = std::collections::BTreeSet::new();
-    for (_, edit) in golden_edits() {
+    // The census's edits: the golden ones, and what came after them.
+    for (_, edit) in super::census::edits() {
         paths(&full_value(&edit), &mut String::new(), &mut all);
     }
     for path in RULED {
@@ -686,6 +695,7 @@ geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub kept: Vec<GuideStroke>,
 geometry.rs: pub tool: Option<GuideTool>,
+grading.rs: pub harmony: Option<Harmony>,
 lens.rs: pub ca_mode: Option<LensMode>,
 look.rs: enum Row: struct variant Heading
 look.rs: enum Row: struct variant Look
