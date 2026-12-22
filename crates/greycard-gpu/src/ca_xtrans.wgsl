@@ -401,7 +401,8 @@ fn factors(@builtin(global_invocation_id) gid: vec3<u32>) {
     let y0 = i32(gid.y) * 3;
     let x0 = i32(gid.x) * 3;
     // Counted from a constant to a constant, the frame's edge a test
-    // inside.
+    // inside, so FXC can unroll these should a component write be
+    // reached from them (X3511, issue 600).
     for (var dy = 0; dy < 3; dy++) {
         let y = y0 + dy;
         for (var dx = 0; dx < 3; dx++) {
