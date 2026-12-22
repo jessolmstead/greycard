@@ -11,6 +11,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
 
 ### Color, tone, and camera matching
 
+- [ ] Canon CR2 in the camera match: the picture style and its adaptive
+      settings read from a CR2's maker note, as from a CR3's (issue 855,
+      2026-12-21)
 - [ ] Camera match: why a fit's lightness falls at mid-grey at all (a
       Classic Neg set at DR100 refused at 0.0052 against the 0.005
       limit) when the current fit should fall by none; waits on more
@@ -1469,6 +1472,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 
 ### Develop tools and film
 
+- [ ] A closed frame's thumbnail lays a film's grain at the reduced
+      size, about 2.4 times rougher than the open frame's print
+      reduced, so a tile changes look when the frame is left (§1009,
+      2026-12-21)
 - [ ] The film data's download (§915): the Settings line, if open
       while the start's read of the pack is under way, keeps
       Download off until it is shown again
@@ -1893,6 +1900,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       on CI's Linux runner (`a_save_waits_for_its_develop_past_another_job`,
       2026-12-17): the test said ok, then the exit crashed; not seen
       here in the gates
+- [ ] `the_rejects_folder_a_move_makes_shows_in_the_tree_and_the_tiles`
+      timed out once on its 20 s wait for the indexer, in the gates
+      beside another build (2026-12-21); it passed in the next run alone
 - [ ] A worker test that fails can take the whole test process down
       with SIGABRT, so the run names no cause: seen twice at
       `a_cached_thumbnail_job_finds_what_the_pool_kept` under load

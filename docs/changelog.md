@@ -72,6 +72,7 @@ design note behind it.
 - **Back** and **Forward** step through every screen shown, from the top bar, the View menu, **Alt+←** and **Alt+→**, or the mouse's side buttons. Thanks to @alanqchen (PR 825, [§1001](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1001-back-and-forward-through-the-screens-shown.md))!
 - Closing the window on Windows no longer crashes in an Intel graphics driver when no learned model was opened (issue 844).
 - **F5** hides the top bar and **F9** the side strips, and **Tab** leaves a handle for every part it hides. Thanks to @alanqchen (PR 830, [§1002](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1002-picture-only-the-bars-hide-with-tab.md))!
+- **Alt** with the wheel or a mouse's side buttons steps frames in the Loupe and Compare, and **Shift** adds each to the selection ([§1007](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1007-alt-with-the-wheel-or-the-side-buttons-steps-the-frames.md)).
 
 ### Develop
 
@@ -173,6 +174,7 @@ design note behind it.
 - PERSPECTIVE has a **Strength** slider: below 100% the verticals keep some lean, which often looks more natural. Thanks to @jeffreycjohnson (PR 829, [§998](https://github.com/jessolmstead/greycard/blob/master/docs/notes/998-a-strength-for-the-perspective.md))!
 - The denoise's non-local means run twice as fast on the CPU and about a third faster on the GPU. Thanks to @jeffreycjohnson (PR 828, [§999](https://github.com/jessolmstead/greycard/blob/master/docs/notes/999-the-non-local-means-faster-on-the-cpu-and-the-gpu.md))!
 - The Film tab gains per-stock DIR coupler presets, Langmuir saturation, and 14 color slide stocks. Thanks to @fmontagut (PR 802, [§1003](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1003-film-coupler-presets-and-langmuir-saturation.md))!
+- The denoise runs about a fifth faster on the GPU, mostly in its non-local means. Thanks to @jeffreycjohnson (PR 852, [§1008](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1008-the-profiled-denoise-faster-on-the-gpu.md))!
 
 ### Library
 
