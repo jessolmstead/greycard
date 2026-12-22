@@ -502,6 +502,11 @@ pub(crate) const TABLE: &[Group] = &[
                 marked::tr!("Film: the negative and the paper it is printed on, and back"),
             ),
             act(
+                "favorites",
+                &["*"],
+                marked::tr!("Show or hide the Favorites tab"),
+            ),
+            act(
                 "white-balance",
                 &["W"],
                 marked::tr!("White balance from a neutral patch: the pipette"),

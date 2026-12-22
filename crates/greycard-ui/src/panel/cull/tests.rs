@@ -3493,6 +3493,30 @@ fn with_the_zoom_kept_a_frame_left_before_its_new_size_is_laid_out_carries() {
     near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "the same spot");
 }
 
+#[test]
+fn leaving_developed_cull_restores_favorites_only_if_available() {
+    for (sections, expected) in [
+        (vec!["film".into()], "Develop"),
+        (vec!["film".into(), "grain".into()], "Favorites"),
+    ] {
+        let (app, state, _worker) = developed_window(2, None);
+        app.set_raw_input(true);
+        app.set_film_available(true);
+        crate::panel::order::show_favorites(&app, &sections);
+        app.set_panel_tab("Favorites".into());
+        crate::testing::settle(&app);
+        enter_developed(&mut state.borrow_mut(), &app);
+        // A JPEG lands while Cull owns the panel.
+        app.set_raw_input(false);
+        crate::testing::settle(&app);
+        assert_eq!(app.get_panel_tab(), CULL_TAB);
+        assert!(leave_developed(&mut state.borrow_mut(), &app));
+        crate::testing::settle(&app);
+        assert_eq!(app.get_panel_tab(), expected);
+        assert_eq!(crate::panel::order::favorites(&app), sections);
+    }
+}
+
 /// Cull drawn developed opens each frame as Develop does: fitted
 /// with the switch off, at the zoom kept on the same spot with it on.
 #[test]

@@ -7353,6 +7353,7 @@ fn in_hand(app: &App) -> Vec<String> {
 /// the global look. A tool off its button's panel goes down.
 #[test]
 fn a_droppers_button_is_where_its_section_is() {
+    let app = window(1);
     let tabs = [
         "Develop", "Crop", "Masks", "Retouch", "Effects", "Film", "Cull",
     ];
@@ -7373,13 +7374,89 @@ fn a_droppers_button_is_where_its_section_is() {
                     _ => false,
                 };
                 assert_eq!(
-                    dropper_on_tab(kind, tab, masked),
+                    dropper_on_tab(&app, kind, tab, masked),
                     want,
                     "{kind} on {tab}, masked {masked}"
                 );
             }
         }
     }
+}
+
+#[test]
+fn favorites_keep_only_the_pinned_global_droppers() {
+    let app = window(1);
+    let buttons = [
+        ("White", "white-balance"),
+        ("Curve", "curves"),
+        ("Mixer", "mixer"),
+        ("Negative", "negative"),
+        ("Defringe", "lens"),
+        ("Focus", "lens-blur"),
+        ("Vignette", "vignette"),
+    ];
+    for (expected, section) in buttons {
+        crate::panel::order::show_favorites(&app, &[section.into()]);
+        for (kind, _) in buttons {
+            assert_eq!(
+                dropper_on_tab(&app, kind, "Favorites", false),
+                kind == expected,
+                "{kind} with {section} pinned"
+            );
+            assert!(!dropper_on_tab(&app, kind, "Favorites", true));
+        }
+        assert!(!dropper_on_tab(&app, "Range", "Favorites", false));
+    }
+}
+
+#[test]
+fn unpinning_a_sampling_pass_restores_it_only_on_favorites() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let develops = Rc::new(Cell::new(0));
+    let count = develops.clone();
+    app.on_develop_changed(move || count.set(count.get() + 1));
+    for (kind, section) in [("Negative", "negative"), ("Defringe", "lens")] {
+        app.set_panel_tab("Develop".into());
+        app.invoke_pick_started(kind.into());
+        let before = develops.get();
+        favorite_removed(&app, section);
+        assert_eq!(app.get_picking(), kind);
+        assert_eq!(develops.get(), before);
+        app.set_panel_tab("Favorites".into());
+        favorite_removed(&app, section);
+        assert_eq!(app.get_picking(), "");
+        assert_eq!(develops.get(), before + 1);
+    }
+}
+
+#[test]
+fn the_favorite_curve_drops_the_masks_pick_and_unpinning_ends_its_own_drag() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    crate::panel::order::show_favorites(&app, &["curves".into(), "film".into()]);
+    app.invoke_pick_started("Curve".into());
+    assert!(state.borrow().develop.target.is_some());
+    app.set_panel_tab("Favorites".into());
+    app.invoke_tab_changed("Favorites".into());
+    assert_eq!(state.borrow().develop.target, None);
+    assert_eq!(app.get_target(), 0);
+    assert_eq!(app.get_picking(), "");
+
+    app.invoke_pick_started("Curve".into());
+    state.borrow_mut().develop.picking = Some(Picking::Curve {
+        channel: Channel::Rgb,
+        index: 0,
+        y0: 0.0,
+        at: 0.0,
+    });
+    crate::panel::order::show_favorites(&app, &["curves".into()]);
+    favorite_removed(&app, "film");
+    assert_eq!(app.get_picking(), "Curve");
+    crate::panel::order::show_favorites(&app, &[]);
+    favorite_removed(&app, "curves");
+    assert_eq!(app.get_picking(), "");
+    assert!(state.borrow().develop.picking.is_none());
 }
 
 /// The Curves section is one element, on Develop and on a mask's

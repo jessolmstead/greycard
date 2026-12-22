@@ -97,6 +97,13 @@ pub(crate) const DEVELOP_TOOLS: &[Entry] = &[
         action: "film",
         icon: icon!("film.svg"),
     },
+    Entry {
+        id: "favorites",
+        // Tool strip: adjustment sections pinned by the user
+        name: || tr!("Favorites"),
+        action: "favorites",
+        icon: icon!("star.svg"),
+    },
 ];
 
 /// Library's right tool strip: Info, which shows METADATA beside the
@@ -167,7 +174,9 @@ pub(crate) fn tool_dots(
             "remove" => !edit.retouch.patches.is_empty(),
             "effects" => effects,
             "film" => film,
-            _ => rest(),
+            "edit" => rest(),
+            // Favorites shows sections from other tools, not edits of its own.
+            _ => false,
         })
         .collect()
 }
@@ -267,6 +276,9 @@ mod tests {
         let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         crate::testing::settle(&app);
+        assert!(crate::testing::keyed(&app, "StripIcon::root", "favorites").is_none());
+        crate::panel::order::show_favorites(&app, &["light".into()]);
+        crate::testing::settle(&app);
         let icon = |id: &str| {
             crate::testing::keyed(&app, "StripIcon::root", id)
                 .unwrap_or_else(|| panic!("the {id} icon"))
@@ -316,11 +328,11 @@ mod tests {
         let (at, size) = crate::testing::by_id(&app, "App::develop-card");
         crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         assert!(app.get_info_expanded(), "a click opens the card");
-        let effects_y = icon("effects").absolute_position().y;
+        let favorites_y = icon("favorites").absolute_position().y;
         let info_y = icon("info").absolute_position().y;
         assert!(
-            info_y > effects_y + 100.0,
-            "info sits at bottom of right strip: {info_y} vs {effects_y}"
+            info_y > favorites_y + 100.0,
+            "info sits at bottom of right strip: {info_y} vs {favorites_y}"
         );
         icon("edit").invoke_accessible_default_action();
         crate::testing::settle(&app);
@@ -342,6 +354,11 @@ mod tests {
             icon("effects").absolute_position().y > icon("remove").absolute_position().y,
             "Effects under Retouch"
         );
+        crate::testing::click_panel_tab(&app, "Favorites");
+        assert_eq!(app.get_panel_tab(), "Favorites");
+        assert_eq!(app.get_tool_lit(), "favorites");
+        icon("favorites").invoke_accessible_default_action();
+        assert!(app.get_right_hidden());
         crate::testing::press(&app, "i");
         assert_eq!(app.get_tool_lit(), "info");
         crate::testing::press(&app, "i");
@@ -628,7 +645,7 @@ mod tests {
     }
 
     /// At the window's least size Develop's right strip still holds
-    /// its five tools and Info at its foot, apart, all in the window
+    /// all its tools and Info at its foot, apart, all in the window
     /// (670 by 531 when this was written).
     #[test]
     fn the_develop_strip_fits_at_the_least_window() {
@@ -637,6 +654,9 @@ mod tests {
         let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
         app.invoke_select(0);
         crate::testing::settle(&app);
+        app.set_raw_input(true);
+        app.set_film_available(true);
+        crate::panel::order::show_favorites(&app, &["light".into()]);
         let (w, h) = (app.get_least_width(), app.get_least_height());
         app.window().set_size(slint::LogicalSize::new(w, h));
         crate::testing::settle(&app);
@@ -645,9 +665,11 @@ mod tests {
                 .unwrap_or_else(|| panic!("the {id} icon"));
             (e.absolute_position().y, e.size().height)
         };
-        let (effects, size) = icon("effects");
+        let (film, film_size) = icon("film");
+        let (favorites, size) = icon("favorites");
         let (info, _) = icon("info");
-        assert!(info >= effects + size, "Info under Effects at {h}");
+        assert!(favorites >= film + film_size, "Favorites under Film at {h}");
+        assert!(info >= favorites + size, "Info under Favorites at {h}");
         assert!(info + size <= h, "Info in the window at {h}");
     }
 
@@ -702,7 +724,7 @@ mod tests {
         app.set_collapsed_grain(true);
         app.set_collapsed_lens_blur(true);
         app.set_develop_tool_dots(ModelRc::new(VecModel::from(vec![
-            false, false, false, false, true,
+            false, false, false, false, true, false, false,
         ])));
         shot(&app, "2-effects-bloom-halation-diffusion-off", 1000.0);
         folds(true);
@@ -850,29 +872,40 @@ mod tests {
         let raw = std::path::Path::new("a.nef");
         let dots = |e: &Edit| tool_dots(e, raw, None);
         let ids: Vec<_> = DEVELOP_TOOLS.iter().map(|t| t.id).collect();
-        assert_eq!(ids, ["edit", "crop", "masks", "remove", "effects", "film"]);
+        assert_eq!(
+            ids,
+            [
+                "edit",
+                "crop",
+                "masks",
+                "remove",
+                "effects",
+                "film",
+                "favorites"
+            ]
+        );
         let base = Edit::default();
-        assert_eq!(dots(&base), [false; 6]);
+        assert_eq!(dots(&base), [false; 7]);
         let mut e = base.clone();
         e.light.exposure = 0.5;
-        assert_eq!(dots(&e), [true, false, false, false, false, false]);
+        assert_eq!(dots(&e), [true, false, false, false, false, false, false]);
         let mut e = base.clone();
         e.geometry.angle = 2.0;
-        assert_eq!(dots(&e), [false, true, false, false, false, false]);
+        assert_eq!(dots(&e), [false, true, false, false, false, false, false]);
         let mut e = base.clone();
         e.adjustments.push(Adjustment::default());
-        assert_eq!(dots(&e), [false, false, true, false, false, false]);
+        assert_eq!(dots(&e), [false, false, true, false, false, false, false]);
         let mut e = base.clone();
         e.retouch.patches.push(Patch::default());
-        assert_eq!(dots(&e), [false, false, false, true, false, false]);
+        assert_eq!(dots(&e), [false, false, false, true, false, false, false]);
         // The film lights the Film tab's dot alone while it is on; its
         // stocks named with it off light none.
         let mut e = base.clone();
         e.film.negative = "kodak_portra_400".into();
         e.film.paper = "kodak_portra_endura".into();
-        assert_eq!(dots(&e), [false; 6]);
+        assert_eq!(dots(&e), [false; 7]);
         e.film.enabled = true;
-        assert_eq!(dots(&e), [false, false, false, false, false, true]);
+        assert_eq!(dots(&e), [false, false, false, false, false, true, false]);
         // The Negative section is the Film tab's: switched on, or a
         // setting moved, it lights the Film tab's dot and not Edit's.
         let negatives: [fn(&mut Edit); 2] =
@@ -880,7 +913,11 @@ mod tests {
         for set in negatives {
             let mut e = base.clone();
             set(&mut e);
-            assert_eq!(dots(&e), [false, false, false, false, false, true], "{e:?}");
+            assert_eq!(
+                dots(&e),
+                [false, false, false, false, false, true, false],
+                "{e:?}"
+            );
         }
         // The Effects tab's sections light its dot and not Edit's, each
         // of them, a switch as well as a slider.
@@ -896,10 +933,14 @@ mod tests {
         for set in effects {
             let mut e = base.clone();
             set(&mut e);
-            assert_eq!(dots(&e), [false, false, false, false, true, false], "{e:?}");
+            assert_eq!(
+                dots(&e),
+                [false, false, false, false, true, false, false],
+                "{e:?}"
+            );
         }
         // A picture's default is the effects' default too.
         let jpeg = std::path::Path::new("a.jpg");
-        assert_eq!(tool_dots(&Edit::for_picture(), jpeg, None), [false; 6]);
+        assert_eq!(tool_dots(&Edit::for_picture(), jpeg, None), [false; 7]);
     }
 }

@@ -51,7 +51,7 @@ The word we use, the words we do not, and what it means.
 |---|---|---|
 | module | The two workplaces on the left strip | Library, Develop |
 | view | A way of showing frames within a module | Grid, Loupe, Compare, Lightbox, Cull |
-| tab | A page of Develop's right panel | Edit, Effects, Film, Masks, Info |
+| tab | A page of Develop's right panel | Edit, Effects, Film, Favorites, Masks, Info |
 | tool | Something used on the picture itself | Crop, Retouch, the brush, the droppers |
 | section | A folding band inside a panel, its title in capitals | LIGHT, COLOR, CURVES |
 | panel | The left and right side areas | left panel, right panel |

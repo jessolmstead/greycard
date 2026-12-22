@@ -1481,7 +1481,8 @@ fn a_monochrome_frames_white_balance_rests() {
 
     // It folds and opens as any section does.
     let folded = app.get_collapsed_wb();
-    let (at, size) = crate::testing::header(app, "WhiteBalanceSection");
+    let (at, size) =
+        crate::testing::section_bounds(app, "WhiteBalanceSection", "Section::title-words");
     crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     assert_eq!(app.get_collapsed_wb(), !folded);
     crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);

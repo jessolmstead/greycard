@@ -193,6 +193,7 @@ export component SidebarStrip inherits Rectangle {
     in property <string> lit;
     /// Per-entry indicator dots (matching `entries` by index) for edited tools.
     in property <[bool]> dots;
+    in property <bool> show-favorites;
     /// True for the right edge strip (hover cards open to the left).
     in property <bool> right: false;
     in property <string> label;
@@ -209,9 +210,12 @@ export component SidebarStrip inherits Rectangle {
         padding-top: Theme.space-2;
         padding-bottom: Theme.space-2;
         spacing: Theme.space-1;
-        for e[i] in root.entries: HorizontalLayout {
+        for e[i] in root.entries: tool-row := HorizontalLayout {
+            // Keep the dots aligned with entries when Favorites is hidden.
+            property <bool> shown: e.id != "favorites" || root.show-favorites;
+            height: self.shown ? Theme.strip-button : 0px;
             alignment: center;
-            StripIcon {
+            if tool-row.shown: StripIcon {
                 entry: e;
                 lit: e.id == root.lit;
                 card-left: root.right;

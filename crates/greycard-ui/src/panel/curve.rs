@@ -201,11 +201,12 @@ pub(crate) fn panel_curves(app: &App) -> Curves {
 }
 
 /// Whether the curve editor is on the panel: the panel up, on a tab
-/// that has the CURVES section (Develop, or Masks with a mask
-/// chosen), and the section open. Its histogram is taken only then.
+/// that has the CURVES section, and the section open. Its histogram
+/// is taken only then.
 pub(crate) fn curves_shown(app: &App) -> bool {
     let tab_has_it = match app.get_shown_tab().as_str() {
         "Develop" => true,
+        "Favorites" => app.get_target() == 0 && crate::panel::order::is_favorite(app, "curves"),
         "Masks" => app.get_target() > 0,
         _ => false,
     };
@@ -1922,8 +1923,7 @@ mod tests {
     }
 
     /// The editor's histogram is taken only while the CURVES section
-    /// shows: open, on the Develop tab or on Masks with a mask chosen,
-    /// the panel up.
+    /// shows: open, on a tab that has it, the panel up.
     #[test]
     fn the_curves_histogram_is_taken_while_the_section_shows() {
         use crate::testing;
@@ -1946,6 +1946,13 @@ mod tests {
         assert!(curves_shown(&app), "a mask's curves");
         app.set_panel_tab("Crop".into());
         assert!(!curves_shown(&app), "Crop");
+        app.set_panel_tab("Favorites".into());
+        crate::panel::order::show_favorites(&app, &["curves".into()]);
+        assert!(!curves_shown(&app), "never a mask's curves on Favorites");
+        app.set_target(0);
+        assert!(curves_shown(&app));
+        crate::panel::order::show_favorites(&app, &[]);
+        assert!(!curves_shown(&app), "unpinned");
     }
 
     /// The clipping lamps read the scopes' own bins, at the export's

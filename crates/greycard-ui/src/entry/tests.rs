@@ -1012,18 +1012,16 @@ fn the_wheel_taking_a_focused_slider_out_of_view_lets_it_go() {
     assert_eq!(app.get_exposure(), 0.0);
 }
 
-/// A click on the header of the section of the type `section` in
-/// view, found without scrolling the panel (as `testing::header`
-/// would).
+/// Click the title without scrolling the panel. The middle of the
+/// header can be the favorite button.
 fn click_header(app: &App, section: &str, top: f32, bottom: f32) {
-    let title = section;
-    let header = crate::testing::section_part(app, section, "Section::row")
-        .unwrap_or_else(|| panic!("no {section:?}"));
-    let (at, size) = (header.absolute_position(), header.size());
+    let title = crate::testing::section_part(app, section, "Section::title-words")
+        .unwrap_or_else(|| panic!("no title for {section:?}"));
+    let (at, size) = (title.absolute_position(), title.size());
     let y = at.y + size.height / 2.0;
     assert!(
         y > top && y < bottom,
-        "{title:?} at {y}, the view {top}..{bottom}"
+        "{section:?} at {y}, the view {top}..{bottom}"
     );
     crate::testing::click(app, at.x + size.width / 2.0, y);
 }

@@ -1262,11 +1262,51 @@ pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
     kind == "Defringe" || kind == "Negative"
 }
 
+/// The global section carrying each dropper. Range belongs only to a mask.
+fn dropper_section(kind: &str) -> Option<&'static str> {
+    match kind {
+        "White" => Some("white-balance"),
+        "Curve" => Some("curves"),
+        "Mixer" => Some("mixer"),
+        "Defringe" => Some("lens"),
+        "Negative" => Some("negative"),
+        "Focus" => Some("lens-blur"),
+        "Vignette" => Some("vignette"),
+        _ => None,
+    }
+}
+
+/// Called after unpinning, outside any state borrow. Only Favorites lost
+/// a section. Use the normal stop path to restore the Negative or
+/// Defringe pass and discard any pick drag along with its hint.
+pub(crate) fn favorite_removed(app: &App, section: &str) {
+    if app.get_panel_tab() != "Favorites" {
+        return;
+    }
+    app.global::<crate::Typing>().invoke_close_all();
+    crate::panel::edit::hold_dropped(app);
+    if dropper_section(&app.get_picking()) == Some(section) {
+        app.invoke_stop_placing();
+    }
+    if section == "look" {
+        app.invoke_look_list_gone();
+    }
+    match (section, app.get_wheel_hand()) {
+        ("grading", 0..=2) | ("tint", crate::panel::color::TINT_HAND) => app.set_wheel_hand(-1),
+        _ => (),
+    }
+}
+
 /// Whether the dropper `kind`'s button is on the panel's `tab`, with a
 /// mask chosen (`masked`) or the global look. A dropper whose button
 /// is gone goes down, as a shape does off the Masks tab and a repair
 /// tool off the Retouch tab.
-pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
+pub(crate) fn dropper_on_tab(app: &App, kind: &str, tab: &str, masked: bool) -> bool {
+    if tab == "Favorites" {
+        return !masked
+            && dropper_section(kind)
+                .is_some_and(|section| crate::panel::order::is_favorite(app, section));
+    }
     match kind {
         "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
         "Defringe" => tab == "Develop",
@@ -1284,7 +1324,12 @@ pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
 pub(crate) fn dropper_off_panel(st: &mut State, app: &App) -> bool {
     let picking = app.get_picking();
     !picking.is_empty()
-        && !dropper_on_tab(&picking, &app.get_panel_tab(), st.develop.target.is_some())
+        && !dropper_on_tab(
+            app,
+            &picking,
+            &app.get_panel_tab(),
+            st.develop.target.is_some(),
+        )
         && dropper_down(st, app)
 }
 

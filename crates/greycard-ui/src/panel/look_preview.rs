@@ -329,7 +329,10 @@ fn fits(preview: &Preview, st: &State, app: &App, edit: &Edit) -> bool {
         && edit.look_lut.enabled
         && edit.look_lut.strength == preview.strength
         && edit.display_curve == preview.curve
-        && app.get_panel_tab() == "Develop"
+        && (app.get_panel_tab() == "Develop"
+            || (app.get_panel_tab() == "Favorites"
+                && st.develop.target.is_none()
+                && crate::panel::order::is_favorite(app, "look")))
         && !app.get_collapsed_look()
         && !app.get_right_hidden()
 }
@@ -499,6 +502,23 @@ mod tests {
 
     const MONO: Option<(usize, f32)> = Some((3, 0.6));
     const NEON: Option<(usize, f32)> = Some((2, 0.6));
+
+    #[test]
+    fn a_favorite_look_previews_until_unpinned() {
+        let s = setup("favorite");
+        crate::panel::order::show_favorites(&s.app, &["look".into()]);
+        s.app.set_panel_tab("Favorites".into());
+        wait(0);
+        hovered(&mut s.state.borrow_mut(), "Neon", true);
+        rest();
+        arrive(&s.state, &s.app);
+        assert_eq!(drawn_now(&s), NEON);
+        crate::panel::order::show_favorites(&s.app, &[]);
+        crate::panel::viewport::favorite_removed(&s.app, "look");
+        assert_eq!(s.state.borrow().develop.look_hover.borrow().under, None);
+        assert_eq!(drawn_now(&s), MONO);
+        teardown(s);
+    }
 
     /// With the section switched off a rest on a row shows nothing, and
     /// switching it off ends a preview that stands.

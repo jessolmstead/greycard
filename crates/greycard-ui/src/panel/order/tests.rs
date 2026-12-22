@@ -351,6 +351,71 @@ fn develop(height: f32) -> App {
     app
 }
 
+#[test]
+fn favorites_keep_only_chosen_global_sections_once() {
+    use crate::settings::Settings;
+    let _scratch = Scratch::new("favorites-read");
+    let app = window(3);
+    install(&app);
+    for text in ["{}", r#"{"favorite_sections":true}"#] {
+        let settings: Settings = serde_json::from_str(text).unwrap();
+        assert!(settings.favorite_sections.is_empty());
+    }
+    let settings: Settings = serde_json::from_str(
+        r#"{"favorite_sections":["film","mask","grain",3,"light","grain","crop","gone","bloom"]}"#,
+    )
+    .unwrap();
+    show_favorites(&app, &settings.favorite_sections);
+    let want = names_of(&["film", "grain", "light", "bloom"]);
+    assert_eq!(favorites(&app), want);
+    for name in ["mask", "crop", "history", "gone"] {
+        app.invoke_toggle_favorite(name.into());
+    }
+    assert_eq!(favorites(&app), want);
+    assert_eq!(
+        crate::panel::startup::remember(&app).favorite_sections,
+        want
+    );
+}
+
+#[test]
+fn dragging_favorites_changes_only_the_selection_order_and_reset_keeps_it() {
+    use crate::settings::Settings;
+    let _scratch = Scratch::new("favorites-drag");
+    let app = develop(1400.0);
+    for name in ["look", "camera", "light"] {
+        app.invoke_toggle_favorite(name.into());
+        assert!(app.invoke_is_favorite(name.into()));
+    }
+    assert_eq!(
+        Settings::load().favorite_sections,
+        ["look", "camera", "light"]
+    );
+    app.set_panel_tab("Favorites".into());
+    settle(&app);
+    let look = header(&app, "LookSection");
+    let camera = header(&app, "CameraSection");
+    let light = header(&app, "LightSection");
+    let between = (look.0, (camera.1 + light.1) / 2.0);
+    drag_through(&app, look, &[(look.0, look.1 + 12.0), between]);
+    let want = names_of(&["camera", "look", "light"]);
+    assert_eq!(favorites(&app), want);
+    assert_eq!(Settings::load().favorite_sections, want);
+    assert!(saved().is_empty());
+    assert!(!app.get_section_order_moved());
+    assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
+    app.invoke_section_moved("crop".into(), 2, 0, 3);
+    app.invoke_section_order_reset();
+    assert_eq!(favorites(&app), want);
+    let next = window(3);
+    install(&next);
+    show_favorites(&next, &Settings::load().favorite_sections);
+    assert_eq!(favorites(&next), want);
+    next.invoke_toggle_favorite("look".into());
+    assert!(!next.invoke_is_favorite("look".into()));
+    assert_eq!(Settings::load().favorite_sections, ["camera", "light"]);
+}
+
 /// A header dragged moves its section where it is dropped, down past
 /// another or up above one, and leaves every fold as it was; the move
 /// is written as it happens.
@@ -739,8 +804,8 @@ fn every_name_in_every_order_is_a_section() {
         ("Cull", "cull-stack", "cull"),
         ("Crop", "crop-stack", "crop"),
         ("Retouch", "retouch-stack", "retouch"),
-        ("Effects", "effects-stack", "effects"),
-        ("Film", "film-stack", "film"),
+        ("Effects", "develop-stack", "effects"),
+        ("Film", "develop-stack", "film"),
     ] {
         app.set_panel_tab(tab.into());
         check(&app, id, view, first_of(view));
