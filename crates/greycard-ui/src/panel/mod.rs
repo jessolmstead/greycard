@@ -45,6 +45,7 @@ pub(crate) mod move_frames;
 pub(crate) mod order;
 pub(crate) mod original;
 pub(crate) mod painted;
+pub(crate) mod panels;
 pub(crate) mod parts;
 pub(crate) mod parts_all;
 pub(crate) mod plate;

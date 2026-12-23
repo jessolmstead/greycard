@@ -777,3 +777,20 @@ export struct SectionAdd {
     key: string,
     enabled: bool,
 }
+
+/// A tab on Settings, Editing, DEVELOP TABS: one of Develop's built-in
+/// tabs whose sections can be hidden, by its tool id.
+export struct TabRow {
+    id: string,
+    name: string,
+    icon: image,
+}
+
+/// A section listed under the tab opened on DEVELOP TABS, whether it
+/// is on show in that tab, and the column it is listed in, from 0.
+export struct TabSectionRow {
+    id: string,
+    name: string,
+    on: bool,
+    col: int,
+}

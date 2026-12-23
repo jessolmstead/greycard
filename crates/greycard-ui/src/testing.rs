@@ -188,6 +188,8 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
     crate::panel::order::show(&app, &Default::default());
+    // Nothing hidden, as a fresh install has it.
+    crate::panel::panels::show(&app, &Default::default());
     crate::sidebars::show(&app);
     app.on_tab_panes(crate::panes::tab);
     app.on_bar_length(grid::bar_length);
@@ -1232,7 +1234,15 @@ pub(crate) fn click_id(app: &App, id: &str) {
 }
 
 /// The panel's tabs, as the row `App::panel-tabs` lists its options.
-pub(crate) const PANEL_TABS: [&str; 5] = ["Develop", "Crop", "Masks", "Retouch", "Effects"];
+pub(crate) const PANEL_TABS: [&str; 7] = [
+    "Develop",
+    "Crop",
+    "Masks",
+    "Retouch",
+    "Effects",
+    "Film",
+    "Favorites",
+];
 
 /// The module strip's button for workspace `name` ("library", "develop"),
 /// if it is drawn.
@@ -1293,6 +1303,7 @@ pub(crate) fn segment(
             "Retouch" => "remove",
             "Effects" => "effects",
             "Film" => "film",
+            "Favorites" => "favorites",
             "Info" => "info",
             other => other,
         };

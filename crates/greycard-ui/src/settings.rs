@@ -163,6 +163,23 @@ pub struct Settings {
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
     )]
     pub section_orders: std::collections::BTreeMap<String, Vec<String>>,
+    /// The sections chosen for Favorites, in display order. Unlike a
+    /// regular view's order, missing sections stay out.
+    #[serde(
+        default,
+        deserialize_with = "strings_leniently",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub favorite_sections: Vec<String>,
+    /// The sections hidden on Settings, Editing, DEVELOP TABS, by view
+    /// (`panel::panels`). Read leniently, and written only once one is
+    /// hidden.
+    #[serde(
+        default,
+        deserialize_with = "orders_leniently",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub(crate) hidden_sections: std::collections::BTreeMap<String, Vec<String>>,
     /// The left pane's lists' weights in sharing its height, by
     /// section name, as the gaps between them were last dragged; a
     /// list not named weighs one. Read leniently: a weight that is no
@@ -1100,6 +1117,8 @@ impl Default for Settings {
             collapsed: Vec::new(),
             unfolded: Vec::new(),
             section_orders: Default::default(),
+            favorite_sections: Vec::new(),
+            hidden_sections: Default::default(),
             shares: Default::default(),
             one_section: false,
             strip_centered: false,
@@ -1936,6 +1955,8 @@ mod tests {
             collapsed: vec!["grain".into(), "demosaic".into()],
             unfolded: vec!["negative".into()],
             section_orders: Default::default(),
+            favorite_sections: vec!["grain".into(), "light".into()],
+            hidden_sections: [("develop".to_string(), vec!["tint".to_string()])].into(),
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
             strip_centered: true,

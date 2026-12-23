@@ -163,6 +163,25 @@ mod tests {
         assert!(checked_in_menu(&app, &crate::tr!("Filmstrip")));
     }
 
+    #[test]
+    fn tools_lists_favorites_only_with_a_section_to_show() {
+        let (app, _state, _worker) = drawn_bar();
+        let tools = || {
+            open_menu(&app, &crate::tr!("menu" => "View"));
+            click_text(&app, &crate::tr!("Tools"));
+        };
+        let favorites = crate::tr!("Favorites");
+        tools();
+        assert!(drawn(&app, &favorites).is_empty());
+        click_text(&app, &crate::tr!("Effects"));
+        crate::panel::order::show_favorites(&app, &["light".into()]);
+        tools();
+        click_text(&app, &favorites);
+        assert_eq!(app.get_tool_lit(), "favorites");
+        tools();
+        assert!(checked_in_menu(&app, &favorites));
+    }
+
     /// A clean Alt tap reveals a hidden drawn menu bar, a second tap or Esc
     /// hides it, and Alt chords, long holds, or mouse presses do not trigger it.
     #[test]

@@ -158,7 +158,7 @@ NAMES = set("""
 Library Develop Grid Loupe Compare Cull Lightbox Settings Fit Fill Done
 Patch Subject People Sky Object Depth Whole Linear Radial Temperature Tint
 Exposure Chroma Lens Models Film Folders Add Copy Paste Sync Delete Replace
-With Back Remove Move Clear Download Edit Effects Info Masks Crop Retouch
+With Back Remove Move Clear Download Edit Effects Favorites Info Masks Crop Retouch
 Proof Keys Output Export Import Offline
 Lightroom RawTherapee PureRAW Windows Mac macOS Linux Ctrl Shift Alt Esc
 Option Enter Tab Space Home End Runtime License Licenses Kept Bus Province
@@ -202,7 +202,7 @@ DISCOURAGED = [
     (r"\bremov\w* (this|the) look\b", "delete, when the file goes"),
     (r"\b(Library|Develop) (view|mode|tab)s?\b|"
      r"\b(Grid|Loupe|Compare|Lightbox|Cull)('s)? (two )?(module|mode|tab)s?\b|"
-     r"\b(Edit|Effects|Film|Masks|Info) (module|view)s?\b",
+     r"\b(Edit|Effects|Film|Favorites|Masks|Info) (module|view)s?\b",
      "the kinds: Library and Develop are modules, Grid to Cull views, "
      "Edit to Info tabs"),
     (r"\bjust\b", "nothing; drop it"),

@@ -28,7 +28,8 @@
 // version and the tip jar, the check for a newer release, and where
 // greycard keeps its files.
 import { Theme } from "../theme.slint";
-import { BindRow, CacheLine, ModelLine } from "../structs.slint";
+import { Check } from "carry-list.slint";
+import { BindRow, CacheLine, ModelLine, TabRow, TabSectionRow } from "../structs.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
@@ -165,6 +166,15 @@ export component SettingsSheet inherits Rectangle {
     // button that puts them all back.
     in property <bool> section-order-moved;
     callback section-order-reset();
+    /// Editing, DEVELOP TABS: the tabs whose sections can be hidden,
+    /// the sections of the one opened (`tab-editing`, its id, or empty),
+    /// a section switched on or off in a tab (the tab's id, the
+    /// section's), and a tab's sections opened or put away.
+    in property <[TabRow]> tab-rows;
+    in property <[TabSectionRow]> tab-sections;
+    in property <string> tab-editing;
+    callback tab-section-changed(string, string, bool);
+    callback tab-edit(string);
     /// Where a launch opens: "Last folder" or "Chosen folder", as the
     /// row spells it, and the chosen folder as shown. The host sets
     /// the choice once the chooser answers: a click on "Chosen folder"
@@ -1304,6 +1314,88 @@ export component SettingsSheet inherits Rectangle {
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Rule { }
+                            // Settings, Editing: the heading over Develop's tabs, in capitals
+                            tabs-heading := Heading { text: @tr("DEVELOP TABS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                Text {
+                                    // Settings, Develop tabs: what hiding a section does
+                                    text: @tr("A hidden section still applies its settings.");
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+                                for row in root.tab-rows: VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    // A tab's row: a click opens its sections under it, or
+                                    // puts them away, as a fold does.
+                                    tab-head := Rectangle {
+                                        height: Theme.input-height;
+                                        accessible-role: button;
+                                        accessible-label: row.name;
+                                        accessible-expandable: true;
+                                        accessible-expanded: root.tab-editing == row.id;
+                                        accessible-action-default => { root.tab-edit(row.id); }
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    // Down while open, right while shut.
+                                                    source: root.tab-editing == row.id ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    colorize: tab-touch.has-hover ? Theme.text : Theme.text-secondary;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    source: row.icon;
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    colorize: Theme.text-secondary;
+                                                }
+                                            }
+                                            Text {
+                                                accessible-role: none;
+                                                text: row.name;
+                                                horizontal-stretch: 1;
+                                                color: Theme.text;
+                                                font-size: Theme.font-sm;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                        }
+                                        tab-touch := TouchArea {
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => { root.tab-edit(row.id); }
+                                        }
+                                    }
+                                    // The tab's sections, in columns that read down.
+                                    if root.tab-editing == row.id: HorizontalLayout {
+                                        padding-left: Theme.icon + Theme.space-2;
+                                        spacing: Theme.space-3;
+                                        for col in 3: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: start;
+                                            for section in root.tab-sections: Check {
+                                                // Rows of other columns take no room here.
+                                                visible: section.col == col;
+                                                height: section.col == col ? 24px : 0px;
+                                                label: section.name;
+                                                a11y: section.name;
+                                                state: section.on ? 2 : 0;
+                                                toggled => { root.tab-section-changed(row.id, section.id, !section.on); }
+                                            }
+                                        }
                                     }
                                 }
                             }

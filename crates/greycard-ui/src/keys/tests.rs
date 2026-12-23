@@ -584,6 +584,43 @@ fn w_arms_the_white_balance_pipette() {
     assert_eq!(app.get_picking(), "White");
 }
 
+#[test]
+fn star_toggles_favorites_only_with_a_section_to_show() {
+    let (app, _state, _worker) = develop_window();
+    app.set_right_hidden(true);
+    app.set_raw_input(false);
+    for sections in [vec![], vec!["film".into()]] {
+        crate::panel::order::show_favorites(&app, &sections);
+        shifted(&app, "*");
+        assert!(app.get_right_hidden());
+        assert_eq!(app.get_panel_tab(), "Develop");
+    }
+    crate::panel::order::show_favorites(&app, &["film".into(), "negative".into()]);
+    shifted(&app, "*");
+    assert_eq!(app.get_tool_lit(), "favorites");
+    crate::testing::settle(&app);
+    assert_eq!(crate::testing::count_id(&app, "NegativeSection::root"), 1);
+    assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 0);
+    press(&app, "*");
+    assert!(app.get_right_hidden());
+}
+
+#[test]
+fn w_stays_on_favorites_only_with_white_balance_pinned() {
+    let (app, _state, _worker) = develop_window();
+    for (section, expected) in [("white-balance", "Favorites"), ("light", "Develop")] {
+        crate::panel::order::show_favorites(&app, &[section.into()]);
+        app.set_panel_tab("Favorites".into());
+        app.set_right_hidden(true);
+        press(&app, "w");
+        assert!(!app.get_right_hidden());
+        assert_eq!(app.get_panel_tab(), expected);
+        assert_eq!(app.get_picking(), "White");
+        press(&app, "w");
+        assert_eq!(app.get_picking(), "");
+    }
+}
+
 /// M opens the Masks panel and makes no mask. Shift+M starts a mask
 /// with a Radial in hand, and the next drag places it. Shift+M or a
 /// Linear before the drag changes the shape in hand rather than leave
