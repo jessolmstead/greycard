@@ -623,14 +623,12 @@ fn accumulate<const C: usize>(
     accumulate_body::<C>(input, p, s, xs, ys);
 }
 
-/// [`accumulate`]'s body compiled for AVX2.
-///
-/// # Safety
-///
-/// Only on a processor that has AVX2.
+/// [`accumulate`]'s body compiled for AVX2. Safe in itself, and unsafe
+/// to call from code not compiled for AVX2, which must first see that
+/// the processor has it.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-unsafe fn accumulate_avx2<const C: usize>(
+fn accumulate_avx2<const C: usize>(
     input: &[f32],
     p: &Params,
     s: &mut Scratch,
@@ -1219,6 +1217,55 @@ mod tests {
             }
         }
         eprintln!("worst relative difference {worst:e}");
+    }
+
+    /// The base target's code and the AVX2 copy give the means the same
+    /// bits, over one channel and three, over the automatic patch, whose
+    /// window is summed in the weight's loop, and the others, and over
+    /// tiles cut short.
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn the_avx2_means_give_the_base_ones_bits() {
+        fn wide<const C: usize>(
+            input: &[f32],
+            p: &Params,
+            s: &mut Scratch,
+            xs: (usize, usize),
+            ys: (usize, usize),
+        ) {
+            // SAFETY: the test has seen that the processor has AVX2.
+            unsafe { accumulate_avx2::<C>(input, p, s, xs, ys) }
+        }
+        fn compare<const C: usize>(g: &mut Gauss) {
+            for &(w, h) in &[(5, 3), (23, 19), (97, 130)] {
+                let noisy: Vec<f32> = (0..w * h * C)
+                    .map(|i| if i % (C * w) < C * w / 3 { 8.0 } else { 20.0 } + g.next())
+                    .collect();
+                for patch in [0, 1, 2] {
+                    let options = NlmOptions {
+                        patch_radius: Some(patch),
+                        ..Default::default()
+                    };
+                    let means = |sums: Accumulate| {
+                        let mut out = noisy.clone();
+                        denoise_stabilized_by::<C>(&mut out, w, h, 0.03, 1.5, &options, sums);
+                        out.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+                    };
+                    assert_eq!(
+                        means(accumulate_body::<C>),
+                        means(wide::<C>),
+                        "{C} channels {w}x{h} patch {patch}"
+                    );
+                }
+            }
+        }
+        if !std::arch::is_x86_feature_detected!("avx2") {
+            eprintln!("no AVX2 on this processor, nothing compared");
+            return;
+        }
+        let mut g = Gauss(31);
+        compare::<1>(&mut g);
+        compare::<3>(&mut g);
     }
 
     #[test]
