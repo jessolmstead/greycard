@@ -48,6 +48,8 @@ pub(crate) struct Work {
     /// A set that would write over files that are there, held while
     /// the overwrite sheet asks; `export_choosing` is up meanwhile.
     pub(crate) export_pending: Option<crate::panel::deliver::Pending>,
+    /// Checked presets waiting for one overwrite answer, before entering the queue.
+    pub(crate) pending_batch: Option<crate::panel::export_queue::PendingBatch>,
     /// The policy that opened the overwrite sheet (`Overwrite` or
     /// `OverwriteIfChanged`), restored when the user confirms overwrite.
     pub(crate) export_pending_policy: greycard_render::export::OnExists,
@@ -67,6 +69,7 @@ pub(crate) struct Work {
     /// The queued frame the worker said it began and has not finished,
     /// by its id: its tile's running bar in the queue's view.
     pub(crate) queue_busy: Option<u64>,
+    pub(crate) export_tree: crate::panel::export_tree::Tree,
     /// The export presets, as the settings file keeps them.
     pub(crate) export_presets: Vec<sheet::ExportPreset>,
     /// The folder an export's chooser last answered with, where the

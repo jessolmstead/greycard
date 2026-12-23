@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use super::deliver;
+use crate::export::OnExists;
 use crate::tr;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
@@ -301,56 +303,231 @@ pub(crate) fn open_at_launch(st: &mut State, app: &App, settings: Option<&Path>,
     show_queue(st, app);
 }
 
-/// Add to queue, the set's sidecars in hand: what Export would take
-/// from `pressed` and `frames` now, into the folder the sheet's Folder
-/// row shows or, with a subfolder on the sheet, into that beside each
-/// frame, appended to the queue. Nothing is exported.
-fn queue_pressed(state: &Rc<Shared>, app: &App, pressed: &crate::versions::Key, frames: &[usize]) {
+struct Plan {
+    sheet: crate::sheet::Sheet,
+    preset: Option<String>,
+    folder: Option<PathBuf>,
+    sub: Option<PathBuf>,
+}
+
+impl Plan {
+    fn new(
+        st: &State,
+        raw: &Path,
+        sheet: crate::sheet::Sheet,
+        preset: Option<String>,
+    ) -> Result<Self, String> {
+        let settings = sheet.settings();
+        if let Some(mark) = &settings.watermark {
+            mark.check().map_err(|e| format!("{e:#}"))?;
+        }
+        settings.space.check().map_err(|e| format!("{e:#}"))?;
+        let sub = sheet.subfolder()?;
+        let folder = sub.is_none().then(|| deliver::sheet_folder(st, raw));
+        Ok(Self {
+            sheet,
+            preset,
+            folder,
+            sub,
+        })
+    }
+
+    fn entry(self, frames: SetFrames) -> Entry {
+        Entry {
+            folder: self.folder,
+            ..entry_of(frames, self.sheet, self.preset)
+        }
+    }
+
+    fn replaces(&self) -> bool {
+        matches!(
+            self.sheet.on_exists(),
+            OnExists::Overwrite | OnExists::OverwriteIfChanged
+        )
+    }
+}
+
+pub(crate) struct PendingBatch {
+    pub(super) frames: SetFrames,
+    plans: Vec<Plan>,
+    run: bool,
+}
+
+impl PendingBatch {
+    // Only a later overwrite can destroy an earlier output. Account for
+    // Increment's numbered names, including those taken by other sets.
+    fn conflicts(&self, st: &State) -> Result<Vec<PathBuf>, String> {
+        let Some(last) = self.plans.iter().rposition(Plan::replaces) else {
+            return Ok(Vec::new());
+        };
+        let sources = deliver::set_sources(&self.frames);
+        let mut taken = std::collections::HashMap::<String, &str>::new();
+        let mut there = Vec::new();
+        let key = |path: &Path| {
+            let resolved =
+                path.canonicalize()
+                    .or_else(|_| match (path.parent(), path.file_name()) {
+                        (Some(parent), Some(name)) => parent
+                            .canonicalize()
+                            .map(|p| p.join(name))
+                            .or_else(|_| std::path::absolute(path)),
+                        _ => std::path::absolute(path),
+                    });
+            resolved
+                .as_deref()
+                .unwrap_or(path)
+                .to_string_lossy()
+                .to_lowercase()
+        };
+        for plan in &self.plans[..=last] {
+            let policy = plan.sheet.on_exists();
+            let stems = deliver::set_stems(st, &self.frames, &plan.sheet.name);
+            let outs = queue::named_after(
+                &sources,
+                &stems,
+                plan.folder.as_deref(),
+                plan.sub.as_deref(),
+                plan.sheet.settings().format,
+                policy,
+                |p| taken.contains_key(&key(p)),
+            );
+            let name = plan.preset.as_deref().unwrap_or_default();
+            for ((source, _, _, _, version), (path, _)) in self.frames.iter().zip(outs) {
+                let output = key(&path);
+                if let Some(previous) = taken.get(&output) {
+                    if plan.replaces() {
+                        return Err(tr!(
+                            "{first} and {second} would write the same file. Change the name or folder.",
+                            first = previous,
+                            second = name
+                        ));
+                    }
+                    continue;
+                }
+                if path.exists() {
+                    if policy == OnExists::Skip {
+                        continue;
+                    }
+                    let ours = self.run
+                        && policy == OnExists::OverwriteIfChanged
+                        && deliver::frame_ours(st, source, version.as_ref(), &path).is_some();
+                    if self.run && plan.replaces() && !ours {
+                        there.push(path.clone());
+                    }
+                }
+                taken.insert(output, name);
+            }
+        }
+        Ok(there)
+    }
+
+    pub(super) fn answer(mut self, st: &mut State, app: &App, answer: i32) {
+        st.work.export_choosing = false;
+        match answer {
+            1 => {
+                for plan in &mut self.plans {
+                    if plan.replaces() {
+                        plan.sheet.on_exists = OnExists::Increment.name().into();
+                    }
+                }
+            }
+            2 => {}
+            _ => {
+                super::plate::say_done(st, app, tr!("export canceled"));
+                return;
+            }
+        }
+        self.submit(st, app);
+    }
+
+    fn submit(mut self, st: &mut State, app: &App) {
+        let first = st.work.export_queue.len();
+        let Some(last) = self.plans.pop() else { return };
+        let mut entries = Vec::with_capacity(self.plans.len() + 1);
+        for plan in self.plans {
+            entries.push(plan.entry(self.frames.clone()));
+        }
+        entries.push(last.entry(self.frames));
+        append(st, app, entries);
+        if self.run {
+            run_from(st, app, first);
+        }
+    }
+}
+
+struct Batch {
+    presets: Vec<crate::sheet::ExportPreset>,
+    run: bool,
+}
+
+fn queue_pressed(
+    state: &Rc<Shared>,
+    app: &App,
+    pressed: &crate::versions::Key,
+    frames: &[usize],
+    batch: Option<Batch>,
+) {
     if state.borrow().work.export_choosing {
         return;
     }
     let Some((raw, _, frames, _)) = pressed_frames(state, app, pressed, frames) else {
         return;
     };
-    let sheet = read_sheet(app);
-    // A mark asked for with nothing to draw would fail every frame
-    // when the queue runs: say so now and keep the sheet up.
-    let settings = sheet.settings();
-    if let Some(Err(e)) = settings.watermark.as_ref().map(|m| m.check()) {
-        app.set_status(tr!("not queued: {why}", why = format!("{e:#}")).into());
-        app.set_export_open(true);
-        return;
-    }
-    // A profile file that does not serve would fail every frame too.
-    if let Err(e) = settings.space.check() {
-        tracing::warn!("{e:#}");
-        app.set_status(tr!("not queued: {why}", why = format!("{e:#}")).into());
-        app.set_export_open(true);
-        return;
-    }
-    // A subfolder that is not one would stop the run; one that is
-    // goes beside each frame, and none goes into the folder the
-    // sheet's Folder row shows, as Export would.
-    let sub = match sheet.subfolder() {
-        Ok(sub) => sub,
-        Err(e) => {
-            app.set_status(tr!("not queued: {why}", why = e).into());
-            app.set_export_open(true);
-            return;
-        }
-    };
-    let entry = entry_of(frames, sheet, preset_in_use(app));
-    if entry.frames.is_empty() {
+    if frames.is_empty() {
         app.set_status(tr!("nothing to queue").into());
         return;
     }
+    let checked = batch.is_some();
+    let immediate = batch.as_ref().is_some_and(|b| b.run);
+    let choices = match batch {
+        Some(b) => b
+            .presets
+            .into_iter()
+            .map(|p| (p.sheet, Some(p.name)))
+            .collect(),
+        None => vec![(read_sheet(app), preset_in_use(app))],
+    };
     let mut st = state.borrow_mut();
-    // Whether the folder is still there is looked at when the queue
-    // runs, which stops on one that is not.
-    let folder = sub
-        .is_none()
-        .then(|| crate::panel::deliver::sheet_folder(&st, &raw));
-    add(&mut st, app, Entry { folder, ..entry });
+    if checked && (st.work.queue_run.is_some() || st.work.exporting.is_some()) {
+        app.set_status(tr!("an export is running; the queue waits for it").into());
+        return;
+    }
+    let mut plans = Vec::with_capacity(choices.len());
+    for (sheet, preset) in choices {
+        match Plan::new(&st, &raw, sheet, preset.clone()) {
+            Ok(plan) => plans.push(plan),
+            Err(why) => {
+                if let Some(name) = preset.filter(|_| checked) {
+                    app.set_export_tree_problem(format!("{name} — {why}").into());
+                }
+                app.set_status(tr!("not queued: {why}", why = why).into());
+                app.set_export_open(true);
+                return;
+            }
+        }
+    }
+    let batch = PendingBatch {
+        frames,
+        plans,
+        run: immediate,
+    };
+    if checked {
+        app.set_export_tree_problem(Default::default());
+        match batch.conflicts(&st) {
+            Err(why) => {
+                app.set_export_tree_problem(why.into());
+                app.set_export_open(true);
+                return;
+            }
+            Ok(there) if !there.is_empty() => {
+                deliver::ask_overwrite(&mut st, app, &there);
+                st.work.pending_batch = Some(batch);
+                return;
+            }
+            Ok(_) => {}
+        }
+    }
+    batch.submit(&mut st, app);
 }
 
 /// An entry of `frames` under `sheet`, its folder still to be named.
@@ -378,19 +555,28 @@ fn entry_of(frames: SetFrames, sheet: crate::sheet::Sheet, preset: Option<String
 }
 
 /// Append `entry`, keep the file, and say where the queue stands.
+#[cfg(test)]
 pub(crate) fn add(st: &mut State, app: &App, entry: Entry) {
+    append(st, app, vec![entry]);
+}
+
+/// Publish the batch once so the queue file never contains just its first presets.
+fn append(st: &mut State, app: &App, entries: Vec<Entry>) {
     st.work.export_choosing = false;
-    let n = entry.frames.len();
-    tracing::info!(
-        "queued {} {}: {}",
-        queue::frames(n),
-        queue::place(
-            entry.folder.as_deref(),
-            entry.sheet.subfolder().ok().flatten().as_deref()
-        ),
-        entry.sheet.settings().describe()
-    );
-    st.work.export_queue.push(entry);
+    let mut n = 0;
+    for entry in entries {
+        n += entry.frames.len();
+        tracing::info!(
+            "queued {} {}: {}",
+            queue::frames(entry.frames.len()),
+            queue::place(
+                entry.folder.as_deref(),
+                entry.sheet.subfolder().ok().flatten().as_deref()
+            ),
+            entry.sheet.settings().describe()
+        );
+        st.work.export_queue.push(entry);
+    }
     crate::panel::queue_view::changed(st, app);
     keep(st);
     show_queue(st, app);
@@ -405,6 +591,11 @@ pub(crate) fn add(st: &mut State, app: &App, entry: Entry) {
 
 /// Export the queue: its entries in order, from the first.
 pub(crate) fn run(st: &mut State, app: &App) {
+    run_from(st, app, 0);
+}
+
+// An immediate checked export starts after any batches already waiting.
+fn run_from(st: &mut State, app: &App, first: usize) {
     if st.work.exporting.is_some() || st.work.export_choosing || st.work.queue_run.is_some() {
         app.set_status(tr!("an export is running; the queue waits for it").into());
         return;
@@ -418,7 +609,7 @@ pub(crate) fn run(st: &mut State, app: &App) {
     app.set_export_line(tr!("looking for the queued files...").into());
     app.set_export_fraction(0.0);
     app.set_export_ended(false);
-    begin_at(st, app, 0, 0, Whole::new());
+    begin_at(st, app, first, 0, Whole::new());
 }
 
 /// Look for the files of entry `index` (off the window's thread) and,
@@ -958,7 +1149,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     // Add to queue: the selection or the frame, as Export takes it.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-        app.on_export_queue_add(move || {
+        let tree_state = state.clone();
+        let request = move |batch: Option<Batch>| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
@@ -985,9 +1177,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 crate::rows::Request::Queue,
                 Box::new(move |state, app, _, at| {
                     let frames: Vec<usize> = at.into_iter().flatten().collect();
-                    queue_pressed(state, app, &pressed, &frames);
+                    queue_pressed(state, app, &pressed, &frames, batch);
                 }),
             );
+        };
+        let single = request.clone();
+        app.on_export_queue_add(move || single(None));
+        app.on_export_checked(move |run| {
+            let presets = {
+                let st = tree_state.borrow();
+                st.work.export_tree.batch(&st.work.export_presets)
+            };
+            if !presets.is_empty() {
+                request(Some(Batch { presets, run }));
+            }
         });
     }
     {

@@ -31,6 +31,7 @@
 "\u{2265}"
 "="
 "= "
+" = "
 "★"
 # Numbers, sizes, and examples of values.
 "0"

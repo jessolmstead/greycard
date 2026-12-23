@@ -195,6 +195,37 @@ A preset keeps its **Subfolder** too, so a Web preset can write into
 `web` and a Print one into `print`. Presets are kept in the settings
 file.
 
+### Export with several presets
+
+After you save a preset, a list appears on the left of **Export...**.
+Check the presets you want. Click a name to see its settings without
+changing the checks. With nothing checked, the sheet works as before.
+
+An amber **(edited)** beside a preset means it has unsaved changes.
+If the preset is checked, a warning above **Export** names it. Both
+**Export** and **Add to queue** use the saved settings. To include the
+changes, click **Save as...** and save under the same name.
+
+To group presets, check them, type a **Group name**, and click **Move
+checked to group**. Use an existing name to add to that group. Each
+preset belongs to at most one group. **Ungroup checked** moves presets
+out of their groups. Empty groups disappear.
+
+Check a group to include every preset in it. A dash means some are
+checked. Click the group name to fold or unfold it. Folding keeps the
+checks. Groups are saved, and checks last until you quit.
+
+With three frames and two presets checked, **Export** sends two sets of
+three straight away, leaving earlier queued work alone. **Add to queue**
+keeps both sets for later. The file count is before skips or failures.
+
+If a preset would overwrite another set in the same batch, change its
+name pattern or subfolder, or use **Increment**. For files already on disk,
+**Export** asks once about all the files that need confirmation.
+**Keep both** uses **Increment** for this batch's overwrite choices.
+**Add to queue** keeps each preset's **If it exists** choice without
+asking. Neither action changes the saved presets.
+
 ## Where the files go
 
 ### The output folder

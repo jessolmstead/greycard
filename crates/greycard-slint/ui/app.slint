@@ -15,7 +15,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, ExportTreeRow, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -3680,6 +3680,15 @@ export component App inherits Window {
     in-out property <int> export-preset-index: 0;
     in-out property <string> export-preset: "";
     in-out property <bool> export-preset-edited: false;
+    in property <[ExportTreeRow]> export-tree-rows;
+    in property <string> export-tree-problem;
+    in property <int> export-tree-count;
+    in property <bool> export-preset-checked;
+    callback export-tree-toggle(string, bool);
+    callback export-tree-fold(string);
+    callback export-tree-group(string);
+    callback export-tree-clear();
+    callback export-checked(bool);
     callback export-preset-chosen(string);
     callback export-preset-saved(string);
     callback export-preset-deleted();
@@ -9880,6 +9889,15 @@ export component App inherits Window {
         export-border-width <=> root.export-border-width;
         export-border-color <=> root.export-border-color;
         export-mark-choose => { root.export-mark-choose(); }
+        export-tree-rows: root.export-tree-rows;
+        export-tree-problem: root.export-tree-problem;
+        export-tree-count: root.export-tree-count;
+        export-preset-checked: root.export-preset-checked;
+        export-tree-toggle(n,g) => { root.export-tree-toggle(n,g); }
+        export-tree-fold(n) => { root.export-tree-fold(n); }
+        export-tree-group(n) => { root.export-tree-group(n); }
+        export-tree-clear => { root.export-tree-clear(); }
+        export-checked(run) => { root.export-checked(run); }
         export-presets <=> root.export-presets;
         export-preset-labels: root.export-preset-labels;
         export-preset-index <=> root.export-preset-index;

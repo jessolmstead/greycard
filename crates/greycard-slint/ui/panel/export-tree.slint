@@ -1,0 +1,171 @@
+// A checkbox includes a saved preset. Its name opens it for editing.
+import { Theme } from "../theme.slint";
+import { ButtonKeys, PanelButton, ScrollPane, TextField } from "../controls.slint";
+import { Check } from "carry-list.slint";
+import { ExportTreeRow } from "../structs.slint";
+
+export component ExportTree inherits Rectangle {
+    in property <[ExportTreeRow]> rows;
+    in property <string> problem;
+    in property <int> count;
+    in property <int> frames;
+    in property <string> active;
+    in property <bool> edited;
+    callback toggle(string, bool);
+    callback fold(string);
+    callback inspect(string);
+    callback group(string);
+    callback clear();
+    property <string> group-name;
+
+    background: Theme.base;
+    VerticalLayout {
+        padding: Theme.space-3;
+        spacing: Theme.space-2;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            Text {
+                text: @tr("Presets");
+                font-size: Theme.font-lg;
+                color: Theme.text;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            PanelButton {
+                text: @tr("Uncheck all");
+                enabled: root.count > 0;
+                clicked => { root.clear(); }
+            }
+        }
+        Text {
+            text: @tr("Check presets to export. Click a name to see its settings.");
+            font-size: Theme.font-sm;
+            color: Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        ScrollPane {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                spacing: 2px;
+                padding-top: 4px;
+                for row in root.rows: Rectangle {
+                    height: row.group ? 32px : 44px;
+                    border-radius: Theme.radius-sm;
+                    background: !row.group && root.active == row.name ? Theme.pressed
+                        : hit.has-hover ? Theme.hover : row.group ? Theme.surface : transparent;
+                    HorizontalLayout {
+                        padding-left: row.nested ? 22px : 4px;
+                        padding-right: 10px;
+                        spacing: 5px;
+                        Check {
+                            width: 21px;
+                            state: row.state;
+                            a11y: row.name;
+                            heading: row.group;
+                            toggled => { root.toggle(row.name, row.group); }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-width: name-focus.has-focus ? 1px : 0px;
+                            border-color: Theme.focus-ring;
+                            border-radius: Theme.radius-sm;
+                            accessible-role: button;
+                            name-focus := FocusScope {
+                                key-pressed(e) => {
+                                    if (e.text == " " || e.text == Key.Return) {
+                                        if (!e.repeat) { hit.clicked(); }
+                                        return accept;
+                                    }
+                                    return ButtonKeys.pass(e) ? accept : reject;
+                                }
+                            }
+                            accessible-label: row.name;
+                            accessible-action-default => { hit.clicked(); }
+                            HorizontalLayout {
+                                spacing: 4px;
+                                if row.group: Image {
+                                    width: 13px;
+                                    source: row.collapsed ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-down.svg");
+                                    colorize: Theme.text-secondary;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    HorizontalLayout {
+                                        spacing: 4px;
+                                        Text {
+                                            text: row.name;
+                                            overflow: elide;
+                                            horizontal-stretch: 1;
+                                            font-size: Theme.font-sm;
+                                            color: !row.group && root.active == row.name ? Theme.accent : Theme.text;
+                                            font-weight: row.group ? Theme.weight-medium : Theme.weight-regular;
+                                        }
+                                        if !row.group && root.active == row.name && root.edited: edited-mark := Text {
+                                            text: @tr("(edited)");
+                                            color: Theme.warn-yellow;
+                                            font-size: Theme.font-sm;
+                                            font-weight: Theme.weight-medium;
+                                        }
+                                    }
+                                    if !row.group: Text {
+                                        text: row.detail;
+                                        overflow: elide;
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                    }
+                                }
+                                if row.group: Text {
+                                    text: row.detail;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            hit := TouchArea {
+                                clicked => {
+                                    if row.group { root.fold(row.name); }
+                                    else { root.inspect(row.name); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.problem != "": Text {
+            text: root.problem;
+            color: Theme.text;
+            font-size: Theme.font-sm;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.count == 0 ? @tr("Using current settings")
+                : @tr("{n} preset" | "{n} presets" % root.count) + " × "
+                + @tr("{n} frame" | "{n} frames" % root.frames) + " = "
+                + @tr("{n} file" | "{n} files" % (root.count * root.frames));
+            font-size: Theme.font-sm;
+            color: root.count > 0 ? Theme.accent : Theme.text-secondary;
+            wrap: word-wrap;
+        }
+        Rectangle { height: 1px; background: Theme.border; }
+        TextField {
+            enabled: root.count > 0;
+            name: @tr("Group name");
+            placeholder-text: @tr("Group name");
+            text <=> root.group-name;
+            accepted(t) => { if (root.count > 0 && t != "") { root.group(t); root.group-name = ""; } }
+        }
+        PanelButton {
+            text: @tr("Move checked to group");
+            enabled: root.count > 0 && root.group-name != "";
+            clicked => { root.group(root.group-name); root.group-name = ""; }
+        }
+        PanelButton {
+            text: @tr("Ungroup checked");
+            enabled: root.count > 0;
+            clicked => { root.group(""); }
+        }
+    }
+}

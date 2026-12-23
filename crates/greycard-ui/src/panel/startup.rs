@@ -887,6 +887,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.sheets.lenses_declined = lenses_declined;
         st.sheets.models.asked = models_asked;
         st.work.export_presets = export_presets;
+        st.work.export_tree.groups = remembered.export_groups.clone();
+        super::export_tree::refresh(&mut st, &app);
         st.work.export_last_folder = export_last_folder;
         crate::panel::export_profiles::remember_at_start(
             &mut st,
@@ -2729,6 +2731,7 @@ pub(crate) fn take_state_choices(settings: &mut settings::Settings, st: &State) 
     settings.mat = st.develop.mat;
     settings.zoom_fill = st.develop.fill;
     settings.shared.export_presets = st.work.export_presets.clone();
+    settings.export_groups = st.work.export_tree.groups.clone();
     settings.export_last_folder = st
         .work
         .export_last_folder
@@ -2853,6 +2856,7 @@ fn merged(
         one_section,
         strip_centered,
         exported,
+        export_groups: _,
         export_recent_presets,
         edit_in,
         cull_move_on,
@@ -3257,6 +3261,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as the first export starts; the caller keeps the file's.
         exported: false,
         // Updated immediately when a preset export starts; preserved from disk on save.
+        export_groups: Default::default(),
         export_recent_presets: Vec::new(),
         // Written as an app is added or taken off; the caller keeps the
         // file's.

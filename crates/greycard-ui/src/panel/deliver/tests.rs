@@ -2279,6 +2279,7 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
         app.set_export_mark("Text".into());
         app.set_export_size("Custom".into());
         app.set_export_border(true);
+        app.invoke_export_preset_saved("Web".into());
         app.set_export_open(true);
         crate::testing::settle(&app);
         let one = |id: &str| {
@@ -2334,13 +2335,13 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
             );
         }
         // Every control inside the card's padding (`Theme.space-5`), and
-        // the card as wide as English's but for what the column adds.
+        // the preset tree plus the original sheet and any extra label width.
         let card = one("card");
         let right = card.absolute_position().x + card.size().width - 24.0;
         let column = one("format-words").size().width;
         assert_eq!(
             card.size().width,
-            540.0 + column - 68.0,
+            252.0 + 540.0 + column - 68.0,
             "{language}: the card"
         );
         for kind in [
@@ -6316,4 +6317,53 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     assert!(!row.can_stop);
     app.invoke_job_stopped(catalog);
     assert_eq!(stops.borrow().len(), 3, "nothing to stop");
+}
+
+#[test]
+fn editing_a_checked_preset_warns_above_export_even_in_a_folded_group() {
+    use crate::testing::{count_id, settle};
+
+    let app = crate::testing::window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_export_quality(90.0);
+    app.invoke_export_preset_saved("Print".into());
+    app.invoke_export_preset_saved("Website large".into());
+    app.invoke_export_tree_toggle("Website large".into(), false);
+    app.invoke_export_tree_group("Website".into());
+    app.set_export_open(true);
+    let indicators = || {
+        settle(&app);
+        (
+            count_id(&app, "ExportTree::edited-mark"),
+            count_id(&app, "ExportSheet::preset-warning"),
+        )
+    };
+    let quality = |q| {
+        app.set_export_quality(q);
+        app.invoke_export_sheet_changed();
+    };
+    assert_eq!(indicators(), (0, 0));
+    quality(75.0);
+    assert_eq!(indicators(), (1, 1));
+    let (warning, size) = shown_id(&app, "ExportSheet::preset-warning").unwrap();
+    let (button, _) = shown_id(&app, "ExportSheet::export-button").unwrap();
+    assert!(size.height > 0.0 && warning.y + size.height <= button.y);
+    app.invoke_export_tree_fold("Website".into());
+    assert_eq!(indicators(), (0, 1));
+    app.invoke_export_tree_fold("Website".into());
+    quality(90.0);
+    assert_eq!(indicators(), (0, 0));
+
+    // Editing an unchecked preset must not warn about a different checked one.
+    app.invoke_export_preset_chosen("Print".into());
+    quality(75.0);
+    assert_eq!(indicators(), (1, 0));
+    app.invoke_export_tree_toggle("Print".into(), false);
+    assert_eq!(indicators(), (1, 1));
+    app.invoke_export_tree_clear();
+    assert_eq!(indicators(), (1, 0));
+    app.invoke_export_tree_toggle("Print".into(), false);
+    app.invoke_export_preset_saved("Print".into());
+    assert_eq!(indicators(), (0, 0));
 }
