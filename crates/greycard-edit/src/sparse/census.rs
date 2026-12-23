@@ -66,7 +66,8 @@ use crate::{
     harmony::{Harmony, Rule},
     levels::{
         CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
-        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        HARMONY_LEVEL, LEARNED_LIFT_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
+        QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -184,6 +185,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
     ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
     ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
+    ("learned_lift", LEARNED_LIFT_LEVEL, "null"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -575,6 +577,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
         lift,
+        learned_lift,
         own_render,
         own_tone_curve,
         placed_under,
@@ -1323,6 +1326,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.highlight_fill = Some("hl-1".into());
     e.hot_pixels = HotPixels::Aggressive;
     e.lift = Some(2.0);
+    e.learned_lift = Some(-0.2);
     e.own_render = Some(false);
     e.own_tone_curve = true;
     e.geometry.stretch = 12.0;
@@ -1911,6 +1915,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "frame_pending",
         "placed_under",
         "lift",
+        "learned_lift",
         "own_render",
         "own_tone_curve",
         "light.baseline",
@@ -2320,6 +2325,7 @@ fn write_the_filled_defaults() {
 fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
     for (name, mut e) in edits() {
         e.lift = None;
+        e.learned_lift = None;
         // And nothing a later level holds.
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;

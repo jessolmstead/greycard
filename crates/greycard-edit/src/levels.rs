@@ -94,6 +94,10 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of what the user's own DNGs taught a raw's body
+/// ([`crate::Edit::learned_lift`]): a named number, settled at landing.
+pub const LEARNED_LIFT_LEVEL: u32 = 50;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -394,6 +398,14 @@ pub const LEVELS: &[Level] = &[
         level: GRAIN_COLOR_LEVEL,
         name: "film.grain_color_amount",
         holds: |e| e.film.grain_color_amount.is_some(),
+    },
+    // 2026-12-31: the stops the user's own DNGs taught a raw's body
+    // (`learned`). An earlier build opens the frame at its body's number,
+    // another brightness, and would drop them.
+    Level {
+        level: LEARNED_LIFT_LEVEL,
+        name: "learned_lift",
+        holds: |e| e.learned_lift.is_some(),
     },
 ];
 
@@ -806,6 +818,21 @@ mod tests {
         assert_eq!(write_floor([&edit]), 13);
         edit.lift = None;
         assert!(!(level.holds)(&edit));
+        assert_eq!(write_floor([&edit]), VERSION);
+    }
+
+    /// An edit of a raw whose body the user's DNGs taught holds its
+    /// level, over or under zero; one with none, nothing of it.
+    #[test]
+    fn a_learned_lift_holds_its_level() {
+        let mut edit = Edit {
+            learned_lift: Some(-0.2),
+            ..Edit::default()
+        };
+        assert_eq!(write_floor([&edit]), LEARNED_LIFT_LEVEL);
+        edit.learned_lift = Some(0.1);
+        assert_eq!(write_floor([&edit]), LEARNED_LIFT_LEVEL);
+        edit.learned_lift = None;
         assert_eq!(write_floor([&edit]), VERSION);
     }
 

@@ -359,14 +359,14 @@ impl Sheet {
 }
 
 /// Where the library is and its roots, when one is indexed.
-fn library_of(st: &State) -> Option<(PathBuf, Vec<PathBuf>)> {
+pub(crate) fn library_of(st: &State) -> Option<(PathBuf, Vec<PathBuf>)> {
     let path = st.views.index_path.clone()?;
     let roots = st.views.library.roots.list().to_vec();
     (!roots.is_empty()).then_some((path, roots))
 }
 
 /// The folder of the open frame, or of the browser's first.
-fn folder_of(st: &State) -> Option<PathBuf> {
+pub(crate) fn folder_of(st: &State) -> Option<PathBuf> {
     let file = st
         .current
         .and_then(|i| st.path_at(i))
@@ -650,7 +650,7 @@ pub(crate) fn summary(survey: &Survey) -> String {
     out.join(" ")
 }
 
-fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
+pub(crate) fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
     let v: Vec<slint::SharedString> = lines.iter().map(|s| s.as_str().into()).collect();
     ModelRc::new(VecModel::from(v))
 }

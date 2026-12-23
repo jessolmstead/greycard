@@ -380,6 +380,11 @@ Pentax's, or one from Adobe's DNG Converter) opens at that brightness,
 as Lightroom opens it. A frame edited before either of these came in
 keeps the brightness it had; **Reset** takes it to the new one.
 
+A raw that Adobe's DNG Converter made a DNG of can open darker or
+brighter than that DNG. greycard can learn the difference from raws
+and DNGs you have: see
+**Settings > Editing > [Raw brightness](settings.md#raw-brightness)**.
+
 ### Display curve
 
 At the foot of **LIGHT**, on a raw, the **Display curve** switch

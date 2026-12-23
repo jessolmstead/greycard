@@ -38,6 +38,15 @@ export struct CacheLine {
     fill: float,
 }
 
+/// A camera whose raws open where the user's own DNGs do, on the
+/// Settings sheet: its name, its ISOs in words, and whether the last
+/// run added or changed one of them.
+export struct LearnedCamera {
+    camera: string,
+    isos: string,
+    added: bool,
+}
+
 /// A line of the Settings sheet's Models category: the heading of its
 /// kind (the registry's `Kind`), the model as the registry names it (up to its first comma), what it is for, its
 /// license's name, its size, and where it stands: in the store,

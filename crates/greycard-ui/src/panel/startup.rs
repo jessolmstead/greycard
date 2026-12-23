@@ -126,6 +126,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         );
     }
     greycard_ai::Store::sweep_user_in_background();
+    // Where the user's own DNGs say a body's raws open, before a frame is.
+    greycard_edit::learned::follow_user_file();
     let instance = claimed.and_then(said);
     // `--match-compare` measures the camera match and writes a report;
     // no window, no device.

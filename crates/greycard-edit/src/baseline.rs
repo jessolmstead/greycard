@@ -159,7 +159,8 @@ pub fn lift(stops: Option<f32>) -> Option<f32> {
 }
 
 /// What a frame gives a new edit of it: its lift ([`start_lift`]: its
-/// capture's and its file's `BaselineExposure`'s) and whether its file
+/// capture's and its file's `BaselineExposure`'s), the stops learned
+/// for its body ([`crate::learned`]), and whether its file
 /// carries its own render (a phone's DNG, `RawFrame::own_render`). Read
 /// from the index row, the file's head, or a probe, and laid on a start
 /// by [`FrameStart::start`], the one way every maker of a frame's first
@@ -167,6 +168,7 @@ pub fn lift(stops: Option<f32>) -> Option<f32> {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameStart {
     pub lift: Option<f32>,
+    pub learned: Option<f32>,
     pub own_render: bool,
 }
 
@@ -176,24 +178,40 @@ impl FrameStart {
     pub fn lifted(stops: Option<f32>) -> Self {
         FrameStart {
             lift: stops,
-            own_render: false,
+            ..FrameStart::default()
         }
     }
 
     /// A decoded raw's start: its capture's lift and its file's
-    /// ([`start_lift`]), and whether it carries its own render.
+    /// ([`start_lift`]), and whether it carries its own render. What the
+    /// file says alone: what is learned for its body is laid on by
+    /// [`FrameStart::learned_for`].
     pub fn of_frame(frame: &greycard_core::RawFrame) -> Self {
         FrameStart {
             lift: start_lift(frame.shot.exposure_lift, file_lift_of(frame)),
             own_render: frame.own_render(),
+            learned: None,
         }
     }
 
-    /// `edit` as the frame starts it: its lift as [`lift`] holds it,
+    /// This start with the stops the user's own DNGs taught for a raw
+    /// from `make` and `model` at `iso` ([`crate::learned::user`]). None
+    /// for a DNG (`is_dng`), whose own tag says where it opens.
+    pub fn learned_for(self, is_dng: bool, make: &str, model: &str, iso: Option<u32>) -> Self {
+        FrameStart {
+            learned: (!is_dng)
+                .then(|| crate::learned::user().lift_for(make, model, iso))
+                .flatten(),
+            ..self
+        }
+    }
+
+    /// `edit` as the frame starts it: its lifts as [`lift`] holds them,
     /// and the file's own render on where the file carries one
     /// ([`crate::Edit::own_render`]), none otherwise.
     pub fn start(self, mut edit: crate::Edit) -> crate::Edit {
         edit.lift = lift(self.lift);
+        edit.learned_lift = lift(self.learned);
         edit.own_render = self.own_render.then_some(true);
         edit
     }
@@ -203,6 +221,7 @@ impl FrameStart {
     pub fn of(edit: &crate::Edit) -> Self {
         FrameStart {
             lift: edit.lift,
+            learned: edit.learned_lift,
             own_render: edit.own_render.is_some(),
         }
     }
@@ -233,10 +252,17 @@ pub fn makers(frame: &greycard_core::RawFrame) -> Option<f32> {
 /// The stops a camera profile's own tone curve, and the profile's look
 /// table before it, read the picture at over our baseline `ours`:
 /// Adobe's `BaselineExposure` less ours. A DNG's own tag ([`makers`])
-/// is Adobe's; a raw without one stands in with ours less
-/// [`ADOBE_GREY_LIFT`].
-pub fn adobe_lift(ours: f32, makers: Option<f32>) -> f32 {
-    makers.map_or(-ADOBE_GREY_LIFT, |adobe| adobe - ours)
+/// is Adobe's. A raw whose stops were `learned` from its DNGs
+/// ([`crate::Edit::learned`]) opens at the neutral over Adobe's number
+/// on its own scale ([`crate::learned::zero`]), so the neutral comes off
+/// and the curve reads it where it reads the DNG. Any other raw stands
+/// in with ours less [`ADOBE_GREY_LIFT`].
+pub fn adobe_lift(ours: f32, makers: Option<f32>, learned: bool) -> f32 {
+    match makers {
+        Some(adobe) => adobe - ours,
+        None if learned => -NEUTRAL,
+        None => -ADOBE_GREY_LIFT,
+    }
 }
 
 /// The stops a merge of ours stored its samples under the reference
@@ -367,8 +393,8 @@ mod tests {
             }
         }
         let start = FrameStart {
-            lift: None,
             own_render: true,
+            ..FrameStart::default()
         }
         .start(Edit::default());
         assert!(start.wants_own_render());
@@ -481,6 +507,46 @@ mod tests {
         assert_eq!(start_lift(None, Some(-0.36)), Some(-0.36));
         assert_eq!(start_lift(Some(1.0), Some(-0.25)), Some(0.75));
         assert_eq!(start_lift(Some(1.0), Some(-1.0)), None);
+    }
+
+    /// What the user's DNGs taught puts a new edit of a raw at the zero
+    /// learned, beside its capture's lift, and is no develop. An edit
+    /// made before holds none and stays; nothing between frames carries
+    /// it. A camera profile's tone curve reads it where it reads the DNG,
+    /// at Adobe's number on the raw's scale.
+    #[test]
+    fn a_learned_lift_is_a_new_edits() {
+        use crate::preset::Choice;
+        use crate::{Edit, Preset, Section};
+        let start = FrameStart {
+            lift: Some(1.0),
+            learned: Some(-0.25),
+            own_render: false,
+        };
+        let new = start.start(Edit::default());
+        let zero = |e: &Edit| e.look_baseline("Canon", "Canon EOS R7", 0.0);
+        assert!((zero(&new) - (DEFAULT + 0.75)).abs() < 1e-6);
+        assert_eq!(FrameStart::of(&new), start);
+        assert!(Edit::raw_defaults().iter().any(|d| new.develops_as(d)));
+        let mut old = Edit::default();
+        old.light.exposure = 0.3;
+        let across = Preset::between_frames(&new, &Choice::whole(Section::ALL));
+        assert_eq!(across.applied(&old).learned_lift, None);
+        assert_eq!(zero(&old), DEFAULT);
+        assert!(new.learned() && !old.learned());
+        // The same light through both files, under the profile's curve:
+        // the DNG at its tag, the raw at the zero learned from it.
+        let (tag, dng_range, raw_range) = (0.02_f32, 15872.0_f32, 13496.0_f32);
+        let learned = crate::learned::zero(tag, dng_range, raw_range, 0.0).unwrap();
+        let read_at = |ours: f32, makers, learned| ours + adobe_lift(ours, makers, learned);
+        let dng = read_at(of_tag(tag), Some(tag), false).exp2() / dng_range;
+        let raw = read_at(learned, None, true).exp2() / raw_range;
+        assert!((dng / raw - 1.0).abs() < 1e-5, "{dng} {raw}");
+        let before = read_at(DEFAULT, None, false);
+        assert!((before - (DEFAULT - ADOBE_GREY_LIFT)).abs() < 1e-6);
+        // A DNG says where it opens by itself, whatever is learned.
+        let dng = FrameStart::default().learned_for(true, "Canon", "Canon EOS R7", Some(100));
+        assert_eq!(dng, FrameStart::default());
     }
 
     /// Our own DNGs open by their body as before: one we wrote and a

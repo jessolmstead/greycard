@@ -25,6 +25,8 @@ impl Look {
     /// rows where the index has them, else their sidecars read on the
     /// pool), and the frame on screen looked for.
     pub(crate) fn run(self) -> Found {
+        // Before the first row is read, which says what is learned too.
+        let learned = greycard_edit::learned::user();
         let started = Instant::now();
         let offline = (!self.roots.is_empty()).then(|| offline_of(&self.roots, ROOT_WAIT));
         let away: Vec<PathBuf> = offline.iter().flatten().cloned().collect();
@@ -458,6 +460,7 @@ impl Look {
                     .map(|f| crate::panel::browser::Title::of(f))
                     .collect(),
                 under: Some(self.fresh.clone()),
+                learned: Some(learned.clone()),
                 ..held.into()
             }),
             Purpose::Merge => super::Bringing::New(fresh.iter().cloned().zip(held).collect()),
@@ -483,6 +486,7 @@ impl Look {
             fresh,
             held,
             under: self.fresh,
+            learned,
             from_disk,
             rows,
             cameras,

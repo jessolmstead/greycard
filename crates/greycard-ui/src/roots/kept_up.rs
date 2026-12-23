@@ -146,6 +146,7 @@ pub(crate) fn merge(
         seen,
         rows,
         under,
+        learned,
         was: at,
         cameras,
     } = brought;
@@ -305,6 +306,7 @@ pub(crate) fn merge(
     crate::panel::merge::held(st);
     // A read out when the lens setting for new edits flipped.
     crate::rows::follow_read(st, under.as_ref());
+    crate::panel::learn_brightness::follow_read(st, app, learned.as_ref());
     // The cells by the new files, each that stays with its picture and
     // its place in the selection; a cell gone (its file, or a version
     // the read found taken out) takes nothing with it. The numbering
