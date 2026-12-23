@@ -2632,6 +2632,9 @@ export component App inherits Window {
     callback crop-turn-dragged(length, length, bool);
     callback crop-turn-released();
     callback geometry-changed();
+    /// The crop's Portrait switch turned by hand
+    /// (`CropSection::portrait-flipped`).
+    callback portrait-flipped();
     /// A change of the geometry over (`CropSection::geometry-settled`).
     callback geometry-settled();
     /// The Custom aspect being typed.
@@ -7706,6 +7709,7 @@ export component App inherits Window {
                                     aspect-typing <=> root.aspect-typing;
                                     geometry-settled => { root.geometry-settled(); }
                                     portrait <=> root.portrait;
+                                    portrait-flipped => { root.portrait-flipped(); }
                                     portrait-shown: root.portrait-shown;
                                     portrait-live: root.portrait-live;
                                     past-edge <=> root.geo-past-edge;

@@ -1737,6 +1737,70 @@ fn the_starting_aspect_and_the_last_pick_outlive_the_session() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Last used with the Portrait switch turned against the frame: a
+/// 4:5 stood up on a wide frame opens tall on the next wide frame
+/// and on a tall one, kept across a run; turned back the frame's own
+/// way, it follows each frame again.
+#[test]
+fn last_used_keeps_the_portrait_switch_turned_against_the_frame() {
+    let dir = crate::testing::scratch_dir("crop-last-portrait");
+    let file = dir.join("settings.json");
+    let (wide, tall) = ((6000, 4000), (4000, 6000));
+    {
+        let app = window(4);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+        state.borrow_mut().window.settings_file = Some(file.clone());
+        app.set_panel_tab("Crop".into());
+        choose_start(&app, "Last used");
+        open_frame(&app, &state, 0, wide);
+        press_crop(&app);
+        pick(&app, "5:4");
+        assert!(!app.get_portrait(), "a wide frame's 5:4 is wide");
+        click_portrait(&app);
+        assert!(app.get_portrait(), "stood up by hand");
+        press_done(&app);
+        open_frame(&app, &state, 1, wide);
+        press_crop(&app);
+        assert_eq!(app.get_aspect_name(), "5:4");
+        assert!(app.get_portrait(), "the next wide frame opens tall");
+        press_done(&app);
+        open_frame(&app, &state, 2, tall);
+        press_crop(&app);
+        assert!(app.get_portrait(), "and a tall frame too");
+        press_done(&app);
+    }
+    let kept = crate::settings::Settings::load_from(&file);
+    assert_eq!(kept.crop_last_portrait, Some(true));
+
+    // The next run, as its launch reads the file.
+    let app = window(4);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    state.borrow_mut().window.settings_file = Some(file.clone());
+    super::take_settings(&mut state.borrow_mut(), &kept);
+    app.set_panel_tab("Crop".into());
+    open_frame(&app, &state, 0, wide);
+    press_crop(&app);
+    assert!(app.get_portrait(), "kept across the run");
+    // Laid back down, the frame's own way: each frame's way again.
+    click_portrait(&app);
+    assert!(!app.get_portrait());
+    press_done(&app);
+    assert_eq!(state.borrow().develop.crop_last_portrait, None);
+    open_frame(&app, &state, 1, tall);
+    press_crop(&app);
+    assert!(app.get_portrait(), "a tall frame's 5:4 is tall");
+    press_done(&app);
+    open_frame(&app, &state, 2, wide);
+    press_crop(&app);
+    assert!(!app.get_portrait(), "a wide frame's 5:4 is wide");
+    drop(app);
+    assert_eq!(
+        crate::settings::Settings::load_from(&file).crop_last_portrait,
+        None
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The sidecars' rest, past the save's wait.
 fn rest() {
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(

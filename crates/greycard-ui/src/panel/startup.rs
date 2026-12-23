@@ -2862,6 +2862,7 @@ fn merged(
         match_unchecked,
         crop_start,
         crop_last,
+        crop_last_portrait,
         crop_saved_aspects,
         crop_overlay,
         crop_overlay_turn,
@@ -2963,6 +2964,7 @@ fn merged(
     settings.match_unchecked = match_unchecked;
     settings.crop_start = crop_start;
     settings.crop_last = crop_last;
+    settings.crop_last_portrait = crop_last_portrait;
     settings.crop_saved_aspects = crop_saved_aspects;
     settings.crop_overlay = crop_overlay;
     settings.crop_overlay_turn = crop_overlay_turn;
@@ -3368,6 +3370,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // aspect is picked from the crop's list.
         crop_start: String::new(),
         crop_last: String::new(),
+        crop_last_portrait: None,
         crop_saved_aspects: Vec::new(),
         // Written as a guide is chosen or turned, in the crop's list
         // or by its keys.
