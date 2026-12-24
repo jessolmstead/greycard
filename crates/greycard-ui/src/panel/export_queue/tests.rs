@@ -301,6 +301,89 @@ fn the_queue_runs_in_order_and_each_entry_leaves_when_done() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The queue asks nothing as it runs: under Overwrite if changed a file
+/// at an entry's name that no record of the frame's wrote is left as it
+/// was, and the export goes beside it. The same entry run again, that
+/// file still there, passes the export over and adds no copy.
+#[test]
+fn a_queued_overwrite_if_changed_run_again_adds_no_copy() {
+    let dir = crate::testing::scratch_dir("queue-if-changed");
+    let source = dir.join("frame.png");
+    image::RgbImage::new(32, 24).save(&source).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let theirs = out.join("frame.jpg");
+    std::fs::write(&theirs, b"someone's own").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    for (exported, skipped) in [(1, 0), (0, 1)] {
+        {
+            let mut st = state.borrow_mut();
+            let mut a = entry(&st, &[0], None, "Full");
+            a.folder = Some(out.clone());
+            a.sheet.on_exists = export::OnExists::OverwriteIfChanged.name().into();
+            add(&mut st, &app, a);
+        }
+        app.invoke_export_queue_run();
+        let tally = crate::testing::run_set(&app, &heard);
+        assert_eq!((tally.exported, tally.skipped), (exported, skipped));
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"someone's own");
+        assert!(out.join("frame-1.jpg").is_file());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+    }
+    assert!(
+        worker.stop_all(std::time::Duration::from_secs(20)),
+        "the worker stops"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Two entries of one frame to one folder under Increment, what Keep
+/// both is: each gets a name of its own, and neither is written over.
+#[test]
+fn two_entries_to_one_folder_each_get_a_name() {
+    let dir = crate::testing::scratch_dir("queue-one-folder");
+    let source = dir.join("frame.png");
+    image::RgbImage::from_fn(64, 48, |x, y| {
+        image::Rgb([(x * 37) as u8, (y * 91) as u8, 90])
+    })
+    .save(&source)
+    .unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("frame.jpg"), b"someone's own").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    {
+        let mut st = state.borrow_mut();
+        for quality in [95.0, 30.0] {
+            let mut a = entry(&st, &[0], None, "Full");
+            a.sheet.quality = quality;
+            a.folder = Some(out.clone());
+            a.sheet.on_exists = export::OnExists::Increment.name().into();
+            add(&mut st, &app, a);
+        }
+    }
+    app.invoke_export_queue_run();
+    for _ in 0..2 {
+        assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    }
+    assert_eq!(
+        std::fs::read(out.join("frame.jpg")).unwrap(),
+        b"someone's own"
+    );
+    let length = |name: &str| std::fs::metadata(out.join(name)).unwrap().len();
+    assert!(length("frame-1.jpg") > length("frame-2.jpg"), "in order");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 3);
+    assert!(
+        worker.stop_all(std::time::Duration::from_secs(20)),
+        "the worker stops"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// The status line counts across the whole run, not within each
 /// entry's set: two entries of two and one frames say "3 of 3" on
 /// the last, and the finished line counts all three.
@@ -1721,6 +1804,66 @@ fn only_immediate_checked_exports_ask_about_existing_files() {
             finish(&app, &state);
         }
     }
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn only_the_confirmed_checked_run_can_replace_an_unrecognized_file() {
+    let dir = crate::testing::scratch_dir("checked-overwrite");
+    let source = dir.join("frame.png");
+    image::RgbImage::new(64, 48).save(&source).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let file = out.join("frame.jpg");
+    std::fs::write(&file, b"first file").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    state.borrow_mut().current = Some(0);
+    app.set_export_subfolder("out".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    app.invoke_export_preset_saved("Web".into());
+    app.invoke_export_tree_toggle("Web".into(), false);
+    app.invoke_export_checked(true);
+    assert!(app.get_overwrite_open());
+    app.invoke_overwrite_answered(2);
+    assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    assert!(std::fs::read(&file).unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(!out.join("frame-1.jpg").exists());
+
+    std::fs::write(&file, b"other file").unwrap();
+    app.invoke_export_checked(false);
+    assert!(!app.get_overwrite_open());
+    app.invoke_export_queue_run();
+    assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    assert_eq!(std::fs::read(&file).unwrap(), b"other file");
+    assert!(out.join("frame-1.jpg").is_file());
+    assert!(worker.stop_all(std::time::Duration::from_secs(20)));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn a_queued_presets_numbered_fallback_is_protected_from_a_later_overwrite() {
+    let (dir, files) = shoot("tree-fallback", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    std::fs::write(dir.join("out/IMG_0000.jpg"), b"existing").unwrap();
+    app.set_export_subfolder("out".into());
+    for (name, pattern, policy) in [
+        ("Web", "{name}", "Overwrite if changed"),
+        ("Other", "{name}-1", "Overwrite"),
+    ] {
+        app.set_export_name(pattern.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(false);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Web"));
+    assert!(app.get_export_tree_problem().contains("Other"));
     crate::testing::remove_dir_retry(&dir);
 }
 

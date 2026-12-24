@@ -18,14 +18,18 @@ entries, then keep one queue entry per preset. Export starts at the
 first new entry so earlier queued work stays put. Cancel and recovery
 follow the existing queue rules.
 
-The queue normally replaces files without asking. Before adding checked
-sets, resolve the names through the last preset that can overwrite.
+Before adding checked sets, resolve the names through the last preset
+that can overwrite.
 Increment accounts for names taken by earlier sets as well as files
 on disk. Refuse a later overwrite of an earlier output.
 
-For Export, ask once for existing files that need confirmation. Add
-to queue keeps the saved policies without asking. Keep both switches
-the batch's overwrite policies to Increment, leaving the saved presets
-alone.
+For Export, ask once for existing files that need confirmation. Under
+Overwrite if changed, carry approval for each named file by queued
+frame id for this run alone. Keep both switches the batch's overwrite
+policies to Increment, leaving the saved presets alone.
+
+Add to queue keeps the saved policies without asking. Overwrite if
+changed can write beside a file the frame's records cannot account
+for. Allow for the next free numbered name when checking later sets.
 The check is made when the sets are submitted. As with any queued
 export, a later change on disk is subject to the stored policy.

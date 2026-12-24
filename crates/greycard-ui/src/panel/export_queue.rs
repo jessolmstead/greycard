@@ -66,6 +66,8 @@ pub(crate) struct Whole {
     pub(crate) tally: queue::Tally,
     pub(crate) started: std::time::Instant,
     pub(crate) places: Vec<String>,
+    // One run only. A later run of the queue has no overwrite confirmation.
+    over: std::collections::HashMap<u64, PathBuf>,
 }
 
 impl Whole {
@@ -75,6 +77,7 @@ impl Whole {
             tally: queue::Tally::default(),
             started: std::time::Instant::now(),
             places: Vec::new(),
+            over: Default::default(),
         }
     }
 
@@ -351,12 +354,14 @@ pub(crate) struct PendingBatch {
     pub(super) frames: SetFrames,
     plans: Vec<Plan>,
     run: bool,
+    // The paths the sheet asks about, by preset and frame until they have queue ids.
+    asked: Vec<(usize, usize, PathBuf)>,
 }
 
 impl PendingBatch {
     // Only a later overwrite can destroy an earlier output. Account for
     // Increment's numbered names, including those taken by other sets.
-    fn conflicts(&self, st: &State) -> Result<Vec<PathBuf>, String> {
+    fn conflicts(&mut self, st: &State) -> Result<Vec<PathBuf>, String> {
         let Some(last) = self.plans.iter().rposition(Plan::replaces) else {
             return Ok(Vec::new());
         };
@@ -379,7 +384,7 @@ impl PendingBatch {
                 .to_string_lossy()
                 .to_lowercase()
         };
-        for plan in &self.plans[..=last] {
+        for (index, plan) in self.plans[..=last].iter().enumerate() {
             let policy = plan.sheet.on_exists();
             let stems = deliver::set_stems(st, &self.frames, &plan.sheet.name);
             let outs = queue::named_after(
@@ -392,7 +397,16 @@ impl PendingBatch {
                 |p| taken.contains_key(&key(p)),
             );
             let name = plan.preset.as_deref().unwrap_or_default();
-            for ((source, _, _, _, version), (path, _)) in self.frames.iter().zip(outs) {
+            // The worker can move an unconfirmed output beside a stranger.
+            // It skips every name planned for this set when numbering it.
+            let planned: std::collections::HashSet<_> = outs
+                .iter()
+                .filter(|_| policy == OnExists::OverwriteIfChanged && index < last)
+                .map(|(path, _)| key(path))
+                .collect();
+            for (frame, ((source, _, _, _, version), (path, _))) in
+                self.frames.iter().zip(outs).enumerate()
+            {
                 let output = key(&path);
                 if let Some(previous) = taken.get(&output) {
                     if plan.replaces() {
@@ -404,15 +418,28 @@ impl PendingBatch {
                     }
                     continue;
                 }
-                if path.exists() {
+                if greycard_core::output::occupied(&path) {
                     if policy == OnExists::Skip {
                         continue;
                     }
                     let ours = self.run
                         && policy == OnExists::OverwriteIfChanged
                         && deliver::frame_ours(st, source, version.as_ref(), &path).is_some();
+                    if policy == OnExists::OverwriteIfChanged && index < last && (!self.run || ours)
+                    {
+                        let beside = greycard_core::output::free_name_but(&path, |p| {
+                            let k = key(p);
+                            planned.contains(&k) || taken.contains_key(&k)
+                        });
+                        if let Some(beside) = beside {
+                            taken.insert(key(&beside), name);
+                        }
+                    }
                     if self.run && plan.replaces() && !ours {
-                        there.push(path.clone());
+                        if policy == OnExists::OverwriteIfChanged {
+                            self.asked.push((index, frame, path.clone()));
+                        }
+                        there.push(path);
                     }
                 }
                 taken.insert(output, name);
@@ -437,10 +464,10 @@ impl PendingBatch {
                 return;
             }
         }
-        self.submit(st, app);
+        self.submit(st, app, answer == 2);
     }
 
-    fn submit(mut self, st: &mut State, app: &App) {
+    fn submit(mut self, st: &mut State, app: &App, overwrite: bool) {
         let first = st.work.export_queue.len();
         let Some(last) = self.plans.pop() else { return };
         let mut entries = Vec::with_capacity(self.plans.len() + 1);
@@ -448,9 +475,15 @@ impl PendingBatch {
             entries.push(plan.entry(self.frames.clone()));
         }
         entries.push(last.entry(self.frames));
+        let mut whole = Whole::new();
+        if overwrite {
+            for (index, frame, path) in self.asked {
+                whole.over.insert(entries[index].frames[frame].id, path);
+            }
+        }
         append(st, app, entries);
         if self.run {
-            run_from(st, app, first);
+            run_from(st, app, first, whole);
         }
     }
 }
@@ -506,10 +539,11 @@ fn queue_pressed(
             }
         }
     }
-    let batch = PendingBatch {
+    let mut batch = PendingBatch {
         frames,
         plans,
         run: immediate,
+        asked: Vec::new(),
     };
     if checked {
         app.set_export_tree_problem(Default::default());
@@ -527,7 +561,7 @@ fn queue_pressed(
             Ok(_) => {}
         }
     }
-    batch.submit(&mut st, app);
+    batch.submit(&mut st, app, false);
 }
 
 /// An entry of `frames` under `sheet`, its folder still to be named.
@@ -591,11 +625,11 @@ fn append(st: &mut State, app: &App, entries: Vec<Entry>) {
 
 /// Export the queue: its entries in order, from the first.
 pub(crate) fn run(st: &mut State, app: &App) {
-    run_from(st, app, 0);
+    run_from(st, app, 0, Whole::new());
 }
 
 // An immediate checked export starts after any batches already waiting.
-fn run_from(st: &mut State, app: &App, first: usize) {
+fn run_from(st: &mut State, app: &App, first: usize, whole: Whole) {
     if st.work.exporting.is_some() || st.work.export_choosing || st.work.queue_run.is_some() {
         app.set_status(tr!("an export is running; the queue waits for it").into());
         return;
@@ -609,7 +643,7 @@ fn run_from(st: &mut State, app: &App, first: usize) {
     app.set_export_line(tr!("looking for the queued files...").into());
     app.set_export_fraction(0.0);
     app.set_export_ended(false);
-    begin_at(st, app, first, 0, Whole::new());
+    begin_at(st, app, first, 0, whole);
 }
 
 /// Look for the files of entry `index` (off the window's thread) and,
@@ -776,11 +810,15 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         .filter_map(|p| std::path::absolute(p).ok().map(|a| (a, p)))
         .collect();
     let (mut frames, mut at, mut missing) = (Vec::new(), Vec::new(), Vec::new());
+    let mut over = Vec::new();
     let mut deleted: Vec<usize> = Vec::new();
     let mut deleted_names: Vec<String> = Vec::new();
     for (i, (f, presence)) in entry.frames.iter().zip(&found.present).enumerate() {
         match presence {
             Presence::There => {
+                if let Some(path) = run.whole.over.get(&f.id) {
+                    over.push(path.clone());
+                }
                 let source = listed
                     .get(&f.source)
                     .map(|p| (*p).clone())
@@ -903,7 +941,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         preset,
         stems,
     };
-    let Some(set) = crate::panel::deliver::start_set(st, app, set, on_exists) else {
+    let Some(set) = deliver::start_set_answered(st, app, set, on_exists, Vec::new(), over) else {
         st.work.queue_run = None;
         show_queue(st, app);
         return;
