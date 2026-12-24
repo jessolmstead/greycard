@@ -235,7 +235,7 @@ Editing:
 - [The Edit, Effects, and Film tabs](guide/develop.md): every section
   of the panel, from the look to film stocks and scanned negatives
 - [Crop and retouch](guide/crop-and-retouch.md)
-- [Masks](guide/masks.md)
+- [Masks](guide/masks.md), including experimental Quick Brushes
 - [Scopes and color](guide/scopes-and-color.md)
 - [Presets, history and several frames](guide/presets-and-history.md):
   presets, snapshots, the history, versions of a frame, sync and paste
