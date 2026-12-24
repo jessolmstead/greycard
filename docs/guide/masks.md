@@ -5,6 +5,53 @@ a darker sky, a warmer lamp. You build masks on the **Masks** tab.
 Each mask has its own shapes and its own sliders, and the global edit
 on the **Edit** tab stays under all of them.
 
+## Quick Brushes
+
+A Quick Brush creates a named mask with an adjustment already set, so
+you can start painting straight away.
+
+1. Open a picture and choose the **Masks** tab.
+2. Click **+ Quick Brush** beside **+ Mask**, then choose a brush:
+
+   | Quick Brush | Starting adjustment |
+   |---|---|
+   | **Exposure (-)** | **Exposure** -1 EV |
+   | **Exposure (+)** | **Exposure** +1 EV |
+   | **Highlights (-)** | **Highlights** -2 EV |
+   | **Highlights (+)** | **Highlights** +2 EV |
+   | **Midtones (-)** | **Midtones** -2 EV |
+   | **Midtones (+)** | **Midtones** +2 EV |
+   | **Shadows (-)** | **Shadows** -2 EV |
+   | **Shadows (+)** | **Shadows** +2 EV |
+   | **Saturation (-)** | **Saturation** -50% |
+   | **Saturation (+)** | **Saturation** +50% |
+   | **Clarity (-)** | **Clarity** -50 |
+   | **Clarity (+)** | **Clarity** +50 |
+
+   The brushes do not have keyboard shortcuts yet.
+3. Paint over the picture. **Show mask** starts off so you can see
+   the adjustment; switch it on, or press **O**, to see the red mask.
+4. Change the brush's **Size**, **Feather**, **Opacity**, **Flow**, or operation
+   as needed. These changes apply to later strokes, not ones already
+   painted. Change the mask's adjustment or other local sliders to
+   adjust the whole painted area, including earlier strokes.
+
+Each Quick Brush has at most one associated mask per image. To return
+to it, choose the brush again from the menu, or
+select its named mask in **ADJUSTMENTS**. The image's last-used brush
+settings and local adjustments return with it; they do not change the
+starting settings for another image. If the list shows only some rows,
+scroll inside it to find the mask.
+
+A newly created Quick Brush mask with no stroke is removed when you
+leave it. A duplicate or pasted mask that would have the same brush
+association stays as an ordinary mask.
+
+
+Masks made by the earlier Brightness prototype are not associated with
+the new Midtones brushes. Delete those test masks if they are no longer
+needed.
+
 ## The Masks tab
 
 - **M** opens the Masks tab, and pressing **M** again hides the right
@@ -60,7 +107,8 @@ type is kept.
 **Show mask** paints the mask red over the picture, stronger where it
 acts more, and as strong as its **Opacity** lets it act. A mask with
 no edit yet shows its red: **Show mask** turns on when you choose it
-or give it a shape, and while you are drawing a shape.
+or give it a shape, and while you are drawing a shape. A Quick Brush
+starts with it off instead.
 
 The first move of a slider in the mask's own sections turns **Show
 mask** off, so you see the edit rather than the red; reset them and
@@ -202,7 +250,8 @@ put the brush down.
 |---|---|
 | **Size** | the brush's radius, as a share of the picture's width; the scroll wheel changes it too, one step a click, and a touchpad scroll by as many steps as the same distance on a wheel |
 | **Feather** | how much of the radius fades; Shift and the scroll wheel change it too, the same way |
-| **Opacity** | the most one stroke lays down, however often it passes over a spot; lift and stroke again to build up |
+| **Opacity** | the most one stroke adds or takes away at a spot |
+| **Flow** | how much each brush application contributes, from 1% to 100%; lower values build more gradually. Quick Brushes start at 3%, ordinary brushes at 100% |
 | **Add**, **Subtract**, **Erase** | add to the mask by the opacity, take from it by the opacity, or clear what the brush itself did, completely, under the brush |
 
 **Subtract** takes away from the whole mask under the stroke, whatever
@@ -211,6 +260,41 @@ Subject, or Luminance shape cuts it. **Erase** clears only the brush's
 own strokes, added or subtracted. Choosing **Subtract** in **Add a
 shape** for a new brush puts this row on **Subtract** until the brush
 is put down.
+
+With Flow below 100%, moving over the same spot builds coverage without
+lifting the brush, up to that stroke's Opacity. Lifting and starting a
+new stroke can build it further. The brush samples along its path, so
+holding it still does not continue to build coverage. Feather controls
+how much each application contributes near the edge.
+
+For example, with Opacity at 30% and Flow at 15%, an application at
+the full-strength center of the brush adds 4.5 percentage points of
+coverage. It takes seven such applications to reach the stroke's 30%
+limit. A new stroke can add more, up to 100% in total. Applications
+are sampled along the path: one pass can include several, and the
+feathered edge receives less.
+
+To try Flow, start with Opacity at 100%, Flow at 10%, and Feather at
+90%, then move the brush back and forth while watching the picture.
+Lower Flow gives you more time to stop at the effect you want; a soft
+edge helps it blend into the surroundings. These are starting points,
+not rules:
+
+| Use | Opacity | Flow | Feather |
+|---|---:|---:|---:|
+| Dodge and burn | 100% | 5–10% | 85–100% |
+| Portrait retouching | 50–100% | 3–10% | 80–100% |
+| Reduce highlights | 100% | 10–20% | 70–90% |
+| Adjust a landscape | 100% | 10–25% | 80–100% |
+| Enhance eyes | 50–100% | 5–15% | 60–80% |
+
+Use **Show mask** to see where you have painted, particularly at low
+Flow. If the effect stops increasing during a stroke, its Opacity
+limit may have been reached; start another stroke to add more. If the
+effect is barely visible, check Flow, Opacity, and the adjustment's
+strength, or paint over the area again. If the whole masked adjustment
+is too strong, change its adjustment sliders instead of repainting. A
+Highlights adjustment cannot recover detail the camera did not record.
 
 Press the **middle button** during a stroke to make it a straight
 line from where it began to where you let go. Or click once, then

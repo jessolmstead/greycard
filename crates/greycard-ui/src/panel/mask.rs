@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::tr;
-use greycard_edit::brush::{Op, Raster, Stroke};
+use greycard_edit::brush::{Op, QuickBrush, Raster, Stroke};
 use greycard_edit::mask::{
     Component, LinearRamp, MIN_RADIUS, Mask, Mode, Pick, Pos, Shape, on_angle_step,
 };
@@ -35,6 +35,56 @@ use crate::{App, Pt, Shared, State, WORKER};
 // What to do for a learned shape wanted, decided in the engine so an
 // export with no window picks the same file.
 pub(crate) use greycard_engine::ai::{Step, edge_offer, step};
+
+const DARKEN_BRUSH: &str = "midtones-minus";
+const BRIGHTEN_BRUSH: &str = "midtones-plus";
+
+// Starting settings for a new Quick Brush; size is a share of picture width.
+const QUICK_BRUSH_SIZE: f32 = 0.05;
+const QUICK_BRUSH_FEATHER: f32 = 0.5;
+const QUICK_BRUSH_OPACITY: f32 = 1.0;
+const QUICK_BRUSH_FLOW: f32 = 0.03;
+const QUICK_BRUSH_OPERATION: Op = Op::Add;
+const QUICK_BRUSH_MIDTONES_MINUS: f32 = -2.0;
+const QUICK_BRUSH_MIDTONES_PLUS: f32 = 2.0;
+const QUICK_BRUSH_EXPOSURE: f32 = 1.0;
+const QUICK_BRUSH_HIGHLIGHTS: f32 = 2.0;
+const QUICK_BRUSH_SHADOWS: f32 = 2.0;
+const QUICK_BRUSH_SATURATION: f32 = 0.5;
+const QUICK_BRUSH_CLARITY: f32 = 0.5;
+
+/// Remove only a newly created quick-brush mask that has no shapes.
+pub(crate) fn discard_empty_brush(edit: &mut Edit) -> Option<usize> {
+    let index = edit.adjustments.iter().position(|a| {
+        a.quick_brush.as_ref().is_some_and(|b| b.fresh) && a.mask.components.is_empty()
+    })?;
+    edit.adjustments.remove(index);
+    Some(index)
+}
+
+/// Put a named brush's next-stroke settings back on the panel.
+pub(crate) fn show_brush(app: &App, brush: &QuickBrush) {
+    if !app.get_quick_brush_active() {
+        app.set_ordinary_brush_dab_flow(app.get_brush_dab_flow());
+    }
+    app.set_quick_brush_active(true);
+    app.set_brush_dab_flow_default(QUICK_BRUSH_FLOW);
+    app.set_brush_restoring(true);
+    app.set_brush_size(brush.radius);
+    app.set_brush_feather(brush.feather);
+    app.set_brush_flow(brush.flow);
+    app.set_brush_dab_flow(brush.dab_flow);
+    app.set_brush_op(brush.op.name().into());
+    app.set_brush_restoring(false);
+}
+
+fn show_ordinary_brush(app: &App) {
+    if app.get_quick_brush_active() {
+        app.set_quick_brush_active(false);
+        app.set_brush_dab_flow_default(1.0);
+        app.set_brush_dab_flow(app.get_ordinary_brush_dab_flow());
+    }
+}
 
 /// The ellipse a round shape's two radii make as the view shows them:
 /// its turn in degrees, then its half axes, the first the one nearer
@@ -402,6 +452,9 @@ pub(crate) fn stroke_from(app: &App, at: (f32, f32)) -> Stroke {
         app.get_brush_feather().clamp(0.0, 1.0),
         app.get_brush_flow().clamp(0.0, 1.0),
     );
+    if matches!(stroke.op, Op::Add | Op::Subtract) {
+        stroke.dab_flow = Some(app.get_brush_dab_flow().clamp(0.01, 1.0));
+    }
     stroke.points.push([at.0, at.1]);
     stroke
 }
@@ -867,6 +920,10 @@ pub(crate) fn bake_locals(
                         return None;
                     };
                     live.insert((a.id, i));
+                    // The view can draw before the picture's size is known.
+                    if aspect == 0.0 {
+                        return None;
+                    }
                     let raster = rasters
                         .entry((a.id, i))
                         .and_modify(|r| {
@@ -1959,7 +2016,7 @@ fn touched(raster: RasterRef) -> RasterRef {
         static KEPT: std::cell::RefCell<Option<(RasterRef, RasterRef)>> =
             const { std::cell::RefCell::new(None) };
     }
-    if raster.0.cut().is_none() {
+    if raster.0.cut().is_none() && raster.0.flow_lines().is_none() {
         return raster;
     }
     KEPT.with(|kept| {
@@ -1969,13 +2026,30 @@ fn touched(raster: RasterRef) -> RasterRef {
         {
             return both.clone();
         }
-        let data = raster
-            .0
-            .data()
-            .iter()
-            .zip(raster.0.cut().unwrap_or_default())
-            .map(|(&paint, &cut)| paint.max(cut))
-            .collect();
+        let data = if let Some(lines) = raster.0.flow_lines() {
+            raster
+                .0
+                .data()
+                .iter()
+                .enumerate()
+                .map(|(i, &paint)| {
+                    let at_one = lines
+                        .iter()
+                        .map(|line| line[i][0] + line[i][1])
+                        .fold(1.0, f32::min);
+                    let cut = ((1.0 - at_one).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    paint.max(cut)
+                })
+                .collect()
+        } else {
+            raster
+                .0
+                .data()
+                .iter()
+                .zip(raster.0.cut().expect("a cut raster"))
+                .map(|(&paint, &cut)| paint.max(cut))
+                .collect()
+        };
         let both = RasterRef(Arc::new(Raster::from_data(
             raster.0.aspect,
             raster.0.width,
@@ -2071,8 +2145,154 @@ fn put_tool_down(st: &mut State, app: &App) {
     crate::panel::parts::stopped(st);
 }
 
+/// Select a built-in brush, retaining an existing mask's per-image settings.
+fn activate_quick_brush(app: &App, state: &Shared, id: &str) {
+    let mut look = Look::default();
+    let name = match id {
+        DARKEN_BRUSH => {
+            look.light.tone.midtones = QUICK_BRUSH_MIDTONES_MINUS;
+            tr!("Midtones (-)")
+        }
+        BRIGHTEN_BRUSH => {
+            look.light.tone.midtones = QUICK_BRUSH_MIDTONES_PLUS;
+            tr!("Midtones (+)")
+        }
+        "exposure-minus" => {
+            look.light.exposure = -QUICK_BRUSH_EXPOSURE;
+            tr!("Exposure (-)")
+        }
+        "exposure-plus" => {
+            look.light.exposure = QUICK_BRUSH_EXPOSURE;
+            tr!("Exposure (+)")
+        }
+        "highlights-minus" => {
+            look.light.tone.highlights = -QUICK_BRUSH_HIGHLIGHTS;
+            tr!("Highlights (-)")
+        }
+        "highlights-plus" => {
+            look.light.tone.highlights = QUICK_BRUSH_HIGHLIGHTS;
+            tr!("Highlights (+)")
+        }
+        "shadows-minus" => {
+            look.light.tone.shadows = -QUICK_BRUSH_SHADOWS;
+            tr!("Shadows (-)")
+        }
+        "shadows-plus" => {
+            look.light.tone.shadows = QUICK_BRUSH_SHADOWS;
+            tr!("Shadows (+)")
+        }
+        "saturation-minus" => {
+            look.color.saturation = -QUICK_BRUSH_SATURATION;
+            tr!("Saturation (-)")
+        }
+        "saturation-plus" => {
+            look.color.saturation = QUICK_BRUSH_SATURATION;
+            tr!("Saturation (+)")
+        }
+        "clarity-minus" => {
+            look.detail.clarity = -QUICK_BRUSH_CLARITY;
+            tr!("Clarity (-)")
+        }
+        "clarity-plus" => {
+            look.detail.clarity = QUICK_BRUSH_CLARITY;
+            tr!("Clarity (+)")
+        }
+        _ => {
+            log::warn!("Unknown Quick Brush: {id}");
+            return;
+        }
+    };
+    let (existing, can_add) = {
+        let st = state.borrow();
+        let mut without_empty = st.develop.edit.clone();
+        discard_empty_brush(&mut without_empty);
+        (
+            st.develop
+                .edit
+                .adjustments
+                .iter()
+                .position(|a| a.quick_brush.as_ref().is_some_and(|brush| brush.id == id)),
+            without_empty.adjustments.len() < MAX_LOCALS,
+        )
+    };
+    if let Some(i) = existing {
+        app.invoke_target_changed(i as i32 + 1);
+        return;
+    }
+    app.invoke_new_mask();
+    if !can_add {
+        return;
+    }
+    let mut st = state.borrow_mut();
+    let Some(i) = st.develop.target else {
+        return;
+    };
+    let brush = QuickBrush {
+        id: id.into(),
+        radius: QUICK_BRUSH_SIZE,
+        feather: QUICK_BRUSH_FEATHER,
+        flow: QUICK_BRUSH_OPACITY,
+        dab_flow: QUICK_BRUSH_FLOW,
+        op: QUICK_BRUSH_OPERATION,
+        fresh: true,
+    };
+    let a = &mut st.develop.edit.adjustments[i];
+    a.name = name;
+    a.look = look;
+    a.quick_brush = Some(brush.clone());
+    show_edit(&st, &st.develop.edit, app, Some(i));
+    drop(st);
+    show_brush(app, &brush);
+    app.invoke_target_changed(i as i32 + 1);
+    app.invoke_view_changed();
+}
+
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     pins::install(app);
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_brush_settings_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if st
+                .develop
+                .edit
+                .adjustments
+                .iter()
+                .any(|a| a.quick_brush.is_some())
+            {
+                crate::panel::edit::schedule_save(&mut st, app.as_weak());
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_darken_quick_brush(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            activate_quick_brush(&app, &state, DARKEN_BRUSH);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_brighten_quick_brush(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            activate_quick_brush(&app, &state, BRIGHTEN_BRUSH);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_select_quick_brush(move |id| {
+            if let Some(app) = app_weak.upgrade() {
+                activate_quick_brush(&app, &state, id.as_str());
+            }
+        });
+    }
     // A mask's or a patch's row under the pointer or left: the view
     // drawn again with it lit or not.
     {
@@ -2115,19 +2335,41 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.develop.edit = edit;
             let was = st.develop.target;
             app.set_shape_lit(-1);
-            let target = (i > 0).then(|| i as usize - 1);
+            let mut target = (i > 0).then(|| i as usize - 1);
+            if target != was
+                && let Some(removed) = discard_empty_brush(&mut st.develop.edit)
+            {
+                st.develop.fresh_mask = None;
+                target = target.map(|t| if t > removed { t - 1 } else { t });
+            }
             st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
             let develop = dropper_retargeted(&mut st, &app, was);
             app.set_component(0);
             show_edit(&st, &st.develop.edit, &app, st.develop.target);
+            let brush = st.develop.target.and_then(|t| {
+                let a = &st.develop.edit.adjustments[t];
+                a.quick_brush.clone().map(|brush| {
+                    let component = a.mask.components.iter().position(|c| c.shape.is_brush());
+                    (brush, component)
+                })
+            });
             shape_landed(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
             if develop {
                 app.invoke_develop_changed();
             }
+            if let Some((brush, component)) = brush {
+                show_brush(&app, &brush);
+                app.set_component(component.unwrap_or(0) as i32);
+                app.invoke_add_shape("Brush".into(), "Add".into());
+                app.set_show_mask(false);
+                app.invoke_show_mask_toggled();
+            } else {
+                show_ordinary_brush(&app);
+                brush_follows_choice(&state, &app);
+            }
             app.window().request_redraw();
-            brush_follows_choice(&state, &app);
         });
     }
     // A tab: away from Masks the global look is what the panel edits
@@ -2161,6 +2403,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 if st.develop.target.is_some() {
                     let edit = read_edit(&app, &st.develop.edit, st.develop.target);
                     st.develop.edit = edit;
+                    show_ordinary_brush(&app);
+                    if discard_empty_brush(&mut st.develop.edit).is_some() {
+                        st.develop.fresh_mask = None;
+                    }
                     st.develop.target = None;
                     app.set_component(0);
                     show_edit(&st, &st.develop.edit, &app, None);
@@ -2202,7 +2448,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
-            if st.develop.edit.adjustments.len() >= MAX_LOCALS {
+            let mut without_empty = st.develop.edit.clone();
+            discard_empty_brush(&mut without_empty);
+            if without_empty.adjustments.len() >= MAX_LOCALS {
                 app.set_status(
                     tr!("at most {n} adjustment" | "at most {n} adjustments" % MAX_LOCALS).into(),
                 );
@@ -2210,6 +2458,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
+            show_ordinary_brush(&app);
+            if discard_empty_brush(&mut st.develop.edit).is_some() {
+                st.develop.fresh_mask = None;
+            }
             let id = st.develop.edit.next_id();
             st.develop.edit.adjustments.push(Adjustment {
                 id,
@@ -2221,6 +2473,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     ..Default::default()
                 },
                 look: Look::default(),
+                quick_brush: None,
                 opacity: 1.0,
             });
             let was = st.develop.target;
@@ -2253,6 +2506,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(index) = st.develop.target else {
                 return;
             };
+            if kind == "Brush"
+                && st
+                    .develop
+                    .edit
+                    .adjustments
+                    .get(index)
+                    .is_some_and(|a| a.quick_brush.is_none())
+            {
+                show_ordinary_brush(&app);
+            }
             offer_again(&mut st, kind.as_str());
             if app.get_placing() == kind && app.get_placing_into() {
                 st.develop.placing = None;

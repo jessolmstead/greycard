@@ -62,7 +62,10 @@ use crate::{
     camera::ProfileChoice,
     grading::Wheel,
     grain::Grain,
-    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    levels::{
+        BRUSH_FLOW_LEVEL, CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
+        QUICK_BRUSH_LEVEL,
+    },
     look::LutChoice,
 };
 
@@ -154,6 +157,12 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("adjustments[].masking_brush", QUICK_BRUSH_LEVEL, "null"),
+    (
+        "adjustments[].mask.components[].shape{brush}.strokes[].dab_flow",
+        BRUSH_FLOW_LEVEL,
+        "null",
+    ),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -945,8 +954,20 @@ fn adjustment_tree(a: &Adjustment) -> Value {
         enabled,
         mask => mask_tree,
         look => look_tree,
+        quick_brush as "masking_brush" => opt_of(quick_brush_tree),
         opacity,
     })
+}
+
+fn quick_brush_tree(b: &crate::brush::QuickBrush) -> Value {
+    take!(b, crate::brush::QuickBrush {
+        id,
+        radius,
+        feather,
+        flow,
+        dab_flow,
+        op => en_of(op_enum),
+    } never { fresh })
 }
 
 fn look_tree(l: &Look) -> Value {
@@ -1111,6 +1132,7 @@ fn stroke_tree(s: &Stroke) -> Value {
         radius,
         feather,
         flow,
+        dab_flow,
         op => en_of(op_enum),
     })
 }
@@ -1255,6 +1277,15 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.placed_under = 1;
     let a = &mut e.adjustments[0];
+    a.quick_brush = Some(crate::brush::QuickBrush {
+        id: "midtones-minus".into(),
+        radius: 0.1,
+        feather: 0.4,
+        flow: 0.8,
+        dab_flow: 0.7,
+        op: crate::brush::Op::Subtract,
+        fresh: false,
+    });
     a.opacity = 0.5;
     a.mask.refine = 0.25;
     a.look.tint.enabled = false;
@@ -1299,6 +1330,12 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         far: 0.4,
         near_feather: 0.05,
         far_feather: 0.2,
+    }));
+    a.mask.components.push(shape(Shape::Brush {
+        strokes: vec![Stroke {
+            dab_flow: Some(0.5),
+            ..Stroke::default()
+        }],
     }));
     let p = &mut e.retouch.patches[0];
     p.seed = 3;
@@ -2209,6 +2246,16 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
         e.lens.ca_mode = None;
+        for a in &mut e.adjustments {
+            a.quick_brush = None;
+            for c in &mut a.mask.components {
+                if let Shape::Brush { strokes } = &mut c.shape {
+                    for stroke in strokes {
+                        stroke.dab_flow = None;
+                    }
+                }
+            }
+        }
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");

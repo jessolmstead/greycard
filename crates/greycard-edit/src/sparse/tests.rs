@@ -587,6 +587,12 @@ fn every_rule_names_a_path_a_state_has() {
     for (_, edit) in golden_edits() {
         paths(&full_value(&edit), &mut String::new(), &mut all);
     }
+    let mut edit = Edit::default();
+    edit.adjustments.push(crate::Adjustment {
+        quick_brush: Some(crate::brush::QuickBrush::default()),
+        ..Default::default()
+    });
+    paths(&full_value(&edit), &mut String::new(), &mut all);
     for path in RULED {
         assert!(all.contains(path), "no state has {path}");
     }
@@ -620,6 +626,25 @@ fn a_variant_s_defaults_are_left_out_too() {
             .get("person")
             .is_none()
     );
+}
+
+#[test]
+fn quick_brush_defaults_are_sparse_and_read_back() {
+    let mut edit = Edit::default();
+    edit.adjustments.push(crate::Adjustment {
+        quick_brush: Some(crate::brush::QuickBrush {
+            id: "midtones-minus".into(),
+            radius: 0.1,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let written = written_value(&edit);
+    assert_eq!(
+        written["adjustments"][0]["masking_brush"],
+        serde_json::json!({"id": "midtones-minus", "radius": 0.1})
+    );
+    assert_eq!(serde_json::from_value::<Edit>(written).unwrap(), edit);
 }
 
 /// A number reads as written: an f32's shortest text reads into the
@@ -667,6 +692,9 @@ fn a_state_written_again_is_made_again_only_when_it_changed() {
 /// not an object written in a state.
 pub(super) const SHAPES: &str = "\
 brush.rs: done: Vec<Stroke>,
+brush.rs: flow_cover: Option<StrokeCoverage>,
+brush.rs: flow_map: Option<FlowRaster>,
+brush.rs: lines: Vec<Vec<[f32; 2]>>,
 brush.rs: pub points: Vec<Pos>,
 camera.rs: #[serde(default, from = \"Read\")] pub struct Camera
 camera.rs: enum Row: struct variant Heading
@@ -679,6 +707,7 @@ curve.rs: pub red: Vec<Point>,
 curve.rs: pub red_green: Vec<Point>,
 curve.rs: pub rgb: Vec<Point>,
 edit.rs: pub adjustments: Vec<Adjustment>,
+edit.rs: pub quick_brush: Option<crate::brush::QuickBrush>,
 geometry.rs: #[serde(tag = \"kind\", rename_all = \"snake_case\")] pub enum Aspect
 geometry.rs: enum Aspect: struct variant Ratio
 geometry.rs: enum Guides: struct variant Four
