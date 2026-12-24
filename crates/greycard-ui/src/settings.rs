@@ -91,6 +91,12 @@ pub struct Settings {
     /// top of the Export menu's Presets section and pruned of deleted names on read.
     #[serde(deserialize_with = "strings_leniently")]
     pub export_recent_presets: Vec<String>,
+    /// Lowercase preset name to its group. Checkmarks last only for the session.
+    #[serde(
+        deserialize_with = "groups_leniently",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub export_groups: std::collections::BTreeMap<String, String>,
     /// The apps Edit in hands a frame to, as added on the Settings
     /// sheet and in that order: application bundles, programs, or
     /// desktop entries, each with what it is handed (a TIFF, or the raw
@@ -962,6 +968,25 @@ fn holds_folders(dir: &std::path::Path) -> bool {
 /// name, old to new: V's was "compare" while it opened Compare.
 const KEYS_RENAMED: [(&str, &str); 1] = [("compare", "black-white")];
 
+/// A bad membership in a hand-edited file must not cost the user the other settings.
+fn groups_leniently<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, String>, D::Error> {
+    let mut groups = std::collections::BTreeMap::new();
+    if let serde_json::Value::Object(values) = serde_json::Value::deserialize(d)? {
+        for (preset, value) in values {
+            if let Some(group) = value
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+            {
+                groups.insert(preset.to_ascii_lowercase(), group.to_owned());
+            }
+        }
+    }
+    Ok(groups)
+}
+
 /// The `keys` of a file edited by hand: each string kept, anything
 /// else logged and left out, so one bad value never costs the rest of
 /// the file its settings. An action stored under its old name
@@ -1084,6 +1109,7 @@ impl Default for Settings {
             export_last_folder: String::new(),
             export_profiles: Vec::new(),
             exported: false,
+            export_groups: Default::default(),
             export_recent_presets: Vec::new(),
             edit_in: Vec::new(),
             scope: crate::scope::Scope::default().name().into(),
@@ -1976,6 +2002,7 @@ mod tests {
             export_last_folder: "/home/x/Pictures/out".into(),
             export_profiles: vec!["/home/x/profiles/paper.icc".into()],
             exported: true,
+            export_groups: [("web".into(), "Website".into())].into(),
             export_recent_presets: vec!["Web".into(), "Print".into()],
             edit_in: vec![
                 crate::edit_in::EditInApp::tiff("/Applications/Photoshop.app"),
@@ -2296,6 +2323,18 @@ mod tests {
             assert_eq!(read.start_folder, "", "{text}");
             assert!(read.filter_bar, "{text}");
         }
+    }
+
+    #[test]
+    fn export_groups_are_optional_and_bad_memberships_are_ignored() {
+        let old: Settings = serde_json::from_str("{}").unwrap();
+        assert!(old.export_groups.is_empty());
+        let read: Settings = serde_json::from_str(
+            r#"{"ui_scale":150,"export_groups":{"Web":" Site ","Print":4,"Small":" "}}"#,
+        )
+        .unwrap();
+        assert_eq!(read.ui_scale, 150);
+        assert_eq!(read.export_groups, [("web".into(), "Site".into())].into());
     }
 
     /// The Export menu's recent presets: a list's names kept, anything

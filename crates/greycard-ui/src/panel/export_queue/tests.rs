@@ -1577,3 +1577,419 @@ fn a_runs_end_is_held_unless_the_whole_run_went_plainly() {
         crate::testing::remove_dir_retry(&dir);
     }
 }
+
+#[test]
+fn checked_presets_queue_each_selected_frame_and_keep_groups_when_folded() {
+    let (dir, files) = shoot("tree", 3);
+    let app = crate::testing::window(3);
+    let (state, _worker) = crate::testing::state_for(&app, files.clone());
+    let path = dir.join("settings.json");
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.picked = vec![0, 2];
+        st.window.settings_file = Some(path.clone());
+        st.work.export_queue_file = Some(queue_file(&dir));
+    }
+    for (name, sub) in [("Large", "web"), ("Small", "thumbs"), ("Print", "")] {
+        app.set_export_subfolder(sub.into());
+        app.invoke_export_preset_saved(name.into());
+    }
+    for name in ["Large", "Small"] {
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_tree_group("Website".into());
+    let saved = crate::settings::Settings::load_from(&path);
+    assert_eq!(saved.export_groups.len(), 2);
+    assert_eq!(saved.export_groups["large"], "Website");
+    let first = || app.get_export_tree_rows().row_data(0).unwrap();
+    assert_eq!(first().state, 2);
+    app.invoke_export_tree_toggle("Large".into(), false);
+    assert_eq!(first().state, 1);
+    app.invoke_export_tree_toggle("Website".into(), true);
+    assert_eq!(first().state, 2);
+    app.invoke_export_tree_fold("Website".into());
+    assert_eq!(app.get_export_tree_rows().row_count(), 2);
+    app.invoke_export_preset_chosen("Print".into());
+    assert_eq!(app.get_export_tree_count(), 2);
+    app.invoke_export_checked(false);
+    {
+        let st = state.borrow();
+        let entries = &st.work.export_queue;
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].sheet.subfolder, "web");
+        assert_eq!(entries[1].sheet.subfolder, "thumbs");
+        for entry in entries {
+            assert!(entry.folder.is_none());
+            assert_eq!(entry.frames.len(), 2);
+            assert_eq!(entry.frames[0].source, files[0]);
+            assert_eq!(entry.frames[1].source, files[2]);
+        }
+        assert!(st.work.queue_run.is_none());
+    }
+    app.invoke_export_tree_toggle("Website".into(), true);
+    assert_eq!(app.get_export_tree_count(), 0);
+    app.invoke_export_tree_toggle("Small".into(), false);
+    app.invoke_export_tree_group("".into());
+    app.invoke_export_preset_chosen("Large".into());
+    app.invoke_export_preset_deleted();
+    assert!(
+        crate::settings::Settings::load_from(&path)
+            .export_groups
+            .is_empty()
+    );
+    app.invoke_export_tree_clear();
+    assert_eq!(app.get_export_tree_count(), 0);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn immediate_checked_export_leaves_previous_queue_alone() {
+    let (dir, files) = shoot("tree-run", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        give_edits(&mut st);
+        let old = entry(&st, &[0], Some("Later"), "Full");
+        add(&mut st, &app, old);
+    }
+    for name in ["Web", "Print"] {
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(true);
+    for name in ["Web", "Print"] {
+        assert_eq!(
+            state
+                .borrow()
+                .work
+                .exporting
+                .as_ref()
+                .unwrap()
+                .preset
+                .as_deref(),
+            Some(name)
+        );
+        frame(&app, &state, 0, exported("/nowhere/checked.jpg"));
+        finish(&app, &state);
+    }
+    let st = state.borrow();
+    assert!(st.work.queue_run.is_none());
+    assert_eq!(st.work.export_queue.len(), 1);
+    assert_eq!(st.work.export_queue[0].preset.as_deref(), Some("Later"));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn a_running_queue_can_take_checked_presets_without_starting_another_export() {
+    use crate::testing::{all_by_id, click_id, settle};
+
+    let (dir, files) = shoot("tree-append", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        give_edits(&mut st);
+        let first = entry(&st, &[0], Some("First"), "Full");
+        add(&mut st, &app, first);
+    }
+    for name in ["Web", "Print"] {
+        app.invoke_export_preset_saved(name.into());
+    }
+    // A run starts with the sheet already open.
+    app.set_export_open(true);
+    app.invoke_export_queue_run();
+    let check_buttons = || {
+        settle(&app);
+        let enabled = |id| all_by_id(&app, id)[0].accessible_enabled();
+        assert_eq!(enabled("ExportSheet::export-button"), Some(false));
+        assert_eq!(enabled("ExportSheet::queue-add-button"), Some(true));
+    };
+    check_buttons();
+    for name in ["Web", "Print"] {
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    check_buttons();
+    app.invoke_export_checked(true);
+    assert_eq!(state.borrow().work.export_queue.len(), 1);
+    click_id(&app, "ExportSheet::queue-add-button");
+    settle(&app);
+    assert_eq!(state.borrow().work.export_queue.len(), 3);
+    for name in ["First", "Web", "Print"] {
+        assert_eq!(
+            state
+                .borrow()
+                .work
+                .exporting
+                .as_ref()
+                .unwrap()
+                .preset
+                .as_deref(),
+            Some(name)
+        );
+        frame(&app, &state, 0, exported("/nowhere/checked.jpg"));
+        finish(&app, &state);
+    }
+    assert!(state.borrow().work.export_queue.is_empty());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn a_second_preset_overwriting_the_first_queues_neither() {
+    let (dir, files) = shoot("tree-bad", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    for (name, policy) in [("Web", "Increment"), ("Print", "Overwrite")] {
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(false);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Print"));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn clicking_a_group_then_an_unchecked_name_queues_only_the_group() {
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::platform::PointerEventButton;
+
+    let (dir, files) = shoot("tree-click", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    for name in ["Large", "Small", "Poster"] {
+        app.invoke_export_preset_saved(name.into());
+        if name != "Poster" {
+            app.invoke_export_tree_toggle(name.into(), false);
+        }
+    }
+    app.invoke_export_tree_group("Website".into());
+    app.invoke_export_tree_clear();
+    app.invoke_export_preset_chosen("Large".into());
+    app.set_export_open(true);
+    crate::testing::settle(&app);
+    let click = |name: &str, role| {
+        let element = ElementHandle::find_by_accessible_label(&app, name)
+            .find(|e| e.accessible_role() == Some(role))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        element.mock_single_click(PointerEventButton::Left);
+        crate::testing::settle(&app);
+    };
+    click("Website", AccessibleRole::Checkbox);
+    assert_eq!(app.get_export_tree_count(), 2);
+    click("Poster", AccessibleRole::Button);
+    assert_eq!(app.get_export_preset(), "Poster");
+    assert_eq!(app.get_export_tree_count(), 2);
+    crate::testing::click_id(&app, "ExportSheet::queue-add-button");
+    crate::testing::settle(&app);
+    assert_eq!(state.borrow().work.export_queue.len(), 2);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn only_immediate_checked_exports_ask_about_existing_files() {
+    let (dir, files) = shoot("tree-confirm", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    for (name, policy) in [("Web", "Overwrite"), ("Print", "Overwrite if changed")] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+        std::fs::write(dir.join(name).join("IMG_0000.jpg"), b"existing").unwrap();
+        app.set_export_subfolder(name.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    let policies = || {
+        state
+            .borrow()
+            .work
+            .export_queue
+            .iter()
+            .map(|e| e.sheet.on_exists())
+            .collect::<Vec<_>>()
+    };
+    let saved = [OnExists::Overwrite, OnExists::OverwriteIfChanged];
+    app.invoke_export_checked(false);
+    assert!(!app.get_overwrite_open());
+    assert_eq!(policies(), saved);
+    assert!(state.borrow().work.queue_run.is_none());
+    app.invoke_export_queue_clear();
+    for answer in [0, 1, 2] {
+        app.invoke_export_checked(true);
+        assert!(app.get_overwrite_open());
+        assert_eq!(app.get_overwrite_files().row_count(), 2);
+        assert!(state.borrow().work.export_queue.is_empty());
+        assert!(state.borrow().work.exporting.is_none());
+        app.invoke_overwrite_answered(answer);
+        assert!(!app.get_overwrite_open());
+        assert!(!state.borrow().work.export_choosing);
+        assert!(state.borrow().work.pending_batch.is_none());
+        if answer == 0 {
+            assert!(policies().is_empty());
+            continue;
+        }
+        assert_eq!(
+            policies(),
+            if answer == 1 {
+                [OnExists::Increment; 2]
+            } else {
+                saved
+            }
+        );
+        for name in ["Web", "Print"] {
+            assert_eq!(
+                state
+                    .borrow()
+                    .work
+                    .exporting
+                    .as_ref()
+                    .unwrap()
+                    .preset
+                    .as_deref(),
+                Some(name)
+            );
+            frame(&app, &state, 0, exported("/nowhere/confirmed.jpg"));
+            finish(&app, &state);
+        }
+    }
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn only_the_confirmed_checked_run_can_replace_an_unrecognized_file() {
+    let dir = crate::testing::scratch_dir("checked-overwrite");
+    let source = dir.join("frame.png");
+    image::RgbImage::new(64, 48).save(&source).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let file = out.join("frame.jpg");
+    std::fs::write(&file, b"first file").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    state.borrow_mut().current = Some(0);
+    app.set_export_subfolder("out".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    app.invoke_export_preset_saved("Web".into());
+    app.invoke_export_tree_toggle("Web".into(), false);
+    app.invoke_export_checked(true);
+    assert!(app.get_overwrite_open());
+    app.invoke_overwrite_answered(2);
+    assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    assert!(std::fs::read(&file).unwrap().starts_with(&[0xff, 0xd8]));
+    assert!(!out.join("frame-1.jpg").exists());
+
+    std::fs::write(&file, b"other file").unwrap();
+    app.invoke_export_checked(false);
+    assert!(!app.get_overwrite_open());
+    app.invoke_export_queue_run();
+    assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    assert_eq!(std::fs::read(&file).unwrap(), b"other file");
+    assert!(out.join("frame-1.jpg").is_file());
+    assert!(worker.stop_all(std::time::Duration::from_secs(20)));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn a_queued_presets_numbered_fallback_is_protected_from_a_later_overwrite() {
+    let (dir, files) = shoot("tree-fallback", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    std::fs::write(dir.join("out/IMG_0000.jpg"), b"existing").unwrap();
+    app.set_export_subfolder("out".into());
+    for (name, pattern, policy) in [
+        ("Web", "{name}", "Overwrite if changed"),
+        ("Other", "{name}-1", "Overwrite"),
+    ] {
+        app.set_export_name(pattern.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(false);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Web"));
+    assert!(app.get_export_tree_problem().contains("Other"));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn a_numbered_output_of_an_earlier_preset_is_protected_too() {
+    let (dir, files) = shoot("tree-number", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    app.set_export_subfolder("out".into());
+    for (name, pattern, policy) in [
+        ("Web", "{name}", "Increment"),
+        ("Small", "{name}", "Increment"),
+        ("Other", "{name}-1", "Overwrite"),
+    ] {
+        app.set_export_name(pattern.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(true);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Small"));
+    assert!(app.get_export_tree_problem().contains("Other"));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn space_toggles_the_checkbox_then_folds_and_reopens_the_focused_group() {
+    use crate::testing::{press, settle};
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::platform::{Key, PointerEventButton};
+
+    let app = crate::testing::window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    for name in ["Large", "Small"] {
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_tree_group("Website".into());
+    app.invoke_export_preset_saved("Print".into());
+    app.set_export_open(true);
+    settle(&app);
+    ElementHandle::find_by_accessible_label(&app, "Website")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Checkbox))
+        .unwrap()
+        .mock_single_click(PointerEventButton::Left);
+    settle(&app);
+    assert_eq!(app.get_export_tree_count(), 0);
+    press(&app, " ");
+    assert_eq!(app.get_export_tree_count(), 2);
+    assert_eq!(app.get_export_tree_rows().row_count(), 4);
+    press(&app, Key::Tab);
+    let button = |name: &str| {
+        ElementHandle::find_by_accessible_label(&app, name)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .unwrap()
+    };
+    assert_eq!(button("Website").accessible_expandable(), Some(true));
+    assert_eq!(button("Website").accessible_expanded(), Some(true));
+    assert_eq!(button("Large").accessible_expandable(), Some(false));
+    for expected in [2, 4, 2, 4] {
+        press(&app, " ");
+        settle(&app);
+        assert_eq!(app.get_export_tree_rows().row_count(), expected);
+        assert_eq!(button("Website").accessible_expanded(), Some(expected == 4));
+        assert_eq!(app.get_export_tree_count(), 2);
+        assert!(app.get_export_open());
+    }
+    press(&app, Key::Tab);
+    press(&app, " ");
+    assert_eq!(app.get_export_tree_count(), 1);
+}

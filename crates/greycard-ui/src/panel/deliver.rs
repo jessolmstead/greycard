@@ -324,12 +324,13 @@ pub(crate) fn read_export_settings(app: &App) -> export::Settings {
 /// close: a preset is worth keeping even from a session that ends
 /// badly. Not from a snapshot or a batch run, which have no file to
 /// write (`Window::settings_file`).
-fn keep_presets(st: &State, app: &App) {
+pub(super) fn keep_presets(st: &State, app: &App) {
     let Some(path) = &st.window.settings_file else {
         return;
     };
     settings::Settings::change_at(path, |s| {
         s.shared.export_presets = st.work.export_presets.clone();
+        s.export_groups = st.work.export_tree.groups.clone();
         s.shared.export_preset = chosen_preset(app).unwrap_or_default();
         s.shared.export = read_sheet(app);
     });
@@ -2571,7 +2572,7 @@ fn exporting(st: &State, set: &Arc<queue::Set>) -> bool {
 
 /// Each frame of a set as [`queue::named_as`] takes it: its file and
 /// the name of its version, none for the file's own.
-fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
+pub(super) fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
     frames
         .iter()
         .map(|f| (f.0.clone(), f.4.as_ref().map(|v| v.name.clone())))
@@ -2719,7 +2720,7 @@ pub(crate) fn start_set(
 }
 
 /// [`queue::ours`] of the frame of `source` and `version` for `out`.
-fn frame_ours(
+pub(super) fn frame_ours(
     st: &State,
     source: &Path,
     version: Option<&queue::Version>,
@@ -2732,7 +2733,7 @@ fn frame_ours(
 /// [`start_set`], the files `beside` names written beside what is
 /// there ([`queue::Set::beside`]) and those `over` names over it
 /// ([`queue::Set::over`]).
-fn start_set_answered(
+pub(super) fn start_set_answered(
     st: &mut State,
     app: &App,
     set: Pending,
@@ -2908,21 +2909,7 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             })
             .collect();
         if !there.is_empty() {
-            let title = match there.as_slice() {
-                [one] => tr!("{name} is there already", name = file_name(one)),
-                _ => tr!("{n} file is there already" | "{n} files are there already" % there.len()),
-            };
-            let files: Vec<slint::SharedString> = there
-                .iter()
-                .map(|p| p.display().to_string().into())
-                .collect();
-            app.set_overwrite_title(title.as_str().into());
-            app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
-            app.set_export_open(false);
-            app.set_overwrite_open(true);
-            say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
-            // One question at a time: another Export waits for this.
-            st.work.export_choosing = true;
+            ask_overwrite(st, app, &there);
             st.work.export_pending = Some(set);
             st.work.export_pending_policy = on_exists;
             st.work.export_pending_there = there;
@@ -2935,6 +2922,24 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
     start_set(st, app, set, on_exists);
 }
 
+pub(super) fn ask_overwrite(st: &mut State, app: &App, there: &[PathBuf]) {
+    let title = match there {
+        [one] => tr!("{name} is there already", name = file_name(one)),
+        _ => tr!("{n} file is there already" | "{n} files are there already" % there.len()),
+    };
+    let files: Vec<slint::SharedString> = there
+        .iter()
+        .map(|p| p.display().to_string().into())
+        .collect();
+    app.set_overwrite_title(title.as_str().into());
+    app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
+    app.set_export_open(false);
+    app.set_overwrite_open(true);
+    say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
+    // One question at a time: another Export waits for this.
+    st.work.export_choosing = true;
+}
+
 /// The overwrite sheet's answer: 0 no, 1 keep both, 2 overwrite (under
 /// the policy that opened the sheet). Keep both under Overwrite puts the
 /// set under Increment: every file there was named, and one put there
@@ -2945,6 +2950,10 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
 /// there since is written beside.
 fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
     app.set_overwrite_open(false);
+    if let Some(batch) = st.work.pending_batch.take() {
+        batch.answer(st, app, answer);
+        return;
+    }
     let there = std::mem::take(&mut st.work.export_pending_there);
     let Some(p) = st.work.export_pending.take() else {
         return;
@@ -3398,6 +3407,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
+    super::export_tree::install(app, state);
     // A preset chosen fills the sheet; None leaves it as it is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
@@ -3413,6 +3423,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_status(tr!("export preset {name}", name = p.name).into());
             }
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
+            super::export_tree::show_checked(&st.work.export_tree, &app);
             keep_presets(&st, &app);
         });
     }
@@ -3438,6 +3449,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let current = read_sheet(&app);
             if sheet::save_as(&mut st.work.export_presets, name, &current) {
                 show_presets_picker(&app, &st.work.export_presets, Some(name));
+                super::export_tree::refresh(&mut st, &app);
                 keep_presets(&st, &app);
                 let said = tr!("export preset {name} saved", name = name);
                 crate::panel::plate::say_done(&mut st, &app, said);
@@ -3464,6 +3476,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let mut st = state.borrow_mut();
             if sheet::delete(&mut st.work.export_presets, &name) {
                 show_presets_picker(&app, &st.work.export_presets, None);
+                super::export_tree::refresh(&mut st, &app);
                 keep_presets(&st, &app);
                 let said = tr!("export preset {name} deleted", name = name);
                 crate::panel::plate::say_done(&mut st, &app, said);

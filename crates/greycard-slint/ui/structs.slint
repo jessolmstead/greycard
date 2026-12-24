@@ -777,3 +777,12 @@ export struct SectionAdd {
     key: string,
     enabled: bool,
 }
+
+export struct ExportTreeRow {
+    name: string,
+    group: bool,
+    nested: bool,
+    collapsed: bool,
+    state: int,
+    detail: string,
+}

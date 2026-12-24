@@ -698,6 +698,20 @@ pub fn named_as(
     format: Format,
     on_exists: OnExists,
 ) -> Vec<(PathBuf, Option<PathBuf>)> {
+    named_after(sources, stems, folder, sub, format, on_exists, |_| false)
+}
+
+/// Like [`named_as`], treating earlier sets' outputs as already on disk
+/// for Increment. Other policies leave those paths to the caller to check.
+pub fn named_after(
+    sources: &[(PathBuf, Option<String>)],
+    stems: &[String],
+    folder: Option<&Path>,
+    sub: Option<&Path>,
+    format: Format,
+    on_exists: OnExists,
+    reserved: impl Fn(&Path) -> bool,
+) -> Vec<(PathBuf, Option<PathBuf>)> {
     // Every source of the set is taken before any name is given: a
     // frame's export must never land on another frame's file (a raw's
     // `X.jpg` on the camera's `X.JPG`, which a case-blind file system
@@ -710,7 +724,7 @@ pub fn named_as(
     let clashes = |path: &Path, taken: &[String]| {
         taken.contains(&name_key(path))
             || sources.iter().any(|(s, _)| same_file(path, s))
-            || (on_exists == OnExists::Increment && occupied(path))
+            || (on_exists == OnExists::Increment && (reserved(path) || occupied(path)))
     };
     // A folder chosen that is a frame's own is beside it all the same:
     // the camera's `X.JPG` there is never offered to be written over by

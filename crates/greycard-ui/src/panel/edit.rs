@@ -782,6 +782,11 @@ pub(crate) fn held_edits(st: &State) -> Vec<Edit> {
                 .flat_map(|p| p.frames.iter().map(|f| f.1.clone())),
         )
         .chain(
+            work.pending_batch
+                .iter()
+                .flat_map(|b| b.frames.iter().map(|f| f.1.clone())),
+        )
+        .chain(
             work.export_queue
                 .iter()
                 .flat_map(|q| q.frames.iter().map(|f| f.edit.clone())),
