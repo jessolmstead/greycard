@@ -53,11 +53,11 @@ export component ExportTree inherits Rectangle {
                 for row in root.rows: Rectangle {
                     height: row.group ? 32px : 44px;
                     border-radius: Theme.radius-sm;
-                    background: !row.group && root.active == row.name ? Theme.pressed
+                    background: !row.group && root.active == row.name ? Theme.selection
                         : hit.has-hover ? Theme.hover : row.group ? Theme.surface : transparent;
                     HorizontalLayout {
                         padding-left: row.nested ? 22px : 4px;
-                        padding-right: 10px;
+                        padding-right: Theme.space-1 + Theme.scrollbar-band;
                         spacing: 5px;
                         Check {
                             width: 21px;
@@ -72,6 +72,8 @@ export component ExportTree inherits Rectangle {
                             border-color: Theme.focus-ring;
                             border-radius: Theme.radius-sm;
                             accessible-role: button;
+                            accessible-expandable: row.group;
+                            accessible-expanded: row.group && !row.collapsed;
                             name-focus := FocusScope {
                                 key-pressed(e) => {
                                     if (e.text == " " || e.text == Key.Return) {
@@ -99,7 +101,7 @@ export component ExportTree inherits Rectangle {
                                             overflow: elide;
                                             horizontal-stretch: 1;
                                             font-size: Theme.font-sm;
-                                            color: !row.group && root.active == row.name ? Theme.accent : Theme.text;
+                                            color: !row.group && root.active == row.name ? Theme.accent-text : Theme.text;
                                             font-weight: row.group ? Theme.weight-medium : Theme.weight-regular;
                                         }
                                         if !row.group && root.active == row.name && root.edited: edited-mark := Text {
@@ -124,6 +126,7 @@ export component ExportTree inherits Rectangle {
                                 }
                             }
                             hit := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
                                 clicked => {
                                     if row.group { root.fold(row.name); }
                                     else { root.inspect(row.name); }
@@ -146,7 +149,7 @@ export component ExportTree inherits Rectangle {
                 + @tr("{n} frame" | "{n} frames" % root.frames) + " = "
                 + @tr("{n} file" | "{n} files" % (root.count * root.frames));
             font-size: Theme.font-sm;
-            color: root.count > 0 ? Theme.accent : Theme.text-secondary;
+            color: root.count > 0 ? Theme.accent-text : Theme.text-secondary;
             wrap: word-wrap;
         }
         Rectangle { height: 1px; background: Theme.border; }

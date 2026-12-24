@@ -521,7 +521,7 @@ fn queue_pressed(
         None => vec![(read_sheet(app), preset_in_use(app))],
     };
     let mut st = state.borrow_mut();
-    if checked && (st.work.queue_run.is_some() || st.work.exporting.is_some()) {
+    if immediate && (st.work.queue_run.is_some() || st.work.exporting.is_some()) {
         app.set_status(tr!("an export is running; the queue waits for it").into());
         return;
     }

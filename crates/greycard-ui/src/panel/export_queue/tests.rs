@@ -1683,6 +1683,61 @@ fn immediate_checked_export_leaves_previous_queue_alone() {
 }
 
 #[test]
+fn a_running_queue_can_take_checked_presets_without_starting_another_export() {
+    use crate::testing::{all_by_id, click_id, settle};
+
+    let (dir, files) = shoot("tree-append", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        give_edits(&mut st);
+        let first = entry(&st, &[0], Some("First"), "Full");
+        add(&mut st, &app, first);
+    }
+    for name in ["Web", "Print"] {
+        app.invoke_export_preset_saved(name.into());
+    }
+    // A run starts with the sheet already open.
+    app.set_export_open(true);
+    app.invoke_export_queue_run();
+    let check_buttons = || {
+        settle(&app);
+        let enabled = |id| all_by_id(&app, id)[0].accessible_enabled();
+        assert_eq!(enabled("ExportSheet::export-button"), Some(false));
+        assert_eq!(enabled("ExportSheet::queue-add-button"), Some(true));
+    };
+    check_buttons();
+    for name in ["Web", "Print"] {
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    check_buttons();
+    app.invoke_export_checked(true);
+    assert_eq!(state.borrow().work.export_queue.len(), 1);
+    click_id(&app, "ExportSheet::queue-add-button");
+    settle(&app);
+    assert_eq!(state.borrow().work.export_queue.len(), 3);
+    for name in ["First", "Web", "Print"] {
+        assert_eq!(
+            state
+                .borrow()
+                .work
+                .exporting
+                .as_ref()
+                .unwrap()
+                .preset
+                .as_deref(),
+            Some(name)
+        );
+        frame(&app, &state, 0, exported("/nowhere/checked.jpg"));
+        finish(&app, &state);
+    }
+    assert!(state.borrow().work.export_queue.is_empty());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
 fn a_second_preset_overwriting_the_first_queues_neither() {
     let (dir, files) = shoot("tree-bad", 1);
     let app = crate::testing::window(1);
@@ -1918,10 +1973,19 @@ fn space_toggles_the_checkbox_then_folds_and_reopens_the_focused_group() {
     assert_eq!(app.get_export_tree_count(), 2);
     assert_eq!(app.get_export_tree_rows().row_count(), 4);
     press(&app, Key::Tab);
+    let button = |name: &str| {
+        ElementHandle::find_by_accessible_label(&app, name)
+            .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+            .unwrap()
+    };
+    assert_eq!(button("Website").accessible_expandable(), Some(true));
+    assert_eq!(button("Website").accessible_expanded(), Some(true));
+    assert_eq!(button("Large").accessible_expandable(), Some(false));
     for expected in [2, 4, 2, 4] {
         press(&app, " ");
         settle(&app);
         assert_eq!(app.get_export_tree_rows().row_count(), expected);
+        assert_eq!(button("Website").accessible_expanded(), Some(expected == 4));
         assert_eq!(app.get_export_tree_count(), 2);
         assert!(app.get_export_open());
     }

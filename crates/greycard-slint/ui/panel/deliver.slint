@@ -232,7 +232,7 @@ export component ExportSheet inherits Rectangle {
     property <length> sheet-width: min(540px + root.label-column - 68px, root.width - 2 * Theme.space-2);
 
     property <length> tree-width: root.export-tree-rows.length == 0 ? 0px : min(252px, max(174px, root.width - root.sheet-width - 20px));
-    property <bool> can-submit: root.export-tree-count > 0 ? !root.queue-running && !root.exporting : root.sub-problem == "";
+    property <bool> can-submit: !root.exporting && (root.export-tree-count > 0 || root.sub-problem == "");
     function submit(run: bool) {
         if root.export-tree-count > 0 { root.export-checked(run); }
         else if run { root.export(); }
@@ -241,7 +241,7 @@ export component ExportSheet inherits Rectangle {
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
     card := Rectangle {
-        width: min(root.sheet-width + root.tree-width, root.width - 8px);
+        width: min(root.sheet-width + root.tree-width, root.width - Theme.space-2);
         // The header and the buttons always show; the choices between
         // them scroll when the window is too short for all of them.
         height: min(header.preferred-height + body.preferred-height + footer.preferred-height + 2px,
@@ -773,7 +773,6 @@ export component ExportSheet inherits Rectangle {
                         // What Export would send, kept to be sent later.
                         queue-add-button := PanelButton {
                             text: @tr("Add to queue");
-                            enabled: root.export-tree-count == 0 || root.can-submit;
                             clicked => { root.export-open = false; root.submit(false); }
                         }
                     }
