@@ -1264,6 +1264,13 @@ fn the_name_line_is_the_first_frame_s_file_under_the_pattern() {
     state.borrow_mut().work.export_last_folder = None;
     assert_eq!(line(), "101.greycard.png");
 
+    // The frame's title, and the file's name for one it has not got.
+    app.set_export_name("{title}".into());
+    assert_eq!(line(), "IMG_0002.greycard.png");
+    assert!(!app.invoke_export_name_refused(app.get_export_name()));
+    state.borrow_mut().sidecars[2].meta.title = "Dusk".into();
+    assert_eq!(line(), "Dusk.greycard.png");
+
     // A pattern that names no file: the frame's own name, flagged.
     app.set_export_name("{name}-{lens}".into());
     assert_eq!(line(), "IMG_0002.greycard.png");
@@ -1319,6 +1326,10 @@ fn a_set_is_written_under_the_name_pattern() {
     send("shoot {seq:7}-{name}", &["shoot 7-a.jpg", "shoot 8-b.jpg"]);
     send("shoot", &["shoot.jpg", "shoot-1.jpg"]);
     send("{nmae}", &["a.jpg", "b.jpg"]);
+    // Neither has a title, then one does.
+    send("{title}", &["a.jpg", "b.jpg"]);
+    state.borrow_mut().sidecars[1].meta.title = "Dusk".into();
+    send("{title} {seq:40}", &["a 40.jpg", "Dusk 41.jpg"]);
     crate::testing::remove_scratch(state, &dir);
 }
 

@@ -236,6 +236,7 @@ pattern, text with these tokens in it:
 | `{date:%Y%m%d}` | the day by `%Y`, `%y`, `%m`, and `%d` (`%%` for a `%`): `20261031` |
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
+| `{title}` | the frame's **Title** from METADATA, or the original file name for a frame without one |
 
 So `Trip {date} {seq}` names a set of twelve `Trip 2026-10-31 01.jpg`
 to `Trip 2026-10-31 12.jpg`. The day is the capture time with any
@@ -258,6 +259,12 @@ This extra read can slow naming, especially for files on a network drive.
 `{total}` counts the batch when it is queued, including any frames later
 skipped or not written. Each queued batch has its own total. Use
 `({seq} of {total})` to number an export set, such as `(01 of 12)`.
+
+A frame with no title has its original file name in the title's place:
+`{date}_{title}` writes `2026-10-31_Dusk.jpg` for a frame titled Dusk and
+`2026-10-31_IMG_0001.jpg` for one with no title. Frames that share a
+title are numbered: `Dusk.jpg`, `Dusk-1.jpg`. A title too long for a file
+name is cut, and the rest of the pattern is kept.
 
 A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,

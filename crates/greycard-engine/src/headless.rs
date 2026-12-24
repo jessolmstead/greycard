@@ -545,11 +545,18 @@ pub fn plan(
         // Each file named by the sheet's Name, as the window names it;
         // no window here, so a shot is read from each file.
         let shots = export_name::wants_shot(&sheet.name);
+        let titles = export_name::wants_title(&sheet.name);
         let shifted: Vec<_> = frames
             .iter()
-            .map(|f| {
+            .zip(&sidecars)
+            .map(|(f, sidecar)| {
                 let shot = shots.then(|| export_name::read_shot(&f.source));
-                (f.source.clone(), shot, f.time_shift)
+                let title = if titles {
+                    sidecar.meta.title.clone()
+                } else {
+                    String::new()
+                };
+                (f.source.clone(), shot, f.time_shift, title)
             })
             .collect();
         let (stems, problem) = export_name::stems(&sheet.name, &shifted);
@@ -1585,6 +1592,37 @@ mod tests {
         assert_eq!(gps_of(&bare), None, "Metadata None");
         let bytes = std::fs::read(&bare).unwrap();
         assert!(!bytes.windows(4).any(|w| w == b"Exif"), "no EXIF at all");
+    }
+
+    /// `{title}` is each frame's own sidecar's: the plan pairs them by
+    /// place. With sidecars off no frame has a title.
+    #[test]
+    fn a_title_in_the_name_is_the_frame_s_own_sidecar_s() {
+        let scratch = Scratch::new("title");
+        let sources = ["a.dng", "b.dng", "c.dng"].map(|f| scratch.0.join(f));
+        for source in &sources {
+            dng(source, 96, 64);
+        }
+        for (source, title) in [(&sources[0], "Dawn"), (&sources[2], "Dusk")] {
+            let mut sidecar = Sidecar::default();
+            sidecar.meta.title = title.into();
+            sidecar
+                .save_unchecked(source, greycard_edit::Placement::Beside)
+                .unwrap();
+        }
+        let out = scratch.0.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let mut remembered = Shared::default();
+        remembered.export.name = "{title}".into();
+        let mut req = to(&[&sources[0], &sources[1], &sources[2]], &out);
+        let named = |req: &Request| -> Vec<PathBuf> {
+            let planned = plan(req, &remembered, None, None).unwrap();
+            planned.frames.into_iter().map(|f| f.out).collect()
+        };
+        let at = |names: [&str; 3]| names.map(|n| out.join(n));
+        assert_eq!(named(&req), at(["Dawn.jpg", "b.jpg", "Dusk.jpg"]));
+        req.no_sidecars = true;
+        assert_eq!(named(&req), at(["a.jpg", "b.jpg", "c.jpg"]));
     }
 
     /// Under the sidecar's own edit the export is noted in the

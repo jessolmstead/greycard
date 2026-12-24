@@ -2686,14 +2686,16 @@ fn shot_of(
 }
 
 /// What the Name `pattern` needs of each of `sources`, in order: its
-/// shot when the pattern [`export_name::wants_shot`], and its capture
-/// time's shift when it [`export_name::wants_date`]. Nothing is looked
-/// up for a pattern without a date token or `{camera}`.
+/// shot when the pattern [`export_name::wants_shot`], its capture
+/// time's shift when it [`export_name::wants_date`], and its title when
+/// it [`export_name::wants_title`]. Nothing is looked up for a pattern
+/// without a date token, `{camera}`, or `{title}`.
 fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name::Frame> {
     let (shots, date) = (
         export_name::wants_shot(pattern),
         export_name::wants_date(pattern),
     );
+    let titles = export_name::wants_title(pattern);
     let files: HashMap<&Path, usize> = if shots {
         st.files
             .iter()
@@ -2713,7 +2715,12 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
                 _ if date => time_shift_of(st, source),
                 _ => 0,
             };
-            (source.to_path_buf(), shot, shift)
+            let title = if titles {
+                frame_sidecar(st, source).meta.title.clone()
+            } else {
+                String::new()
+            };
+            (source.to_path_buf(), shot, shift, title)
         })
         .collect()
 }
@@ -3024,13 +3031,14 @@ pub(crate) fn name_example(st: &State, pattern: &str, typed: &str, format: &str)
     let Some(source) = st.path_at(c) else {
         return String::new();
     };
-    let (_, shot, shift) = name_frames(st, &[source.as_path()], pattern).remove(0);
+    let (_, shot, shift, title) = name_frames(st, &[source.as_path()], pattern).remove(0);
     // A pattern that names no file: the frame's own name.
     let stems: Vec<String> = export_name::stem(
         pattern,
         source,
         shot.as_ref(),
         shift,
+        &title,
         1,
         chosen.len().max(1),
     )

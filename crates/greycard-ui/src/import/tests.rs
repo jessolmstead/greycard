@@ -68,7 +68,7 @@ fn time_tokens_read_a_raws_fractional_capture_time() {
     );
     let shot = crate::export_name::read_shot(&raw);
     assert_eq!(
-        crate::export_name::stem(pattern, &raw, Some(&shot), 0, 1, 1).unwrap(),
+        crate::export_name::stem(pattern, &raw, Some(&shot), 0, "", 1, 1).unwrap(),
         "153239-420"
     );
     greycard_render::testing::remove_dir_retry(&root);
