@@ -25,6 +25,8 @@ export component TipArea inherits TouchArea {
                 root.absolute-position.y - 2px);
         }
     }
+    /// The pointer over it, and out of it, for a bar that peeks.
+    callback hovered(bool);
     /// A press of any button, after the tip is taken down.
     callback down(PointerEvent);
     /// A release of any button.
@@ -32,7 +34,10 @@ export component TipArea inherits TouchArea {
     /// A press that ends with no release: the grab lost (the window
     /// left, another took the pointer).
     callback canceled();
-    changed has-hover => { if (!root.has-hover) { root.untip(); } }
+    changed has-hover => {
+        root.hovered(root.has-hover);
+        if (!root.has-hover) { root.untip(); }
+    }
     // Words taken away while up (the control gone quiet): the tip too.
     changed words => { if (root.words == "") { root.untip(); } }
     pointer-event(e) => {

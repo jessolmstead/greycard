@@ -32,26 +32,22 @@ pub(crate) struct Kept {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) top: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) modules: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tools: bool,
 }
 
 impl Kept {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.left && !self.right && !self.top && !self.modules && !self.tools
+        !self.left && !self.right && !self.top && !self.tools
     }
 }
 
-/// Hidden state for the top bar and side strips, and Tab's memory,
+/// Hidden state for the top bar and the tool strip, and Tab's memory,
 /// saved per workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Bars {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) top: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) modules: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tools: bool,
     #[serde(skip_serializing_if = "Kept::is_empty")]
@@ -60,7 +56,7 @@ pub(crate) struct Bars {
 
 impl Bars {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.top && !self.modules && !self.tools && self.kept.is_empty()
+        !self.top && !self.tools && self.kept.is_empty()
     }
 }
 

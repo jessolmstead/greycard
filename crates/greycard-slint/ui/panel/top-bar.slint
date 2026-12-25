@@ -1,16 +1,19 @@
-// Top bar across the window above the strips and body. On the left are
-// back and forward buttons for screen history (`panel::visited`), with
-// back aligned above the module strip and each dimmed when unavailable.
-// On the right, in order, are running jobs (what they are doing in
-// words, then the ring of how far they have got), Export with its menu,
-// a rule, a newer release while there is one, and the Help menu. The
-// jobs' list and Export's menu open under the bar on a click.
+// Top bar across the window above the panels and body. On the left are
+// back and forward buttons for screen history (`panel::visited`), each
+// dimmed when unavailable, and in the middle the workspace switch:
+// Library and Develop (`sidebars.rs`), lit for the one showing. On the
+// right, in order, are running jobs (what they are doing in words, then
+// the ring of how far they have got), Export with its menu, a rule, a
+// newer release while there is one, the Help menu, and the button that
+// puts the bar away. The jobs' list and Export's menu open under the
+// bar on a click.
 
 import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { JobRow } from "../structs.slint";
+import { JobRow, SidebarEntry } from "../structs.slint";
 import { ExportMenuState } from "../stores/export-menu.slint";
 import { PanelButton } from "../kit/button.slint";
+import { TipArea } from "../kit/tip.slint";
 import { ScrollPane } from "../kit/scroll.slint";
 import { StripIcon, StripCard } from "sidebars.slint";
 import { Ring, JobLine } from "jobs.slint";
@@ -169,6 +172,18 @@ export component TopBar inherits Rectangle {
             help-menu.open(0, 0);
         }
     }
+    /// The bar's own band was pressed: it hides, or keeps itself if it
+    /// is only peeking.
+    callback hide-asked();
+    /// The pointer over the bar, for a peek to stay.
+    callback hold(bool);
+    /// The workspace showing ("library" or "develop"), for the switch's
+    /// lit button.
+    in property <string> workspace;
+    /// The workspace switch's entries, in `sidebars.rs` order.
+    in property <[SidebarEntry]> modules;
+    /// A workspace chosen from the switch.
+    callback workspace-chosen(string);
     /// Version string of a newer release, or "" when none is available.
     in property <string> update-version;
     callback update-open();
@@ -178,16 +193,66 @@ export component TopBar inherits Rectangle {
     accessible-role: groupbox;
     // Top bar landmark for screen readers
     accessible-label: @tr("Top bar");
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.border;
+    // The pointer's own, under the buttons: it asks nothing, it only
+    // says when a peek may stay. Where it starts is the window's, from
+    // the handle's ground down, so the handle's own stays within reach
+    // while the bar only peeks.
+    in property <length> hold-from: 0px;
+    hold := TipArea {
+        words: "";
+        y: root.hold-from;
+        width: parent.width;
+        height: parent.height - root.hold-from;
+        hovered(h) => { root.hold(h); }
+    }
+    // The bar's close: the 6 px band along its bottom, under the
+    // buttons so their clicks stay theirs. The line brightens on
+    // hover, where the tip asks for F5.
+    border := Rectangle {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 6px;
+        line := Rectangle {
+            x: 0;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: border-touch.has-hover ? 2px : 1px;
+            background: border-touch.has-hover ? Theme.accent-text : Theme.border;
+            animate height, background { duration: Theme.quick; }
+        }
+        border-touch := TipArea {
+            words: @tr("Hide top bar");
+            accessible-role: button;
+            // Top bar's own band: a click puts the bar away, as F5 does
+            accessible-label: @tr("Hide top bar");
+            clicked => { root.hide-asked(); }
+        }
+    }
+    // The workspace switch, centered over the bar and under the two
+    // rows beside it, which take the pointer.
+    modules-row := Rectangle {
+        background: transparent;
+        accessible-role: groupbox;
+        // Top bar module switch landmark for screen readers
+        accessible-label: @tr("Modules");
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-1;
+            for e in root.modules: StripIcon {
+                y: (parent.height - self.height) / 2;
+                entry: e;
+                lit: e.id == root.workspace;
+                card-below: true;
+                chosen(id) => { root.workspace-chosen(id); }
+            }
+        }
     }
     HorizontalLayout {
         alignment: start;
-        // The first button sits above the module strip's column, as the
-        // last one at the right sits above the tool strip's.
-        padding-left: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        // The back button sits at the window's left edge, as the bar's
+        // close at the right sits above the tool strip's.
+        padding-left: Theme.space-2;
         spacing: Theme.space-1;
         back-button := StripIcon {
             y: (parent.height - self.height) / 2;
@@ -223,8 +288,9 @@ export component TopBar inherits Rectangle {
     }
     right-row := HorizontalLayout {
         alignment: end;
-        // Align the rightmost button's center with the right tool strip.
-        padding-right: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        // Align the rightmost button's center with the right tool
+        // strip: the bar's own close, which is `control-height-sm` wide.
+        padding-right: (Theme.sidebar-strip - Theme.control-height-sm) / 2;
         spacing: Theme.space-1;
         if root.jobs-any: jobs-button := JobsButton {
             y: (parent.height - self.height) / 2;

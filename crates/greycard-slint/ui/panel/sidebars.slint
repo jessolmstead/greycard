@@ -4,6 +4,7 @@
 import { Theme } from "../theme.slint";
 import { SidebarEntry } from "../structs.slint";
 import { ButtonKeys, Tips } from "../kit/globals.slint";
+import { TipArea } from "../kit/tip.slint";
 
 // Hover tooltip beside a strip icon: displays the label and shortcut key
 // after a short hover delay, positioned relative to the icon (`anchor-w`
@@ -205,13 +206,46 @@ export component SidebarStrip inherits Rectangle {
     in property <bool> right: false;
     in property <string> label;
     callback chosen(string);
+    /// A click on the strip's own band, hiding it.
+    callback band-chosen();
+    /// The pointer over the strip, for a peek to stay.
+    callback hold(bool);
+    /// The strip is only peeking: its edge's handle must stay free.
+    in property <bool> peeked: false;
     background: Theme.base;
     accessible-role: groupbox;
     accessible-label: root.label;
-    Rectangle {
-        x: root.right ? 0px : parent.width - 1px;
-        width: 1px;
-        background: Theme.border;
+    // The pointer's own, under the buttons and the band.
+    hold := TipArea {
+        x: 0px;
+        width: root.right
+            ? parent.width - (root.peeked ? Theme.edge-handle : 0px)
+            : 0px;
+        height: root.right ? parent.height : 0px;
+        words: "";
+        hovered(h) => { root.hold(h); }
+    }
+    // The strip's close: its own band along the edge it shares with the
+    // panels, under the buttons so their clicks stay theirs. The 1 px
+    // line brightens on hover, where the tip asks for F9.
+    if root.right: band := Rectangle {
+        x: 0px;
+        width: 6px;
+        height: parent.height;
+        band-touch := TipArea {
+            words: @tr("Hide tools");
+            accessible-role: button;
+            // Tool strip's own band: a click puts it away, as F9 does
+            accessible-label: @tr("Hide tools");
+            clicked => { root.band-chosen(); }
+        }
+        line := Rectangle {
+            x: 0px;
+            width: 1px;
+            height: parent.height;
+            background: band-touch.has-hover ? Theme.accent-text : Theme.border;
+            animate background { duration: Theme.quick; }
+        }
     }
     VerticalLayout {
         padding-top: Theme.space-2;

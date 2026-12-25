@@ -210,6 +210,13 @@ impl slint::winit_030::CustomApplicationHandler for Handler {
         event: &slint::winit_030::winit::event::WindowEvent,
     ) -> slint::winit_030::EventResult {
         self.follow.window_event(winit_window, slint_window, event);
+        // A pointer's move is the ground truth of the hand: whatever a
+        // hidden bar's own shape said, the guard for it yields.
+        if matches!(event, slint::winit_030::winit::event::WindowEvent::CursorMoved { .. })
+            && let Some(app) = self.slot.borrow().as_ref().and_then(|w| w.upgrade())
+        {
+            app.invoke_peek_guard_off();
+        }
         if let slint::winit_030::winit::event::WindowEvent::MouseWheel { delta, .. } = event {
             let pixels = matches!(
                 delta,
@@ -223,7 +230,8 @@ impl slint::winit_030::CustomApplicationHandler for Handler {
         if let (Some(w), slint::winit_030::winit::event::WindowEvent::Resized(_)) =
             (winit_window, event)
         {
-            full_screen::resized(w.fullscreen().is_some());
+            let app = self.slot.borrow().as_ref().and_then(|w| w.upgrade());
+            full_screen::resized(app.as_ref(), w.fullscreen().is_some());
         }
         use slint::winit_030::winit::event::WindowEvent as E;
         let main = |slint_window: &slint::Window| {
@@ -274,7 +282,7 @@ impl slint::winit_030::CustomApplicationHandler for Handler {
             let app = self.slot.borrow().clone();
             slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                 if let Some(app) = app.and_then(|w| w.upgrade()) {
-                    full_screen::reopen(app.window(), maximized);
+                    full_screen::reopen(&app, maximized);
                 }
             });
         }
