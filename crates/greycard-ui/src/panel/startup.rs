@@ -363,7 +363,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         slint::BackendSelector::new()
             .require_wgpu_30(config)
             .with_winit_custom_application_handler(fit)
-            .with_winit_window_attributes_hook(opaque_window)
+            .with_winit_window_attributes_hook(|a| {
+                crate::window_fit::title_bar::attributes(opaque_window(a))
+            })
             .select()
             .map(|()| fit_slot)
     };

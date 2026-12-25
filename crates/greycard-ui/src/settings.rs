@@ -2180,6 +2180,7 @@ mod tests {
                         height: 2160,
                     }),
                     full_screen: true,
+                    title_inside: true,
                 },
             )]
             .into(),

@@ -1,6 +1,7 @@
 // Top bar across the window above the strips and body. On the left are
 // back and forward buttons for screen history (`panel::visited`), with
-// back aligned above the module strip and each dimmed when unavailable.
+// back aligned above the module strip, or after the window's own
+// buttons on a Mac, and each dimmed when unavailable.
 // On the right, in order, are running jobs (what they are doing in
 // words, then the ring of how far they have got), Export with its menu,
 // a rule, a newer release while there is one, and the Help menu. The
@@ -173,6 +174,14 @@ export component TopBar inherits Rectangle {
     callback update-open();
     callback update-dismissed();
 
+    /// How far in from the left the Mac's window buttons reach, the bar
+    /// being in the title bar there; 0 where they are not over it.
+    in property <length> title-buttons: 0px;
+    /// Whether the pointer is on the bar with no control under it, and
+    /// a press there.
+    out property <bool> ground-hovered: ground.has-hover;
+    callback ground-pressed();
+
     background: Theme.base;
     accessible-role: groupbox;
     // Top bar landmark for screen readers
@@ -182,11 +191,19 @@ export component TopBar inherits Rectangle {
         height: 1px;
         background: Theme.border;
     }
+    // Under the buttons, which take the pointer from it.
+    ground := TouchArea {
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) { root.ground-pressed(); }
+        }
+    }
     HorizontalLayout {
         alignment: start;
         // The first button sits above the module strip's column, as the
-        // last one at the right sits above the tool strip's.
-        padding-left: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        // last one at the right sits above the tool strip's; or after
+        // the Mac's window buttons, where they are over the bar.
+        padding-left: root.title-buttons > 0px ? root.title-buttons + Theme.space-2
+            : (Theme.sidebar-strip - Theme.strip-button) / 2;
         spacing: Theme.space-1;
         back-button := StripIcon {
             y: (parent.height - self.height) / 2;

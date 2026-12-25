@@ -1263,6 +1263,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::title_bar::install(app);
     window_fit::menu_bar::install(app, &state);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);

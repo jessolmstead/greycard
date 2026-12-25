@@ -4410,7 +4410,24 @@ export component App inherits Window {
     out property <length> edge-r: root.lightbox ? 0px : root.tools-hidden ? Theme.edge-handle : Theme.sidebar-strip;
     /// Top bar height, or its handle's while it is hidden; the side
     /// strips and body start below it.
-    out property <length> top-h: root.lightbox ? 0px : root.top-hidden ? Theme.edge-handle : Theme.top-bar;
+    out property <length> top-h: root.lightbox ? root.title-h
+        : root.top-hidden ? max(root.title-h, Theme.edge-handle)
+        : max(Theme.top-bar, root.title-h);
+    /// The Mac's title bar, which the content runs under: its height,
+    /// and how far in from the left its three buttons reach. Set by
+    /// Rust (`window_fit::title_bar`); 0 in full screen and on the
+    /// other systems, whose title bar is outside the content.
+    in property <length> title-h: 0px;
+    in property <length> title-buttons: 0px;
+    /// Whether the top bar is in the title bar. Without it (put away,
+    /// or in the lightbox) the title bar keeps a strip of its own.
+    out property <bool> title-has-bar: !root.lightbox && !root.top-hidden;
+    changed title-has-bar => { root.title-bar-changed(); }
+    callback title-bar-changed();
+    /// Whether the pointer is on the title bar with no control under
+    /// it, where a press moves the window.
+    out property <bool> title-held: root.title-h > 0px && (root.sheet-open() ? sheet-title.has-hover
+        : root.title-has-bar ? top-bar.ground-hovered : title-strip-ta.has-hover);
     /// Height of the stacking banner row at the top of the center view.
     out property <length> banner-h: root.gpu-banner ? Theme.banner : 0px;
     /// What Tab put away and will bring back. Rust holds the rule
@@ -9430,14 +9447,33 @@ export component App inherits Window {
         lit: root.tool-lit;
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }
-    // The top bar put away by hand: its handle across the window's top,
-    // with a 60 × 3 px jobs bar at its right end while work is running
-    // or has failed.
-    if root.top-hidden && !root.lightbox: top-handle := EdgeStrip {
+    // The Mac's title bar while the top bar is not in it.
+    title-strip := Rectangle {
         x: 0;
         y: 0;
         width: root.width;
-        height: Theme.edge-handle;
+        height: root.title-has-bar ? 0px : root.title-h;
+        background: Theme.base;
+        if root.top-hidden && !root.lightbox: Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
+        }
+        title-strip-ta := TouchArea {
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.down) { keys.focus(); }
+            }
+        }
+    }
+    // The top bar put away by hand: its handle across the window's top,
+    // with a 60 × 3 px jobs bar at its right end while work is running
+    // or has failed. In the Mac's title bar it is the middle of it, and
+    // the window moves by the rest.
+    if root.top-hidden && !root.lightbox: top-handle := EdgeStrip {
+        x: (root.width - self.width) / 2;
+        y: 0;
+        width: root.title-h > 0px ? min(200px, root.width) : root.width;
+        height: root.top-h;
         edge: "top";
         inner-border: true;
         // View menu
@@ -9471,6 +9507,8 @@ export component App inherits Window {
         visible: !root.lightbox && !root.top-hidden;
         width: root.width;
         height: root.top-h;
+        title-buttons: root.title-buttons;
+        ground-pressed => { keys.focus(); }
         jobs: root.jobs;
         jobs-running: root.jobs-running;
         jobs-failed: root.jobs-failed;
@@ -10279,6 +10317,15 @@ export component App inherits Window {
         open <=> root.keys-open;
         rows: root.keys-rows;
         searched(t) => { root.keys-searched(t); }
+    }
+
+    // The Mac's title bar over a sheet's shade, so the window still
+    // moves by it: no lower than the room the sheets leave at the top.
+    sheet-title := TouchArea {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.sheet-open() ? min(root.title-h, Theme.space-5) : 0px;
     }
 
     // The far end of the sheets' ring (`sheet-before`).
