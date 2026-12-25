@@ -12,9 +12,9 @@ import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // the Rust side's tests.
 export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
+import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
-export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
+export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
@@ -3371,6 +3371,11 @@ export component App inherits Window {
     in property <color> clip-highlights-mark;
     in-out property <bool> warn-shadows;
     in-out property <bool> warn-highlights;
+    /// Forwarded from `SliderHold.showing` so the viewport redraws when
+    /// the Alt overlay changes.
+    out property <AltView> alt-view: SliderHold.showing;
+    callback alt-view-changed();
+    changed alt-view => { root.alt-view-changed(); }
     callback warn-changed();
     // Focus peaking over the picture in the Loupe (Shift+J).
     in-out property <bool> peaking;
@@ -4685,7 +4690,7 @@ export component App inherits Window {
     /// any other key or modifier cancels the tap.
     function alt-tap-pressed(e: KeyEvent) {
         if (e.text == Key.Alt && !e.modifiers.control && !e.modifiers.shift && !e.modifiers.meta) {
-            if (!e.repeat && keys.has-focus && root.menu-bar-hideable
+            if (!e.repeat && keys.has-focus && !SliderHold.held && root.menu-bar-hideable
                     && !root.menu-bar-shown && root.bar-free) {
                 root.alt-armed = true;
                 alt-peek-limit.stop();
@@ -5776,14 +5781,16 @@ export component App inherits Window {
                 alt-peek-limit.stop();
             }
             // A key let go of elsewhere is never heard here.
+            if (reason == FocusReason.window-activation) {
+                HeldKeys.heard({ alt: false, control: false, shift: false, meta: false });
+            }
             root.hand-key = false;
             root.shift-held = false;
         }
         focus-gained(reason) => { root.menu-up = false; }
         key-released(e) => {
             root.shift-held = e.modifiers.shift;
-            HeldKeys.modifiers = e.modifiers;
-            HeldKeys.count += 1;
+            HeldKeys.heard(e.modifiers);
             if (root.alt-tap-released(e)) { return accept; }
             return root.hand-let-go(e.text) ? accept : reject;
         }
@@ -5791,8 +5798,7 @@ export component App inherits Window {
             // Not a key a focused slider passed on: its release stays
             // with the slider and would never let go of the hand.
             if (keys.has-focus) { root.shift-held = e.modifiers.shift; }
-            HeldKeys.modifiers = e.modifiers;
-            HeldKeys.count += 1;
+            HeldKeys.heard(e.modifiers);
             // A key takes the hover text down, as it does a tooltip: a
             // row or a panel the key removes never hears the pointer go.
             root.tip-text = "";
@@ -6940,6 +6946,16 @@ export component App inherits Window {
                         warn-shadows <=> root.warn-shadows;
                         warn-highlights <=> root.warn-highlights;
                         warn-changed => { root.warn-changed(); }
+                        exposure <=> root.exposure;
+                        highlights <=> root.highlights;
+                        shadows <=> root.shadows;
+                        whites <=> root.whites;
+                        blacks <=> root.blacks;
+                        // RGB histogram dragging only applies to whole-frame LIGHT edits.
+                        light-draggable: root.develop-view && root.selected >= 0
+                            && root.shown-tab == "Develop" && root.target == 0
+                            && root.light-enabled;
+                        light-dragged => { root.view-changed(); }
                         can-undo: root.can-undo && !root.frozen;
                         can-redo: root.can-redo && !root.frozen;
                         undo => { root.undo-edit(); }

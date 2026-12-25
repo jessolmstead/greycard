@@ -600,6 +600,12 @@ pub(crate) const TABLE: &[Group] = &[
                     "Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer"
                 ),
             ),
+            shown(
+                &[],
+                "Alt+drag",
+                // Keys sheet: Alt held on a tone slider, Dehaze, or the histogram
+                marked::tr!("On a tone slider, Dehaze, or the histogram, show what clips"),
+            ),
             shown(&[], ", .", marked::tr!("The previous or the next slider")),
             shown(
                 &[],
@@ -785,8 +791,8 @@ const LOUPE: View = View {
 
 /// A line's own keys in the window's words: two chords either of
 /// which does it joined by "or", the chords as they are; a click's
-/// chord, the wheel's, or the side buttons' with the word after it;
-/// the rest translated as one.
+/// chord, a drag's, the wheel's, or the side buttons' with the word
+/// after it; the rest translated as one.
 fn shown_words(s: &str) -> String {
     if let Some((a, b)) = s.split_once(" or ") {
         // Keys sheet: two keys that do the same
@@ -795,6 +801,8 @@ fn shown_words(s: &str) -> String {
     match s.rsplit_once('+') {
         // The pointer's word, after its chord: "Ctrl+click".
         Some((mods, "click")) => format!("{mods}+{}", tr!("click")),
+        // A drag's word, after its chord: "Alt+drag".
+        Some((mods, "drag")) => format!("{mods}+{}", tr!("drag")),
         // The mouse wheel's word, after its chord: "Alt+wheel".
         Some((mods, "wheel")) => format!("{mods}+{}", tr!("wheel")),
         // A mouse's back and forward buttons, after a chord.

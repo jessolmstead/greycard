@@ -2809,6 +2809,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
         let app_weak = app.as_weak();
+        app.on_alt_view_changed(move || {
+            if let Some(app) = app_weak.upgrade() {
+                app.window().request_redraw();
+            }
+        });
+        let app_weak = app.as_weak();
         app.on_proof_changed(move || {
             if let Some(app) = app_weak.upgrade() {
                 app.window().request_redraw();

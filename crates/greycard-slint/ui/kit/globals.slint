@@ -170,6 +170,10 @@ export global SliderKeys {
     in-out property <string> let-go-text;
 }
 
+/// Overlay shown over the picture while holding a control with Alt down:
+/// clipped channels at one end, or a sharpening mask.
+export enum AltView { none, highlights, shadows, sharpen-mask, output-sharpen-mask }
+
 // A develop slider held under the pointer, for the history: the
 // panel's rest records no step while one is held, and `released`,
 // called as the pointer lets go (by the slider, or by the window's
@@ -177,7 +181,17 @@ export global SliderKeys {
 // rest over from there.
 export global SliderHold {
     in-out property <bool> held: false;
+    /// Overlay the held control wants while Alt is down, set by `hold`.
+    out property <AltView> shows;
+    /// Overlay currently on screen. Tied to `held` so it clears if the
+    /// control disappears, such as on a tab switch.
+    out property <AltView> showing: self.held && HeldKeys.modifiers.alt ? self.shows : AltView.none;
     callback released();
+    /// Starts a hold, with the overlay Alt shows during it.
+    public function hold(shows: AltView) {
+        self.shows = shows;
+        self.held = true;
+    }
 }
 
 // The reading of typed numbers, one place for every field: the Rust
@@ -251,9 +265,13 @@ export global BrushFeather {
 }
 
 // The keys as the window's own last saw them, counted up at each that
-// goes down or up: for a held press (`CurveEditor`) that follows them,
-// which the window's keys cannot reach otherwise.
+// goes down or up: for a held press (`CurveEditor`, `SliderHold`) that
+// follows them, which the window's keys cannot reach otherwise.
 export global HeldKeys {
     in-out property <int> count: 0;
     in-out property <KeyboardModifiers> modifiers;
+    public function heard(modifiers: KeyboardModifiers) {
+        self.modifiers = modifiers;
+        self.count += 1;
+    }
 }
