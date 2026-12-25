@@ -534,6 +534,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The palette the window was left in, the user's under a capture
     // too, as the system's scale is.
     app.set_theme(settings::theme_named(&remembered.theme).into());
+    // Where the workspace switch lives, and with it the strip.
+    let in_the_top = settings::switch_named(&remembered.workspace_switch) == "Top bar";
+    app.set_switch_in_bar(in_the_top);
+    app.set_switch(settings::switch_named(&remembered.workspace_switch).into());
     app.set_scroll_bars(settings::scroll_bars_named(&remembered.scroll_bars).into());
     app.set_double_click(settings::named(&settings::DOUBLE_CLICK, &remembered.double_click).into());
     app.set_library_return(
@@ -2830,6 +2834,7 @@ fn merged(
         ui_scale,
         keys,
         settings_category,
+        workspace_switch,
         theme,
         scroll_bars,
         double_click,
@@ -2936,6 +2941,7 @@ fn merged(
     settings.ui_scale = ui_scale;
     settings.keys = keys;
     settings.settings_category = settings_category;
+    settings.workspace_switch = workspace_switch;
     settings.theme = theme;
     settings.scroll_bars = scroll_bars;
     settings.double_click = double_click;
@@ -3426,6 +3432,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         keys: Default::default(),
         // Written as the Settings sheet's category is chosen.
         settings_category: String::new(),
+        // Written as the Settings sheet's workspace switch row changes.
+        workspace_switch: String::new(),
         // Written as the Settings sheet's theme is chosen.
         theme: String::new(),
         // Written as the Settings sheet's scroll bar rows are chosen.

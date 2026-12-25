@@ -973,6 +973,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::info!("theme {name}");
         });
     }
+    // Where the module switch lives, in force at once: the strip is
+    // there when the row calls for it.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_switch_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = settings::switch_named(&app.get_switch());
+            app.set_switch(name.into());
+            app.set_switch_in_bar(name == "Top bar");
+            keep(&state.borrow(), |s| s.workspace_switch = name.into());
+            tracing::info!("the module switch: {name}");
+        });
+    }
     // The language, kept as it is chosen and in force from the next
     // start, as the row says.
     {

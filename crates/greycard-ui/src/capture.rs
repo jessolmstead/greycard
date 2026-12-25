@@ -517,6 +517,31 @@ fn sample_jobs(app: &App) {
 /// state is borrowed.
 pub(crate) static SNAPSHOT_KEYS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// A key as `--keys` names it, as the window's text: the arrows, Enter,
+/// Escape, Tab, Home, End and the function keys by name, anything else
+/// itself. A chord's key is named the same way after its last `+`.
+fn key_text(name: &str) -> slint::SharedString {
+    use slint::platform::Key;
+    match name {
+        "down" => Key::DownArrow.into(),
+        "up" => Key::UpArrow.into(),
+        "left" => Key::LeftArrow.into(),
+        "right" => Key::RightArrow.into(),
+        "enter" => Key::Return.into(),
+        "esc" => Key::Escape.into(),
+        "tab" => Key::Tab.into(),
+        "home" => Key::Home.into(),
+        "end" => Key::End.into(),
+        "f5" => Key::F5.into(),
+        "f6" => Key::F6.into(),
+        "f7" => Key::F7.into(),
+        "f8" => Key::F8.into(),
+        "f9" => Key::F9.into(),
+        "f11" => Key::F11.into(),
+        other => other.into(),
+    }
+}
+
 /// `then`, once no learned mask and no part's people are being waited
 /// on (or after `tries` looks a fifth of a second apart), and half a
 /// second later, for the frame that shows what came.
@@ -681,24 +706,36 @@ pub(crate) fn schedule_snapshot(
                         }
                         return;
                     }
-                    let text: slint::SharedString = match key.as_str() {
-                        "down" => Key::DownArrow.into(),
-                        "up" => Key::UpArrow.into(),
-                        "left" => Key::LeftArrow.into(),
-                        "right" => Key::RightArrow.into(),
-                        "enter" => Key::Return.into(),
-                        "esc" => Key::Escape.into(),
-                        "tab" => Key::Tab.into(),
-                        "home" => Key::Home.into(),
-                        "end" => Key::End.into(),
-                        "f5" => Key::F5.into(),
-                        "f6" => Key::F6.into(),
-                        "f7" => Key::F7.into(),
-                        "f8" => Key::F8.into(),
-                        "f9" => Key::F9.into(),
-                        "f11" => Key::F11.into(),
-                        other => other.into(),
-                    };
+                    // A chord, as "ctrl+shift+f": the modifiers held
+                    // around the key. Any other name is a key of its own.
+                    if let Some((mods, key_name)) = key.rsplit_once('+') {
+                        let held: Vec<Key> = mods
+                            .split('+')
+                            .map(|m| match m {
+                                "ctrl" => Some(Key::Control),
+                                "shift" => Some(Key::Shift),
+                                "alt" => Some(Key::Alt),
+                                "meta" | "cmd" => Some(Key::Meta),
+                                _ => None,
+                            })
+                            .collect::<Option<Vec<Key>>>()
+                            .unwrap_or_default();
+                        if !held.is_empty() {
+                            tracing::info!("keys: {key}");
+                            let text = key_text(key_name);
+                            let w = app.window();
+                            for m in &held {
+                                w.dispatch_event(WindowEvent::KeyPressed { text: (*m).into() });
+                            }
+                            w.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                            w.dispatch_event(WindowEvent::KeyReleased { text });
+                            for m in held.iter().rev() {
+                                w.dispatch_event(WindowEvent::KeyReleased { text: (*m).into() });
+                            }
+                            return;
+                        }
+                    }
+                    let text: slint::SharedString = key_text(&key);
                     tracing::info!("keys: {key}");
                     app.window()
                         .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });

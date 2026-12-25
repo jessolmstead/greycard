@@ -1,17 +1,16 @@
-// Top bar across the window above the strips and body. On the left are
-// back and forward buttons for screen history (`panel::visited`), with
-// back aligned above the module strip, or after the window's own
-// buttons on a Mac, and each dimmed when unavailable.
-// On the right, in order, are running jobs (what they are doing in
-// words, then the ring of how far they have got), Export with its menu,
-// a rule, a newer release while there is one, and the Help menu. The
-// jobs' list and Export's menu open under the bar on a click.
+// Top bar across the window above the strips and body, or a Mac's
+// title bar: its buttons at the left, then back and forward, the
+// workspace switch in the middle, the rest at the right, and the band
+// along the bar's bottom. On a Mac without the bar the title bar is
+// behind, and the middle there peeks it. The jobs' list and Export's
+// menu open under the bar on a click.
 
 import { PopMenu, PopItem, PopLine, PopSub, PopHead } from "../kit/menu.slint";
-import { Theme } from "../theme.slint";
-import { JobRow } from "../structs.slint";
+import { Motion, Theme } from "../theme.slint";
+import { JobRow, SidebarEntry } from "../structs.slint";
 import { ExportMenuState } from "../stores/export-menu.slint";
 import { PanelButton } from "../kit/button.slint";
+import { TipArea } from "../kit/tip.slint";
 import { ScrollPane } from "../kit/scroll.slint";
 import { StripIcon, StripCard } from "sidebars.slint";
 import { Ring, JobLine } from "jobs.slint";
@@ -170,6 +169,18 @@ export component TopBar inherits Rectangle {
             help-menu.open(0, 0);
         }
     }
+    /// The bar's own band was pressed: it hides, or keeps itself if it
+    /// is only peeking.
+    callback hide-asked();
+    /// Whether the workspace switch lives in the bar's middle.
+    in property <bool> switch-in-bar: true;
+    /// The workspace showing ("library" or "develop"), for the switch's
+    /// lit button.
+    in property <string> workspace;
+    /// The workspace switch's entries, in `sidebars.rs` order.
+    in property <[SidebarEntry]> modules;
+    /// A workspace chosen from the switch.
+    callback workspace-chosen(string);
     /// Version string of a newer release, or "" when none is available.
     in property <string> update-version;
     callback update-open();
@@ -182,29 +193,84 @@ export component TopBar inherits Rectangle {
     /// a press there.
     out property <bool> ground-hovered: ground.has-hover;
     callback ground-pressed();
+    /// The pointer over the bar, for a peek to stay.
+    callback hold(bool);
+    // The bar's controls above the ground take the pointer from it, so
+    // the hold the peek keeps by is a level: the ground's own, or any
+    // control's. A control says what it has (`over-h`), and the keep
+    // reads both, whatever the order their calls ran in.
+    in-out property <bool> control-hovered: false;
+    function update-hold() {
+        root.hold(root.ground-hovered || root.control-hovered);
+    }
+    changed control-hovered => { root.update-hold(); }
+    changed ground-hovered => { root.update-hold(); }
 
     background: Theme.base;
     accessible-role: groupbox;
     // Top bar landmark for screen readers
     accessible-label: @tr("Top bar");
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.border;
-    }
+
     // Under the buttons, which take the pointer from it.
     ground := TouchArea {
         pointer-event(e) => {
             if (e.kind == PointerEventKind.down) { root.ground-pressed(); }
         }
     }
+    // The workspace switch, centered over the bar: after the ground,
+    // so its icons take the pointer from it, as §1078's rows do. Gone
+    // when the switch is a strip of its own.
+    modules-row := Rectangle {
+        visible: root.switch-in-bar;
+        background: transparent;
+        accessible-role: groupbox;
+        // Top bar module switch landmark for screen readers
+        accessible-label: @tr("Modules");
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.space-1;
+            for e in root.modules: StripIcon {
+                y: (parent.height - self.height) / 2;
+                entry: e;
+                lit: e.id == root.workspace;
+                card-below: true;
+                hold(h) => { root.control-hovered = h; }
+                chosen(id) => { root.workspace-chosen(id); }
+            }
+        }
+    }
+    // The bar's close: the 6 px band along its bottom, over the
+    // window-move ground so its click is the band's. The line
+    // brightens on hover, where the tip asks for F5.
+    border := Rectangle {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 6px;
+        line := Rectangle {
+            x: 0;
+            y: parent.height - 1px;
+            width: parent.width;
+            height: border-touch.has-hover ? 2px : 1px;
+            background: border-touch.has-hover ? Theme.accent-text : Theme.border;
+            animate height, background { duration: Theme.quick; easing: Motion.glide; }
+        }
+        border-touch := TipArea {
+            words: @tr("Hide top bar");
+            accessible-role: button;
+            // Top bar's own band: a click puts the bar away, as F5 does
+            accessible-label: @tr("Hide top bar");
+            hovered(h) => { root.control-hovered = h; }
+            clicked => { root.hide-asked(); }
+        }
+    }
     HorizontalLayout {
         alignment: start;
-        // The first button sits above the module strip's column, as the
-        // last one at the right sits above the tool strip's; or after
-        // the Mac's window buttons, where they are over the bar.
+        // The back button sits after the Mac's own buttons where they
+        // are over the bar, above the strip's column when the switch is
+        // there, at the window's left edge otherwise.
         padding-left: root.title-buttons > 0px ? root.title-buttons + Theme.space-2
-            : (Theme.sidebar-strip - Theme.strip-button) / 2;
+            : root.switch-in-bar ? (Theme.sidebar-strip - Theme.strip-button) / 2 : Theme.space-2;
         spacing: Theme.space-1;
         back-button := StripIcon {
             y: (parent.height - self.height) / 2;
@@ -219,6 +285,7 @@ export component TopBar inherits Rectangle {
             card-below: true;
             card-start: true;
             enabled: root.back-on;
+            hold(h) => { root.control-hovered = h; }
             chosen => { root.visit(true); }
         }
         forward-button := StripIcon {
@@ -235,13 +302,15 @@ export component TopBar inherits Rectangle {
             card-below: true;
             card-start: true;
             enabled: root.forward-on;
+            hold(h) => { root.control-hovered = h; }
             chosen => { root.visit(false); }
         }
     }
     right-row := HorizontalLayout {
         alignment: end;
-        // Align the rightmost button's center with the right tool strip.
-        padding-right: (Theme.sidebar-strip - Theme.strip-button) / 2;
+        // Align the rightmost button's center with the right tool
+        // strip: the bar's own close, which is `control-height-sm` wide.
+        padding-right: (Theme.sidebar-strip - Theme.control-height-sm) / 2;
         spacing: Theme.space-1;
         if root.jobs-any: jobs-button := JobsButton {
             y: (parent.height - self.height) / 2;
@@ -270,6 +339,7 @@ export component TopBar inherits Rectangle {
             enabled: root.export-enabled;
             focusable: true;
             lit: export-menu.shown;
+            hold(h) => { root.control-hovered = h; }
             chosen => { root.export-show(); }
         }
         // Divider separating Export from Update and Help.
@@ -297,6 +367,7 @@ export component TopBar inherits Rectangle {
                 checkable: false;
                 card-below: true;
                 lit: update-list.is-open;
+                hold(h) => { root.control-hovered = h; }
                 chosen => { update-list.show(); }
             }
             Rectangle {
@@ -319,6 +390,7 @@ export component TopBar inherits Rectangle {
             checkable: false;
             spoken: @tr("Help menu");
             card-below: true;
+            hold(h) => { root.control-hovered = h; }
             chosen => {
                 root.help-opened();
                 help-menu.open(0, 0);

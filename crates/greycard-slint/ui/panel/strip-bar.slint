@@ -3,6 +3,7 @@
 
 import { PopMenu, PopItem, PopLine, PopSub } from "../kit/menu.slint";
 import { Theme, MenuFit, Motion } from "../theme.slint";
+import { TipArea } from "../kit/tip.slint";
 import { CollectionChip, FilterChip, RecentFolder } from "../structs.slint";
 import { IconButton } from "../kit/mod.slint";
 import { StripFilter } from "filter.slint";
@@ -23,6 +24,8 @@ export component StripBar inherits Rectangle {
     /// Active filename, used as the marks popover title for a single selection.
     in property <string> open-name;
 
+    /// The pointer over the strip's own ground, for a peek to stay.
+    callback held(bool);
     callback library-root-picked(string);
     callback collection-picked(string);
     callback recent-chosen(string);
@@ -33,6 +36,16 @@ export component StripBar inherits Rectangle {
     callback collapse-strip();
 
     background: Theme.base;
+    // The pointer's own, under the bar's controls: a peek on the strip
+    // stays while it is there.
+    hold := TipArea {
+        words: "";
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        hovered(h) => { root.held(h); }
+    }
     /// Maximum width reserved on each side for left-side text before
     /// collapsing the inline marks group into the compact Marks button.
     property <length> left-text-cap: 360px;

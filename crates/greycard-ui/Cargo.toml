@@ -191,7 +191,7 @@ windows-sys = { workspace = true, features = ["Win32_Devices_Display", "Win32_Fo
 # and the URLs it is handed. winit carries both already on the Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSGeometry", "NSString", "NSURL", "NSUserDefaults", "NSValue"] }
 # The displays' profiles from ColorSync (CoreGraphics), and their names
 # and work areas (NSScreen); the window's title bar (NSWindow,
 # NSToolbar). winit already carries all three on the Mac.

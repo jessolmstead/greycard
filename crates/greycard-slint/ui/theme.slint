@@ -457,4 +457,8 @@ export global Motion {
     out property <easing> glide: ease-out-quad;
     /// How long a rule or a control takes to fade in or out.
     out property <duration> fade: 300ms;
+    /// How long an edge's peek, or a hover's line, takes to slide in or
+    /// out: the viewport zoom's glide, at a step slower so the eye
+    /// follows the bar rather than the picture.
+    out property <duration> glide-time: 180ms;
 }
