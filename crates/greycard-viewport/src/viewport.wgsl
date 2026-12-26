@@ -1630,6 +1630,9 @@ fn shape_at(sh: Shape, uv: vec2<f32>, sample: vec3<f32>) -> f32 {
         // no layer, so it cannot sample the next shape's paint, and
         // its mode and its invert still act, as they do there.
         s = 0.0;
+    } else if (sh.kind == 8u) {
+        // The whole frame.
+        s = 1.0;
     } else if (sh.kind == 4u) {
         // High never under low; an edge at an end of the scale open.
         s = open_window(sample.x, sh.a.x, max(sh.a.y, sh.a.x), sh.a.z, sh.a.w);

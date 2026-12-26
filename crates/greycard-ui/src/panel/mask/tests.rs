@@ -2636,6 +2636,7 @@ fn the_shape_buttons_and_new_mask_each_appear_once() {
         "Object",
         "Luminance",
         "Color",
+        "Fill frame",
     ] {
         assert_eq!(buttons(label), 1, "{label} should appear once");
     }
@@ -4997,6 +4998,71 @@ fn the_last_shape_is_deleted_by_its_cross_and_one_undo_restores_it() {
     let st = state.borrow();
     assert_eq!(st.develop.edit.adjustments.len(), 1);
     assert_eq!(st.develop.edit.adjustments[0].mask.components.len(), 1);
+}
+
+/// Fill frame is in at its button's press, with nothing to draw: the
+/// mask is named for it and covers the picture to its corners. A brush
+/// stroke that subtracts cuts it, and undo takes the shape back out.
+#[test]
+fn a_fill_frame_is_added_at_once_and_a_brush_cuts_it() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    rest();
+    let covers = |points: &[[f32; 2]]| {
+        let mut st = state.borrow_mut();
+        let edit = st.develop.edit.clone();
+        let d = &mut st.develop;
+        let (locals, _) = bake_locals(&edit, &mut d.rasters, &mut d.learned, 0.5, None);
+        assert!(locals[0].enabled);
+        points
+            .iter()
+            .map(|p| locals[0].weight_sampled(p[0], p[1], None))
+            .collect::<Vec<_>>()
+    };
+    app.invoke_add_shape("Fill frame".into(), "Subtract".into());
+    rest();
+    assert_eq!(app.get_placing(), "", "nothing to place");
+    assert_eq!(app.get_component_kind(), "Fill frame");
+    {
+        let st = state.borrow();
+        let a = &st.develop.edit.adjustments[0];
+        assert_eq!(a.name, "Fill frame 1");
+        assert_eq!(a.mask.components.len(), 1);
+        assert_eq!(a.mask.components[0].mode, Mode::Add, "a first shape adds");
+    }
+    let corners = [[0.0, 0.0], [1.0, 0.0], [0.0, 0.5], [1.0, 0.5]];
+    assert_eq!(covers(&corners), [1.0; 4]);
+    {
+        let mut st = state.borrow_mut();
+        let mut stroke = Stroke::new(Op::Subtract, 0.1, 0.0, 1.0);
+        stroke.points = vec![[0.5, 0.25]];
+        let shapes = &mut st.develop.edit.adjustments[0].mask.components;
+        shapes.push(Component {
+            shape: Shape::Brush {
+                strokes: vec![stroke],
+            },
+            ..Default::default()
+        });
+    }
+    let (cut, kept) = {
+        let mut st = state.borrow_mut();
+        let edit = st.develop.edit.clone();
+        let d = &mut st.develop;
+        let (locals, _) = bake_locals(&edit, &mut d.rasters, &mut d.learned, 0.5, None);
+        let at = |u, v| locals[0].weight_sampled(u, v, None);
+        (at(0.5, 0.25), at(0.0, 0.0))
+    };
+    assert_eq!((cut, kept), (0.0, 1.0), "cut where it was painted");
+    state.borrow_mut().develop.edit.adjustments[0]
+        .mask
+        .components
+        .truncate(1);
+    app.invoke_undo();
+    let st = state.borrow();
+    assert!(st.develop.edit.adjustments[0].mask.components.is_empty());
 }
 
 /// A straightened frame opened with a linear chosen: before its

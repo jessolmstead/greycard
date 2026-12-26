@@ -576,7 +576,7 @@ fn a_copy_a_newer_build_saved_is_left_and_so_is_ours() {
     land_sent(&state, &app, &worker);
     let copy = nas.join("shoot").join("a.tif");
     let path = Sidecar::find(&copy).unwrap();
-    let newer = r#"{"floors": {"read": 10, "write": 39}, "current": {"version": 39, "light": {"exposure": -1.0}}, "saved": 99}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 40}, "current": {"version": 40, "light": {"exposure": -1.0}}, "saved": 99}"#;
     std::fs::write(&path, newer).unwrap();
     save(&state, 2.0);
     land_sent(&state, &app, &worker);

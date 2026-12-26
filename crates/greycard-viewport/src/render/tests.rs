@@ -1143,6 +1143,45 @@ fn the_shaders_refined_masks_are_the_cpus() {
     assert!(mean <= 0.5 / 255.0, "mean {mean}");
 }
 
+/// The whole frame on the GPU is the CPU's: alone, inverted, with a
+/// gradient taken from it, and refined.
+#[test]
+fn a_fill_frame_is_the_cpus() {
+    let image = field();
+    let aspect = image.height as f32 / image.width as f32;
+    let frame = || Shape::of_kind("Fill frame");
+    let ramp = Shape::Linear {
+        from: [0.2, 0.0],
+        to: [0.8, 0.0],
+        curvature: 0.0,
+    };
+    let whole = local_of(vec![(frame(), Mode::Add)]);
+    let mut inverted = whole.clone();
+    inverted.mask.components[0].invert = true;
+    let cut = local_of(vec![(frame(), Mode::Add), (ramp, Mode::Subtract)]);
+    let mut refined = whole.clone();
+    refined.mask.refine = 0.5;
+    let picture = greycard_render::refine::mask_picture(&image);
+    refined.refine(&picture, aspect, 0.0, 0.0);
+    assert!(refined.refined.is_some());
+    let locals = [whole, inverted, cut, refined];
+    for (u, v) in [(0.0, 0.0), (0.0, aspect)] {
+        let weights = locals.each_ref().map(|l| l.weight_sampled(u, v, None));
+        assert_eq!(weights, [1.0, 0.0, 0.0, 1.0], "at {u}, {v}");
+    }
+    for (u, v) in [(1.0, 0.0), (1.0, aspect)] {
+        let weights = locals.each_ref().map(|l| l.weight_sampled(u, v, None));
+        assert_eq!(weights, [1.0, 0.0, 1.0, 1.0], "at {u}, {v}");
+    }
+    let Some((device, queue)) = device("the fill frame's GPU check") else {
+        return;
+    };
+    let (worst, mean) = gpu_against_cpu(&device, &queue, &image, &locals, 0.0, false);
+    eprintln!("fill frame, GPU against CPU: max {worst:.4}, mean {mean:.5}");
+    assert!(worst <= 3.0 / 255.0, "max {worst}");
+    assert!(mean <= 0.5 / 255.0, "mean {mean}");
+}
+
 /// Two Skies' wide rasters beside a brush's and a learned mask's
 /// narrow ones: the narrow ones in their array at their own size, the
 /// wide ones in an array of their own, each read inside its own size
@@ -8275,7 +8314,8 @@ fn stacked_flattenings_agree_on_both_sides() {
 /// (`View::white`), the geometry (zoom, turns, crop, perspective,
 /// the cubic reader), the export's mask sample from before its
 /// output sharpen (`sampled`), the Background, Sky and Object
-/// shapes (rasters as Subject's is, not drawn), the mask and
+/// shapes (rasters as Subject's is, not drawn), Fill frame
+/// (`a_fill_frame_is_the_cpus`), the mask and
 /// clipping overlays, the display table and the soft proof, and
 /// the encoded picture's path.
 ///
@@ -9141,6 +9181,8 @@ fn case_fields(case: &Case, seen: &mut Moved) {
                 Shape::Luminance { .. } => "luminance",
                 Shape::Color { .. } => "color",
                 Shape::Depth { .. } => "depth",
+                // Not drawn: `a_fill_frame_is_the_cpus` holds it.
+                Shape::FillFrame {} => "fill frame",
                 // Rasters read as Subject's is, not drawn.
                 Shape::Background {}
                 | Shape::Sky { .. }

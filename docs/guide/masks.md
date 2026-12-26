@@ -126,13 +126,14 @@ its kind, such as "+ Radial".
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
 
-Each shape in the selected mask displays a round pin with its icon over
-the picture: at a radial's center, a linear gradient's midpoint, the start
-of a brush stroke, the center of an AI-detected region, or along the top
-edge for Luminance and Color ranges. Click a pin to select that shape
-(then press **Delete** to remove it). Pins and the
-active shape's handles appear while the pointer is over the viewport and
-fade out when it moves to a panel. Pins hide while placing a new shape.
+Each shape in the selected mask displays a round pin with its icon
+over the picture: at a radial's center, a linear gradient's midpoint,
+the start of a brush stroke, the center of an AI-detected region, or
+along the top edge for Luminance and Color ranges and Fill frame.
+Click a pin to select that shape (then press **Delete** to remove it).
+Pins and the active shape's handles appear while the pointer is over
+the viewport and fade out when it moves to a panel. Pins hide while
+placing a new shape.
 
 ## Adding shapes
 
@@ -156,6 +157,15 @@ so you can see the picture. With them away, a drag over the shape
 pans the picture; click its row, or its mask's row, to bring them
 back. Press **Esc** again (or once on a shape with no handles) to
 step out of the mask back to **Global**.
+
+### Fill frame
+
+**Fill frame** covers the picture from edge to edge, in one click. Use
+it for an adjustment over the whole picture that stays in a mask: in a
+preset, for example, so the main sliders are left where they were. It
+has no settings and nothing to drag. With **Subtract** it takes away
+everything the mask had before it, and with **Intersect** it changes
+nothing.
 
 ### Linear
 

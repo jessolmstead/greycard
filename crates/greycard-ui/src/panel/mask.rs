@@ -253,6 +253,7 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
         | Shape::Luminance { .. }
         | Shape::Color { .. }
         | Shape::Depth { .. }
+        | Shape::FillFrame {}
         | Shape::Unknown => {}
     }
     // A point off the plane reaching a path panics in the renderer:
@@ -317,6 +318,7 @@ fn has_size(shape: &Shape) -> bool {
         | Shape::Luminance { .. }
         | Shape::Color { .. }
         | Shape::Depth { .. }
+        | Shape::FillFrame {}
         | Shape::Unknown => true,
     }
 }
@@ -824,11 +826,12 @@ pub(crate) fn drop_fresh(
 }
 
 /// Whether a shape is made whole by its button, with no drag on the
-/// picture: a model's subject, or a range of the picture's own.
+/// picture: a model's subject, a range of the picture's own, or the
+/// whole frame.
 fn made_at_once(kind: &str) -> bool {
     matches!(
         kind,
-        "Subject" | "Background" | "Sky" | "Luminance" | "Color" | "Depth"
+        "Subject" | "Background" | "Sky" | "Luminance" | "Color" | "Depth" | "Fill frame"
     )
 }
 
@@ -2904,6 +2907,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 | Shape::Luminance { .. }
                 | Shape::Color { .. }
                 | Shape::Depth { .. }
+                | Shape::FillFrame {}
                 | Shape::Unknown) => s.clone(),
             };
             let component = Component {
@@ -3053,6 +3057,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 | Shape::Luminance { .. }
                 | Shape::Color { .. }
                 | Shape::Depth { .. }
+                | Shape::FillFrame {}
                 | Shape::Unknown => {}
             }
             app.window().request_redraw();
