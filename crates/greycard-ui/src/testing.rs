@@ -1263,6 +1263,32 @@ pub(crate) fn click_id(app: &App, id: &str) {
     click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
 }
 
+/// A pointer move at the window's middle, where only the picture is:
+/// laid-out-when-hidden controls are built on the next event, so a
+/// query after this finds what a change just brought in.
+pub(crate) fn poke(app: &App) {
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(750.0, 500.0),
+        });
+    slint::platform::update_timers_and_animations();
+}
+
+/// The pointer over the middle of the element `id`: the hover the
+/// bars' bands and handles are heard by.
+pub(crate) fn hover_id(app: &App, id: &str) {
+    use i_slint_backend_testing::ElementHandle;
+    let (at, size) = by_id(app, id);
+    app.window()
+        .dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(
+                at.x + size.width / 2.0,
+                at.y + size.height / 2.0,
+            ),
+        });
+    slint::platform::update_timers_and_animations();
+}
+
 /// The panel's tabs, as the row `App::panel-tabs` lists its options.
 pub(crate) const PANEL_TABS: [&str; 5] = ["Develop", "Crop", "Masks", "Retouch", "Effects"];
 

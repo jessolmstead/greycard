@@ -6115,8 +6115,9 @@ fn library_and_loupe_switch_the_view_and_the_one_on_screen_is_pressed() {
     let library_at = crate::testing::workspace_tab(&app, "library")
         .expect("library tab")
         .absolute_position();
-    // In the left module strip, near the top.
-    assert!(library_at.x < 48.0 && library_at.y < 60.0, "{library_at:?}");
+    // In the top bar's middle, at the same height as the back and
+    // forward arrows beside it.
+    assert!(library_at.y < 60.0 && library_at.x > 200.0, "{library_at:?}");
     click_workspace_tab(&app, "library");
     assert!(app.get_grid_open());
     assert_eq!(workspace_tab_on(&app, "library"), Some(true));

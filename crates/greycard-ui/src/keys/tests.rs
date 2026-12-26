@@ -1,8 +1,8 @@
 use super::*;
-use crate::FilterState;
 use crate::testing::{press, window};
-use slint::Model;
+use crate::FilterState;
 use slint::platform::WindowEvent;
+use slint::Model;
 use std::collections::BTreeSet;
 
 const GRID: View = View {
@@ -371,11 +371,9 @@ fn a_search_keeps_the_lines_that_hold_it_under_their_headings() {
         ]
     );
     // Keys are searched too, and a heading brings its group.
-    assert!(
-        rows("ctrl+shift+s", false)
-            .iter()
-            .any(|r| r.does.contains("Sync"))
-    );
+    assert!(rows("ctrl+shift+s", false)
+        .iter()
+        .any(|r| r.does.contains("Sync")));
     let editing = rows("editing", false);
     assert_eq!(editing.len(), 1 + TABLE[3].lines.len());
     assert!(rows("nothing binds this", false).is_empty());
@@ -2614,7 +2612,11 @@ fn shift_j_paints_the_sharp_half_and_is_kept_across_a_restart() {
             .flat_map(|i| {
                 let (x, y) = (i % w, i / w);
                 let v = if x < w / 2 {
-                    if (x / 2 + y / 2) % 2 == 0 { 0.06 } else { 0.45 }
+                    if (x / 2 + y / 2) % 2 == 0 {
+                        0.06
+                    } else {
+                        0.45
+                    }
                 } else {
                     0.2
                 };
@@ -3225,7 +3227,6 @@ fn a_held_pane_or_bar_key_toggles_once() {
             app.get_right_hidden(),
             app.get_strip_hidden(),
             app.get_top_hidden(),
-            app.get_modules_hidden(),
             app.get_tools_hidden(),
         )
     };
@@ -3235,7 +3236,7 @@ fn a_held_pane_or_bar_key_toggles_once() {
     hold(K::F5.into());
     assert_eq!(app.get_top_hidden(), !before.3, "F5");
     hold(K::F9.into());
-    assert_ne!(app.get_modules_hidden(), before.4, "F9");
+    assert_ne!(app.get_tools_hidden(), before.4, "F9");
     hold(K::F7.into());
     hold(K::F5.into());
     hold(K::F9.into());

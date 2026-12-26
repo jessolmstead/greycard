@@ -4,7 +4,7 @@
 
 use slint::{ModelRc, VecModel};
 
-use crate::{App, SidebarEntry, tr};
+use crate::{tr, App, SidebarEntry};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Entry {
@@ -24,32 +24,23 @@ macro_rules! icon {
     };
 }
 
-/// Top-level workspaces in the left module strip.
+/// The workspace switch in the top bar, in `sidebars.rs` order.
 pub(crate) const MODULES: &[Entry] = &[
     Entry {
         id: "library",
-        // Module strip: Library workspace (grid and culling loupe)
+        // Top bar module switch: Library workspace (grid and culling loupe)
         name: || tr!("Library"),
         action: "library",
         icon: icon!("grid-2x2.svg"),
     },
     Entry {
         id: "develop",
-        // Module strip: Develop workspace
+        // Top bar module switch: Develop workspace
         name: || tr!("Develop"),
         action: "develop",
         icon: icon!("color-rings.svg"),
     },
 ];
-
-/// Entries pinned to the bottom of the left module strip.
-pub(crate) const MODULE_FOOT: &[Entry] = &[Entry {
-    id: "settings",
-    // Module strip: Settings sheet
-    name: || tr!("Settings"),
-    action: "settings",
-    icon: icon!("settings.svg"),
-}];
 
 /// Develop tools in the right tool strip.
 pub(crate) const DEVELOP_TOOLS: &[Entry] = &[
@@ -198,10 +189,10 @@ pub(crate) fn show_tool_dots(st: &crate::State, app: &App, edit: &greycard_edit:
     }
 }
 
-/// Populate the module and tool strip models on the window in the active language.
+/// Populate the top bar's workspace switch and the tool strip models on
+/// the window in the active language.
 pub(crate) fn show(app: &App) {
     app.set_module_entries(model(MODULES));
-    app.set_module_foot(model(MODULE_FOOT));
     app.set_develop_tools(model(DEVELOP_TOOLS));
     app.set_develop_tool_foot(model(DEVELOP_TOOL_FOOT));
     app.set_library_tools(model(LIBRARY_TOOLS));
@@ -408,8 +399,9 @@ mod tests {
         crate::testing::press(&app, "i");
         assert!(!app.get_library_right());
 
-        // Settings and Help are action triggers, not toggle buttons.
-        assert_eq!(icon("settings").accessible_checked(), Some(false));
+        // Help is an action trigger, not a toggle button. The workspace
+        // switch is in the top bar and Settings in the menu, neither of
+        // them in a strip.
         let help = crate::testing::keyed(&app, "StripIcon::root", "help").expect("help icon");
         assert_eq!(help.accessible_checked(), Some(false));
 
@@ -452,7 +444,7 @@ mod tests {
         crate::testing::settle(&app);
         assert!(!app.invoke_picture_only_active());
         assert!(!app.get_left_hidden() && !app.get_right_hidden());
-        assert!(!app.get_top_hidden() && !app.get_modules_hidden() && !app.get_tools_hidden());
+        assert!(!app.get_top_hidden() && !app.get_tools_hidden());
         for key in [
             slint::platform::Key::F6,
             slint::platform::Key::F7,
@@ -462,8 +454,8 @@ mod tests {
         }
         assert!(app.get_left_hidden() && app.get_right_hidden() && app.get_strip_hidden());
         assert!(
-            !app.get_top_hidden() && !app.get_modules_hidden() && !app.get_tools_hidden(),
-            "put away by hand, the strips stay"
+            !app.get_top_hidden() && !app.get_tools_hidden(),
+            "put away by hand, the strip stays"
         );
         assert_eq!(app.get_top_h(), crate::testing::TOP_BAR);
         for key in [
@@ -831,13 +823,7 @@ mod tests {
 
     #[test]
     fn every_entry_has_an_icon_and_a_unique_id() {
-        for set in [
-            MODULES,
-            MODULE_FOOT,
-            DEVELOP_TOOLS,
-            DEVELOP_TOOL_FOOT,
-            LIBRARY_TOOLS,
-        ] {
+        for set in [MODULES, DEVELOP_TOOLS, DEVELOP_TOOL_FOOT, LIBRARY_TOOLS] {
             for e in set {
                 assert!(
                     slint::Image::load_from_svg_data(e.icon).is_ok(),
@@ -854,7 +840,7 @@ mod tests {
 
     #[test]
     fn a_tools_dot_follows_its_part() {
-        use greycard_edit::{Adjustment, Edit, retouch::Patch};
+        use greycard_edit::{retouch::Patch, Adjustment, Edit};
         let raw = std::path::Path::new("a.nef");
         let dots = |e: &Edit| tool_dots(e, None, raw, None);
         let ids: Vec<_> = DEVELOP_TOOLS.iter().map(|t| t.id).collect();
