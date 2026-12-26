@@ -282,10 +282,11 @@ Each step is named for what it did:
 | A step from | Reads like |
 |---|---|
 | One slider | "Exposure +0.50" |
+| One control of a section | "Film halation 50%", "Vignette feather 75%" |
 | A section's switch | "Color tint off" |
 | A section's Reset | "Color tint reset" |
 | One grading wheel | "Color grading shadows 40°" |
-| Several sections | "Light, Curves off, Grain" |
+| Several sections | "Light, Curves off, Grain 50%" |
 | A preset | "Preset: Warm Negative" |
 | A preset on a selection | "Preset ×3: Warm Negative" |
 | A sync | "Sync from IMG_0001.CR3" |
