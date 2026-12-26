@@ -420,26 +420,63 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     Drawing::Gpu
                 },
             ),
-            Err(first) => match if asked {
-                Drawing::AsAsked
-            } else {
-                crate::adapter::probe()
-            } {
-                Drawing::Software => (
-                    select_backend(WGPUConfiguration::Automatic(settings))
-                        .context("selecting Slint's wgpu backend on a software adapter")?,
-                    Drawing::Software,
-                ),
-                Drawing::Nothing => {
-                    // Slint's own cause names a variable that would do
-                    // nothing here; it goes to the log.
-                    tracing::info!("Slint's select failed: {first}");
-                    anyhow::bail!(crate::adapter::nothing_error());
+            Err(first) => {
+                use crate::adapter::Probe;
+                let probe = if asked {
+                    Probe::KeepError
+                } else {
+                    crate::adapter::probe()
+                };
+                match probe {
+                    // A GPU on greycard's list of non-compliant ones:
+                    // a death in its setup from here is its alone, and
+                    // the next start skips it (`gpu_marker`).
+                    Probe::NonCompliantGpu { has_software } => {
+                        let mut noncompliant = settings.clone();
+                        noncompliant.instance_flags |=
+                            wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
+                        crate::gpu_marker::noncompliant_setup();
+                        match select_backend(WGPUConfiguration::Automatic(noncompliant)) {
+                            Ok(slot) => (slot, Drawing::Gpu),
+                            Err(second) => {
+                                crate::gpu_marker::noncompliant_select_failed();
+                                tracing::info!(
+                                    "Slint's select on the non-compliant GPU failed: {second}"
+                                );
+                                if !has_software {
+                                    // Slint's own cause goes to the log,
+                                    // as where there was nothing at all.
+                                    tracing::info!("Slint's select failed: {first}");
+                                    anyhow::bail!(crate::adapter::nothing_error());
+                                }
+                                tracing::info!("letting Slint take a software adapter");
+                                crate::adapter::allow_cpu();
+                                (
+                                    select_backend(WGPUConfiguration::Automatic(settings))
+                                        .context(
+                                            "selecting Slint's wgpu backend on a software adapter",
+                                        )?,
+                                    Drawing::Software,
+                                )
+                            }
+                        }
+                    }
+                    Probe::Software => (
+                        select_backend(WGPUConfiguration::Automatic(settings))
+                            .context("selecting Slint's wgpu backend on a software adapter")?,
+                        Drawing::Software,
+                    ),
+                    Probe::Nothing => {
+                        // Slint's own cause names a variable that would do
+                        // nothing here; it goes to the log.
+                        tracing::info!("Slint's select failed: {first}");
+                        anyhow::bail!(crate::adapter::nothing_error());
+                    }
+                    Probe::KeepError => {
+                        return Err(first).context("selecting Slint's wgpu backend");
+                    }
                 }
-                Drawing::Gpu | Drawing::AsAsked => {
-                    return Err(first).context("selecting Slint's wgpu backend");
-                }
-            },
+            }
         }
     };
     // The select came back; the GPU marker stays until the window's
