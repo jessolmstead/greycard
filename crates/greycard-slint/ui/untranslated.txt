@@ -5,8 +5,10 @@
 # through bare and fails on any other string a shown binding holds
 # outside @tr.
 "greycard"
-# A theme's, a program's name.
+# Themes', a program's names.
 "Lambda"
+"Studio"
+"Studio Light"
 # Glyphs and punctuation.
 " "
 " %"
