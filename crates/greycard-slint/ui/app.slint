@@ -309,6 +309,9 @@ export component App inherits Window {
     callback frame-dropped-on-root(int, string);
     callback frame-drag-spring-root(string);
     callback frame-drag-ended();
+    /// A drag put back, by Esc or by its cell gone from under it.
+    property <int> frame-drag-cancels: FrameDrag.cancels;
+    changed frame-drag-cancels => { root.frame-drag-ended(); }
     /// The frame right-clicked, its own folder opened in the browser
     /// with it chosen; offered when that folder is not the place shown.
     in property <bool> menu-go-to-folder: false;
@@ -5868,7 +5871,6 @@ export component App inherits Window {
                 FrameDrag.target-name = "";
                 FrameDrag.source-row = -1;
                 FrameDrag.cancels += 1;
-                root.frame-drag-ended();
                 return EventResult.accept;
             }
             // Any key but its own turns the Original back to the edit,

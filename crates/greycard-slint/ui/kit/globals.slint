@@ -122,6 +122,9 @@ export global FrameDrag {
     in-out property <length> x: 0px;
     in-out property <length> y: 0px;
     in-out property <int> source-row: -1;
+    // Whether the cell that holds the drag is the grid's, not the
+    // strip's: the drag ends with that cell (`cells.rs`).
+    in-out property <bool> from-grid: false;
     in-out property <int> count: 0;
     in-out property <int> target-row: -1;
     in-out property <string> target-root: "";
