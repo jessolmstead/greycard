@@ -97,9 +97,10 @@ Download your system's file from the
 [releases page](https://github.com/jessolmstead/greycard/releases/latest).
 Unpack it, unless it's the Windows setup, which you just run.
 
-- **Linux:** `sh install.sh`, or take the `.AppImage` instead, make it
-  executable and run it (it needs FUSE, or `--appimage-extract-and-run`).
-  The `aarch64` files are for ARM64.
+- **Linux:** install the `.deb` or `.rpm` with your package manager,
+  or unpack the tarball and run `sh install.sh`, or take the
+  `.AppImage`, make it executable and run it (it needs FUSE, or
+  `--appimage-extract-and-run`). The `aarch64` files are for ARM64.
 - **macOS:** `brew install --cask greycard` with
   [Homebrew](https://brew.sh), which adds the `greycard` command too.
   Or open the `.dmg` and drag greycard to Applications (Apple silicon

@@ -69,6 +69,17 @@
 # aarch64-linux-package.yml builds the same package by hand from any
 # branch.
 #
+# Each Linux leg also rolls native packages from the tarball's own
+# staging directory, greycard-<version>-<arch>-linux.rpm and .deb, with
+# a pinned nFPM (scripts/linux-packages.sh), installs each in a clean
+# Fedora or Ubuntu container, starts both binaries from the installed
+# paths, and removes it (scripts/linux-packages-check.sh). They are
+# new, so their steps may fail without failing the leg
+# (continue-on-error): a package goes up only once its check passed,
+# and the release takes whichever came up, the tarball and AppImage
+# shipping either way. aarch64-linux-package.yml builds them by hand
+# from any branch.
+#
 # Each Windows leg also builds an installer from the zip's own staging
 # directory, greycard-<version>-<arch>-windows-setup.exe, with Inno
 # Setup 7 fetched pinned and checked (the images carry an Inno Setup 6
@@ -205,13 +216,14 @@ jobs:
 
       - name: Native libraries
         # The set CI installs bar lcms2: fontconfig and wayland for
-        # Slint's backend, xkbcommon for its keyboard. lcms2 is built
-        # from lcms2-sys's own source instead; see the next step.
+        # Slint's backend, xkbcommon for its keyboard, and rpm to read
+        # the native RPM package back. lcms2 is built from lcms2-sys's
+        # own source instead; see the next step.
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libfontconfig1-dev libwayland-dev libxkbcommon-dev pkg-config
+            libfontconfig1-dev libwayland-dev libxkbcommon-dev pkg-config rpm
 
       - name: Static lcms2
         # lcms2-sys asks pkg-config first and only builds its vendored
@@ -742,6 +754,67 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      # Native packages from the same staging directory, beside the
+      # tarball and AppImage: new, so none of these steps fails the leg
+      # (see the header), and each package goes up only once installed,
+      # started, and removed in a clean container.
+      - name: RPM and DEB packages
+        id: native
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: scripts/linux-packages.sh "$VERSION"
+
+      - name: What is in the RPM and DEB
+        if: steps.native.outcome == 'success'
+        continue-on-error: true
+        env:
+          PACKAGE: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}
+        run: |
+          ls -l "$PACKAGE.rpm" "$PACKAGE.deb"
+          rpm -qip "$PACKAGE.rpm"
+          rpm -qlp "$PACKAGE.rpm"
+          rpm -qp --requires "$PACKAGE.rpm"
+          rpm -qp --recommends "$PACKAGE.rpm"
+          rpm -qp --scripts "$PACKAGE.rpm"
+          dpkg-deb --info "$PACKAGE.deb"
+          dpkg-deb --contents "$PACKAGE.deb"
+
+      - name: The RPM, installed and removed
+        id: rpm
+        if: steps.native.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          scripts/linux-packages-check.sh
+          target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.rpm
+
+      - name: The DEB, installed and removed
+        id: deb
+        if: steps.native.outcome == 'success'
+        continue-on-error: true
+        run: >-
+          scripts/linux-packages-check.sh
+          target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.deb
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.rpm.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: package-${{ matrix.package }}-rpm
+          path: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.rpm
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.deb.outcome == 'success'
+        continue-on-error: true
+        with:
+          name: package-${{ matrix.package }}-deb
+          path: target/dist/greycard-${{ needs.version.outputs.version }}-${{ matrix.package }}.deb
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: GitHub release
     needs: [version, build, tests]
@@ -796,25 +869,40 @@ jobs:
           cat target/dist/release-notes.md
           ls -l target/dist/greycard-*
 
-      # SHA256SUMS over the files the next step uploads, by the same
-      # globs, in sha256sum's own format so that `sha256sum -c
-      # SHA256SUMS` checks a download (with --ignore-missing for one
-      # file). failglob fails here on a glob that matches nothing, as
-      # fail_on_unmatched_files does below; the -c proves the file reads.
+      # SHA256SUMS over the files the release step uploads, in
+      # sha256sum's own format so that `sha256sum -c SHA256SUMS` checks
+      # a download (with --ignore-missing for one file). failglob fails
+      # here on a glob that matches nothing, for each kind of file a
+      # release must have; the native Linux packages may be missing,
+      # their steps being allowed to fail (see the header), so theirs
+      # match what is there. The list is the release step's too, so the
+      # two never differ; the -c proves the file reads.
       - name: Checksums
+        id: checksums
         working-directory: target/dist
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           shopt -s failglob
-          sha256sum -- \
-            greycard-"$VERSION"-*.tar.gz \
-            greycard-"$VERSION"-*.zip \
-            greycard-"$VERSION"-*.AppImage \
-            greycard-"$VERSION"-*.dmg \
-            greycard-"$VERSION"-*-setup.exe > SHA256SUMS
+          files=(
+            greycard-"$VERSION"-*.tar.gz
+            greycard-"$VERSION"-*.zip
+            greycard-"$VERSION"-*.AppImage
+            greycard-"$VERSION"-*.dmg
+            greycard-"$VERSION"-*-setup.exe
+          )
+          shopt -u failglob
+          shopt -s nullglob
+          files+=(greycard-"$VERSION"-*-linux.rpm greycard-"$VERSION"-*-linux.deb)
+          sha256sum -- "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
           sha256sum -c SHA256SUMS
+          {
+            echo "files<<EOF"
+            echo target/dist/SHA256SUMS
+            printf 'target/dist/%s\n' "${files[@]}"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
 
       # A signed statement, kept by GitHub, that this workflow made each
       # file in SHA256SUMS from this commit: whoever swaps a release's
@@ -831,13 +919,7 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
         with:
-          files: |
-            target/dist/SHA256SUMS
-            target/dist/greycard-${{ needs.version.outputs.version }}-*.tar.gz
-            target/dist/greycard-${{ needs.version.outputs.version }}-*.zip
-            target/dist/greycard-${{ needs.version.outputs.version }}-*.AppImage
-            target/dist/greycard-${{ needs.version.outputs.version }}-*.dmg
-            target/dist/greycard-${{ needs.version.outputs.version }}-*-setup.exe
+          files: ${{ steps.checksums.outputs.files }}
           prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
           fail_on_unmatched_files: true
           body_path: target/dist/release-notes.md
