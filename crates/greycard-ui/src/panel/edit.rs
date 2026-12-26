@@ -375,6 +375,41 @@ pub(crate) fn full_when_due(st: &mut State, app: &App, worker: &Worker) {
     }
 }
 
+/// The film printed again where the light it takes is no longer the
+/// one its last develop was sent with ([`greycard_edit::FilmLight`]): a
+/// mask's Exposure or white balance, its shape or Opacity, the vignette,
+/// or the frame it is cut by moved, by whatever control or tool; or a
+/// mask the print went without was made since. One print at a time, as a
+/// held slider's develops are. `panel` is the edit as the panel shows
+/// it, and only it is asked of: not a row's under the pointer, nor the
+/// Original. Asked on every frame.
+pub(crate) fn film_light_when_due(st: &mut State, app: &App, worker: &Worker, panel: &Edit) {
+    if !st.develop.drawn_kind.is_film()
+        || st.culling.cull.is_some()
+        || st.develop.held.is_some()
+        || st.develop.original.on
+        || st.develop.peek.is_some()
+        // A crop being dragged is asked of once it is let go, as a Fill
+        // it shows otherwise is.
+        || crate::panel::crop::geometry_held(app)
+    {
+        return;
+    }
+    let light = edit_to_develop(app, panel).film_light();
+    let moved = !worker.film_light_sent(light.as_ref());
+    if !moved && (!st.develop.film_mask_landed || in_flight(st)) {
+        return;
+    }
+    st.develop.edit = panel.clone();
+    moving(worker, Shown::After(st.develop.generation));
+    if in_flight(st) {
+        st.develop.live = Some((st.develop.generation, true));
+    } else {
+        st.develop.film_mask_landed = false;
+        send_develop(st, app, worker);
+    }
+}
+
 /// The slider held under the pointer is gone with what it showed (a
 /// tab or a frame left with it held, culling entered): no hold
 /// stands, so the rest records again. A target switched keeps it: the

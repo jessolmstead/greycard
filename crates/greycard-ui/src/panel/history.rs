@@ -649,7 +649,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         look_lut: _,
         lens,
         geometry: _,
-        vignette: _,
+        vignette: _, // a film's light, with the masks': below
         grain: _,
         effects,
         lens_blur,
@@ -689,6 +689,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && a.detail_wants() == b.detail_wants()
         && (!(exposure_read(a) || exposure_read(b))
             || a.light.effective().exposure == b.light.effective().exposure)
+        && a.film_light() == b.film_light()
 }
 
 /// The mark an undo (`back`) or a redo out of culling would step, as

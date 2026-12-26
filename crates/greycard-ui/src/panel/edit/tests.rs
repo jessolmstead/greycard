@@ -3293,3 +3293,73 @@ fn a_held_move_of_anything_else_is_developed_in_full() {
         "with another beside it"
     );
 }
+
+/// Over a film's print a mask's light is the film's: moved, whatever
+/// moved it, the film is printed again, one print at a time and the
+/// newest next; not for a slider the finish has, nor again once it has
+/// been sent, nor with no film on show.
+#[test]
+fn a_masks_light_under_a_film_prints_it_again() {
+    let (app, state, worker, _) = held_setup(1);
+    let mut panel = state.borrow().develop.edit.clone();
+    panel.film.enabled = true;
+    panel.film.negative = "n".into();
+    panel.film.paper = "p".into();
+    let mut look = greycard_edit::Look::default();
+    look.light.exposure = -1.0;
+    panel.adjustments.push(greycard_edit::Adjustment {
+        id: 1,
+        mask: greycard_edit::Mask {
+            components: vec![greycard_edit::mask::Component::default()],
+            ..Default::default()
+        },
+        look,
+        ..Default::default()
+    });
+    let generation = || state.borrow().develop.generation;
+    let due = |panel: &Edit| film_light_when_due(&mut state.borrow_mut(), &app, &worker, panel);
+    let film = crate::finish::Source::Film(Default::default());
+    state.borrow_mut().develop.live = None;
+
+    let before = generation();
+    due(&panel);
+    assert_eq!(generation(), before, "no print on show");
+    state.borrow_mut().develop.drawn_kind = film;
+    due(&panel);
+    assert_eq!(generation(), before + 1);
+    assert_eq!(state.borrow().develop.edit.adjustments, panel.adjustments);
+    due(&panel);
+    panel.adjustments[0].look.light.tone.shadows = 1.0;
+    due(&panel);
+    assert_eq!(generation(), before + 1, "sent once, and not for Shadows");
+
+    // Moved twice with that one in flight: the newest follows it.
+    for opacity in [0.8, 0.6] {
+        panel.adjustments[0].opacity = opacity;
+        due(&panel);
+    }
+    assert_eq!(generation(), before + 1, "one in flight");
+    state.borrow_mut().develop.live = Some((before + 1, true));
+    develop_answered(&mut state.borrow_mut(), &app);
+    assert_eq!(generation(), before + 2);
+    assert_eq!(state.borrow().develop.edit.adjustments[0].opacity, 0.6);
+    due(&panel);
+    assert_eq!(generation(), before + 2);
+
+    // A mask the print went without, answered: once more, once.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.live = None;
+        st.develop.film_mask_landed = true;
+    }
+    due(&panel);
+    due(&panel);
+    assert_eq!(generation(), before + 3);
+
+    // The Original on show is not asked of.
+    panel.adjustments[0].opacity = 0.4;
+    state.borrow_mut().develop.peek = Some(panel.clone());
+    state.borrow_mut().develop.live = None;
+    due(&panel);
+    assert_eq!(generation(), before + 3);
+}

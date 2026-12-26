@@ -1246,7 +1246,7 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     };
     let global = finish::Baked::global(edit, kind)
         .with_profile_tone(crate::profile_tone::ProfileTone::of(edit, loader));
-    let stops = kind.lifted(edit).baseline(&edit.light) + edit.light.exposure;
+    let stops = kind.lifted(edit).baseline(&edit.light) + edit.light.exposure + kind.region_stops();
     let (sw, sh) = (source.0 as f32, source.1 as f32);
     let locals: Vec<finish::Local> = edit
         .adjustments

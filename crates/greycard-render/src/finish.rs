@@ -1340,6 +1340,12 @@ pub fn finish_pixel_display(
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
 ) -> [f32; 3] {
+    // What stands for light goes on before the tonemapper: here for the
+    // display curves below, and before the film for a film, which is a
+    // tonemapper already behind a print (`film_light::expose`), so a
+    // print takes neither the masks' Detail, which is measured on the
+    // scene, nor their white, nor any exposure.
+    let spent = global.source.is_film();
     // The masks' Detail first, from the develop's bands at this pixel,
     // on the developed picture in the develop's white, as the develop
     // puts the global's on: the dehaze's airlight and its bound are of
@@ -1347,7 +1353,7 @@ pub fn finish_pixel_display(
     // Let in as the shader's texture holds it (`Halves::from_image`):
     // finite and in the half float's range, a NaN at zero.
     let mut px = px.map(greycard_core::image::admit);
-    if let Some((bands, meta)) = detail
+    if let Some((bands, meta)) = detail.filter(|_| !spent)
         && let Some(k) = crate::detail::amounts(locals)
     {
         px = crate::detail::apply(px, bands, k, meta);
@@ -1356,7 +1362,7 @@ pub fn finish_pixel_display(
     // everything else: the look after it reads the picture at the
     // white the masks ask for. The masks' weights were read before it
     // (`finish_with`), so a range mask never moves under its own white.
-    let (px, reference) = match white_at(locals) {
+    let (px, reference) = match white_at(locals).filter(|_| !spent) {
         Some(m) => rebalanced(px, reference, &m),
         None => (px, reference),
     };
@@ -1402,7 +1408,7 @@ pub fn finish_pixel_display(
     }
     let tint = Tint::from_vector(tint);
     t.contrast = t.contrast.max(MIN_CONTRAST);
-    let gain = 2f32.powf(exposure);
+    let gain = if spent { 1.0 } else { 2f32.powf(exposure) };
     let mut c = px.map(|v| v * gain);
     // The black and white is the picture's, not a local's: a mask
     // carries a look, and half a mono picture is not one.
@@ -1419,8 +1425,9 @@ pub fn finish_pixel_display(
     // range is placed by the picture's own exposure and contrast, not
     // this pixel's, so a mask that brightens a region moves it up the
     // highlights ramp.
-    // A film took the scene's exposure, so the finish puts none on, but
-    // the plane is the scene's: its regions are read at the film's.
+    // A film took the scene's exposure and the masks' and the vignette's,
+    // so the finish puts none on, but the plane is the scene's from
+    // before them all: its regions are read at the sum of them.
     let region_stops = global.source.region_stops();
     let g = guide.map(|(g, _)| t.contrast * (g + exposure + region_stops));
     let range = guide.map_or(FRAME_TYPICAL, |(_, range)| range);

@@ -1950,8 +1950,18 @@ pub(crate) fn look_edited(st: &mut State, app: &App) {
 /// A plane already asked for and on its way counts as there, so a
 /// slider dragged on while that develop runs asks for no second one;
 /// the asking is recorded here.
+///
+/// Over a film's print the bands are the film's, which takes a mask's
+/// Detail before it prints: its next print is asked for with them
+/// (`edit::film_light_when_due`), and the finish needs none.
 pub(crate) fn detail_asks(st: &mut State, app: &App) -> bool {
-    let wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    let mut wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    if st.develop.drawn_kind.is_film() {
+        wants = greycard_edit::DetailWants {
+            sample: wants.sample,
+            ..Default::default()
+        };
+    }
     let (has, asked) = (st.develop.planes_wants, st.develop.planes_asked);
     let coming = greycard_edit::DetailWants {
         texture: has.texture || asked.texture,

@@ -2620,7 +2620,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Exposure alone is asked about: a mask's Detail asks for
             // its planes below. Asked before the Original is put away,
             // which would develop the edit before the move. A mask's
-            // Light is the finish's alone.
+            // Exposure and white balance under a film are asked of on
+            // the frame drawn next (`edit::film_light_when_due`), as
+            // its shape and the vignette are.
             let light = greycard_edit::Light {
                 enabled: app.get_light_enabled(),
                 exposure: app.get_exposure(),
