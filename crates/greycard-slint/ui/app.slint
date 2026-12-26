@@ -3967,6 +3967,12 @@ export component App inherits Window {
     in-out property <string> thumb-cache-cap: "";
     callback thumb-cache-clear();
     callback thumb-cache-cap-changed();
+    /// The missing frames Settings offers to forget: how many, that in
+    /// words, what is said under it, and the forget, confirmed.
+    in property <int> missing-frames: 0;
+    in property <string> missing-words: "";
+    in property <string> missing-note: "";
+    callback missing-forget();
     /// The local previews' own cap, in megabytes as the field has it,
     /// and its change.
     in-out property <string> preview-cache-cap: "";
@@ -10253,6 +10259,10 @@ export component App inherits Window {
         thumb-cache-cap <=> root.thumb-cache-cap;
         thumb-cache-clear => { root.thumb-cache-clear(); }
         thumb-cache-cap-changed => { root.thumb-cache-cap-changed(); }
+        missing-frames: root.missing-frames;
+        missing-words: root.missing-words;
+        missing-note: root.missing-note;
+        missing-forget => { root.missing-forget(); }
         preview-cache-cap <=> root.preview-cache-cap;
         preview-cache-cap-changed => { root.preview-cache-cap-changed(); }
         network-poll-minutes <=> root.network-poll-minutes;

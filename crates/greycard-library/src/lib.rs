@@ -48,6 +48,7 @@ pub mod held;
 mod index;
 pub mod lightroom_catalog;
 pub mod lightroom_exports;
+pub mod missing;
 pub mod order;
 pub mod pairs;
 pub mod rawtherapee;

@@ -706,6 +706,10 @@ that is offline or not answering, or one in a folder the library has
 not finished reading. The item is not offered while the library is
 being indexed.
 
+That lets them go from the collection alone. To clear every missing
+frame out of the library's records, see
+[Settings](settings.md#missing-frames).
+
 ### Versions in a collection
 
 A [version of a frame](presets-and-history.md#versions-of-a-frame)

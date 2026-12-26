@@ -901,6 +901,7 @@ fn show_about(app: &App) {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
+    crate::panel::missing::install(app, state);
     show_about(app);
     // An About folder clicked opens in the file manager; one not made
     // yet (no log written, no cache kept) is made first, so the click
@@ -1213,6 +1214,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_update_note("".into());
             }
             show_elsewhere(&st, &app);
+            crate::panel::missing::show(&st, &app, String::new());
             crate::panel::assets::show_presets_missing(&st, &app);
             drop(st);
             crate::panel::models::show(&mut state.borrow_mut(), &app);
