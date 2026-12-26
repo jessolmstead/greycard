@@ -173,6 +173,7 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
     if base.camera.applies_look_table() {
         base.light.baseline = edit.light.baseline;
         base.lift = edit.lift;
+        base.learned_lift = edit.learned_lift;
     }
     // The tone curve's switch off in every base: the curve itself is
     // the finish's, but the switch also moves where the profile's look

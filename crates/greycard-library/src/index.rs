@@ -4634,7 +4634,7 @@ fn read_lift(path: &Path) -> FrameStart {
             .entry(path.to_path_buf())
             .or_default() += 1;
     }
-    greycard_edit_io::on_disk::frame_start(path)
+    greycard_edit_io::on_disk::file_start(path)
 }
 
 /// The `lift` column of a frame's start: the stops, or 0 for none, so a
@@ -9972,6 +9972,65 @@ pub(crate) mod tests {
             &Default::default(),
         );
         assert!(held.sidecar.line.current().wants_own_render());
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// What the user's DNGs taught reaches a listing's rows at once, by
+    /// each row's body and ISO, with no file read and nothing written in
+    /// the row: a maker's raw at an ISO learned, and not its DNG nor a
+    /// raw at another ISO.
+    #[test]
+    fn a_row_starts_at_what_is_learned_for_its_body() {
+        use greycard_core::testing::converted::File;
+        let mut learned = greycard_edit::learned::Learned::default();
+        learned.set("Synthetic Taught", 100, 0.6);
+        greycard_edit::learned::follow(learned);
+        let dir = scratch("learned-rows");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let faster = File {
+            iso: 200,
+            ..File::RAW
+        };
+        for (name, file) in [
+            ("a.NEF", File::RAW),
+            ("b.nef", faster),
+            ("c.dng", File::dng("a.NEF")),
+        ] {
+            std::fs::write(shoot_dir.join(name), file.bytes()).unwrap();
+        }
+        let mut lib = Library::open(&dir.join("library.sqlite")).unwrap();
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        let folder = shoot_dir.canonicalize().unwrap();
+        let rows = lib.rows_in_canonical(&folder, crate::Order::NAME).unwrap();
+        let learned: Vec<_> = rows
+            .iter()
+            .map(|(p, r)| {
+                let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                (name, r.start.unwrap().learned)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+            .into_iter()
+            .collect();
+        assert_eq!(
+            learned,
+            [
+                ("a.NEF".to_string(), Some(-0.2)),
+                ("b.nef".to_string(), None),
+                ("c.dng".to_string(), None),
+            ]
+        );
+        let kept: Option<f64> = lib
+            .conn
+            .query_row("SELECT lift FROM files WHERE name = 'a.NEF'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, Some(0.0), "the row keeps the file's own");
+        let (path, row) = rows.iter().find(|(p, _)| p.ends_with("a.NEF")).unwrap();
+        let held = crate::held::from_row(path, row, true, &Default::default());
+        assert_eq!(held.sidecar.line.current().learned_lift, Some(-0.2));
         drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }

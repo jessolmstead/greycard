@@ -9,6 +9,7 @@ use greycard_core::output::OnExists;
 use greycard_core::register::Model;
 use greycard_core::stack::Reference;
 
+mod baselines;
 mod common;
 mod develop;
 mod export;
@@ -133,6 +134,22 @@ enum Command {
         #[arg(long)]
         force: bool,
     },
+    /// Learn where your bodies' raws open from the DNGs Adobe DNG
+    /// Converter made of them: a raw then opens as bright as its DNG
+    /// does. Each DNG is put with its raw by the name it keeps of it,
+    /// the body, and the capture time, and gives one number for that
+    /// body at that ISO; one that cannot be shown to hold the raw's own
+    /// samples (a linear DNG, some lossy ones) is refused with the
+    /// reason. Edits already made do not move. A dry run unless --write
+    Baselines {
+        /// Raws and their DNGs, or the folders they are in (not their
+        /// subfolders)
+        paths: Vec<PathBuf>,
+        /// Keep what is learned, in greycard/baselines.json under the
+        /// platform's settings directory; without it, only the report
+        #[arg(long)]
+        write: bool,
+    },
     /// Fit the transform that puts one frame on top of another:
     /// pyramidal Lucas-Kanade on the two frames' luminance, for a
     /// stack's alignment. Prints the transform, what it moves the
@@ -252,6 +269,8 @@ fn run() -> Result<u8> {
     // store is read.
     greycard_engine::settings::Shared::load().follow_models_folder();
     greycard_ai::Store::sweep_user_in_background();
+    // Where the user's own DNGs say a body's raws open, before a frame is.
+    greycard_edit::learned::follow_user_file();
     // A panic inside rawler is caught and comes back as the file's
     // decode error, which is printed: its own print would say the
     // same thing twice, the first time as if it were a crash.
@@ -285,6 +304,7 @@ fn run() -> Result<u8> {
             write,
             force,
         } => rawtherapee::rawtherapee(&paths, write, force),
+        Command::Baselines { paths, write } => baselines::baselines(&paths, write),
         Command::Register {
             reference,
             moving,

@@ -235,7 +235,8 @@ pub fn body_offset(camera: Option<&str>) -> f32 {
 
 /// [`body_offset`] for a frame whose file gives a new edit of it
 /// `file_lift` stops (`baseline::file_lift`: a DNG's own
-/// `BaselineExposure` against its body's number). A measured body's
+/// `BaselineExposure` against its body's number, or the stops the
+/// user's own DNGs taught for a raw's body, `learned`). A measured body's
 /// offset was taken on its native raws, whose start carries no file
 /// lift, and Lightroom opens an Adobe DNG of that body as it opens the
 /// raw, so the lift comes off and the DNG lands where the raw does. A

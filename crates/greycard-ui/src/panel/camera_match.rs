@@ -15,6 +15,9 @@
 //! the Look section's refit, the sheet runs over the chosen look's own
 //! group (and its donor, for a borrowed look) rather than the scope's
 //! every group.
+//!
+//! The sheet's other half, a body's brightness learned from DNGs over
+//! the same scope, is `panel::learn_brightness`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -353,14 +356,14 @@ impl Sheet {
 }
 
 /// Where the library is and its roots, when one is indexed.
-fn library_of(st: &State) -> Option<(PathBuf, Vec<PathBuf>)> {
+pub(crate) fn library_of(st: &State) -> Option<(PathBuf, Vec<PathBuf>)> {
     let path = st.views.index_path.clone()?;
     let roots = st.views.library.roots.list().to_vec();
     (!roots.is_empty()).then_some((path, roots))
 }
 
 /// The folder of the open frame, or of the browser's first.
-fn folder_of(st: &State) -> Option<PathBuf> {
+pub(crate) fn folder_of(st: &State) -> Option<PathBuf> {
     let file = st
         .current
         .and_then(|i| st.path_at(i))
@@ -628,7 +631,7 @@ pub(crate) fn summary(survey: &Survey) -> String {
     out.join(" ")
 }
 
-fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
+pub(crate) fn strings(lines: &[String]) -> ModelRc<slint::SharedString> {
     let v: Vec<slint::SharedString> = lines.iter().map(|s| s.as_str().into()).collect();
     ModelRc::new(VecModel::from(v))
 }
@@ -911,6 +914,11 @@ pub(crate) fn open(st: &mut State, app: &App, refit: Option<String>) {
     } else {
         show(st, app);
     }
+    app.set_brightness_shown(st.camera_match.refit.is_none());
+    if st.learning.idle() {
+        app.set_brightness_lines(strings(&[]));
+    }
+    crate::panel::learn_brightness::show(st, app);
     app.set_match_open(true);
 }
 
@@ -919,7 +927,7 @@ fn start_run(st: &mut State, app: &App) {
     let Some(mut groups) = st.camera_match.groups() else {
         return;
     };
-    if st.camera_match.cancel.is_some() || groups.is_empty() {
+    if st.camera_match.cancel.is_some() || !st.learning.idle() || groups.is_empty() {
         return;
     }
     let Some(store) = greycard_edit_io::looks::store_dir() else {

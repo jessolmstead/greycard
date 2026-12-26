@@ -242,6 +242,43 @@ Pictures that used it show the look as "(missing)" and render without
 it. Their edits are not changed, so putting the files back brings the
 look back.
 
+## Opening raws as bright as their DNGs
+
+The menu has a second part, **Open raws as bright as their DNGs**. It
+is about brightness alone, not a look: a DNG from Adobe DNG Converter
+says how bright it is meant to be shown, and the raw it was made from
+does not, so the two can open apart. greycard can learn the difference
+from raws and DNGs you have, one number for each camera at each ISO.
+Nothing is shipped here either.
+
+1. Convert a few of your raws with Adobe DNG Converter, one for each
+   camera and ISO you use, and keep the raws. Leave lossy compression
+   and linear (demosaiced) off.
+2. Open **Fit this camera's look...** and choose where to look:
+   **Library**, or **This folder**, which takes in every frame the
+   browser lists. The raws and their DNGs may be in different folders.
+3. Press **Learn from DNGs**.
+
+What is learned is listed, a line for each camera with its ISOs, and
+holds at once: a raw nobody has edited opens there, the one on screen
+too, and under a camera profile's own tone curve as well. A frame
+already edited keeps its brightness until **Reset**. An ISO you have
+not taught opens as before. **Clear what is learned** forgets all of it.
+
+A DNG that does not hold the raw's own samples is not used, and the
+log says why. Neither are DNGs of one camera and ISO that disagree.
+
+The same from a terminal, where the first line only says what each
+pair would teach:
+
+```
+greycard baselines ~/Pictures/raws ~/Pictures/dngs
+greycard baselines ~/Pictures/raws ~/Pictures/dngs --write
+```
+
+The numbers are in `greycard/baselines.json` under your settings
+folder.
+
 ## Where looks are kept
 
 In a `greycard/looks` folder under your data folder: `~/.local/share`

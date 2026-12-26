@@ -455,6 +455,22 @@ fn restarted(start: &Edit, was: &Edit) -> Edit {
     now
 }
 
+/// A frame's sidecar, held since it was read, brought to the stops
+/// learned for its body now ([`FrameStart::learned`]): each line nobody
+/// developed restarted at them, and the start a line read later, Reset,
+/// and the Original take. A line with a recorded state is left as it
+/// is, and nothing is recorded or written. True when a line's start
+/// changed.
+pub fn follow_learned(sidecar: &mut Sidecar, learned: Option<f32>) -> bool {
+    let learned = greycard_edit::baseline::lift(learned);
+    sidecar.start.learned_lift = learned;
+    let mut changed = false;
+    for line in sidecar.lines_mut() {
+        changed |= line.restart(|e| e.learned_lift = learned);
+    }
+    changed
+}
+
 /// [`fresh_sidecar`] with its line given the frame's lift as `lift`
 /// knows it ([`lift_unrecorded`]): the sidecar of a frame nothing has
 /// been written for, as a reader that holds no file makes it.
@@ -468,11 +484,31 @@ pub fn fresh_sidecar_lifted(f: &Path, fresh: &Fresh, lift: Lift) -> Sidecar {
 /// edit of it carries ([`greycard_edit::Edit::lift`],
 /// `baseline::start_lift`), its capture's read from a RAF's head and its
 /// file's from a DNG's own `BaselineExposure` (`baseline::file_lift`),
-/// and whether a DNG carries its own render, read from its IFDs. What
-/// [`Lift::Read`] reads, and what a maker of a first state with no line
-/// to start from asks (Reset's fallback, a version from the Original).
-/// Nothing for a picture and any other raw, which are not opened.
+/// and whether a DNG carries its own render, read from its IFDs; and
+/// the stops the user's own DNGs taught for its body
+/// ([`greycard_edit::learned`]). What [`Lift::Read`] reads, and what a
+/// maker of a first state with no line to start from asks (Reset's
+/// fallback, a version from the Original). Nothing for a picture; any
+/// other raw is opened only where something is learned, for its body and
+/// its ISO.
 pub fn frame_start(f: &Path) -> FrameStart {
+    let start = file_start(f);
+    let maker_raw = greycard_core::decode::is_raw_path(f) && !greycard_core::decode::may_be_dng(f);
+    if greycard_edit::learned::user().is_empty() || !maker_raw {
+        return start;
+    }
+    match greycard_core::decode::probe_ends_path(f) {
+        Ok(p) => start.learned_for(false, &p.make, &p.model, p.iso),
+        Err(e) => {
+            log::debug!("{}: {e}; nothing learned for it", f.display());
+            start
+        }
+    }
+}
+
+/// What the file at `f` says of its start by itself ([`frame_start`]
+/// without what is learned for its body): what the index keeps of it.
+pub fn file_start(f: &Path) -> FrameStart {
     if greycard_core::picture::is_picture_path(f) {
         return FrameStart::default();
     }
@@ -483,6 +519,7 @@ pub fn frame_start(f: &Path) -> FrameStart {
             greycard_edit::baseline::file_lift(dng.makers_baseline, &dng.make, &dng.model),
         ),
         own_render: dng.own_render,
+        learned: None,
     }
 }
 
@@ -492,6 +529,23 @@ pub fn frame_start(f: &Path) -> FrameStart {
 pub fn file_lift_of(probe: Option<&greycard_core::decode::Probe>) -> Option<f32> {
     let p = probe?;
     greycard_edit::baseline::file_lift(p.makers_baseline, &p.make, &p.model)
+}
+
+/// The stops a frame of `f`'s starts over its body's number, its
+/// capture's apart: its DNG's tag's ([`file_lift_of`]), or those learned
+/// for its body. What a Lightroom import takes off a measured body's
+/// offset (`lightroom::frame_offset`).
+pub fn over_body_of(f: &Path, probe: Option<&greycard_core::decode::Probe>) -> Option<f32> {
+    file_lift_of(probe).or_else(|| learned_of(f, probe).learned)
+}
+
+/// A start with only what is learned for a probed raw at `f`.
+fn learned_of(f: &Path, probe: Option<&greycard_core::decode::Probe>) -> FrameStart {
+    let start = FrameStart::default();
+    let is_dng = greycard_core::decode::may_be_dng(f);
+    probe.map_or(start, |p| {
+        start.learned_for(is_dng, &p.make, &p.model, p.iso)
+    })
 }
 
 /// [`load_sidecar_said`] for a reader that does not know where
@@ -798,7 +852,10 @@ thread_local! {
 /// A raw's starting edit, its learned blend at its ISO, and the body
 /// that shot it as the library names one, from its probe (none for a
 /// file that would not probe): what an import lays a develop over.
-pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Option<String>) {
+pub fn starting_of(
+    f: &Path,
+    probe: Option<&greycard_core::decode::Probe>,
+) -> (Edit, Option<String>) {
     let mut edit = Edit::default();
     edit.noise.learned_strength = greycard_edit::Noise::blend_for_iso(probe.and_then(|p| p.iso));
     let edit = FrameStart {
@@ -807,6 +864,7 @@ pub fn starting_of(probe: Option<&greycard_core::decode::Probe>) -> (Edit, Optio
             file_lift_of(probe),
         ),
         own_render: probe.is_some_and(|p| p.own_render),
+        ..learned_of(f, probe)
     }
     .start(edit);
     let camera = probe.map(|p| greycard_core::raw::camera_name(&p.make, &p.model));
@@ -867,8 +925,8 @@ mod tests {
     #[test]
     fn a_frame_offering_its_own_render_starts_with_it_on() {
         let own = FrameStart {
-            lift: None,
             own_render: true,
+            ..FrameStart::default()
         };
         let dng = Path::new("/nowhere/IMG_0001.DNG");
         let s = fresh_sidecar_lifted(dng, &Fresh::default(), Lift::Known(own));
@@ -922,7 +980,7 @@ mod tests {
         assert_eq!(start.lift, Some(want));
         let probe = greycard_core::decode::probe_ends_path(&tagged).unwrap();
         assert_eq!(probe.makers_baseline, Some(1.0));
-        assert_eq!(starting_of(Some(&probe)).0.lift, Some(want));
+        assert_eq!(starting_of(&tagged, Some(&probe)).0.lift, Some(want));
         let frame = greycard_core::decode::decode_path(&tagged).unwrap();
         assert_eq!(FrameStart::of_frame(&frame), start);
         let s = fresh_sidecar_lifted(&tagged, &Fresh::default(), Lift::Read);
@@ -936,6 +994,64 @@ mod tests {
         assert_eq!(frame_start(&write("plain.dng", None)).lift, None);
     }
 
+    /// A maker's raw whose body and ISO the user's DNGs taught starts
+    /// every new edit with the stops learned, read alike from its head
+    /// and its probe; one at another ISO, a DNG of the same body, and a
+    /// recorded line start as before.
+    #[test]
+    fn a_learned_body_lifts_its_raws_start() {
+        use greycard_core::testing::converted::File;
+        let mut learned = greycard_edit::learned::Learned::default();
+        learned.set("Synthetic Taught", 100, 0.6);
+        greycard_edit::learned::follow(learned);
+        let dir = greycard_core::testing::Scratch::new("learned-start");
+        let write = |name: &str, file: File| {
+            let f = dir.path().join(name);
+            std::fs::write(&f, file.bytes()).unwrap();
+            f
+        };
+        let raw = write("a.nef", File::RAW);
+        let start = frame_start(&raw);
+        assert_eq!((start.lift, start.learned), (None, Some(-0.2)));
+        assert_eq!(file_start(&raw), FrameStart::default(), "not the file's");
+        let probe = greycard_core::decode::probe_ends_path(&raw).unwrap();
+        let (edit, _) = starting_of(&raw, Some(&probe));
+        assert_eq!(FrameStart::of(&edit), start);
+        assert_eq!(over_body_of(&raw, Some(&probe)), Some(-0.2));
+        let s = fresh_sidecar_lifted(&raw, &Fresh::default(), Lift::Read);
+        assert_eq!(s.line.current().learned_lift, Some(-0.2));
+        assert!(never_developed(&s));
+        let mut recorded = Sidecar::default();
+        let mut step = Edit::default();
+        step.light.exposure = 0.5;
+        assert!(recorded.record(step));
+        lift_unrecorded(&raw, &mut recorded, Lift::Read);
+        assert_eq!(recorded.line.current().learned_lift, None);
+        // Learned again, or forgotten, while both are held.
+        let mut held = s;
+        assert!(follow_learned(&mut held, Some(-0.3)));
+        assert!(!follow_learned(&mut held, Some(-0.3)));
+        assert_eq!(held.line.current().learned_lift, Some(-0.3));
+        assert!(never_developed(&held));
+        assert!(follow_learned(&mut held, None));
+        assert_eq!(held.line.current().learned_lift, None);
+        assert!(!follow_learned(&mut recorded, Some(-0.3)));
+        assert_eq!(recorded.line.current().learned_lift, None);
+        assert_eq!(recorded.start.learned_lift, Some(-0.3), "for its Reset");
+        let faster = write(
+            "b.nef",
+            File {
+                iso: 200,
+                ..File::RAW
+            },
+        );
+        assert_eq!(frame_start(&faster), FrameStart::default());
+        let dng = write("a.dng", File::dng("a.nef"));
+        let start = frame_start(&dng);
+        assert_eq!(start.learned, None);
+        assert_eq!(start.lift, Some(0.07), "its own tag's");
+    }
+
     /// An import starts a phone's DNG with its own render on, as an
     /// open does: the probe says the file carries one. Any other raw
     /// starts with none.
@@ -945,11 +1061,11 @@ mod tests {
             own_render,
             ..Default::default()
         };
-        let (phone, _) = starting_of(Some(&probe(true)));
+        let (phone, _) = starting_of(Path::new("a.dng"), Some(&probe(true)));
         assert!(phone.wants_own_render());
-        let (other, _) = starting_of(Some(&probe(false)));
+        let (other, _) = starting_of(Path::new("a.dng"), Some(&probe(false)));
         assert_eq!(other.own_render, None);
-        assert_eq!(starting_of(None).0.own_render, None);
+        assert_eq!(starting_of(Path::new("a.dng"), None).0.own_render, None);
     }
 
     /// With sidecars off nothing is read, and a picture still starts

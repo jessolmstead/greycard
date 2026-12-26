@@ -123,6 +123,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
         adjustments,
         retouch,
         lift,
+        learned_lift,
         own_render,
         own_tone_curve,
         placed_under: _,
@@ -176,6 +177,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
     section!(camera, "camera");
     section!(retouch, "retouch");
     section!(lift, "lift");
+    section!(learned_lift, "learned_lift");
     section!(own_render, "own_render");
     section!(own_tone_curve, "own_tone_curve");
     // The masks a mask at a time, so a slider on one costs that one's

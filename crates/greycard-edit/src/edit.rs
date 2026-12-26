@@ -157,6 +157,20 @@ pub struct Edit {
         deserialize_with = "lift_read"
     )]
     pub lift: Option<f32>,
+    /// The stops a maker's raw opens over its body's number to be as
+    /// bright as the DNG Adobe makes of it, where the user's own DNGs
+    /// taught its body and ISO ([`crate::learned`]): beside the lift,
+    /// and a fact of the frame's start by the same rules. Apart from it
+    /// because a camera profile's own tone curve reads a raw whose stops
+    /// are learned where it reads the DNG
+    /// ([`crate::baseline::adobe_lift`]). Left out of a sidecar at none,
+    /// and held by its level in a file (`levels.rs`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "lift_read"
+    )]
+    pub learned_lift: Option<f32>,
     /// The file's own render (a phone's DNG: its gain table map and its
     /// tone curve at its own `BaselineExposure`): `None` for a frame
     /// whose file carries none and for every edit made before it, which
@@ -476,8 +490,8 @@ impl Edit {
     }
 
     /// Whether this is `other` but for the process each was made under
-    /// ([`Edit::process`]), the lift its frame's capture gave it
-    /// ([`Edit::lift`]), and the file's own render as its frame starts
+    /// ([`Edit::process`]), the lifts its frame gave it
+    /// ([`Edit::lift`], [`Edit::learned_lift`]), and the file's own render as its frame starts
     /// it, none or on ([`Edit::own_render`]): what a state develops, not
     /// the rendering it was made for. The own render turned off is a
     /// develop. The rule for a default: a state an earlier process made
@@ -486,6 +500,7 @@ impl Edit {
         let off = |e: &Edit| e.own_render == Some(false);
         if self.process == other.process
             && self.lift == other.lift
+            && self.learned_lift == other.learned_lift
             && self.own_render == other.own_render
         {
             return self == other;
@@ -494,6 +509,7 @@ impl Edit {
         let mut same = self.clone();
         same.process = other.process;
         same.lift = other.lift;
+        same.learned_lift = other.learned_lift;
         if off(self) == off(other) {
             same.own_render = other.own_render;
         }
@@ -784,6 +800,7 @@ impl Default for Edit {
             camera: Camera::default(),
             retouch: retouch::Retouch::default(),
             lift: None,
+            learned_lift: None,
             own_render: None,
             own_tone_curve: false,
             placed_under: 0,
@@ -838,7 +855,7 @@ impl Edit {
     /// ([`DevelopSettings::look_baseline`]): what this edit's default
     /// develop brightens a frame from this make and model by, the
     /// baseline it was made against else the body's
-    /// ([`crate::baseline`]), its frame's lift ([`Edit::lift`]), and a
+    /// ([`crate::baseline`]), its frame's lift ([`Edit::lift_stops`]), and a
     /// merge's `headroom` on top
     /// ([`crate::baseline::headroom`]), as the render's own baseline
     /// has it.
@@ -850,10 +867,23 @@ impl Edit {
             + headroom
     }
 
-    /// [`Edit::lift`] in stops, as the render adds it to the zero: held
-    /// by [`crate::baseline::lift`], 0 for none.
+    /// [`Edit::lift`] and [`Edit::learned_lift`] in stops, as the render
+    /// adds them to the zero: each held by [`crate::baseline::lift`], 0
+    /// for none.
     pub fn lift_stops(&self) -> f32 {
-        crate::baseline::lift(self.lift).unwrap_or(0.0)
+        crate::baseline::lift(self.lift).unwrap_or(0.0) + self.learned_stops()
+    }
+
+    /// [`Edit::learned_lift`] in stops, 0 for none.
+    pub fn learned_stops(&self) -> f32 {
+        crate::baseline::lift(self.learned_lift).unwrap_or(0.0)
+    }
+
+    /// Whether the edit's zero is the one a DNG of the frame opens at
+    /// ([`Edit::learned_lift`]), which a camera profile's own tone curve
+    /// is placed by ([`crate::baseline::adobe_lift`]).
+    pub fn learned(&self) -> bool {
+        self.learned_stops() != 0.0
     }
 
     /// This edit for a frame turned `quarters` quarter turns

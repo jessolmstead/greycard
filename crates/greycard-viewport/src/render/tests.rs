@@ -8992,6 +8992,8 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // (`Source::lifted`), as the window's view and the export both
         // take it; covered by `display_curve_parity`.
         lift: _,
+        // As the lift, which it is added to (`Edit::lift_stops`).
+        learned_lift: _,
         // Its map is the develop's, before the finish; its curve
         // reaches the finish as the case's profile tone, covered by
         // `the_files_own_render_on_the_gpu_is_the_cpus`.

@@ -3350,6 +3350,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             match kind {
                 Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
                 Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
+                Some(crate::jobs::Kind::Brightness) => app.invoke_brightness_cancel(),
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);

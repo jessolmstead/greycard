@@ -4,6 +4,7 @@
 //! never reaches a release build. And what the DCP fuzz target asserts,
 //! which the core's tests run too.
 
+pub mod converted;
 pub mod dcp;
 pub mod exports;
 pub mod heif;

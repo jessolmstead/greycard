@@ -28,6 +28,7 @@ pub mod grain;
 pub mod history;
 pub mod kept;
 pub mod key;
+pub mod learned;
 pub mod lens;
 pub mod lens_blur;
 pub mod levels;

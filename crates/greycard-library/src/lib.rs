@@ -1058,7 +1058,7 @@ const META_COLUMNS: &str = "files.id, files.hash, files.mtime, files.rating, fil
     files.lift, files.camera_stars, files.own_render, files.camera_words, files.gps_lat, \
     files.gps_lon, files.gps_alt, files.sidecar IS NOT NULL, files.edit_marks, \
     EXISTS (SELECT 1 FROM meta m WHERE m.name = 'owed_sidecar ' || files.id \
-     AND instr(m.value, files.hash))";
+     AND instr(m.value, files.hash)), files.name, files.make, files.model";
 
 /// Whether the learned denoiser's `blend` is what nobody has touched:
 /// the default, or what the first open or export of a raw seeds from
@@ -1479,6 +1479,7 @@ impl Exif {
                     greycard_edit_io::on_disk::file_lift_of(Some(probe)),
                 ),
                 own_render: probe.own_render,
+                learned: None,
             },
             gps: probe.gps.map(Position::from),
             artist: rights(&probe.artist),
@@ -3978,6 +3979,7 @@ fn entry(row: &rusqlite::Row<'_>) -> rusqlite::Result<Entry> {
                     row.get::<_, Option<f64>>(33)?.map(|v| v as f32),
                 ),
                 own_render: row.get::<_, i64>(34)? != 0,
+                learned: None,
             },
             gps: gps_of_columns(row.get(38)?, row.get(39)?, row.get(40)?),
             artist: row.get(48)?,
@@ -4025,10 +4027,15 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
             .get::<_, Option<String>>(from + 18)?
             .map(|t| camera_frame_of_column(Some(t))),
         start: match row.get::<_, Option<f64>>(from + 19)? {
-            Some(v) => Some(FrameStart {
-                lift: greycard_edit::baseline::lift(Some(v as f32)),
-                own_render: row.get::<_, i64>(from + 21)? != 0,
-            }),
+            Some(v) => Some(with_learned(
+                FrameStart {
+                    lift: greycard_edit::baseline::lift(Some(v as f32)),
+                    own_render: row.get::<_, i64>(from + 21)? != 0,
+                    learned: None,
+                },
+                row,
+                from,
+            )?),
             None => None,
         },
         camera_stars: row
@@ -4046,6 +4053,32 @@ fn row_meta(row: &rusqlite::Row<'_>, from: usize) -> rusqlite::Result<RowMeta> {
         marks: EditMarks::unpack(row.get(from + 27)?),
         owed: row.get(from + 28)?,
     })
+}
+
+/// `start` as the row keeps it, with the stops the user's own DNGs
+/// taught for its body at its ISO ([`FrameStart::learned_for`]): not in
+/// the row, since what is learned changes and the file does not. A
+/// picture has no start.
+fn with_learned(
+    start: FrameStart,
+    row: &rusqlite::Row<'_>,
+    from: usize,
+) -> rusqlite::Result<FrameStart> {
+    if greycard_edit::learned::user().is_empty() {
+        return Ok(start);
+    }
+    let text = |i: usize| row.get::<_, Option<String>>(i);
+    let (name, make, model) = (text(from + 29)?, text(from + 30)?, text(from + 31)?);
+    let name = PathBuf::from(name.unwrap_or_default());
+    if !greycard_core::decode::is_raw_path(&name) {
+        return Ok(start);
+    }
+    Ok(start.learned_for(
+        greycard_core::decode::may_be_dng(&name),
+        &make.unwrap_or_default(),
+        &model.unwrap_or_default(),
+        row.get::<_, Option<i64>>(from + 10)?.map(|v| v as u32),
+    ))
 }
 
 /// A `camera_words` column's words: a `Meta`'s JSON, read loosely, so
@@ -4098,8 +4131,8 @@ mod tests {
     fn turning_a_phones_own_render_off_is_an_edit() {
         let raw = Path::new("IMG_0001.DNG");
         let start = FrameStart {
-            lift: None,
             own_render: true,
+            ..FrameStart::default()
         }
         .start(greycard_edit::Edit::default());
         assert!(is_untouched(&start, None, raw, None));

@@ -411,7 +411,8 @@ struct Cli {
     /// looked for), imported (the same, its import started once the
     /// source is read), match (the camera match's sheet, as the Look
     /// section's button opens it), matched (the same, its Fit
-    /// pressed once the scope is read), refit (the same sheet as the
+    /// pressed once the scope is read), learned (the same, its Learn
+    /// from DNGs pressed), refit (the same sheet as the
     /// Look section's refit opens it, over the chosen look's group),
     /// look-remove (the remove-a-look sheet over the chosen look, or
     /// the first in the directory; never answered), look-rename (the
@@ -752,6 +753,8 @@ pub(crate) struct State {
     /// The camera match's sheet: its scope, what the survey found and
     /// a run under way.
     pub(crate) camera_match: panel::camera_match::Sheet,
+    /// The sheet's other half: a body's brightness learned from DNGs.
+    pub(crate) learning: panel::learn_brightness::Learning,
     /// The import sheet's folders and what the source holds, and the
     /// import running.
     pub(crate) import: panel::import::Sheet,
@@ -807,6 +810,7 @@ impl State {
             sidecars: vec![Sidecar::default(); count],
             from_row: vec![rows::FromRow::read(); count],
             camera_match: Default::default(),
+            learning: Default::default(),
             import: panel::import::Sheet::default(),
             lightroom: panel::lightroom::Sheet::default(),
             rawtherapee: panel::rawtherapee::Sheet::default(),
@@ -1321,6 +1325,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::recent::install(app, &state, &worker);
     panel::visited::install(app, &state, &worker);
     panel::camera_match::install(app, &state);
+    panel::learn_brightness::install(app, &state);
     roots::install(app, &state, &worker);
     panel::collections::install(app, &state, &worker);
     panel::choices::install(app);

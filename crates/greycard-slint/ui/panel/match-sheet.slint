@@ -1,7 +1,8 @@
 // The camera match sheet: the Look section's "Fit this camera's
 // look". The scope, the bodies and styles found in it with what the
 // fit will do with each, then a progress line while it runs and a
-// line a group as each lands.
+// line a group as each lands. Under it, over the same scope: where a
+// body's raws open, learned from the DNGs made of them.
 
 import { Theme } from "../theme.slint";
 import { PanelButton, Segmented, Toggle, ScrollPane } from "../controls.slint";
@@ -66,6 +67,21 @@ export component MatchSheet inherits Rectangle {
     callback match-cancel();
     callback match-close();
 
+    /// The brightness block is there: not on a refit's sheet, which is
+    /// one look's.
+    in property <bool> brightness-shown: true;
+    in property <bool> brightness-running;
+    /// How much of a run's comparing is done, 0 to 1; below 0 while
+    /// there is nothing to count.
+    in property <float> brightness-fraction: -1;
+    /// Where a run is, or how the last one ended.
+    in property <[string]> brightness-lines;
+    /// What is learned: a line a body, with its ISOs.
+    in property <[string]> brightness-kept;
+    callback brightness-learn();
+    callback brightness-clear();
+    callback brightness-cancel();
+
     background: #000000a0;
     TouchArea { clicked => { root.match-close(); } }
     Rectangle {
@@ -110,7 +126,7 @@ export component MatchSheet inherits Rectangle {
                 name: heading.text;
                 options: root.match-scopes;
                 current <=> root.match-scope;
-                enabled: !root.match-running;
+                enabled: !root.match-running && !root.brightness-running;
                 selected(s) => { root.match-scope-picked(s); }
             }
             if root.match-scope-note != "": Text {
@@ -279,6 +295,75 @@ export component MatchSheet inherits Rectangle {
                 color: Theme.text-secondary;
                 wrap: word-wrap;
             }
+            if root.brightness-shown: VerticalLayout {
+                spacing: Theme.space-3;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                Text {
+                    text: @tr("Open raws as bright as their DNGs");
+                    font-size: Theme.font-md;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                }
+                Text {
+                    text: @tr("Learns from raws and the DNGs Adobe DNG Converter made of them, for each camera at each ISO. Applies to new edits only.");
+                    font-size: Theme.font-xs;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                if root.brightness-kept.length > 0: VerticalLayout {
+                    spacing: Theme.space-1;
+                    Text {
+                        text: @tr("Learned so far:");
+                        font-size: Theme.font-xs;
+                        color: Theme.text-muted;
+                    }
+                    for line in root.brightness-kept: Text {
+                        text: line;
+                        font-size: Theme.font-xs;
+                        color: Theme.text;
+                        wrap: word-wrap;
+                    }
+                }
+                if root.brightness-running: LoadingCard {
+                    words-lines: 1;
+                    plate: false;
+                    side: 0px;
+                    fraction: root.brightness-fraction;
+                    line: root.brightness-lines.length > 0 ? root.brightness-lines[0] : "";
+                    words-color: Theme.text;
+                    words-size: Theme.font-sm;
+                    words-align: left;
+                }
+                if !root.brightness-running: VerticalLayout {
+                    spacing: Theme.space-1;
+                    for line in root.brightness-lines: Text {
+                        text: line;
+                        font-size: Theme.font-xs;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    spacing: Theme.space-2;
+                    if !root.brightness-running: learn-button := PanelButton {
+                        text: @tr("Learn from DNGs");
+                        enabled: !root.match-running;
+                        clicked => { root.brightness-learn(); }
+                    }
+                    if root.brightness-running: stop-learning := PanelButton {
+                        text: @tr("Stop");
+                        clicked => { root.brightness-cancel(); }
+                    }
+                    if !root.brightness-running && root.brightness-kept.length > 0: clear-button := PanelButton {
+                        text: @tr("Clear what is learned");
+                        clicked => { root.brightness-clear(); }
+                    }
+                }
+            }
         }
         }
             button-row := HorizontalLayout {
@@ -298,7 +383,7 @@ export component MatchSheet inherits Rectangle {
                     text: root.match-fit-label;
                     icon: @image-url("../icons/film.svg");
                     primary: !root.match-done;
-                    enabled: root.match-can-fit;
+                    enabled: root.match-can-fit && !root.brightness-running;
                     clicked => { root.match-fit(); }
                 }
             }

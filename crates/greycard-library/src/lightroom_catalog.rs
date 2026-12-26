@@ -1595,7 +1595,10 @@ pub(crate) fn starting_edit(raw: &Path) -> (Edit, Option<String>) {
     if greycard_core::picture::is_picture_path(raw) {
         return (Edit::for_picture(), None);
     }
-    starting_of(greycard_core::decode::probe_ends_path(raw).ok().as_ref())
+    starting_of(
+        raw,
+        greycard_core::decode::probe_ends_path(raw).ok().as_ref(),
+    )
 }
 
 /// What an import wants of a frame's file, from one read of it: the
@@ -1608,8 +1611,9 @@ pub(crate) fn starting_edit(raw: &Path) -> (Edit, Option<String>) {
 struct FrameRead {
     starting: Edit,
     camera: Option<String>,
-    /// The stops the file's own `BaselineExposure` puts its start over
-    /// its body's (`baseline::file_lift`), which the Lightroom mapper's
+    /// The stops the file's own `BaselineExposure`, or what is learned
+    /// for its body, puts its start over its body's number
+    /// (`on_disk::over_body_of`), which the Lightroom mapper's
     /// offset takes off ([`lightroom::frame_offset`]).
     file_lift: Option<f32>,
     taken: Option<String>,
@@ -1678,11 +1682,11 @@ impl FrameRead {
                 (None, None, 0, None)
             }
         };
-        let (starting, camera) = starting_of(probe.as_ref());
+        let (starting, camera) = starting_of(raw, probe.as_ref());
         let read = FrameRead {
             starting,
             camera,
-            file_lift: greycard_edit_io::on_disk::file_lift_of(probe.as_ref()),
+            file_lift: greycard_edit_io::on_disk::over_body_of(raw, probe.as_ref()),
             taken: probe.and_then(|p| p.taken),
             stance,
             bytes,

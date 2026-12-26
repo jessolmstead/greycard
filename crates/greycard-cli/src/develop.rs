@@ -1581,16 +1581,20 @@ fn run_develop(
     let settings = &DevelopSettings {
         demosaic: demosaic_for(&frame.layout, demosaic_asked)?,
         // A DCP's look table is read where the editor's default
-        // develop of this body reads it, its capture's lift and all.
-        look_baseline: greycard_edit::Edit {
-            lift: greycard_edit::baseline::FrameStart::of_frame(&frame).lift,
-            ..Default::default()
-        }
-        .look_baseline(
-            &frame.make,
-            &frame.model,
-            greycard_edit::baseline::headroom(&frame),
-        ),
+        // develop of this body reads it, its lifts and all.
+        look_baseline: greycard_edit::baseline::FrameStart::of_frame(&frame)
+            .learned_for(
+                greycard_core::decode::may_be_dng(file),
+                &frame.make,
+                &frame.model,
+                frame.shot.iso,
+            )
+            .start(greycard_edit::Edit::default())
+            .look_baseline(
+                &frame.make,
+                &frame.model,
+                greycard_edit::baseline::headroom(&frame),
+            ),
         ..settings.clone()
     };
     let (mut developed, camera) = match ai_denoise {

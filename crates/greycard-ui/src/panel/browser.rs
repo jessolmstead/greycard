@@ -2645,6 +2645,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
         sidecars: _,
         from_row: _,
         camera_match: _,
+        learning: _,
         import: _,
         lightroom: _,
         rawtherapee: _,

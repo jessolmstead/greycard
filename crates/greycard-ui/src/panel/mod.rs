@@ -32,6 +32,7 @@ pub(crate) mod handed;
 pub(crate) mod history;
 pub(crate) mod import;
 pub(crate) mod landscape;
+pub(crate) mod learn_brightness;
 pub(crate) mod lens_blur;
 pub(crate) mod lightroom;
 pub(crate) mod local_previews;

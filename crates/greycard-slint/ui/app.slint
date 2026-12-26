@@ -3274,6 +3274,16 @@ export component App inherits Window {
     callback match-fit();
     callback match-cancel();
     callback match-close();
+    // The same sheet's brightness block: raws learned to open as bright
+    // as the DNGs made of them.
+    in property <bool> brightness-shown: true;
+    in property <bool> brightness-running;
+    in property <float> brightness-fraction: -1;
+    in property <[string]> brightness-lines;
+    in property <[string]> brightness-kept;
+    callback brightness-learn();
+    callback brightness-clear();
+    callback brightness-cancel();
     // As the profile directory's: asked for when the section is
     // opened, so a table dropped in while the editor is running is
     // listed without reopening the file.
@@ -9884,6 +9894,14 @@ export component App inherits Window {
         match-fit => { root.match-fit(); }
         match-cancel => { root.match-cancel(); }
         match-close => { root.match-close(); }
+        brightness-shown: root.brightness-shown;
+        brightness-running: root.brightness-running;
+        brightness-fraction: root.brightness-fraction;
+        brightness-lines: root.brightness-lines;
+        brightness-kept: root.brightness-kept;
+        brightness-learn => { root.brightness-learn(); }
+        brightness-clear => { root.brightness-clear(); }
+        brightness-cancel => { root.brightness-cancel(); }
     }
 
     // The preset sheet: a name and what the preset carries, until

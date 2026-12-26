@@ -1374,6 +1374,7 @@ fn look_read_at(edit: &Edit, facts: &Facts, profile_curve: bool) -> f32 {
         at + greycard_edit::baseline::adobe_lift(
             edit.look_baseline(make, model, 0.0),
             facts.makers(),
+            edit.learned(),
         )
     } else {
         at
@@ -1397,7 +1398,7 @@ fn own_render_at(edit: &Edit, facts: &Facts) -> Option<f32> {
     };
     edit.wants_own_render().then(|| {
         let ours = edit.look_baseline(&facts.identity.make, &facts.identity.model, 0.0);
-        ours + greycard_edit::baseline::adobe_lift(ours, makers)
+        ours + greycard_edit::baseline::adobe_lift(ours, makers, false)
     })
 }
 
@@ -2759,7 +2760,7 @@ mod tests {
     /// before.
     #[test]
     fn the_look_table_is_read_with_the_profiles_curve_at_adobes_exposure() {
-        use greycard_edit::baseline::{ADOBE_GREY_LIFT, for_make_model};
+        use greycard_edit::baseline::{ADOBE_GREY_LIFT, NEUTRAL, for_make_model};
         let body = for_make_model("Canon", "EOS R5");
         let mut edit = Edit::default();
         edit.camera
@@ -2773,6 +2774,12 @@ mod tests {
         assert_eq!(look_read_at(&edit, &plain, false), body, "no curve");
         let at = look_read_at(&edit, &plain, true);
         assert!((at - (body - ADOBE_GREY_LIFT)).abs() < 1e-6, "{at}");
+        let taught = Edit {
+            learned_lift: Some(-0.25),
+            ..edit.clone()
+        };
+        let at = look_read_at(&taught, &plain, true);
+        assert!((at - (body - 0.25 - NEUTRAL)).abs() < 1e-6, "{at}");
         let mut dng = raw(0);
         if let InputKind::Raw { makers, .. } = &mut dng.input {
             *makers = Some(0.35);

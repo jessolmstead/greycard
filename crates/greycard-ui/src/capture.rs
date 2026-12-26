@@ -76,6 +76,10 @@ pub(crate) enum Shown {
     /// The camera match's sheet with its Fit pressed once the scope is
     /// read, for a snapshot of the run's report.
     Matched,
+    /// The camera match's sheet with its Learn from DNGs pressed, for a
+    /// snapshot of a scratch folder's pairs learned: `--keys` after it
+    /// gives the run its time.
+    Learned,
     /// The camera match's sheet as the Look section's refit opens it,
     /// over the chosen look's group.
     Refit,
@@ -190,6 +194,7 @@ impl Shown {
             "import-in-place" => Ok(Self::ImportInPlace),
             "match" => Ok(Self::Match),
             "matched" => Ok(Self::Matched),
+            "learned" => Ok(Self::Learned),
             "refit" => Ok(Self::Refit),
             "look-remove" => Ok(Self::LookRemove),
             "look-rename" => Ok(Self::LookRename),
@@ -220,7 +225,7 @@ impl Shown {
             _ => Err(format!(
                 "want export, preset, fetch, lenses, settings, sync, synced, \
                  preset-onto-set, preset-remove, preset-report, paste, pasted, import, \
-                 imported, import-in-place, match, matched, refit, look-remove, look-rename, \
+                 imported, import-in-place, match, matched, learned, refit, look-remove, look-rename, \
                  time-shift, root-name, \
                  delete, archive, archive-rejects, parts, landscape, lightroom, \
                  lightroom-report, lightroom-written, rawtherapee-offer, rawtherapee, \
@@ -412,6 +417,10 @@ impl Shown {
             Self::Matched => {
                 app.invoke_match_asked();
                 crate::panel::camera_match::fit_when_read(app, 100);
+            }
+            Self::Learned => {
+                app.invoke_match_asked();
+                app.invoke_brightness_learn();
             }
             Self::TimeShift => app.invoke_time_shift_asked(),
             Self::Delete => app.invoke_delete_asked("selection".into()),

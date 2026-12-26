@@ -494,6 +494,19 @@ pub(crate) fn starts_changed(st: &mut State, app: &App) {
     if !st.window.read_starts(store.as_ref()) {
         return;
     }
+    let followed = starts_moved(st, app, crate::rows::follow_fresh);
+    tracing::info!("what new edits start from changed; {followed} frame(s) held follow");
+}
+
+/// What a new edit starts with has changed, and `follow` brings the
+/// frames held to it, saying which files' starts moved: the frame on
+/// screen, when nobody has developed it, is then shown and developed
+/// from its new start. How many moved.
+pub(crate) fn starts_moved(
+    st: &mut State,
+    app: &App,
+    follow: impl FnOnce(&mut State) -> Vec<usize>,
+) -> usize {
     // A change on the panel not yet at rest is the frame's develop: kept
     // first, as leaving the frame keeps it, so the frame keeps its own;
     // its save, waiting on the panel to rest, is done with, or it would
@@ -511,7 +524,7 @@ pub(crate) fn starts_changed(st: &mut State, app: &App) {
         }
         crate::panel::history::show_history(st, app);
     }
-    let followed = crate::rows::follow_fresh(st);
+    let followed = follow(st);
     // A neighbor read first, or made, under the start as it was is
     // sent again as its open would now send it.
     crate::panel::browser::neighbors_moved(st);
@@ -522,11 +535,7 @@ pub(crate) fn starts_changed(st: &mut State, app: &App) {
         crate::panel::browser::send_near(st, &worker);
         crate::panel::cull::cull_refresh(st);
     }
-    tracing::info!(
-        "what new edits start from changed; {} frame(s) held follow",
-        followed.len()
-    );
-    // An edited frame's Original may be made by the settings too
+    // An edited frame's Original may be made by what changed too
     // (`reset::original_of`).
     if crate::panel::original::start_moved(st) {
         crate::panel::original::drop_picture(st);
@@ -540,6 +549,7 @@ pub(crate) fn starts_changed(st: &mut State, app: &App) {
             crate::panel::history::show_settled_later(app);
         }
     }
+    followed.len()
 }
 
 /// The settings' cap in megabytes as bytes, a number too large for

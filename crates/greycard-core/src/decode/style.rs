@@ -499,6 +499,11 @@ pub struct DngStart {
     pub makers_baseline: Option<f32>,
     pub make: String,
     pub model: String,
+    /// The program that wrote the file (`Software`), empty for none.
+    pub software: String,
+    /// The name of the raw a converter made the file from
+    /// (`OriginalRawFileName`), with no folder.
+    pub original: Option<String>,
 }
 
 /// [`DngStart`] read from `file`.
@@ -541,10 +546,14 @@ pub(crate) fn dng_start_stream(file: impl Read + Seek) -> Result<DngStart> {
             .unwrap_or_default()
     };
     let (make, model) = (text(&mut tiff, 271), text(&mut tiff, 272));
-    let ours = find(&ifd0, BASELINE_EXPOSURE).is_some()
-        && find(&ifd0, SOFTWARE)
-            .and_then(|f| tiff.ascii(&f))
-            .is_some_and(|s| crate::raw::is_ours(&s));
+    let software = text(&mut tiff, SOFTWARE);
+    let original = text(&mut tiff, crate::exif::ORIGINAL_RAW_FILE_NAME);
+    let original = original
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .map(str::to_string);
+    let ours = find(&ifd0, BASELINE_EXPOSURE).is_some() && crate::raw::is_ours(&software);
     let raw_image = |tiff: &mut Tiff<_>, ifd: &[Field]| {
         let compression = find(ifd, 259).and_then(|f| tiff.int(&f));
         let subfile = find(ifd, 254).and_then(|f| tiff.int(&f)).unwrap_or(0);
@@ -570,6 +579,8 @@ pub(crate) fn dng_start_stream(file: impl Read + Seek) -> Result<DngStart> {
         makers_baseline: crate::raw::makers_baseline(baseline, ours, merged),
         make,
         model,
+        software,
+        original,
     })
 }
 
@@ -3856,6 +3867,13 @@ pub(crate) mod tests {
             (s.make.as_str(), s.model.as_str()),
             ("Leica Camera AG", "LEICA M11")
         );
+        assert_eq!((s.software.as_str(), &s.original), ("", &None));
+        let converted = start(&[
+            ascii(305, "Adobe DNG Converter 19.0 (Windows)"),
+            ascii(0xC68B, "C:\\in\\IMG_0001.CR3"),
+        ]);
+        assert_eq!(converted.software, "Adobe DNG Converter 19.0 (Windows)");
+        assert_eq!(converted.original.as_deref(), Some("IMG_0001.CR3"));
         assert!(!s.own_render);
         assert_eq!(start(&[tag(90)]).makers_baseline, Some(0.9));
         assert_eq!(start(&[tag(1700)]).makers_baseline, None, "a damaged tag");

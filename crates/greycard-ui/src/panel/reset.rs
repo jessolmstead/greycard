@@ -26,7 +26,8 @@ pub(crate) const LABEL: &str = "Reset to original";
 /// Original row holds, seeded blend and all, a DNG's with the lift its start gives
 /// it now when the state holds none (made before its own
 /// `BaselineExposure` gave one), so Reset takes the lift a version
-/// from the Original opens with. Only the lift: a phone file's own
+/// from the Original opens with; and a raw's the same with the stops
+/// learned for its body (`Edit::learned_lift`). Only the lifts: a phone file's own
 /// render, which that version also turns on, stays as the line began,
 /// as an edit made before own renders keeps it off. Else, the earliest
 /// state being one a long history kept in its place, the frame's start afresh, a raw's as the settings say (`Window::fresh`) with its ISO's
@@ -54,6 +55,12 @@ pub(crate) fn original_of(st: &State, c: usize) -> Option<Edit> {
         // not read on each look at the history.
         if first.lift.is_none() && greycard_core::decode::may_be_dng(path) {
             first.lift = greycard_edit::baseline::lift(start().lift);
+        }
+        // And what was learned for its body since, where the row told
+        // the sidecar's start: no file is read for it.
+        if first.learned_lift.is_none() {
+            let sidecar = st.file_at(c).and_then(|f| st.sidecars.get(f));
+            first.learned_lift = sidecar.and_then(|s| s.start.learned_lift);
         }
         return Some(first);
     }
@@ -345,6 +352,34 @@ mod tests {
         assert!(!reset_line(&mut st, 0));
         assert!(edited(&st));
         assert_eq!(st.sidecars[0].to_json(), json);
+    }
+
+    /// A raw edited before its body was learned keeps its brightness,
+    /// and Reset lands on its Original at the stops learned, as a DNG's
+    /// does at its tag's.
+    #[test]
+    fn reset_takes_what_was_learned_for_the_body_since() {
+        use greycard_edit::baseline::FrameStart;
+        use greycard_edit_io::on_disk::{Lift, lift_unrecorded};
+        let app = window(1);
+        let (state, _worker) = state_for(&app, vec!["/nowhere/IMG_0001.nef".into()]);
+        let mut st = state.borrow_mut();
+        let mut old = Sidecar::default();
+        assert!(old.record(exposed(0.7)));
+        let learned = FrameStart {
+            learned: Some(-0.2),
+            ..FrameStart::default()
+        };
+        let raw = std::path::Path::new("/nowhere/IMG_0001.nef");
+        lift_unrecorded(raw, &mut old, Lift::Known(learned));
+        assert_eq!(old.current().learned_lift, None);
+        st.sidecars[0] = old;
+        assert_eq!(original_of(&st, 0).unwrap().learned_lift, Some(-0.2));
+        assert!(reset_line(&mut st, 0));
+        assert_eq!(st.sidecars[0].current().learned_lift, Some(-0.2));
+        assert!(at_original(&st, 0));
+        assert!(st.sidecars[0].undo());
+        assert_eq!(*st.sidecars[0].current(), exposed(0.7));
     }
 
     #[test]

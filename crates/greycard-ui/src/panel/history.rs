@@ -662,6 +662,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         adjustments: _,
         retouch,
         lift,
+        learned_lift,
         own_render,
         own_tone_curve: _,
         placed_under: _,
@@ -684,6 +685,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && *effects == b.effects
         && *film == b.film
         && *lift == b.lift
+        && *learned_lift == b.learned_lift
         && *own_render == b.own_render
         && *negative == b.negative
         && a.detail_wants() == b.detail_wants()

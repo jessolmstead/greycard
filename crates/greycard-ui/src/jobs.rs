@@ -54,6 +54,8 @@ pub(crate) enum Kind {
     Lightroom,
     Merge,
     Match,
+    /// A body's brightness learned from DNGs (`panel::learn_brightness`).
+    Brightness,
     Archive,
     Models,
     /// The film data's download (`panel::film_data`).
@@ -132,6 +134,7 @@ impl Job {
             Of::Work(Kind::Lightroom) => tr!("Writing catalog"),
             Of::Work(Kind::Merge) => tr!("Merging"),
             Of::Work(Kind::Match) => tr!("Fitting look"),
+            Of::Work(Kind::Brightness) => tr!("Learning brightness"),
             Of::Work(Kind::Archive) => tr!("Archiving"),
             Of::Work(Kind::Models) => tr!("Downloading model"),
             Of::Work(Kind::Film) => tr!("Downloading film data"),
