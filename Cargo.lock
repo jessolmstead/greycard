@@ -2235,6 +2235,7 @@ dependencies = [
  "fontique",
  "greycard-core",
  "greycard-edit",
+ "greycard-film",
  "half",
  "image",
  "image-webp",
