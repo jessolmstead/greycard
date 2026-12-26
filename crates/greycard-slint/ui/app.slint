@@ -1653,6 +1653,10 @@ export component App inherits Window {
         root.check-filmstrip = !root.strip-hidden;
         if (root.strip-hidden) { root.strip-hovered = ""; }
     }
+    // The pointer keeps its size whatever the UI scale, so at 50 % it
+    // hangs twice as far in our lengths.
+    property <length> pointer-hangs: 22px * 100 / max(1, root.ui-scale-by-hand ? 100 : root.ui-scale-started);
+    changed pointer-hangs => { Tips.pointer-hangs = root.pointer-hangs; }
     // What a TipArea has to say, from the controls' own global, and the
     // panel scrolled from under the pointer takes it down.
     property <int> tips-serial: Tips.serial;
