@@ -31,7 +31,7 @@ pub use buffers::{
 };
 #[cfg(feature = "testing")]
 pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
-pub use rating::CameraRating;
+pub use rating::{CameraRating, MOST as PACKET_MOST};
 pub use sequence::{Bracket, Sequence};
 
 /// One line for the log on the buffers a file's length the readers

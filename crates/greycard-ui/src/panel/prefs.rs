@@ -1198,6 +1198,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_grid_cell(&app);
             app.set_sidecar_placement(placement_name(st.window.placement).into());
             app.set_xmp_sidecars(st.window.xmp_sidecars);
+            app.set_embed_ratings(st.window.embed_ratings);
             app.set_jpegs_apart(st.views.jpegs_apart);
             app.set_crop_start(st.develop.crop_start.name().into());
             app.set_lens_on_new(st.window.lens_on_new);
@@ -1248,6 +1249,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.window.xmp_sidecars = app.get_xmp_sidecars();
             let on = st.window.xmp_sidecars;
             keep(&st, |s| s.shared.xmp_sidecars = on);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_embed_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            let on = app.get_embed_ratings();
+            st.window.embed_ratings = on;
+            keep(&st, |s| s.shared.embed_ratings = on);
         });
     }
     // A JPEG beside its raw a frame of its own, or the raw's companion:

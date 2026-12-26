@@ -875,6 +875,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.launch.facets_wanted = facets_wanted;
         st.window.write_sidecars = write_sidecars;
         st.window.xmp_sidecars = xmp_sidecars;
+        st.window.embed_ratings = remembered.shared.embed_ratings;
         st.window.placement = placement;
         st.window.lens_on_new = remembered.shared.lens_on_new;
         st.window.default_preset = remembered.shared.default_preset.clone();
@@ -2074,6 +2075,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // moves, and landed while the index and the worker are there to
     // hear of it.
     crate::panel::saves::finish(&mut state.borrow_mut(), Some(crate::sync::QUIT_WRITE_WAIT));
+    crate::embed::finish(&mut state.borrow_mut(), Some(crate::sync::QUIT_WRITE_WAIT));
     // An import running stops as Stop stops it, after the file in
     // hand, which lands whole rather than being cut off with the
     // process.
@@ -2440,6 +2442,7 @@ pub(crate) fn save_at_quit(
     // not yet renamed keeping their old sidecars.
     crate::panel::saves::finish_leaving(st, wait);
     crate::sidecars::retry_leaving(st, wait);
+    crate::embed::finish(st, Some(wait));
     for p in &st.work.unsaved.edits {
         tracing::warn!(
             "{}: its edit was never saved, and is lost at the quit",
@@ -2706,6 +2709,7 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
             // Its write, and any other still out, waited for while it
             // moves: the process ends with this hook.
             crate::panel::saves::finish(&mut st, Some(crate::sync::QUIT_WRITE_WAIT));
+            crate::embed::finish(&mut st, Some(crate::sync::QUIT_WRITE_WAIT));
             at_exit.write(&app, &st, true);
             // The frame chosen, should the timer not have
             // kept it yet.
@@ -2764,6 +2768,7 @@ fn merged(
             settings::Shared {
                 last_file,
                 xmp_sidecars,
+                embed_ratings,
                 sidecars_in_folder,
                 jpegs_apart,
                 lens_on_new,
@@ -2888,6 +2893,7 @@ fn merged(
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.profiles_all_cameras = profiles_all_cameras;
     settings.shared.xmp_sidecars = xmp_sidecars;
+    settings.shared.embed_ratings = embed_ratings;
     settings.shared.sidecars_in_folder = sidecars_in_folder;
     settings.shared.jpegs_apart = jpegs_apart;
     settings.shared.lens_on_new = lens_on_new;
@@ -3240,6 +3246,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
             // settles), the sidecars' two as the Settings sheet
             // changes them. The caller fills them in from disk.
             xmp_sidecars: false,
+            embed_ratings: false,
             sidecars_in_folder: false,
             jpegs_apart: false,
             // As the Settings sheet's switch is flipped.

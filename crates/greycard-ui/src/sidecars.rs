@@ -222,6 +222,7 @@ fn save_file_checked(st: &mut State, file: usize) -> Option<Checked> {
             false => crate::panel::saves::xmp_not_written(st, file),
         }
     }
+    crate::embed::note(st, file);
     let (path, placement) = (st.files[file].clone(), st.window.placement);
     let stamp = greycard_edit::sync::Stamp::now();
     match st.sidecars[file].save_checked_said(&path, placement, &stamp) {

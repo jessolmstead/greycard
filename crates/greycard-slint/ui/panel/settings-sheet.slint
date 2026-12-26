@@ -208,6 +208,7 @@ export component SettingsSheet inherits Rectangle {
     /// "Beside the raw" or "Hidden folder", as the row spells it.
     in-out property <string> sidecar-placement;
     in-out property <bool> xmp-sidecars;
+    in-out property <bool> embed-ratings;
     /// How many frames are open (a folder's, or one file opened on its
     /// own), and how many of them have a sidecar in the place the
     /// setting does not name. The move runs over the same list.
@@ -220,6 +221,7 @@ export component SettingsSheet inherits Rectangle {
     in property <string> settings-note;
     callback placement-changed();
     callback xmp-changed();
+    callback embed-changed();
     callback sidecars-move();
     /// Whether a JPEG beside a raw of its name is a frame of its own;
     /// off, it is the raw's companion. Flipping it lists the open
@@ -1100,6 +1102,20 @@ export component SettingsSheet inherits Rectangle {
                                     }
                                     Text {
                                         text: @tr("Rating, label, and keywords, for Lightroom and darktable.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    Toggle {
+                                        label: @tr("Write ratings into JPEGs and TIFFs");
+                                        checked <=> root.embed-ratings;
+                                        toggled => { root.embed-changed(); }
+                                    }
+                                    Text {
+                                        text: @tr("Stars and label, for programs that ignore sidecars. The file is rewritten, its picture untouched. A file with a copy on an archive is left alone.");
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;

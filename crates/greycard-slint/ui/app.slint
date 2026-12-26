@@ -3897,6 +3897,7 @@ export component App inherits Window {
     }
     in-out property <string> sidecar-placement: "Beside the raw";
     in-out property <bool> xmp-sidecars: false;
+    in-out property <bool> embed-ratings: false;
     in-out property <bool> jpegs-apart: false;
     callback jpegs-apart-changed();
     // The Settings sheet's crop row: the aspect an uncropped frame's
@@ -3947,6 +3948,7 @@ export component App inherits Window {
     callback settings-asked();
     callback placement-changed();
     callback xmp-changed();
+    callback embed-changed();
     callback sidecars-move();
     /// The thumbnail cache: whether there is one this run, how many
     /// entries it holds and what that is in words, the cap in
@@ -10141,6 +10143,7 @@ export component App inherits Window {
         link-clicked(url) => { root.about-link-clicked(url); }
         sidecar-placement <=> root.sidecar-placement;
         xmp-sidecars <=> root.xmp-sidecars;
+        embed-ratings <=> root.embed-ratings;
         jpegs-apart <=> root.jpegs-apart;
         jpegs-apart-changed => { root.jpegs-apart-changed(); }
         crop-start <=> root.crop-start;
@@ -10237,6 +10240,7 @@ export component App inherits Window {
         settings-note: root.settings-note;
         placement-changed => { root.placement-changed(); }
         xmp-changed => { root.xmp-changed(); }
+        embed-changed => { root.embed-changed(); }
         sidecars-move => { root.sidecars-move(); }
         thumb-cache-on: root.thumb-cache-on;
         thumb-cache-entries: root.thumb-cache-entries;

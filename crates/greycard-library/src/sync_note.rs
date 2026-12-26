@@ -104,6 +104,39 @@ pub fn pair(lib: &Library, roots: &crate::Roots, frame: &Path) -> Option<Paired>
     Some(paired)
 }
 
+/// Whether the frame at `frame`, whose content hash is `hash`, is on an
+/// archive or has a copy on one, by the index alone: any file of its
+/// bytes under an archive, its own copy or not, and whatever stands
+/// where its folder's backups put it, changed since or not. For a
+/// writer that would change the frame's bytes, and with them part it
+/// from its copy.
+pub fn on_an_archive(
+    lib: &Library,
+    roots: &crate::Roots,
+    frame: &Path,
+    hash: &str,
+) -> crate::Result<bool> {
+    let this = dunce::canonicalize(frame).unwrap_or_else(|_| frame.to_path_buf());
+    let archives = roots.archives();
+    if roots
+        .archive_of(frame)
+        .or(roots.archive_of(&this))
+        .is_some()
+        || !lib.by_hash_under(hash, archives)?.is_empty()
+    {
+        return Ok(true);
+    }
+    for p in roots.backups() {
+        if let Ok(rest) = this.strip_prefix(&p.source)
+            && roots.archive_of(&p.dest).is_some()
+            && lib.by_path(&p.dest.join(rest))?.is_some()
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A save made with no window open (a headless export's record,
 /// §236): the frame's copies are not written now, but each is noted as
 /// waiting in `index`, so the next window's catch-up writes them. The
@@ -261,6 +294,45 @@ mod tests {
         let p = pair(&lib, &bare, &a2).unwrap();
         assert_eq!(p.copies.len(), 1);
         drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame is on an archive by its bytes at any path there, by the
+    /// path its folder backs up to whatever the bytes, and by being
+    /// under one itself; a frame with neither is not.
+    #[test]
+    fn a_frame_with_any_copy_on_an_archive_is_on_it() {
+        let dir = scratch("on-archive");
+        let (local, nas) = (dir.join("local"), dir.join("nas"));
+        for d in [local.join("shoot"), nas.join("shoot"), nas.join("old")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let frame = |n: &str, seed| {
+            let p = local.join("shoot").join(n);
+            write_frame(&p, &R5, seed);
+            p
+        };
+        let (same, changed, alone) = (frame("a.tif", 1), frame("b.tif", 2), frame("c.tif", 3));
+        std::fs::copy(&same, nas.join("old").join("elsewhere.tif")).unwrap();
+        write_frame(&nas.join("shoot").join("b.tif"), &R5, 4);
+        let mut lib = Library::open_in_memory().unwrap();
+        for d in [local.join("shoot"), nas.join("shoot"), nas.join("old")] {
+            lib.index_folder(&d, &mut |_| ()).unwrap();
+        }
+        let mut roots = crate::Roots::default();
+        roots.add(&local).unwrap();
+        roots.add(&nas).unwrap();
+        let on = |roots: &crate::Roots, p: &Path| {
+            on_an_archive(&lib, roots, p, &crate::hash::hash_file(p).unwrap()).unwrap()
+        };
+        assert!(!on(&roots, &same), "no root is an archive yet");
+        assert!(roots.set_archive(&nas, true));
+        assert!(on(&roots, &same));
+        assert!(!on(&roots, &changed), "no pairing says it is its copy");
+        assert!(roots.set_backup_folder(&local.join("shoot"), &nas, &nas.join("shoot")));
+        assert!(on(&roots, &changed));
+        assert!(!on(&roots, &alone));
+        assert!(on(&roots, &nas.join("shoot").join("b.tif")));
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }

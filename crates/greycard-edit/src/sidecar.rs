@@ -2106,6 +2106,15 @@ impl Staged {
     /// alone, and the next one) never share a file and rename a torn
     /// one into place.
     pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<Self> {
+        Self::write_with(path, |f| std::io::Write::write_all(f, bytes))
+    }
+
+    /// [`Self::write`] of what `fill` writes into the temporary file, for
+    /// a file too large to hold.
+    pub fn write_with(
+        path: &Path,
+        fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
         static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = path
@@ -2113,7 +2122,7 @@ impl Staged {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let temp = path.with_file_name(staged_name(&name, std::process::id(), n));
-        write_synced_step(&temp, bytes).map_err(|(step, e)| {
+        write_synced_step(&temp, fill).map_err(|(step, e)| {
             log::warn!("{}", failed_words(step, &temp, path, &e));
             e
         })?;
@@ -2218,7 +2227,7 @@ pub fn synced_writes() -> u64 {
 /// ([`greycard_core::fs::sync_file`]); any other failure is the
 /// write's, and the file is removed.
 pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_synced_step(path, bytes).map_err(|(_, e)| e)
+    write_synced_step(path, |f| std::io::Write::write_all(f, bytes)).map_err(|(_, e)| e)
 }
 
 /// The start of a staged write's temporary name, before the name of the
@@ -2272,13 +2281,14 @@ fn failed_words(step: Step, temp: &Path, target: &Path, e: &std::io::Error) -> S
 
 /// [`write_synced`], with the step that failed: the file's create, the
 /// write, or the flush.
-fn write_synced_step(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
-    use std::io::Write;
+fn write_synced_step(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::result::Result<(), (Step, std::io::Error)> {
     #[cfg(feature = "testing")]
     SYNCED.with(|n| n.set(n.get() + 1));
     let mut f = std::fs::File::create(path).map_err(|e| (Step::Create, e))?;
-    let written = f
-        .write_all(bytes)
+    let written = fill(&mut f)
         .map_err(|e| (Step::Write, e))
         .and_then(|()| greycard_core::fs::sync_file(&f, path, false).map_err(|e| (Step::Flush, e)));
     drop(f);
@@ -2428,7 +2438,8 @@ mod tests {
         let dir = scratch("staged-failed");
         let gone = dir.join("gone").join("a.CR3.gcd");
         let temp = gone.with_file_name(staged_name("a.CR3.gcd", 1, 0));
-        let (step, e) = write_synced_step(&temp, b"{}").unwrap_err();
+        let (step, e) =
+            write_synced_step(&temp, |f| std::io::Write::write_all(f, b"{}")).unwrap_err();
         assert_eq!(step, Step::Create);
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
         let said = failed_words(step, &temp, &gone, &e);

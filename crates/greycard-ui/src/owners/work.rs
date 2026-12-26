@@ -94,6 +94,9 @@ pub(crate) struct Work {
     /// The batches of sidecars being saved off the window's thread:
     /// see [`crate::panel::saves`].
     pub(crate) saves: crate::panel::saves::Saves,
+    /// The pictures whose own file is to say a new rating: see
+    /// [`crate::embed`].
+    pub(crate) embeds: crate::embed::Embeds,
     /// The frames whose last write failed and what the status line was
     /// told of them: see [`crate::sidecars::Unsaved`].
     pub(crate) unsaved: crate::sidecars::Unsaved,

@@ -35,3 +35,6 @@ testing = []
 greycard-edit = { path = "../greycard-edit", features = ["testing"] }
 # The scratch folder's removal the tests share.
 greycard-core = { path = "../greycard-core", features = ["testing"] }
+# The pictures the embedded ratings' tests write and decode. Already in
+# the tree through greycard-core.
+image.workspace = true

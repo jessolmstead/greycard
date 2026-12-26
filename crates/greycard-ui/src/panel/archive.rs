@@ -71,6 +71,11 @@ impl Archive {
     pub(crate) fn copying(&self) -> bool {
         self.running.is_some()
     }
+
+    /// [`Self::copying`], one that timed out and goes on alone included.
+    pub(crate) fn busy(&self) -> bool {
+        self.copying() || !self.aside.is_empty()
+    }
 }
 
 /// The header's counts: the view's generation they were taken over,
@@ -801,6 +806,7 @@ fn look(st: &mut State, app: &App) {
     // index pairs the two, which a copy made from the file before the
     // save would have missed.
     crate::panel::saves::finish_leaving(st, crate::sidecars::LEAVE_WRITE_WAIT);
+    crate::embed::finish(st, Some(crate::sidecars::LEAVE_WRITE_WAIT));
     st.archive.look_token += 1;
     let token = st.archive.look_token;
     let roots = &st.views.library.roots;
@@ -1201,6 +1207,7 @@ pub(crate) fn answered(state: &Rc<Shared>, app: &App, yes: bool) {
 fn start(st: &mut State, app: &App, asked: Asked, plan: Plan) {
     // As at the look: what was saved since lands before the copy reads.
     crate::panel::saves::finish_leaving(st, crate::sidecars::LEAVE_WRITE_WAIT);
+    crate::embed::finish(st, Some(crate::sidecars::LEAVE_WRITE_WAIT));
     st.archive.run_token += 1;
     let token = st.archive.run_token;
     let (n, total) = plan.copies();
@@ -1289,6 +1296,7 @@ fn start(st: &mut State, app: &App, asked: Asked, plan: Plan) {
         let line = tr!("the copy could not be started; nothing was copied");
         job_end(st, app, false, true, &line);
         app.set_status(line.into());
+        crate::embed::resume(st);
         return;
     }
     start_timer(st, app);
@@ -1431,6 +1439,7 @@ fn land_run(state: &Rc<Shared>, app: &App, _worker: &Rc<Worker>, token: u64, hea
                 job_end(&mut st, app, false, true, &line);
             }
             app.set_status(line.into());
+            crate::embed::resume(&mut st);
             rejects::run_due(&mut st, app);
         }
         Heard::Done { result, late } => {
@@ -1473,6 +1482,8 @@ fn land_run(state: &Rc<Shared>, app: &App, _worker: &Rc<Worker>, token: u64, hea
                     .changes(report.folders.iter().cloned().map(Change::Folder).collect());
             }
             want_count(&mut st, app);
+            // The ratings given meanwhile, the copies' rows written.
+            crate::embed::resume(&mut st);
             // A queue heard due while the card was this copy's.
             rejects::run_due(&mut st, app);
         }

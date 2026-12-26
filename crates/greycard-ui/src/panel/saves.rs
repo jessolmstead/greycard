@@ -930,6 +930,7 @@ fn prepare(st: &mut State, files: &[usize], xmp: bool) -> Option<(u64, Vec<Item>
                 st.work.saves.xmp_late.remove(&raw);
             }
         }
+        crate::embed::note(st, file);
         st.sidecars[file].advance(&stamp);
         let sidecar = st.sidecars[file].clone();
         items.push(Item {
@@ -1444,6 +1445,7 @@ fn land(st: &mut State, id: u64) {
                         indexer.file(d.raw.clone());
                     }
                     crate::sync::after_disk_save(st, &d.raw);
+                    crate::embed::saved(st, &d.raw);
                     crate::sidecars::landed_after_all(st, &d.raw);
                     send_took(st, d.file, d.raw, d.took);
                     continue;
@@ -1488,6 +1490,7 @@ fn land(st: &mut State, id: u64) {
                             indexer.file(d.raw.clone());
                         }
                         crate::sync::after_disk_save(st, &d.raw);
+                        crate::embed::saved(st, &d.raw);
                         crate::sidecars::landed_after_all(st, &d.raw);
                         send_took(st, d.file, d.raw, d.took);
                     }
@@ -1581,6 +1584,7 @@ fn send_took(st: &mut State, file: usize, raw: PathBuf, took: Option<(Took, Box<
     };
     sidecar.xmp_written(took.mark, Some(took.written));
     sidecar.make_owed_turn(|_| None);
+    crate::embed::note_detached(st, &raw, &sidecar);
     sidecar.advance(&greycard_edit::sync::Stamp::now());
     let item = Item {
         file,
@@ -3322,6 +3326,59 @@ pub(crate) mod tests {
         assert!(!kept_aside(&files[0]));
         drop(st);
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Stars another program gave a JPEG's XMP, taken by a save that
+    /// labels it, are in the JPEG too when Settings asks for ratings
+    /// there: the frame still listed, or let go before the save lands.
+    #[test]
+    fn what_a_save_took_is_written_into_the_jpeg() {
+        use greycard_edit::meta::Label;
+        for let_go in [false, true] {
+            let dir = std::env::temp_dir().join(format!(
+                "greycard-xmp-took-jpeg-{let_go}-{}",
+                std::process::id()
+            ));
+            crate::testing::remove_dir_retry(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join("a.jpg");
+            greycard_library::fixture::write_jpeg_with_packet(&file, None);
+            let app = window(1);
+            let (state, _worker) = state_for(&app, vec![file.clone()]);
+            let mut st = state.borrow_mut();
+            st.window.write_sidecars = true;
+            st.window.xmp_sidecars = true;
+            st.window.embed_ratings = true;
+            st.window.placement = Placement::Beside;
+            st.sidecars[0].meta.rating = 2;
+            crate::sidecars::write_file(&mut st, 0);
+            elsewhere(&file, |m| m.rating = 4);
+            let gate = slow_where(&file, At::Stage);
+            HOLD.set(true);
+            st.sidecars[0].meta.label = Label::Red;
+            crate::sidecars::write_file(&mut st, 0);
+            gate.wait_entered(1);
+            if let_go {
+                assert!(!finish_leaving(&mut st, Duration::from_millis(200)));
+                st.files.clear();
+                st.sidecars.clear();
+                st.from_row.clear();
+                crate::sidecars::listed(&mut st);
+            }
+            gate.release();
+            HOLD.set(false);
+            assert!(finish(&mut st, None));
+            let back = Sidecar::load_as_file(&file).unwrap().unwrap().meta;
+            assert_eq!((back.rating, back.label), (4, Label::Red), "{let_go}");
+            let inside = greycard_edit_io::on_disk::inside_read(&file).unwrap();
+            assert_eq!(
+                (inside.stars, inside.words.label),
+                (Some(4), Label::Red),
+                "{let_go}"
+            );
+            drop(st);
+            crate::testing::remove_dir_retry(&dir);
+        }
     }
 
     /// Two or more frames labeled at once, each changed elsewhere in its

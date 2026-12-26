@@ -4638,6 +4638,7 @@ pub(crate) fn move_rejects(st: &mut State, app: &App, worker: &Worker) {
     // A batch of sidecars still out lands first, or its renames would
     // put sidecars back where the frames were.
     crate::panel::saves::finish(st, None);
+    crate::embed::finish(st, None);
     // Those already out, in a rejects folder, stay where they are and
     // are not counted.
     let rejected: Vec<usize> = (0..st.files.len())
@@ -4857,6 +4858,7 @@ pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
         return;
     }
     crate::panel::saves::finish(st, None);
+    crate::embed::finish(st, None);
     let back: Vec<PathBuf> = frames.iter().map(|&i| st.files[i].clone()).collect();
     let marks = crate::delete::marks_of(st.views.index_reader.as_ref(), &back);
     let moved = cull::move_back_known(&st.files, &frames, st.views.jpegs_apart, marks.as_ref());

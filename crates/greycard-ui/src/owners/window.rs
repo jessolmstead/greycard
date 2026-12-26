@@ -17,6 +17,10 @@ pub(crate) struct Window {
     /// `--xmp-sidecars`. Reading one is not a choice, so nothing
     /// here guards it.
     pub(crate) xmp_sidecars: bool,
+    /// Whether a rating or a label changed on a JPEG or a TIFF is also
+    /// written into the file itself: `settings.embed_ratings`, as the
+    /// Settings sheet's switch flips it ([`crate::embed`]).
+    pub(crate) embed_ratings: bool,
     /// Where a sidecar written goes, beside the frame or under the
     /// hidden folder: `settings.sidecars_in_folder`, or
     /// `--sidecar-folder`. Reading looks in both places either way.

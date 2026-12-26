@@ -2098,6 +2098,7 @@ dependencies = [
  "dirs 7.0.0",
  "greycard-core",
  "greycard-edit",
+ "image",
  "log",
  "rawcolor",
  "roxmltree",

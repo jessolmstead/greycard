@@ -248,6 +248,25 @@ Picks and rejects have no standard XMP field. greycard writes them
 in a field of its own, which other programs do not read, and a reject
 with no stars also as a rating of -1.
 
+#### Write ratings into JPEGs and TIFFs
+
+Off by default. Turn it on for photo libraries that read a rating only
+from inside the picture's own file. When you change the stars or the
+color label of a JPEG or a TIFF, greycard then also writes both into
+that file. The picture itself is not touched or compressed again.
+
+- The file is rewritten, so backup and sync programs see it as changed
+  and copy it again.
+- A file with a copy on an [archive](library.md) is left alone, as
+  greycard never writes over a picture there. Its rating stays in its
+  sidecar.
+- Only changes from now on are written. Frames you rated before keep
+  their files as they are until you rate them again.
+- Picks and rejects are not written, and neither is anything into a
+  raw, or into the camera's JPEG that goes with one as one frame.
+- Exporting over an export rated this way asks first, as the file is no
+  longer the one greycard wrote.
+
 ### RAW+JPEG
 
 #### JPEG beside a raw

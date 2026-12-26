@@ -966,6 +966,9 @@ fn the_sheet_opens_counts_and_moves() {
     app.set_xmp_sidecars(true);
     app.invoke_xmp_changed();
     assert!(state.borrow().window.xmp_sidecars);
+    app.set_embed_ratings(true);
+    app.invoke_embed_changed();
+    assert!(state.borrow().window.embed_ratings);
 
     // Escape closes it.
     crate::testing::press(&app, slint::platform::Key::Escape);

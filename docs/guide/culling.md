@@ -133,7 +133,10 @@ Ratings, flags and labels are saved in the frame's `.gcd`. With
 **Write XMP sidecars** on in Settings, ratings and labels go into the
 XMP too, for Lightroom or darktable. A reject with no stars is written
 as a rating of -1, as Bridge and darktable spell it; a pick is written
-in a field of greycard's own that other apps do not read.
+in a field of greycard's own that other apps do not read. For
+programs that ignore sidecars, [**Write ratings into JPEGs and
+TIFFs**](settings.md#write-ratings-into-jpegs-and-tiffs) puts the
+stars and the label inside the file itself.
 
 ## Keywords, a title, and a place
 

@@ -574,6 +574,7 @@ pub(crate) fn start_move(
         save_edit(st, edit);
     }
     crate::panel::saves::finish(st, None);
+    crate::embed::finish(st, None);
 
     let n = frames.len();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -720,12 +721,14 @@ pub(crate) fn flush_detached_save(st: &mut State, target: &Path, mut pending: Pe
             }
         }
     }
+    crate::embed::note_detached(st, target, &pending.sidecar);
     let stamp = greycard_edit::sync::Stamp::now();
     match pending
         .sidecar
         .save_checked_said(target, pending.placement, &stamp)
     {
         Ok(_) => {
+            crate::embed::saved(st, target);
             if let Some(indexer) = &st.views.index
                 && let Some(dir) = target.parent()
             {

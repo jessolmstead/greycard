@@ -27,6 +27,7 @@ mod clipboard;
 #[cfg(test)]
 mod data_for_tests;
 mod edited;
+mod embed;
 mod entry;
 mod finder;
 mod gpu_errors;
@@ -855,6 +856,7 @@ impl State {
             window: owners::Window {
                 write_sidecars: false,
                 xmp_sidecars: false,
+                embed_ratings: false,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
                 default_preset: String::new(),
@@ -935,6 +937,7 @@ impl State {
                 merge_edits: HashMap::new(),
                 sync: sync::Sync::default(),
                 saves: Default::default(),
+                embeds: Default::default(),
                 unsaved: Default::default(),
                 jobs: Default::default(),
             },
