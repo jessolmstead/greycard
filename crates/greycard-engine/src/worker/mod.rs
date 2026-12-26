@@ -755,8 +755,12 @@ pub enum Outcome {
         /// A Part made empty, its person not settled on this picture.
         part: Option<crate::ai::Unresolved>,
     },
+    /// Mask generation failed for `shape` at `key` on `file` (`None` if no
+    /// frame was open).
     MaskFailed {
         key: Key,
+        shape: Shape,
+        file: Option<PathBuf>,
         message: String,
     },
     /// The frame's depth map made (or found made), asked for by the
@@ -1518,7 +1522,11 @@ impl FrameDevelop {
 #[derive(Debug, Clone, PartialEq)]
 enum Blame {
     Develop(u64),
-    Mask(Key),
+    Mask {
+        key: Key,
+        shape: Shape,
+        file: Option<PathBuf>,
+    },
     People,
     Landscape,
     PersonOn(u64, Frame),
@@ -1527,7 +1535,7 @@ enum Blame {
 }
 
 impl Blame {
-    fn of(job: &Job) -> Self {
+    fn of(job: &Job, opened: Option<&std::path::Path>) -> Self {
         match job {
             Job::Open { generation, .. }
             | Job::Develop { generation, .. }
@@ -1538,7 +1546,11 @@ impl Blame {
             // A frame of a set is caught where it runs, and counted
             // there as the set's failure.
             Job::ExportSet { .. } | Job::ExportFrame { .. } => Blame::Nobody,
-            Job::Mask { key, .. } => Blame::Mask(*key),
+            Job::Mask { key, shape, .. } => Blame::Mask {
+                key: *key,
+                shape: shape.clone(),
+                file: opened.map(std::path::Path::to_path_buf),
+            },
             Job::People => Blame::People,
             Job::Landscape => Blame::Landscape,
             Job::Edges {
@@ -1565,7 +1577,12 @@ impl Blame {
                 generation,
                 message,
             },
-            Blame::Mask(key) => Outcome::MaskFailed { key, message },
+            Blame::Mask { key, shape, file } => Outcome::MaskFailed {
+                key,
+                shape,
+                file,
+                message,
+            },
             Blame::People => Outcome::People {
                 file: None,
                 people: Err(message),

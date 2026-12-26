@@ -1060,6 +1060,7 @@ pub(crate) fn turn_frames(
     st.develop.lens_depth_pending = false;
     st.develop.focus_shown = None;
     st.develop.asked.clear();
+    st.develop.sent_from.clear();
     st.develop.masks_failed.clear();
     crate::panel::mask::tries_afresh(st);
     // The open frame, turned from the culling loupe or among a
@@ -3045,6 +3046,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 depth: _,
                 depth_in_store: _,
                 asked: _,
+                sent_from: _,
+                tried: _,
                 mask_tries: _,
                 retries: _,
                 learned_version: _,

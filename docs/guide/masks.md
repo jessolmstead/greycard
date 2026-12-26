@@ -114,6 +114,7 @@ its kind, such as "+ Radial".
 - The dot switches the shape on and off without deleting it.
 - The half-filled circle inverts that shape alone. It lights when on.
 - **×** deletes the shape. Deleting the last one leaves the mask empty, as **New mask** makes it.
+  If the first shape is deleted, the next shape switches to Add.
 - Click a row to choose it and see its settings. **Delete** then
   deletes that shape alone. On a mask with no shape, it deletes the
   mask. With Global chosen, it does nothing. On a Mac, so does the
@@ -125,6 +126,9 @@ its kind, such as "+ Radial".
   words ("finding the sky...").
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
+- If a newly added learned shape finds nothing, it is removed (along
+  with its mask if you have not renamed or edited it), and a message over
+  the picture says what was not found.
 
 Each shape in the selected mask displays a round pin with its icon over
 the picture: at a radial's center, a linear gradient's midpoint, the start
@@ -235,9 +239,9 @@ click makes it. A mask with both costs one run of the model.
 ### Sky
 
 **Sky** finds the sky. It refuses a frame where it finds none rather
-than inventing one; the status line says "no sky found". With a Sky
-shape chosen, the button reads **Pick**: click sky it missed to add it,
-or right-click what isn't sky to remove it.
+than inventing one; a message over the picture says "no sky found".
+With a Sky shape chosen, the button reads **Pick**: click sky it missed
+to add it, or right-click what isn't sky to remove it.
 
 It works least well on sky seen through a window or behind dense
 blossom.
@@ -252,9 +256,9 @@ of leaves against the sky keep a clean edge at 1:1.
 what it found, largest first, in a menu under the button: **Water**,
 **Foliage**, **Mountain**, **Building** and **Sky**, each with the
 share of the frame it covers ("Foliage 33%"). Only what it found is
-offered; with nothing found there is no menu, and the status line
-says "no landscape found". Choose one to add it to the mask, joined as
-the row above the buttons says; press **Esc** to add none.
+offered; with nothing found there is no menu, and a message over the
+picture says "no landscape found". Choose one to add it to the mask,
+joined as the row above the buttons says; press **Esc** to add none.
 
 Each is a shape edged from the picture: water and foliage follow the
 color line along their edge, mountains and buildings a softer one.
