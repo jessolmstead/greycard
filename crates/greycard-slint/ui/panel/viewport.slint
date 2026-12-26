@@ -166,6 +166,12 @@ export component Viewport inherits Rectangle {
     /// A touchpad's scroll: the picture follows the fingers, held
     /// at its edges, and still where it fits the view.
     callback wheel-pan(length, length);
+    /// A Speed Edit key held (issue 375): the wheel and a drag move
+    /// the setting it names, not the zoom and the pan.
+    in property <bool> speed-held: false;
+    /// A step the wheel or a drag owes the held setting, the slider's
+    /// own step each.
+    callback speed-stepped(float);
     callback toggle-zoom(length, length);
     /// Whether Alt and the wheel step the frames here: the Loupe,
     /// Compare, and Develop (`frame-steps-here`).
@@ -598,6 +604,10 @@ export component Viewport inherits Rectangle {
         property <float> size-acc: 0;
         // The same toward the next step of the brush's feather.
         property <float> feather-acc: 0;
+        // The wheel's and a drag's delta toward the next step of the
+        // held Speed Edit setting, in px.
+        property <float> speed-acc: 0;
+        property <float> speed-drag: 0;
         // Where the press was, and whether it has become a drag.
         property <length> down-x;
         property <length> down-y;
@@ -921,6 +931,19 @@ export component Viewport inherits Rectangle {
                         root.crop-turn-pressed(self.down-x, self.down-y);
                         root.crop-turn-dragged(self.mouse-x, self.mouse-y, self.fine-now);
                     }
+                } else if (root.speed-held && self.dragged && !self.picked-down
+                        && !self.placed-down && !self.body-down && !self.canvas-down
+                        && !self.hand-down && root.picking == ""
+                        && root.placing == "" && root.retouch-mode == "" && !root.crop-mode) {
+                    // Speed Edit (issue 375): the drag is the held
+                    // setting's, up more and down less, twenty px a
+                    // step, added up as the pointer moves.
+                    self.speed-drag += (self.last-y - self.mouse-y) / 1px;
+                    if (abs(self.speed-drag) >= 20) {
+                        let steps = (self.speed-drag > 0 ? 1 : -1) * floor(abs(self.speed-drag) / 20);
+                        self.speed-drag -= steps * 20;
+                        root.speed-stepped(steps);
+                    }
                 } else if (self.dragged && !self.picked-down && !self.placed-down && !self.canvas-down) {
                     root.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                 }
@@ -929,6 +952,28 @@ export component Viewport inherits Rectangle {
             }
         }
         scroll-event(e) => {
+            // Speed Edit (issue 375): the key held takes the wheel as a
+            // slider's, a step a wheel click and a touchpad's small
+            // deltas added up, the direction turned back as a slider's
+            // is under natural scrolling. The horizontal delta turns
+            // the same way a slider's does, with the Shift that flips
+            // it (`slider.slint`).
+            if (root.speed-held) {
+                let d = e.delta-y != 0
+                    ? e.delta-y
+                    : (e.modifiers.shift ? e.delta-x : -e.delta-x);
+                let dy = (SliderKeys.natural ? -d : d) / 1px;
+                if (self.speed-acc * dy < 0) {
+                    self.speed-acc = 0;
+                }
+                self.speed-acc += dy;
+                if (abs(self.speed-acc) >= 60) {
+                    let steps = (self.speed-acc > 0 ? 1 : -1) * floor(abs(self.speed-acc) / 60);
+                    self.speed-acc -= steps * 60;
+                    root.speed-stepped(steps);
+                }
+                return accept;
+            }
             // Ctrl zooms whatever the delta, by as much of a step as
             // the delta is of a click: a pinch arrives as Ctrl and a
             // stream of small deltas on Windows, and a browser zooms

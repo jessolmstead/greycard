@@ -1157,6 +1157,7 @@ pub(crate) fn turn_dropped(st: &mut State, app: &App) -> bool {
     }
     app.set_angle_moving(false);
     crate::panel::edit::hold_dropped(app);
+    crate::speed::hold_dropped(app);
     true
 }
 

@@ -156,11 +156,19 @@ fn every_key_the_handler_binds_is_on_the_sheet_and_every_line_is_bound() {
         !handler.contains("e.text =="),
         "the key handler compares the event's text: bind the key in keys::TABLE and compare the chord"
     );
-    // An action's alternates reach it as its default.
+    // An action's alternates reach it as its default, and an action
+    // that ships on no key by its name.
     let table: BTreeSet<String> = table_chords()
         .into_iter()
+        .filter(|c| !c.is_empty())
         .filter(|c| !actions().iter().any(|a| a.alternates.contains(c)))
         .chain(BRUSH.iter().map(|(_, n)| *n))
+        .chain(
+            actions()
+                .iter()
+                .filter(|a| a.default.is_empty())
+                .map(|a| a.id),
+        )
         .map(String::from)
         .collect();
     let compared = handler_chords();
@@ -993,6 +1001,140 @@ fn an_action_bound_to_no_key_reads_none() {
     assert_eq!(map, Keymap::default());
 }
 
+/// An action that ships on no key reads None until the user gives it
+/// one, and the handler then reads it by its name.
+#[test]
+fn an_action_on_no_key_by_default_is_read_by_its_name_once_bound() {
+    let mut map = Keymap::default();
+    let rows = binding_rows(&map, false);
+    let temperature = rows.iter().find(|r| r.id == "speed-temperature").unwrap();
+    assert_eq!(temperature.keys, no_chord());
+    assert_eq!(map.resolve("Shift+T", false, LOUPE), "");
+    assert!(map.set("speed-temperature", "Shift+T"));
+    assert_eq!(map.resolve("Shift+T", false, LOUPE), "speed-temperature");
+    let rows = binding_rows(&map, false);
+    let temperature = rows.iter().find(|r| r.id == "speed-temperature").unwrap();
+    assert_eq!(temperature.keys.as_str(), "Shift+T");
+    assert!(map.conflicts(false).is_empty(), "a chord nobody else has");
+}
+
+/// The Keys sheet's lines for the actions that ship on no key read
+/// their own action's chord, None until it is given one, and not the
+/// first of them's once one is bound.
+#[test]
+fn a_line_on_no_key_reads_none_once_another_of_them_is_bound() {
+    let held = [
+        "Temperature, while the key is held",
+        "Tint, while the key is held",
+        "Vignette amount, while the key is held",
+        "Vignette midpoint, while the key is held",
+    ];
+    let line_keys = |sheet: &[KeyRow], does: &str| -> String {
+        let said = crate::i18n::text(does);
+        sheet
+            .iter()
+            .find(|r| r.does == said)
+            .unwrap_or_else(|| panic!("{does} is on the sheet"))
+            .keys
+            .to_string()
+    };
+    let mut map = Keymap::default();
+    for does in held {
+        assert_eq!(
+            line_keys(&rows_in(&map, "", false), does),
+            no_chord(),
+            "{does} before any is bound"
+        );
+    }
+    assert!(map.set("speed-temperature", "Shift+T"));
+    let sheet = rows_in(&map, "", false);
+    assert_eq!(
+        line_keys(&sheet, "Temperature, while the key is held"),
+        "Shift+T"
+    );
+    for does in held.iter().skip(1) {
+        assert_eq!(
+            line_keys(&sheet, does),
+            no_chord(),
+            "{does} still its own line's"
+        );
+    }
+}
+
+/// A Speed Edit setting's chord beside another action's (issue 375):
+/// the press is the other's, the setting holds the key while it is
+/// held, and the share is no conflict on either's line. A chord only
+/// a setting holds is its own press, the hold armed at once.
+#[test]
+fn a_speed_setting_holds_a_plain_key_beside_its_own_action() {
+    let mut map = Keymap::default();
+    assert!(map.set("speed-temperature", "D"));
+    assert_eq!(
+        map.resolve("D", false, LOUPE),
+        "D",
+        "the press the key's own action's"
+    );
+    assert_eq!(
+        map.hold_of("D"),
+        "speed-temperature",
+        "the hold the setting's"
+    );
+    assert!(map.conflicts(false).is_empty(), "a share, not a conflict");
+    // A chord only the setting holds: its press is its own, armed at
+    // once, never a tap's.
+    assert!(map.set("speed-tint", "A"));
+    assert_eq!(
+        map.resolve("A", false, LOUPE),
+        "speed-tint",
+        "an exclusive chord is the hold's own press"
+    );
+    assert_eq!(
+        map.hold_of("A"),
+        "speed-tint",
+        "and its hold asked the same"
+    );
+    // A fixed line the key shorts (issue 375): the rating's "1" to
+    // "5" is the tap's, the hold the setting's, no warning between.
+    assert!(map.set("speed-vibrance", "1"));
+    assert_eq!(
+        map.hold_of("1"),
+        "Shift+V",
+        "the rating key held, the setting read as its own name"
+    );
+    assert_eq!(
+        map.resolve("1", false, LOUPE),
+        "1",
+        "the press the rating's, the fixed line's own"
+    );
+    assert!(
+        map.conflicts(false).is_empty(),
+        "a fixed line's key held by a setting is a share too"
+    );
+}
+
+/// The hold asked of a press: the key's own, plain; a press with a
+/// modifier holds nothing, its chord armed at once or nobody's.
+#[test]
+fn a_hold_is_asked_of_a_plain_press_alone() {
+    set_for_tests("speed-temperature", "D");
+    assert_eq!(
+        hold_of("d", false, false, false, false),
+        "speed-temperature",
+        "the key's own, by the table's name"
+    );
+    assert_eq!(
+        hold_of("d", false, true, false, false),
+        "",
+        "Shift pressed with it is no tap's"
+    );
+    assert_eq!(
+        hold_of("d", true, false, false, false),
+        "",
+        "Ctrl pressed with it the same"
+    );
+    reset_for_tests();
+}
+
 /// R in the middle of a crop's drag: the crop as dragged so far is
 /// the edit, saved as the release would have, and the release
 /// after it adds nothing.
@@ -1115,6 +1257,10 @@ fn the_tool_keys_do_nothing_in_the_grid_or_culling() {
 #[test]
 fn a_chord_parses_and_prints_both_ways() {
     for c in table_chords() {
+        // An action that ships on no key: no chord to parse.
+        if c.is_empty() {
+            continue;
+        }
         assert_eq!(parse(c).as_deref(), Some(c), "{c}");
         for mac in [false, true] {
             assert_eq!(
@@ -1177,7 +1323,13 @@ fn the_actions_are_the_tables_lines() {
                 .find(|a| a.id == id)
                 .expect("each line's action");
             assert_eq!(a.default, b.chords[i], "{}: one default", a.id);
-            assert!(bindable(a.default) && here(a.default, false) && here(a.default, true));
+            // A default of no chord is an action that ships unbound.
+            assert!(
+                a.default.is_empty()
+                    || (bindable(a.default) && here(a.default, false) && here(a.default, true)),
+                "{}: its default is a chord or none",
+                a.id
+            );
             held += 1 + a.alternates.len();
             for c in a.alternates {
                 assert!(bindable(c) && here(c, false) && here(c, true), "{c}");
@@ -1185,12 +1337,17 @@ fn the_actions_are_the_tables_lines() {
         }
         assert_eq!(b.chords.len(), held, "{}", b.does);
     }
-    let defaults: BTreeSet<&str> = actions()
+    let every: Vec<&str> = actions()
         .iter()
         .flat_map(|a| std::iter::once(a.default).chain(a.alternates.iter().copied()))
         .collect();
-    let held: usize = actions().iter().map(|a| 1 + a.alternates.len()).sum();
-    assert_eq!(defaults.len(), held, "two actions, one default");
+    let held = every.iter().filter(|c| !c.is_empty()).count();
+    let defaults: BTreeSet<&str> = every.into_iter().filter(|c| !c.is_empty()).collect();
+    assert_eq!(
+        defaults.len(),
+        held,
+        "two actions, one default, and none for none"
+    );
     // The modules, Redo, Crop (C or R), and Retouch (H or Q) have a second default.
     let alternated: Vec<_> = actions()
         .iter()

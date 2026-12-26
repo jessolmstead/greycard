@@ -197,6 +197,8 @@ export global Steps {
     out property <Nudge> distortion: { small: 0.005, big: 0.05, fine: 0.001 };
     // The lens's red and blue scale, shown to a tenth over ±10.
     out property <Nudge> fringe: { small: 0.0001, big: 0.001, fine: 0.0001 };
+    // The Speed Edit's tap-or-hold wait, in milliseconds.
+    out property <Nudge> ms: { small: 50, big: 250, fine: 10 };
 }
 
 // A slider: label, track with fill, handle, value. A click on the

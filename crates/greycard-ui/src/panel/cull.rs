@@ -519,6 +519,9 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     st.develop.debounce.stop();
     crate::panel::mask::held_let_go(st);
     crate::panel::edit::hold_dropped(app);
+    // A key's Speed Edit hold with it: culling has no panel to
+    // write.
+    crate::speed::hold_dropped(app);
     st.develop.peek = None;
     st.develop.status_kept = None;
     st.develop.view_kept = None;

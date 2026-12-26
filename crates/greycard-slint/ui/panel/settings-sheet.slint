@@ -31,7 +31,7 @@ import { Theme } from "../theme.slint";
 import { BindRow, CacheLine, ModelLine } from "../structs.slint";
 import { StripLook, StripRatings, StripTiling } from "../stores/strip-look.slint";
 import { ChoiceRow, MenuOption } from "../kit/mod.slint";
-import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
+import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField, EditSlider, Steps } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
 // side reads it to build the row's list, which also holds each
@@ -325,6 +325,12 @@ export component SettingsSheet inherits Rectangle {
     /// Whether they are rescanned on a timer at all.
     in-out property <bool> network-poll-on;
     callback network-poll-changed();
+    /// The Speed Edit wait, in milliseconds: how long a plain key
+    /// shared with its action is held before the hold takes it, the
+    /// key's own action running on a shorter press. The Editing
+    /// category's slider, kept as it moves.
+    in-out property <float> speed-wait: 500;
+    callback speed-wait-changed();
     /// How many of the shipped presets the store is without,
     /// and which, in words; and the button that puts them back.
     in property <int> presets-missing;
@@ -1434,6 +1440,37 @@ export component SettingsSheet inherits Rectangle {
                                         current <=> root.fill-choice;
                                         picks: false;
                                         selected(c) => { root.fill-chosen(c); }
+                                    }
+                                }
+                            }
+                            Rule { }
+                            Heading { text: @tr("Speed Edit").to-uppercase(); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    speed-wait-slider := EditSlider {
+                                        label: @tr("Speed Edit");
+                                        label-width: root.label-w;
+                                        width: 100%;
+                                        minimum: 100;
+                                        maximum: 1500;
+                                        default: 500;
+                                        step: 50;
+                                        steps: Steps.ms;
+                                        value <=> root.speed-wait;
+                                        text: round(root.speed-wait) + " ms";
+                                        changed(v) => {
+                                            root.speed-wait = Math.round(v / 50) * 50;
+                                            root.speed-wait-changed();
+                                        }
+                                    }
+                                    Text {
+                                        text: @tr("How long a plain key held is waited out before it adjusts its setting; a shorter press runs the key's own action.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }

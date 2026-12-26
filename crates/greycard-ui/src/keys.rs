@@ -586,6 +586,95 @@ pub(crate) const TABLE: &[Group] = &[
             ),
         ],
     },
+    Group {
+        // Keys sheet: a heading
+        title: marked::tr!("Speed Edit"),
+        lines: &[
+            // A key held turns the wheel, a drag, or the arrows into
+            // the setting it names, the value told under the picture,
+            // and one step in the history when the key goes up, as a
+            // slider let go is one; Space puts the value back, Esc
+            // lets the change go (issue 375). Shift and the letter,
+            // Capture One's own where its letter was free: Q and R
+            // are its Exposure and Saturation keys, and W its
+            // Contrast, all taken here by Retouch, Crop, and the
+            // white balance dropper.
+            act(
+                "speed-exposure",
+                &["Shift+Q"],
+                marked::tr!("Exposure, while the key is held"),
+            ),
+            act(
+                "speed-contrast",
+                &["Shift+W"],
+                marked::tr!("Contrast, while the key is held"),
+            ),
+            act(
+                "speed-highlights",
+                &["Shift+H"],
+                marked::tr!("Highlights, while the key is held"),
+            ),
+            // Midtones ships on no key, its line reading None until
+            // the user gives it one: its letter, the mask's M, is
+            // taken, and none of the free ones says it. The handler
+            // reads it by its name.
+            act(
+                "speed-midtones",
+                &[""],
+                marked::tr!("Midtones, while the key is held"),
+            ),
+            act(
+                "speed-shadows",
+                &["Shift+N"],
+                marked::tr!("Shadows, while the key is held"),
+            ),
+            act(
+                "speed-whites",
+                &["Shift+K"],
+                marked::tr!("Whites, while the key is held"),
+            ),
+            act(
+                "speed-blacks",
+                &["Shift+B"],
+                marked::tr!("Blacks, while the key is held"),
+            ),
+            act(
+                "speed-saturation",
+                &["Shift+R"],
+                marked::tr!("Saturation, while the key is held"),
+            ),
+            act(
+                "speed-vibrance",
+                &["Shift+V"],
+                marked::tr!("Vibrance, while the key is held"),
+            ),
+            // The white balance's and the vignette's ship on no key,
+            // their lines reading None until the user gives them one:
+            // the letters Capture One has for the white balance are
+            // taken here too, and no chord was free. The handler
+            // reads them by their names.
+            act(
+                "speed-temperature",
+                &[""],
+                marked::tr!("Temperature, while the key is held"),
+            ),
+            act(
+                "speed-tint",
+                &[""],
+                marked::tr!("Tint, while the key is held"),
+            ),
+            act(
+                "speed-vignette-amount",
+                &[""],
+                marked::tr!("Vignette amount, while the key is held"),
+            ),
+            act(
+                "speed-vignette-midpoint",
+                &[""],
+                marked::tr!("Vignette midpoint, while the key is held"),
+            ),
+        ],
+    },
     // A focused slider's own (`EditSlider` in greycard-slint's
     // `ui/kit/slider.slint`), not the handler's: no chords, and the
     // window has these keys back once no slider has the focus.
@@ -817,6 +906,26 @@ fn is_default(chord: &str) -> bool {
         .any(|a| a.default == chord || a.alternates.contains(&chord))
 }
 
+/// What the handler reads an action's press as: its default chord,
+/// which is also its name wherever it is rebound, or its id for an
+/// action that ships on no key, whose chord the user gives it.
+fn read_as(a: &Action) -> &str {
+    if a.default.is_empty() {
+        a.id
+    } else {
+        a.default
+    }
+}
+
+/// Whether `a` is one of the Speed Edit settings' (issue 375): a key
+/// held turns the wheel, a drag, or the arrows into the setting it
+/// names. A chord such a setting holds beside another action is no
+/// conflict: the other's for a press, the setting's while the key is
+/// held, outlasting the press (`app.slint` waits the hold out).
+fn is_speed(a: &Action) -> bool {
+    a.id.starts_with("speed-")
+}
+
 /// What an action's lines say it does, in one, in the window's words.
 fn does_of(a: &Action) -> String {
     let mut out = String::new();
@@ -850,13 +959,15 @@ impl Keymap {
     }
 
     /// Every chord that does `a` now: its default and alternates while
-    /// it is unmoved, the one it was moved to, or none.
+    /// it is unmoved, the one it was moved to, or none; an action on
+    /// no key by default has none until it is given one.
     fn chords(&self, a: &Action) -> Vec<&str> {
         match self.moved.get(a.id) {
             Some(c) if c.is_empty() => Vec::new(),
             Some(c) => vec![c.as_str()],
             None => std::iter::once(a.default)
                 .chain(a.alternates.iter().copied())
+                .filter(|c| !c.is_empty())
                 .collect(),
         }
     }
@@ -864,6 +975,24 @@ impl Keymap {
     /// Whether `chord` does `a` now.
     fn holds(&self, a: &Action, chord: &str) -> bool {
         self.chords(a).contains(&chord)
+    }
+
+    /// The Speed Edit setting the pressed name `n` holds, read as its
+    /// chord, a moved one before a default; empty for none. The
+    /// press itself is another action's wherever one holds the name
+    /// too ([`resolve`]); a setting whose chord no other action holds
+    /// is armed at once, never a tap's.
+    fn hold_of(&self, n: &str) -> String {
+        let held = |moved: bool| {
+            actions()
+                .iter()
+                .find(|a| is_speed(a) && self.moved.contains_key(a.id) == moved && self.holds(a, n))
+        };
+        held(true)
+            .or_else(|| held(false))
+            .map(read_as)
+            .unwrap_or_default()
+            .to_string()
     }
 
     fn chord_of_id(&self, id: &str) -> &str {
@@ -951,10 +1080,10 @@ impl Keymap {
     /// What the handler reads for a press named `name` in `view`: a
     /// bracket's brush name with a brush in hand; the default of the
     /// action bound to it, one moved onto it before one holding it by
-    /// default and else the first in the table when two are; an
-    /// action's Shift form for that chord with Shift; the name itself
-    /// when it is one of the table's fixed chords; empty when nothing
-    /// has it.
+    /// default and else the first in the table when two are, its id
+    /// for an action that ships on no key; an action's Shift form for
+    /// that chord with Shift; the name itself when it is one of the
+    /// table's fixed chords; empty when nothing has it.
     fn resolve(&self, name: &str, mac: bool, view: View) -> String {
         if name.is_empty() {
             return String::new();
@@ -979,30 +1108,46 @@ impl Keymap {
         }
         // A chord the user put an action on, or a moved step's Shift
         // form, before one an action holds by default; the table's
-        // order between two of a kind.
-        let holder = |moved: bool| {
-            actions()
-                .iter()
-                .find(|a| map.moved.contains_key(a.id) == moved && map.holds(a, name))
+        // order between two of a kind. A chord a Speed Edit setting
+        // holds beside another action or a fixed line is the other's
+        // for a press: the setting's is the hold, taken up once the
+        // key outlasts the press (`app.slint`), so it reads after
+        // every other action and line whatever tier it is in.
+        let holder = |moved: bool, speed: bool| {
+            actions().iter().find(|a| {
+                map.moved.contains_key(a.id) == moved && is_speed(a) == speed && map.holds(a, name)
+            })
         };
-        if let Some(a) = holder(true) {
-            return a.default.to_string();
+        if let Some(a) = holder(true, false) {
+            return read_as(a).to_string();
         }
         if let Some((form, true)) = &form {
             return form.clone();
         }
-        if let Some(a) = holder(false) {
-            return a.default.to_string();
+        if let Some(a) = holder(false, false) {
+            return read_as(a).to_string();
+        }
+        // A table chord no action holds by default — the rating's
+        // "1" to "5", an arrow — reads as itself before the Speed
+        // Edit settings do (issue 375): the line's press is its own,
+        // a setting's hold on the key beside it a share like an
+        // action's. A chord that is an action's default, or a
+        // step's Shift form, stays nobody's once its action moves
+        // away, as it always was.
+        let follows = SHIFT_FORMS.iter().any(|(form, _)| *form == name);
+        if !is_default(name) && !follows && bound(name, mac) {
+            return name.to_string();
+        }
+        if let Some(a) = holder(true, true) {
+            return read_as(a).to_string();
         }
         if let Some((form, _)) = form {
             return form;
         }
-        let follows = SHIFT_FORMS.iter().any(|(form, _)| *form == name);
-        if !is_default(name) && !follows && bound(name, mac) {
-            name.to_string()
-        } else {
-            String::new()
+        if let Some(a) = holder(false, true) {
+            return read_as(a).to_string();
         }
+        String::new()
     }
 
     /// A chord of the table as bound now: an action's default as
@@ -1010,6 +1155,12 @@ impl Keymap {
     /// unmoved and gone (`None`) once it is moved, a Shift form as its
     /// action's chord with Shift, any other as itself; empty for none.
     fn now(&self, chord: &'static str) -> Option<String> {
+        // A chord no press is named by is nothing's, and not the
+        // first action that ships on no key's: `keys_of` reads such a
+        // line its own.
+        if chord.is_empty() {
+            return None;
+        }
         if let Some(a) = actions().iter().find(|a| a.default == chord) {
             return Some(self.chord_of(a).to_string());
         }
@@ -1027,10 +1178,12 @@ impl Keymap {
     /// action takes the chord from.
     pub(crate) fn conflicts(&self, mac: bool) -> Vec<(&'static Action, Vec<&'static str>)> {
         // The actions on `chord` but `a`, and the fixed lines on it
-        // that `a` would take it from.
+        // that `a` would take it from. A Speed Edit setting's hold
+        // beside another action is a share by design, not a
+        // conflict: the press is the other's, the hold the setting's.
         let on = |a: &Action, chord: &str, others: &mut Vec<&'static str>| {
             for b in actions() {
-                if b.id != a.id && self.holds(b, chord) {
+                if b.id != a.id && is_speed(a) == is_speed(b) && self.holds(b, chord) {
                     others.push(b.does[0]);
                 }
             }
@@ -1048,9 +1201,15 @@ impl Keymap {
                 }
                 // A raw line holds its keys whatever is bound, but an
                 // action whose default is one of them (the turn) shares
-                // them by design, wherever it is moved among them.
+                // them by design, wherever it is moved among them. A
+                // Speed Edit setting's hold beside a line shares them
+                // the same way: the line's press is a tap, the
+                // setting's the key held (`app.slint` waits the tap
+                // out), the rating's "1" to "5" a short press's.
                 let taken = if b.raw {
                     !b.chords.contains(&a.default)
+                } else if is_speed(a) {
+                    false
                 } else {
                     !is_default(chord) && bound(chord, mac)
                 };
@@ -1180,9 +1339,11 @@ pub(crate) fn typed_into(text: &str, key: &str) -> String {
     }
 }
 
-/// A key's name, and whether a chord says Shift on it: a named key, a
-/// space, or a letter does; any other character carries its Shift
-/// already.
+/// A key's name, and whether a chord says Shift on it: a named key or
+/// a letter does; any other character carries its Shift already. A
+/// space is itself whatever is held, as Escape is (`compose`): a
+/// hold's own chord may hold Shift down (Speed Edit's defaults), and
+/// the Space that puts its value back is the same key under it.
 fn key_of(text: &str) -> Option<(String, bool)> {
     if let Some((_, n)) = named_keys()
         .into_iter()
@@ -1192,7 +1353,7 @@ fn key_of(text: &str) -> Option<(String, bool)> {
     }
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
-        (Some(' '), None) => Some(("Space".to_string(), true)),
+        (Some(' '), None) => Some(("Space".to_string(), false)),
         (Some(c), None) if c.is_ascii_alphabetic() => {
             Some((c.to_ascii_uppercase().to_string(), true))
         }
@@ -1203,7 +1364,8 @@ fn key_of(text: &str) -> Option<(String, bool)> {
 
 /// A chord's name from its parts: the key after whichever of Ctrl,
 /// Alt, Meta and Shift are held, in that order, Shift only where the
-/// key says it. Escape is "Esc" whatever is held.
+/// key says it. Escape is "Esc" whatever is held, and Space is
+/// Space, a hold's own chord able to hold Shift down under it.
 fn compose(key: &str, says_shift: bool, ctrl: bool, shift: bool, alt: bool, meta: bool) -> String {
     if key == "Esc" {
         return "Esc".to_string();
@@ -1229,8 +1391,9 @@ fn compose(key: &str, says_shift: bool, ctrl: bool, shift: bool, alt: bool, meta
 /// its Shift already (a "?" is Shift and "/", a "+" Shift and "=" on
 /// most boards) and does not say it again. Escape is "Esc" whatever is
 /// held: it closes a sheet or puts a tool down with a hand still on a
-/// modifier. Pure: the name whether or not anything binds it, empty
-/// for a modifier alone or a key no chord names.
+/// modifier. Space is Space whatever is held the same way, its own
+/// name under a hold's Shift. Pure: the name whether or not anything
+/// binds it, empty for a modifier alone or a key no chord names.
 pub(crate) fn name(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> String {
     match key_of(text) {
         Some((key, says_shift)) => compose(&key, says_shift, ctrl, shift, alt, meta),
@@ -1261,7 +1424,7 @@ pub(crate) fn parse(text: &str) -> Option<String> {
     let (key, says_shift) = match rest.to_ascii_lowercase().as_str() {
         "escape" => ("Esc".to_string(), true),
         "enter" => ("Return".to_string(), true),
-        "space" => ("Space".to_string(), true),
+        "space" => ("Space".to_string(), false),
         "←" => ("Left".to_string(), true),
         "→" => ("Right".to_string(), true),
         "↑" => ("Up".to_string(), true),
@@ -1324,6 +1487,23 @@ fn chord_on(
     with_map(|m| m.resolve(&n, mac, view))
 }
 
+/// The Speed Edit setting a plain press holds beside its own action
+/// (issue 375): the setting's chord as the handler reads it, for the
+/// window to arm once the key outlasts the tap it protects; empty for
+/// a press with a modifier, or none the key table has a setting on.
+/// A chord only a setting holds is not this: its press is the hold's
+/// own, armed at once and never a tap's.
+pub(crate) fn hold_of(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> String {
+    if ctrl || shift || alt || meta {
+        return String::new();
+    }
+    let n = name(text, ctrl, shift, alt, meta);
+    if n.is_empty() {
+        return String::new();
+    }
+    with_map(|m| m.hold_of(&n))
+}
+
 /// A chord as the sheet writes it on this platform; "None" for none.
 fn said(chord: &str, mac: bool) -> String {
     if chord.is_empty() {
@@ -1373,14 +1553,21 @@ fn keys_of(b: &Binding, map: &Keymap, mac: bool) -> String {
                 s
             }
         }
-        _ => b
-            .chords
-            .iter()
-            .filter(|c| here(c, mac))
-            .filter_map(|c| map.now(c))
-            .map(|c| said(&c, mac))
-            .collect::<Vec<_>>()
-            .join(", "),
+        _ => {
+            // A line that ships on no key reads the chord its own
+            // action is bound to now, None until the user gives it
+            // one, and not the first of them's.
+            if b.chords.iter().all(|c| c.is_empty()) {
+                return said(map.chord_of_id(b.action.unwrap_or("")), mac);
+            }
+            b.chords
+                .iter()
+                .filter(|c| here(c, mac))
+                .filter_map(|c| map.now(c))
+                .map(|c| said(&c, mac))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
     }
 }
 
@@ -1801,6 +1988,14 @@ pub(crate) fn install(app: &App) {
                 },
             );
             chord(&text, ctrl, shift, alt, meta, view).into()
+        });
+    }
+    {
+        // A plain key's hold, asked while the window waits the key's
+        // own tap out (`app.slint`): the Speed Edit setting the key
+        // holds beside its action, read as its chord, none for "".
+        app.on_speed_hold_of(|text, ctrl, shift, alt, meta| {
+            hold_of(&text, ctrl, shift, alt, meta).into()
         });
     }
     show(app, "");

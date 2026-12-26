@@ -4661,6 +4661,68 @@ export component App inherits Window {
         if (!root.hand-panned) { root.zoom-key(1); }
         return true;
     }
+    // Speed Edit (issue 375): a key held turns the wheel, a drag, or
+    // the arrows into the setting it names, the value told under the
+    // picture, one step in the history when the key goes up, as a
+    // slider let go is one. The chord of the held key as the keys
+    // table names it, "" for none.
+    in-out property <string> speed-held: "";
+    // A plain key a Speed Edit setting holds beside the key's own
+    // action: the press waits the hold out. These three are that
+    // waiting tap: the action's chord as the handler reads it, the
+    // key's own text, and the setting's chord for the arm once the
+    // wait is out; "" for none waiting.
+    in-out property <string> speed-tap: "";
+    in-out property <string> speed-tap-key: "";
+    in-out property <string> speed-tap-hold: "";
+    // How long that wait is, in milliseconds: the Settings sheet's
+    // Editing category shows it as a slider, the Alt tap's own 500
+    // until moved, kept by Rust (`speed-wait-changed`) and held to
+    // the slider's range as read (`speed::wait_kept`).
+    in-out property <float> speed-wait: 500;
+    callback speed-wait-changed();
+    // The Rust side's (`speed.rs`): the key down with its chord, each
+    // step the wheel or a drag owes, the key up, Space putting the
+    // value back, and Esc letting the change go. The arm answers
+    // whether the hold is on: a setting whose section is switched
+    // off arms nothing. The event's fields name the key pressed, the
+    // hold ending on its release whatever chord the setting is bound
+    // to. A plain key's hold beside its action (`keys.rs` names it)
+    // asks the arm to wait the key's own tap out first.
+    callback speed-armed(string, string, bool, bool, bool, bool) -> bool;
+    callback speed-hold-of(string, bool, bool, bool, bool) -> string;
+    callback speed-stepped(float);
+    callback speed-released();
+    callback speed-reset();
+    callback speed-canceled();
+    // A key's release, asked of `speed.rs` with the chord the key
+    // table names for it, its text, and Shift: is it the hold's own
+    // key let go, or Shift let go from under it first?
+    callback speed-key-released(string, string, bool) -> bool;
+    // A key's press while a hold is on: is it the hold's own key
+    // held down again, its repeat? The chord alone, not the letter:
+    // the hold's letter under no modifier is another key's own.
+    callback speed-key-pressed(string) -> bool;
+    /// The wait a plain key's tap is held under, ended: out past it,
+    /// or a key the hold owns pressed under it. The key is the
+    /// Speed Edit hold's setting, its tap never running; the hold
+    /// arms only where its own chord's press would, whatever came
+    /// up within the wait.
+    function speed-tap-out() {
+        if (root.speed-tap == "") { return; }
+        let key = root.speed-tap-key;
+        let hold = root.speed-tap-hold;
+        root.speed-tap = "";
+        if (root.sheet-open() || root.grid-open || root.lightbox || root.cull-mode
+                || root.menu-shown() || Typing.editing || SliderKeys.holder != 0
+                || root.workspace != "develop") {
+            return;
+        }
+        if (root.speed-held != "") { root.speed-released(); }
+        if (root.speed-armed(hold, key, false, false, false, false)) {
+            root.speed-held = hold;
+        }
+    }
     // Keys that are nobody's: arrows step files, ctrl+z undoes.
     forward-focus: keys;
     /// The menu bar's row drawn in the window where there is no native
@@ -4717,6 +4779,16 @@ export component App inherits Window {
             self.running = false;
             root.alt-armed = false;
         }
+    }
+    /// The wait a plain key's tap is held under, the Alt tap's own
+    /// (issue 375): a key that outlasts it is the Speed Edit hold's
+    /// setting, its tap never running. Running while a tap waits, as
+    /// a tip's wait runs while the pointer rests: the tap let go or
+    /// dropped, the wait stops with it.
+    speed-tap-limit := Timer {
+        interval: root.speed-wait * 1ms;
+        running: root.speed-tap != "";
+        triggered => { root.speed-tap-out(); }
     }
     /// Full screen puts the menu bar away, its shortcuts still the
     /// window's. Not on a Mac, whose own bar slides away by itself.
@@ -5783,6 +5855,17 @@ export component App inherits Window {
             // A key let go of elsewhere is never heard here.
             root.hand-key = false;
             root.shift-held = false;
+            // A waiting tap the same: its key's release never comes
+            // here, and the wait outlived, its hold never arms. A
+            // Speed Edit key the same: its change ends here, as a
+            // slider's does whose window lost the pointer.
+            if (root.speed-tap != "") {
+                root.speed-tap = "";
+            }
+            if (root.speed-held != "") {
+                root.speed-held = "";
+                root.speed-released();
+            }
         }
         focus-gained(reason) => { root.menu-up = false; }
         key-released(e) => {
@@ -5790,6 +5873,29 @@ export component App inherits Window {
             HeldKeys.modifiers = e.modifiers;
             HeldKeys.count += 1;
             if (root.alt-tap-released(e)) { return accept; }
+            let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
+                e.modifiers.alt, e.modifiers.meta);
+            // A plain key's waiting tap, let go before the hold's
+            // wait was out: the key's own action runs, as its press
+            // would have run it, and nothing held: a release of
+            // another key leaves the tap waiting still.
+            if (root.speed-tap != "" && root.speed-tap-key == e.text) {
+                let tap = root.speed-tap;
+                root.speed-tap = "";
+                root.bar-refresh();
+                return keys.on-chord(tap, e.text, false, false);
+            }
+            // Speed Edit: the key let go ends the change, as a slider's
+            // release does, and the rest records it as one step. Shift
+            // let go first ends it the same way: `speed.rs` reads the
+            // hold's own key in the release, by its chord, its letter,
+            // or its Shift.
+            if (root.speed-held != ""
+                    && root.speed-key-released(chord, e.text, e.modifiers.shift)) {
+                root.speed-held = "";
+                root.speed-released();
+                return accept;
+            }
             return root.hand-let-go(e.text) ? accept : reject;
         }
         key-pressed(e) => {
@@ -5818,6 +5924,125 @@ export component App inherits Window {
             let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
                 e.modifiers.alt, e.modifiers.meta);
             if (chord == "") { return reject; }
+            // Speed Edit (issue 375): a key held turns the wheel, a
+            // drag, or the arrows into the setting it names, the
+            // window's Develop view alone, with nothing else in hand,
+            // and one hold at a time. The chords are the settings'
+            // own wherever they are rebound (`keys.rs` names the
+            // default's). A press repeats: its repeats are eaten, so
+            // the hold is one press and the value moves only by the
+            // wheel, a drag, or the arrows.
+            if (root.speed-held != "") {
+                // The hold's own chord holds a modifier down (its
+                // defaults hold Shift), and a key pressed under it
+                // arrives with the modifier in its chord: the arrows
+                // arrive as Shift's, and are the hold's steps there
+                // as anywhere, not the frame's own keys ("next
+                // frame, added to the selection"). Space and Esc
+                // arrive bare whatever is held.
+                if (chord == "Up" || chord == "Right"
+                        || chord == "Shift+Up" || chord == "Shift+Right") {
+                    root.speed-stepped(1);
+                    return accept;
+                }
+                if (chord == "Down" || chord == "Left"
+                        || chord == "Shift+Down" || chord == "Shift+Left") {
+                    root.speed-stepped(-1);
+                    return accept;
+                }
+                if (chord == "Space") {
+                    if (!e.repeat) { root.speed-reset(); }
+                    return accept;
+                }
+                if (chord == "Esc") {
+                    if (!e.repeat) {
+                        root.speed-held = "";
+                        root.speed-canceled();
+                    }
+                    return accept;
+                }
+                // The hold's own key heard again while it is held:
+                // its repeats are nobody's, the hold one press and
+                // the value moved only by the wheel, a drag, or the
+                // arrows.
+                if (root.speed-key-pressed(chord)) {
+                    return accept;
+                }
+            }
+            // A chord of the settings', wherever it is rebound, in
+            // the Develop view alone, with nothing else in hand. One
+            // hold at a time: another of them pressed while one is on
+            // commits the hold before, as its own release does, and
+            // takes up the new key in its place, Capture One's keys
+            // switching its sliders the same way; a release the
+            // window never hears is a hold ended here all the same.
+            // Midtones, Temperature, Tint, and the vignette's two
+            // ship on no key: the user gives them one, and the
+            // handler reads them by their names.
+            if ((chord == "Shift+Q" || chord == "Shift+W" || chord == "Shift+H"
+                    || chord == "Shift+N" || chord == "Shift+K" || chord == "Shift+B"
+                    || chord == "Shift+R" || chord == "Shift+V"
+                    || chord == "speed-midtones"
+                    || chord == "speed-temperature" || chord == "speed-tint"
+                    || chord == "speed-vignette-amount"
+                    || chord == "speed-vignette-midpoint")
+                    && !root.sheet-open() && !root.grid-open && !root.lightbox
+                    && !root.cull-mode && !root.menu-shown() && !Typing.editing
+                    && SliderKeys.holder == 0 && root.workspace == "develop") {
+                if (root.speed-held == chord) { return accept; }
+                if (root.speed-held != "") { root.speed-released(); }
+                // The arm says whether the hold is on: a setting
+                // whose section is switched off arms nothing, and
+                // the window's keys stay the window's.
+                if (root.speed-armed(chord, e.text, e.modifiers.control, e.modifiers.shift,
+                        e.modifiers.alt, e.modifiers.meta)) {
+                    root.speed-held = chord;
+                }
+                return accept;
+            }
+            // A plain key a Speed Edit setting holds beside the key's
+            // own action (issue 375): the tap waits, and the key
+            // outlasting the wait is the hold, the tap never running.
+            // Let go before the wait is out, the tap runs as a
+            // press's own would have. Only a plain press: a chord
+            // with a modifier is nobody's tap, a setting's own alone
+            // armed at once above. One waiting at a time, its
+            // repeats nobody's until a fresh press ends them.
+            if (e.repeat && root.speed-tap != "" && root.speed-tap-key == e.text) {
+                return accept;
+            }
+            // A key pressed while a tap waits that the hold would
+            // own (issue 375): the waiting key is the hold's
+            // already, the wait ended at once — the Space neither
+            // the zoom's nor the reset's until the hold is, and the
+            // arrows neither the frame's own keys nor the hold's
+            // steps. Esc lets the whole key go, the tap with it,
+            // neither running.
+            if (root.speed-tap != "" && !e.repeat
+                    && (chord == "Up" || chord == "Right" || chord == "Down"
+                        || chord == "Left" || chord == "Space" || chord == "Esc")) {
+                if (chord == "Esc") {
+                    root.speed-tap = "";
+                    return accept;
+                }
+                root.speed-tap-out();
+                return accept;
+            }
+            if (!e.repeat && !e.modifiers.control && !e.modifiers.shift
+                    && !e.modifiers.alt && !e.modifiers.meta && chord != ""
+                    && root.speed-tap == "" && !root.sheet-open() && !root.grid-open
+                    && !root.lightbox && !root.cull-mode && !root.menu-shown()
+                    && !Typing.editing && SliderKeys.holder == 0
+                    && root.workspace == "develop") {
+                let hold = root.speed-hold-of(e.text, e.modifiers.control, e.modifiers.shift,
+                    e.modifiers.alt, e.modifiers.meta);
+                if (hold != "" && hold != chord) {
+                    root.speed-tap = chord;
+                    root.speed-tap-key = e.text;
+                    root.speed-tap-hold = hold;
+                    return accept;
+                }
+            }
             // Refresh menu-bar state after key presses that mutate state
             // without changing selection, such as a stack toggle or a new version.
             root.bar-refresh();
@@ -6762,6 +6987,11 @@ export component App inherits Window {
                     pan(a, b) => { root.pan(a, b); }
                     picture-at(a, b) => { return root.picture-at(a, b); }
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
+                    // Speed Edit (issue 375): a key held, and the
+                    // steps its wheel and its drag owe the setting
+                    // it names.
+                    speed-held: root.speed-held != "" && root.workspace == "develop";
+                    speed-stepped(steps) => { root.speed-stepped(steps); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
                     alt-steps: root.frame-steps-here();
@@ -10153,6 +10383,8 @@ export component App inherits Window {
         fill-choice <=> root.fill-choice;
         fill-why-not: root.fill-why-not;
         fill-chosen(c) => { root.fill-chosen(c); }
+        speed-wait <=> root.speed-wait;
+        speed-wait-changed => { root.speed-wait-changed(); }
         canvas-choice <=> root.canvas-choice;
         canvas-names: root.canvas-names;
         canvas-changed => { root.canvas-changed(); }

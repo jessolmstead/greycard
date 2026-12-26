@@ -470,6 +470,12 @@ pub struct Settings {
         deserialize_with = "keys_leniently"
     )]
     pub keys: std::collections::BTreeMap<String, String>,
+    /// How long a key held is waited out before it is the Speed Edit
+    /// hold's and not the key's own action's, in milliseconds; the
+    /// Settings sheet's Editing category shows it as a slider, held
+    /// to the slider's range as read (`speed::wait_kept`). The Alt
+    /// tap's own 500 by default.
+    pub speed_wait_ms: u32,
     /// The Settings sheet's category last shown, one of
     /// [`CATEGORIES`], where the sheet next opens. Written as it is
     /// chosen; anything else in the file reads as the first.
@@ -1257,6 +1263,7 @@ impl Default for Settings {
             ui_scale: 100,
             ui_scale_system: 0.0,
             keys: std::collections::BTreeMap::new(),
+            speed_wait_ms: 500,
             settings_category: CATEGORIES[0].into(),
             theme: THEMES[0].into(),
             scroll_bars: SCROLL_BARS[0].into(),
@@ -2157,6 +2164,7 @@ mod tests {
             keys: [("crop".to_string(), "Ctrl+R".to_string())]
                 .into_iter()
                 .collect(),
+            speed_wait_ms: 750,
             settings_category: "Keys".into(),
             theme: "Light".into(),
             scroll_bars: "Stay".into(),
@@ -2228,6 +2236,8 @@ mod tests {
         // And from before the interface scale, the system's, none seen.
         assert_eq!(read.ui_scale, 100);
         assert_eq!(read.ui_scale_system, 0.0);
+        // And from before the Speed Edit wait, the Alt tap's own.
+        assert_eq!(read.speed_wait_ms, 500);
     }
 
     /// The interface scale is written like every other field, and read

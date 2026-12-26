@@ -58,6 +58,7 @@ mod shared;
 mod sidebars;
 mod sidecars;
 mod software_start;
+mod speed;
 #[cfg(test)]
 mod spoken_names;
 mod stacks;
@@ -1261,6 +1262,8 @@ fn on_exists_named(name: &str) -> Result<export::OnExists, String> {
 pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>) {
     entry::install(app);
     keys::install(app);
+    speed::install(app);
+    speed::install_wait(app, &state);
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);

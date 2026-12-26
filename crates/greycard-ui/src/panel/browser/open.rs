@@ -573,6 +573,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     crate::panel::merge::left(app);
     // A slider held as the frame changes was the last frame's.
     crate::panel::edit::hold_dropped(app);
+    // So was a key's Speed Edit hold: its next step must not write
+    // the last frame's value into this one.
+    crate::speed::hold_dropped(app);
     // So was a turn by a drag outside the crop: the next move must
     // not set the last frame's angle on this one.
     crate::panel::crop::turn_dropped(st, app);
