@@ -878,6 +878,13 @@ pub enum Outcome {
     EditedKept {
         frame: Frame,
     },
+    /// A frame's reduced develop did not produce a picture: failed
+    /// (`error: Some(...)`) or left aside (`error: None`, e.g. missing
+    /// model).
+    EditedFailed {
+        frame: Frame,
+        error: Option<String>,
+    },
     /// The thumbnails' pool is making pictures the cache did not have
     /// (camera thumbnails, local previews, the edit's pictures): how
     /// many are left, or that it has nothing left in hand.

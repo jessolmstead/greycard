@@ -17,7 +17,8 @@ undo, see [Presets, history and several frames](presets-and-history.md).
 ### Camera preview first
 
 When you open a frame, you first see the camera's own JPEG, marked
-"camera preview". greycard's develop replaces it a second or two
+"Camera preview", or "JPEG beside the raw" when it comes from the
+camera's JPEG file. greycard's develop replaces it a second or two
 later. Droppers and drawing tools wait for the develop, but you can
 pan and zoom straight away.
 

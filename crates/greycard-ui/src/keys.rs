@@ -339,6 +339,13 @@ pub(crate) const TABLE: &[Group] = &[
             ),
             act("zoom-1to1", &["Space"], marked::tr!("Fit or 1:1")),
             act("zoom-3to1", &["Z"], marked::tr!("Fit or 3:1")),
+            // Shift isolates the active frame in Compare (`follow_view`),
+            // including the zoom keys.
+            shown(
+                &["Shift+Space", "Shift+Z"],
+                "Shift+Space, Shift+Z",
+                marked::tr!("In Compare, fit or zoom the open frame alone"),
+            ),
             act(
                 "mat",
                 &["F"],

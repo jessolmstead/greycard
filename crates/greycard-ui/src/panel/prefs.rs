@@ -752,6 +752,15 @@ fn on_the_cache(
     }
 }
 
+/// Re-request Compare tile develops after the thumbnail cache is re-enabled.
+pub(crate) fn cache_on_again() {
+    let state = crate::STATE.with(|s| s.borrow().clone());
+    let worker = crate::WORKER.with(|w| w.borrow().clone());
+    if let (Some(state), Some(worker)) = (state, worker) {
+        crate::panel::cull::tiles_ask_again(&mut state.borrow_mut(), &worker);
+    }
+}
+
 /// The cap field's text as megabytes: a whole number, spaces allowed
 /// around it, or `None`.
 pub(crate) fn cap_typed(text: &str) -> Option<u64> {
@@ -1088,8 +1097,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // applies the newest cap, so the last one typed wins.
             let caps = worker.thumb_caps_shared();
             on_the_cache(&app, &worker, move |c| {
-                if let Some((cap, _)) = *caps.lock().expect("thumbnail caps") {
+                // Let go of the caps before trimming: Compare reads them on
+                // every draw.
+                let cap = caps.lock().expect("thumbnail caps").map(|(cap, _)| cap);
+                if let Some(cap) = cap {
                     c.set_cap(cap);
+                }
+                // Cache was off, so Compare tiles need their develops requested again.
+                if kept == 0 {
+                    let _ = slint::invoke_from_event_loop(cache_on_again);
                 }
             });
         });
@@ -1131,7 +1147,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             apply_thumb_cache(&app, CacheShown::Counting);
             let caps = worker.thumb_caps_shared();
             on_the_cache(&app, &worker, move |c| {
-                if let Some((_, cap)) = *caps.lock().expect("thumbnail caps") {
+                // Let go of the caps before trimming: Compare reads them on
+                // every draw.
+                let cap = caps.lock().expect("thumbnail caps").map(|(_, cap)| cap);
+                if let Some(cap) = cap {
                     c.set_preview_cap(cap);
                 }
             });

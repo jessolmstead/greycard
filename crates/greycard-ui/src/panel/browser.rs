@@ -2124,13 +2124,14 @@ pub(super) fn seed_near(st: &State, worker: &Worker, row: Option<usize>) -> Opti
 /// ([`crate::thumbpool::near_rows`]), as the list stands now: by row,
 /// so a filter's hidden cells between two rows are never near. Compare
 /// on Developed's tiles are near wherever they stand, a pinned frame
-/// far off among them. Before any rows were on screen (a launch into
+/// far off among them, along with Compare versions' edited tiles.
+/// Before any rows were on screen (a launch into
 /// the Loupe with the strip put away), none, unless Compare on
 /// Developed shows tiles: then those and the rows about the open one,
 /// as [`seed_near`] has them, since the pool makes no edit's picture
 /// until it is told what is near.
 pub(crate) fn near_cells(st: &State) -> Option<std::collections::HashSet<usize>> {
-    let tiles = crate::panel::cull::developed_tiles(st);
+    let tiles = crate::panel::cull::edit_tiles(st);
     let len = st.views.shown.len();
     let rows = match st.views.near_rows {
         Some((first, last)) => crate::thumbpool::near_rows(first, last, len),

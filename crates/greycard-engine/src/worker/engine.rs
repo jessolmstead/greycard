@@ -2817,10 +2817,26 @@ pub(super) fn run(
                     // A frame tried and found wanting stays so until a
                     // model is fetched: asked again now, it would be
                     // decoded and developed again for the same answer.
+                    // Notify the UI so a visible Compare tile clears
+                    // Developing and shows an error toast.
                     MasksMade::Short => {
                         if let Some(b) = &background {
                             b.reducer.masks_done(&frame, false);
                         }
+                        // Trigger a re-check in case the edit changed
+                        // while masks ran.
+                        deliver(Outcome::EditedKept {
+                            frame: frame.clone(),
+                        });
+                        // The masks of an older edit are no failure of
+                        // the current one.
+                        let failed = background
+                            .as_ref()
+                            .is_none_or(|b| b.reducer.failed_now(&edited, &frame));
+                        deliver(Outcome::EditedFailed {
+                            frame,
+                            error: failed.then(|| "its learned masks could not be made".into()),
+                        });
                     }
                     MasksMade::GaveWay => {
                         lock.lock()

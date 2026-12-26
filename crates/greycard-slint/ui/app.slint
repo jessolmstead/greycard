@@ -997,6 +997,8 @@ export component App inherits Window {
     // is neither that size nor that picture — and a word in the
     // corner says what it is.
     in property <bool> placeholder: false;
+    /// Label for the camera picture currently shown in the pill.
+    in property <string> picture-pill;
     /// Leave the mode and develop the frame the selection is on: the
     /// Loupe in Develop, from either Cull.
     callback cull-leave();
@@ -1005,6 +1007,8 @@ export component App inherits Window {
     /// switch on Developed, the frame developed with VIEW and METADATA
     /// in place of the edit panel (`cull-developed`, Rust's).
     in property <bool> cull-developed: false;
+    /// Library Loupe on Developed: true when the active frame's develop failed.
+    in property <bool> edit-unmade: false;
     out property <bool> cull-mode: root.culling || root.cull-developed;
     changed cull-mode => {
         if (root.cull-mode && !root.grid-open) {
@@ -3286,6 +3290,12 @@ export component App inherits Window {
     in property <bool> preparing;
     /// The status line as shown.
     out property <string> status-shown: root.preparing ? @tr("preparing...") : root.status;
+    /// Status line under the picture, hiding "decoding..." and
+    /// "developing..." in Library Loupe on Developed where the
+    /// Developing pill covers them.
+    out property <string> plate-status:
+        root.cull-developed && (root.status-shown == @tr("developing...")
+            || root.status-shown == @tr("decoding...")) ? "" : root.status-shown;
     /// What waits to go to an archive ("3 edits waiting for Archive"),
     /// beside the status while there is any; a click on it tries now.
     in property <string> sync-note;
@@ -6482,7 +6492,7 @@ export component App inherits Window {
                 return EventResult.accept;
             }
             // Held, one zoom: its repeats would go in and out.
-            if (chord == "Space" && !root.grid-open) {
+            if ((chord == "Space" || chord == "Shift+Space") && !root.grid-open) {
                 if (!repeat) { root.zoom-key(1); }
                 return EventResult.accept;
             }
@@ -6530,7 +6540,7 @@ export component App inherits Window {
                 }
                 return EventResult.accept;
             }
-            if (chord == "Z" && !root.grid-open) {
+            if ((chord == "Z" || chord == "Shift+Z") && !root.grid-open) {
                 if (!repeat) { root.zoom-key(3); }
                 return EventResult.accept;
             }
@@ -6779,6 +6789,7 @@ export component App inherits Window {
                     hand-space: root.hand-key;
                     hand-panned <=> root.hand-panned;
                     placeholder: root.placeholder;
+                    picture-pill: root.picture-pill;
                     original: root.original-on;
                     original-off => { root.original-off(); }
                     compare-tiles: root.compare-tiles;
@@ -6861,10 +6872,12 @@ export component App inherits Window {
                     level-end(a, b, c, d) => { root.level-end(a, b, c, d); }
                     guide-stroke(a, b, c, d) => { root.guide-stroke(a, b, c, d); }
                     guide-kept: root.guide-kept;
-                    status: root.status-shown;
+                    status: root.plate-status;
                     sync-note: root.sync-note;
                     sync-retry => { root.sync-retry(); }
-                    placeholder-status: root.preparing ? "" : root.placeholder-status;
+                    placeholder-status: root.preparing || root.cull-developed ? "" : root.placeholder-status;
+                    developing: root.cull-developed && root.busy;
+                    unmade: root.cull-developed && root.edit-unmade && !root.busy;
                     canvas-choice <=> root.canvas-choice;
                     canvas-colors: root.canvas-colors;
                     canvas-light: root.canvas-light;
@@ -6872,6 +6885,9 @@ export component App inherits Window {
                     // the backslash's does, and a model at work on a mask.
                     busy: root.busy || root.import-running || (root.beside-on && root.beside-busy)
                         || root.masks-finding;
+                    // Hide the status bar's busy meter when the Developing pill is shown.
+                    plate-busy: (root.busy && !root.cull-developed) || root.import-running
+                        || (root.beside-on && root.beside-busy) || root.masks-finding;
                     retouch-mode <=> root.retouch-mode;
                     patch-size <=> root.patch-size;
                     patch-feather <=> root.patch-feather;

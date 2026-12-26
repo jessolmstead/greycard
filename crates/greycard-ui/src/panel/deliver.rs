@@ -511,6 +511,10 @@ pub(crate) fn take_thumbnail(st: &mut State, app: &App, outcome: Outcome) {
             let (turns, flip) = thumb_turns(st, app, index);
             show_thumb(st, app, index, turns, flip);
             crate::panel::browser::show_picture_marks(st, app, index);
+            // Redraw Compare tiles after the pool updates their develop standing.
+            if (st.culling.cull.as_ref()).is_some_and(|c| c.edit_tiles.contains(&index)) {
+                app.window().request_redraw();
+            }
         }
         Outcome::NoThumbnail {
             index,
@@ -980,6 +984,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if generation != st.develop.generation {
                 return;
             }
+            app.set_edit_unmade(false);
             st.develop.settle_for = settles.then_some(generation);
             // In full, whatever was asked: nothing is owed after it.
             if !matches!(image, crate::worker::Developed::Reduced { .. }) {
@@ -1489,13 +1494,18 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                         .get(st.file_of(c))
                         .and_then(|r| r.unread.clone())
                 });
-                app.set_status(
-                    match unread {
-                        Some(why) => tr!("failed: {message}; {why}", message = message, why = why),
-                        None => tr!("failed: {message}", message = message),
-                    }
-                    .into(),
-                );
+                let status = match unread {
+                    Some(why) => tr!("failed: {message}; {why}", message = message, why = why),
+                    None => tr!("failed: {message}", message = message),
+                };
+                app.set_status(status.as_str().into());
+                // Match Compare by toasting and badging failures in Developed Loupe.
+                if st.culling.developed.is_some()
+                    && let Some(c) = st.current
+                {
+                    render_failed_toast(&st, app, st.path_of(c));
+                    app.set_edit_unmade(true);
+                }
                 crate::panel::plate::unstand(&mut st);
                 app.set_busy(false);
                 // No Original comes over a develop that failed.
@@ -1969,6 +1979,26 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::MasksWaiting { frames, held } => {
             crate::jobs::masks_waiting(&mut state.borrow_mut(), app, frames, held);
         }
+        Outcome::EditedFailed { frame, error } => {
+            let st = state.borrow();
+            let visible = st.find_cell(&frame).is_some_and(|c| {
+                st.culling.cull.as_ref().is_some_and(|cull| {
+                    cull.shows_edit(c)
+                        && cull
+                            .rows(&st.views.shown)
+                            .iter()
+                            .any(|&r| st.views.shown[r] == c)
+                })
+            });
+            if visible {
+                if let Some(reason) = error {
+                    let name = file_name(&frame.path);
+                    tracing::warn!("compare: {name}: could not render the edit: {reason}");
+                    render_failed_toast(&st, app, &frame.path);
+                }
+                app.window().request_redraw();
+            }
+        }
         Outcome::Making(making) => {
             let mut st = state.borrow_mut();
             show_making(app, &mut st, making);
@@ -2275,6 +2305,13 @@ pub(crate) fn share(done: usize, total: usize) -> f32 {
     } else {
         (done.min(total) as f32) / (total as f32)
     }
+}
+
+/// Push an error toast naming `path` when rendering its edit fails.
+fn render_failed_toast(st: &State, app: &App, path: &Path) {
+    let name = file_name(path);
+    let word = tr!("{name}: could not render the edit", name = name);
+    st.window.toasts.push(app, crate::toast::Kind::Error, word);
 }
 
 /// Develop again for a model that has become usable, when the edit is

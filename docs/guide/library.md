@@ -225,8 +225,8 @@ Moving rejects, Move back and deleting take the JPEG with its raw, and
 the delete menu counts the JPEGs. An export writes the raw's develop.
 
 Culling shows the camera's JPEG when it is at least as large as the
-preview inside the raw, and the status line says "the camera's JPEG
-beside the raw". A JPEG with no raw of its name beside it is a frame
+preview inside the raw, and a label on it says "JPEG beside the raw".
+A JPEG with no raw of its name beside it is a frame
 of its own. An Olympus or OM System High Res Shot saves its merge as
 `.ORF` and one single frame as `.ORI`: both are frames, and the
 camera's JPEG goes with the `.ORF`.
