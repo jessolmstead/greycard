@@ -179,8 +179,8 @@ impl Pointer {
 }
 
 /// Installs the winit window-event hook for mouse side buttons, pointer
-/// tracking over the filmstrip and the picture's view, and pausing redraws
-/// while minimized. No-op on other backends.
+/// tracking over the filmstrip and the picture's view, the Mac's title bar,
+/// and pausing redraws while minimized. No-op on other backends.
 pub(crate) fn install(app: &App) {
     use slint::winit_030::WinitWindowAccessor;
     let weak = app.as_weak();
@@ -193,6 +193,7 @@ pub(crate) fn install(app: &App) {
         // Before Slint has the event, which may rebuild the menu.
         if let Some(app) = weak.upgrade() {
             crate::keys::follow_layout(&app);
+            crate::window_fit::title_bar::event(&app, window, event);
         }
         if let Some(app) = weak.upgrade()
             && let Some(over) = pointer.event(&app, window, event)
