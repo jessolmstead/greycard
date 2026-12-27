@@ -38,6 +38,7 @@ design note behind it.
 - On Linux, Remove's Best and Fast fills run several times quicker on an AMD graphics card without Resizable BAR ([§1080](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1080-the-models-weights-off-system-memory.md)).
 - Dragging Sharpen, Clarity, or Texture keeps the window moving on slower graphics cards ([§1081](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1081-short-pieces-while-a-detail-slider-is-held.md)).
 - Switching Denoise off and on, or undoing and redoing it, is several times quicker, and a section's switch acts at once ([§1084](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1084-a-denoise-switch-from-the-kept-pair.md)).
+- Camera match puts a Fujifilm recipe's DR200 and DR400 frames, DR Auto's too, in one group with its DR100 ones. Thanks to @fmontagut and @farewell-ladmin (PR 1057, [§1085](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1085-fujifilm-dr-recipe-groups.md))!
 
 ### Library
 
@@ -143,6 +144,8 @@ design note behind it.
 - Renaming a file to a name another stack holds no longer puts one frame in two stacks.
 - Taking a virtual copy out of the open collection now lands on the next copy, not its original.
 - Stop now ends the reading of a Lightroom catalog, and a damaged catalog, XMP, or preset is refused sooner.
+- Two greycard windows saving their filters at once no longer write into one temporary file. Thanks to @BliksemNr1 (PR 1077)!
+- Making the thumbnail of a float TIFF no longer copies the whole picture first. Thanks to @BliksemNr1 (PR 1075)!
 
 ### Export
 

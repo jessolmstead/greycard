@@ -70,8 +70,9 @@ impl Store {
         Store { list, file, unread }
     }
 
-    /// Kept to the file, through a file beside it renamed over the old
-    /// one, so a crash mid-write leaves the last list whole. A file that
+    /// Kept to the file, through a file of this process's own beside it
+    /// renamed over the old one, so a crash mid-write leaves the last
+    /// list whole and two editors never write into one file. A file that
     /// would not read or parse is copied aside first, over an older
     /// copy; one that cannot be is not written over.
     fn save(&mut self) {
@@ -103,7 +104,7 @@ impl Store {
                 return;
             }
         };
-        let partial = file.with_extension("json.partial");
+        let partial = file.with_extension(format!("json.{}.partial", std::process::id()));
         let written = file
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -111,6 +112,8 @@ impl Store {
             .and_then(|()| std::fs::rename(&partial, file));
         if let Err(e) = written {
             tracing::warn!("saved filters not written to {}: {e}", file.display());
+            // No later run of the editor would write over it.
+            let _ = std::fs::remove_file(&partial);
         }
     }
 

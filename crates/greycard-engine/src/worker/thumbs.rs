@@ -426,14 +426,14 @@ fn picture_thumbnail(
     orientation: greycard_core::raw::Orientation,
     size: usize,
 ) -> (u32, u32, Vec<u8>) {
-    use greycard_core::picture::{is_float, is_sixteen};
+    use greycard_core::picture::{float_rgb, is_float, is_sixteen};
     let float = is_float(decoded);
     if to_srgb.is_srgb() && !float {
         return thumbnail_of_preview(&decoded.to_rgb8(), orientation, size);
     }
     let (w, h) = (decoded.width() as usize, decoded.height() as usize);
     let mut small = if float {
-        box_down(decoded.to_rgb32f().as_raw(), w, h, size, 1.0)
+        box_down(float_rgb(decoded).as_raw(), w, h, size, 1.0)
     } else if is_sixteen(decoded) {
         box_down(decoded.to_rgb16().as_raw(), w, h, size, 65535.0)
     } else {

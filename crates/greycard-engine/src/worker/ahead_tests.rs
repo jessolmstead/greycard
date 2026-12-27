@@ -1111,6 +1111,9 @@ impl Switched {
             .send(super::tests::open_under(&s.p[0], s.on.clone(), 1));
         s.lands(1);
         if lost {
+            // Told to a worker already waiting, past its own look for a
+            // loss: the develop is what has it look again.
+            until("the worker at rest", || s.worker.doing().0.is_none());
             (s.worker.gpu_lost_teller())(false);
         }
         assert!(matches!(s.develop(&s.off, 2), LearnedReport::Off), "{what}");

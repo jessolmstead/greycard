@@ -26,6 +26,7 @@
 //! extensions are not listed and it is no picture at all
 //! ([`heif_readable`]).
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use ::rawler::exif::Exif;
@@ -1744,7 +1745,7 @@ impl ToSrgb {
         };
         let mut rgb = vec![0u8; w as usize * h as usize * 3];
         if float {
-            let px = decoded.to_rgb32f();
+            let px = float_rgb(decoded);
             rgb.par_chunks_mut(3)
                 .zip(px.as_raw().par_chunks(3))
                 .for_each(|(o, p)| o.copy_from_slice(&out([p[0], p[1], p[2]])));
@@ -1776,6 +1777,16 @@ pub fn is_float(decoded: &DynamicImage) -> bool {
         decoded,
         DynamicImage::ImageRgb32F(_) | DynamicImage::ImageRgba32F(_)
     )
+}
+
+/// A decoded picture's samples as RGB floats: borrowed when they are
+/// already, since a copy of a large float file is hundreds of megabytes,
+/// and converted otherwise.
+pub fn float_rgb(decoded: &DynamicImage) -> Cow<'_, image::Rgb32FImage> {
+    match decoded.as_rgb32f() {
+        Some(rgb) => Cow::Borrowed(rgb),
+        None => Cow::Owned(decoded.to_rgb32f()),
+    }
 }
 
 /// Whether a decoded picture's samples are 16 bits, which
@@ -2300,6 +2311,23 @@ mod tests {
     use ::rawler::tags::ExifTag;
     use image::ImageEncoder;
     use std::io::Cursor;
+
+    /// A picture of RGB floats is lent as it is, not copied; another
+    /// kind is converted as the image crate does it.
+    #[test]
+    fn rgb_floats_are_borrowed_and_the_rest_converted() {
+        let rgb = image::Rgb32FImage::from_fn(3, 2, |x, y| image::Rgb([x as f32, y as f32, 0.5]));
+        let decoded = DynamicImage::ImageRgb32F(rgb.clone());
+        let lent = float_rgb(&decoded);
+        assert!(matches!(lent, Cow::Borrowed(_)));
+        assert_eq!(*lent, rgb);
+        let rgba =
+            image::Rgba32FImage::from_fn(3, 2, |x, y| image::Rgba([x as f32, y as f32, 0.5, 0.25]));
+        let decoded = DynamicImage::ImageRgba32F(rgba);
+        let made = float_rgb(&decoded);
+        assert!(matches!(made, Cow::Owned(_)));
+        assert_eq!(*made, decoded.to_rgb32f());
+    }
 
     /// A float picture's NaN comes in as zero and its infinity as the
     /// half float's largest, each channel on its own, before the matrix

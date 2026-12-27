@@ -10363,6 +10363,57 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A schema 43 library's unfixed RAF rows have their maker note
+    /// marked to read again so lifted DR200/DR400 frames learn their
+    /// `style_recipe`; fixed RAFs, non-RAFs, and `lift` stay untouched.
+    #[test]
+    fn a_schema_43_librarys_unfixed_raf_rows_learn_their_lifted_recipe() {
+        let dir = scratch("migrate-43-fuji-dr-recipes");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        for n in ["a.tif", "b.tif", "c.tif"] {
+            image::RgbImage::new(2, 2).save(shoot_dir.join(n)).unwrap();
+        }
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "UPDATE files SET style_read = 1, style_fixed = 0;
+                     UPDATE files SET name = 'a.RAF', lift = 2.0 WHERE name = 'a.tif';
+                     UPDATE files SET name = 'b.raf', style_fixed = 1, lift = 0.0 WHERE name = 'b.tif';
+                     PRAGMA user_version = {};",
+                    crate::FUJI_DR_RECIPES_FROM
+                ))
+                .unwrap();
+        }
+        let lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        let rows: Vec<(String, i64, Option<f64>)> = lib
+            .conn
+            .prepare("SELECT name, style_read, lift FROM files ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            [
+                ("a.RAF".to_string(), 0, Some(2.0)),
+                ("b.raf".to_string(), 1, Some(0.0)),
+                ("c.tif".to_string(), 1, Some(0.0)),
+            ]
+        );
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A schema 27 library's Sony A7 V and a7R VI rows, whose lens the
     /// reader before named a Sigma 24-70mm, have their EXIF read again
     /// on the next pass, the wrong name replaced; another Sony body's

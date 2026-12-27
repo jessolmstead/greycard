@@ -1096,3 +1096,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1082. An export's Make and Model as the camera wrote them](notes/1082-an-exports-make-and-model-as-the-camera-wrote-them.md) (2026-12-26)
 - [§1083. Subject on an ARM64 CPU, with GELU fusion off](notes/1083-subject-on-an-arm-cpu.md) (2026-12-27)
 - [§1084. A Denoise switch from the kept pair](notes/1084-a-denoise-switch-from-the-kept-pair.md) (2026-12-27)
+- [§1085. Fujifilm DR200 and DR400 recipes in Camera Match](notes/1085-fujifilm-dr-recipe-groups.md) (2026-12-27)

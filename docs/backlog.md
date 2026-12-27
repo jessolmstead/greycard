@@ -77,11 +77,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A soft shoulder when Exposure is raised on a JPEG, PNG, or TIFF,
       which clips at white today (§152); an unedited file stays as it is
       (discussion 926)
-- [ ] A Fujifilm recipe's DR200 and DR400 frames, DR Auto's too, in
-      the same group as its DR100 ones, with no DR in the name: DR100
-      first, lifted ones filling a group under 20; D-Range Priority
-      stays apart; checked on GFX 50R frames first, on top of PR 959
-      (issue 947)
 - [ ] More Fujifilm bodies measured for a white balance shift in the
       raw's gains, fmontagut's X-Pro2 and X-Pro1 first (PR 959)
 - [ ] Whether a white balance shift changes a black and white camera
@@ -90,6 +85,13 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Light's Auto on a TIFF, JPEG, PNG, or JPEG XL, greyed today on
       anything but a raw; its aim would need tuning for a picture
       already rendered (issue 421)
+- [ ] Fit this camera's look says why it scans: it learns a look from
+      your raws and their JPEGs, once, and the look is then in LOOK's
+      list (issue 941)
+- [ ] A camera profile matched by the camera's own EXIF name too, so
+      Adobe's 'Panasonic DC-G9M2' fits a DC-G9 II; check the GH5 II, GX7
+      II and III, FZ1000 II, and Nikon Z50 II and Z5 II (discussion
+      1087)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -475,6 +477,14 @@ Requests nobody has agreed to yet. A line here is not a promise.
       channel; kin to the luminance curve (discussion 1062)
 - [ ] While the curve's dropper is over the picture, a mark on the curve
       shows where that tone sits, before the click (discussion 1062)
+- [ ] Light's Auto does nothing while Film is on, and says so only in
+      the log: read the picture before the film, and aim its tone
+      sliders by where they act (issue 1081)
+- [ ] A Heal over a soft gradient follows it: take the slope of the
+      surroundings off before the blur and put it back after; today one
+      side comes out too dark and the other too light (issue 1091)
+- [ ] Four lines drawn in any order: try each way to pair them and keep
+      the one that needs the least turn and shear (issue 630)
 
 ### Library, sidecars, culling, and search
 
@@ -828,6 +838,9 @@ Requests nobody has agreed to yet. A line here is not a promise.
       English (issue 935)
 - [ ] A 16-bit TIFF export is 8% larger than its raw samples; Deflate in
       place of LZW would save about 22% (research, 2026-12-24)
+- [ ] The export's notice goes by itself after a plain new name or a
+      chosen write-over, as after any other success; today both hold it
+      until Close (issue 1009)
 
 ### Speed and memory
 
@@ -1313,10 +1326,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A HEIF whose embedded preview will not decode, what is left (issue
       479): each tile decodes the whole picture, 2.5 s and 500 to 770 MB
       for a 33 MP frame, eight at once on a 16-thread machine; the next
-      fitting thumbnail tried before the picture; the float path's
-      second copy in the thumbnail (`to_rgb32f` on one already float)
-      dropped; a cap on whole-picture decodes at once; the size mismatch
-      reported to libheif with a sample
+      fitting thumbnail tried before the picture; a cap on whole-picture
+      decodes at once; the size mismatch reported to libheif with a
+      sample
 - [ ] A Sony `.HIF`'s range flag: libheif's `autocorrect_broken_input`
       names Sony files whose `colr` box and HEVC stream disagree on full
       or limited range, and we decode with it off; needs a sample to see
@@ -2413,10 +2425,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       Windows a held rename is retried for up to 1.8 s without proving
       our stale copy again; a link that appears at a free name at the
       last moment is written through; the last-resort rename, on a
-      volume with neither no-replace method, has a gap of two calls
-      and is not logged; nothing run on Windows or macOS, nor on
-      network, FUSE, or exFAT volumes; no test of the hard-link
-      fallback or the 100-try bound
+      volume with neither no-replace method, has a gap of two calls and
+      is not logged; nothing run on Windows or macOS, nor on network,
+      FUSE, or exFAT volumes; no test of the 100-try bound
 - [ ] `greycard export` under Overwrite if changed adds a copy at each
       run that keeps no record (`--no-sidecars`, or a setting in place
       of the frame's edit); a refusal needs its words agreed (§1024)
@@ -2730,6 +2741,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       360 MB on the card (issue 1067); not tried with a real X-Trans
       network or by hand in the window; the gates' seed has no ONNX
       library, so the worker's drop tests pass there without running
+- [ ] A device lost after a develop is taken and before it is planned
+      leaves the denoiser's pair resting until the next develop; memory
+      only, no wrong picture (§1084)
 
 ### Platforms, packaging, and code health
 
@@ -2851,8 +2865,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       a set queued in both runs twice; a merge needs a lasting id an
       entry and a claim on each while it runs
 - [ ] Fixed-name temporary files two editors could cross, in
-      `panel/filter_presets.rs`, `ai/rasters.rs`, and
-      `greycard-ai/src/cache.rs`; the export queue's is per process
+      `ai/rasters.rs` and `greycard-ai/src/cache.rs`; the export queue's
+      is per process
 - [ ] The settings file's other ways to be written over (a review,
       2026-12-21): one missing for a moment at the start reads as a
       first run; one that will not parse and cannot be moved aside;
@@ -2982,6 +2996,16 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] The test `a_relative_folder_is_asked_as_an_absolute_one` fails in
       a checkout whose path has a space: its mount table needs the space
       escaped (a read of PR 1063)
+- [ ] The uniform layout tests in ca.rs, lens.rs, amaze.rs, xtrans.rs,
+      xtrans_blend.rs, and film_frame.rs use the shared helper
+      wgsl_layout::assert_laid_out, once PR 1073 is merged (PRs 1084 and
+      1085)
+- [ ] Take the zbus exception (RUSTSEC-2026-0724) out of deny.toml and
+      .cargo/audit.toml; waits on Slint and accesskit moving to zbus 6
+- [ ] The decode gate still counts a second copy for an RGB float
+      picture (`picture_copies`, `picture_cost`) that its thumbnail no
+      longer makes, so a huge float TIFF waits or is refused a little
+      sooner than it needs to (PR 1075)
 
 ### The interface
 

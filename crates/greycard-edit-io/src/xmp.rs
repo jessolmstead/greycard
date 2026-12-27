@@ -3771,10 +3771,11 @@ mod tests {
         assert_eq!(check_descriptions(&ours), 1);
         // The sidecars and presets the fuzz targets begin with.
         let mut read = 0;
-        for dir in ["xmp_meta", "lightroom_xmp"] {
-            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../fuzz/corpus")
-                .join(dir);
+        // Each path is whole, for tools/affected to find what we read.
+        for dir in [
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/xmp_meta"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/lightroom_xmp"),
+        ] {
             for file in std::fs::read_dir(dir).unwrap() {
                 let bytes = std::fs::read(file.unwrap().path()).unwrap();
                 let text = String::from_utf8_lossy(&bytes);

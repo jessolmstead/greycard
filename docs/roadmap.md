@@ -578,7 +578,7 @@ What we mean to build, in no order within a theme.
       selection go, as Camera Raw's Alt+click and Lightroom's click on
       a chosen frame do (issue 110, 2026-11-09)
 - [ ] A color label of its own for each version of a frame, kept in
-      our sidecar, the frame's own still the XMP's (issue 431)
+      our sidecar, the frame's own still the XMP's (issues 431 and 1083)
 - [ ] A time zone set for a camera that records none, so its frames'
       capture time carries an offset, beside the capture time shift
       (issue 326)
@@ -986,7 +986,7 @@ What we mean to build, in no order within a theme.
       toggle shows its difference at once under the wipe instead of
       after the whole chain runs again; two snapshots side by side
       asked for too (pixls, 2026-11-01; issue 107, 2026-11-09; issue
-      100, 2026-11-13; issue 339)
+      100, 2026-11-13; issues 339 and 1092)
 
 ## Waiting
 

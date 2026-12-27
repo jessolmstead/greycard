@@ -69,6 +69,10 @@ pub const FILL_FRAME_LEVEL: u32 = 39;
 /// named number, settled at landing.
 pub const QUICK_BRUSH_LEVEL: u32 = 40;
 
+/// The level of a harmony that links the grading's wheels: a named
+/// number, settled at landing.
+pub const HARMONY_LEVEL: u32 = 41;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -328,6 +332,21 @@ pub const LEVELS: &[Level] = &[
         level: QUICK_BRUSH_LEVEL,
         name: "adjustments.masking_brush",
         holds: |e| e.adjustments.iter().any(|a| a.quick_brush.is_some()),
+    },
+    // 2026-12-21: a rule that links the grading's wheels, the picture's
+    // or a mask's, the section or the mask switched off or not. An
+    // earlier build reads the edit without it and shows the same
+    // picture, since the hues are stored, but would drop the link on a
+    // write. Off holds nothing.
+    Level {
+        level: HARMONY_LEVEL,
+        name: "grading.harmony",
+        holds: |e| {
+            e.grading.harmony.is_some()
+                || e.adjustments
+                    .iter()
+                    .any(|a| a.look.grading.harmony.is_some())
+        },
     },
 ];
 
@@ -778,6 +797,38 @@ mod tests {
                 "this build knows the level"
             )
         };
+    }
+
+    /// A harmony over the grading's wheels holds its level, the
+    /// picture's or a mask's, switched off or not; Off holds nothing,
+    /// whatever the wheels' hues.
+    #[test]
+    fn a_harmony_holds_its_level() {
+        use crate::grading::Range;
+        use crate::harmony::Rule;
+        let mut edit = Edit::default();
+        edit.grading.shadows.hue = 210.0;
+        edit.grading.shadows.saturation = 0.4;
+        edit.adjustments.push(crate::Adjustment::default());
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.grading.harmonize(Some(Rule::Triad), Range::Shadows);
+        assert_eq!(write_floor([&edit]), HARMONY_LEVEL);
+        edit.grading.enabled = false;
+        assert_eq!(write_floor([&edit]), HARMONY_LEVEL);
+        edit.grading.harmonize(None, Range::Shadows);
+        assert_eq!(write_floor([&edit]), VERSION);
+        let mask = &mut edit.adjustments[0];
+        mask.look
+            .grading
+            .harmonize(Some(Rule::Complementary), Range::Midtones);
+        mask.enabled = false;
+        assert_eq!(write_floor([&Edit::default(), &edit]), HARMONY_LEVEL);
+        edit.adjustments[0]
+            .look
+            .grading
+            .harmonize(None, Range::Midtones);
+        assert_eq!(write_floor([&edit]), VERSION);
+        const { assert!(KNOWN >= HARMONY_LEVEL, "this build knows the level") };
     }
 
     /// A position in the meta, a place or withheld, holds its file

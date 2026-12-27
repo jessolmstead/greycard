@@ -132,7 +132,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = FUJI_WB_SHIFT_FROM + 1;
+pub const SCHEMA_VERSION: i32 = FUJI_DR_RECIPES_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -166,8 +166,13 @@ pub(crate) const RIGHTS_FROM: i32 = 41;
 
 /// The version the step that reads a Fujifilm frame's maker note again
 /// for its white balance shift steps from: the one number to change
-/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+/// when the step is renumbered.
 pub(crate) const FUJI_WB_SHIFT_FROM: i32 = 42;
+
+/// The version the step that reads unfixed Fujifilm `.raf` rows again
+/// for lifted DR200/DR400 recipes steps from: the one number to change
+/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+pub(crate) const FUJI_DR_RECIPES_FROM: i32 = 43;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -418,6 +423,12 @@ macro_rules! taken_at {
 /// the raw, so every `.raf` row has `style_read` zeroed and the next
 /// pass over its folder re-reads its maker note
 /// ([`FUJI_WB_SHIFT_FROM`]).
+///
+/// Schema 44 adds nothing: lifted Fujifilm DR200 and DR400 frames
+/// (Manual or DR Auto) now carry `style_recipe` alongside DR100 frames,
+/// so every unfixed `.raf` row (`style_fixed = 0`) has `style_read`
+/// zeroed and the next pass over its folder re-reads its maker note
+/// ([`FUJI_DR_RECIPES_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -659,6 +670,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         FUJI_WB_SHIFT_FROM,
         "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
+    // Lifted Fujifilm DR200 and DR400 frames (Manual or DR Auto) now
+    // carry `style_recipe` alongside DR100 frames; re-read unfixed RAF
+    // rows once without touching already-fixed rows or `lift`.
+    (
+        FUJI_DR_RECIPES_FROM,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
     ),
 ];
 
@@ -1862,6 +1880,9 @@ pub struct StyleFrame {
     pub fixed: bool,
     pub peripheral: Option<bool>,
     pub recipe: Option<String>,
+    /// Whether the frame carries a nonzero exposure lift in the index
+    /// (`lift` column).
+    pub lifted: bool,
 }
 
 /// A file's path as the index keys it — its folder canonical, its
@@ -3387,7 +3408,7 @@ impl Library {
             return Ok(Vec::new());
         };
         let sql = format!(
-            "SELECT path, taken, lens, style_fixed, peripheral, style_recipe FROM files \
+            "SELECT path, taken, lens, style_fixed, peripheral, style_recipe, lift FROM files \
              WHERE lower(coalesce(make, '')) = lower(?) \
              AND lower(coalesce(model, '')) = lower(?) AND style = ? \
              AND missing_since IS NULL{clause} ORDER BY taken, path"
@@ -3407,6 +3428,7 @@ impl Library {
                 fixed: r.get::<_, i64>(3)? != 0,
                 peripheral: r.get::<_, Option<i64>>(4)?.map(|v| v != 0),
                 recipe: r.get(5)?,
+                lifted: r.get::<_, Option<f64>>(6)?.is_some_and(|v| v != 0.0),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
