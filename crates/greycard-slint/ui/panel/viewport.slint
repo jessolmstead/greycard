@@ -451,6 +451,8 @@ export component Viewport inherits Rectangle {
     in property <length> crop-top;
     in property <length> crop-width;
     in property <length> crop-height;
+    in property <int> frame-width;
+    in property <int> frame-height;
     /// The guide drawn inside the crop, by its name ("Thirds" to
     /// "None"), and how far the spiral (modulo four) or the triangles
     /// (modulo two) are turned.
@@ -1787,6 +1789,25 @@ export component Viewport inherits Rectangle {
         y: root.crop-mode ? root.crop-top : 0;
         width: root.crop-mode ? root.crop-width : parent.width;
         height: root.crop-mode ? root.crop-height : parent.height;
+    }
+    // Live pixel dimensions while dragging crop borders or drawing/turning.
+    if root.crop-mode && (root.crop-handle-down || ta.held) && !root.hand && !root.bare && root.frame-width > 0 && root.frame-height > 0: Rectangle {
+        x: clamp(root.crop-left + (root.crop-width - self.width) / 2, 8px, max(8px, root.width - self.width - 8px));
+        y: clamp(root.crop-top + root.crop-height - self.height - 10px, 8px, max(8px, root.height - self.height - 8px));
+        width: crop-drag-size.preferred-width + Theme.space-3;
+        height: crop-drag-size.preferred-height + Theme.space-1;
+        border-radius: Theme.radius-md;
+        background: #000000b8;
+        border-width: 1px;
+        border-color: #ffffff30;
+        crop-drag-size := Text {
+            text: @tr("{} × {} px", root.frame-width, root.frame-height);
+            color: #ffffff;
+            font-size: Theme.font-sm;
+            font-weight: Theme.weight-medium;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
     }
     // The chosen mask shape: its outline and its handles.
     // A linear's three lines through its middle and its two ends, and

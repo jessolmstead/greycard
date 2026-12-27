@@ -114,6 +114,7 @@ export component PanelHead inherits VerticalLayout {
     in property <string> shot-camera;
     in property <string> shot-exposure;
     in property <string> shot-size;
+    in property <string> crop-size;
     in property <string> shot-time;
     in property <image> scope-picture;
     in property <[string]> scopes;
@@ -328,8 +329,8 @@ export component PanelHead inherits VerticalLayout {
                 font-size: Theme.font-sm;
                 overflow: elide;
             }
-            if !root.shot-folded: Text {
-                text: root.shot-size;
+            if !root.shot-folded: shot-size-text := Text {
+                text: root.crop-size != "" ? root.crop-size : root.shot-size;
                 height: 14px;
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;

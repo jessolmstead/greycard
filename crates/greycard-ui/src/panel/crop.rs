@@ -418,6 +418,7 @@ fn fit_taken(st: &mut State, app: &App) {
     );
     let camera = crate::panel::viewport::camera_crop(st);
     refit_crop(app, sw, sh, !st.develop.edit.needs_frame(), camera);
+    crate::panel::viewport::update_frame_size(app, &read_geometry(app), sw, sh, camera);
     if app.get_geo_has_crop() {
         st.develop.crop_fit_due = None;
         app.window().request_redraw();
@@ -1312,6 +1313,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let geometry = read_geometry(&app);
             let (pw, ph) = geometry.plane_size(sw, sh);
             let ratio = geometry.ratio(sw, sh, crate::panel::viewport::camera_crop(&st));
+            let camera = crate::panel::viewport::camera_crop(&st);
             let moved = geometry.drag_within(
                 &start,
                 handle,
@@ -1321,6 +1323,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 (sw, sh),
             );
             set_crop(&app, Some(moved));
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.window().request_redraw();
         });
     }
@@ -1384,6 +1387,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             set_crop(&app, Some(drawn));
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.window().request_redraw();
         });
     }
@@ -1510,6 +1514,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 remember_portrait(&mut st, &app);
             }
             refit_crop(&app, sw, sh, settled, camera);
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.invoke_view_changed();
         });
     }
@@ -1528,12 +1533,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let (sw, sh, settled) = {
+            let (sw, sh, settled, camera) = {
                 let st = state.borrow();
                 (
                     st.develop.source_size.0 as f32,
                     st.develop.source_size.1 as f32,
                     !st.develop.edit.needs_frame(),
+                    crate::panel::viewport::camera_crop(&st),
                 )
             };
             let geometry = read_geometry(&app);
@@ -1555,6 +1561,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     set_crop(&app, Some(was));
                 }
             }
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.invoke_view_changed();
         });
     }
@@ -1605,7 +1612,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_fill_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
-            state.borrow_mut().develop.guiding.clear();
+            let (sw, sh, camera) = {
+                let mut st = state.borrow_mut();
+                st.develop.guiding.clear();
+                (
+                    st.develop.source_size.0 as f32,
+                    st.develop.source_size.1 as f32,
+                    crate::panel::viewport::camera_crop(&st),
+                )
+            };
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.invoke_view_changed();
         });
     }
@@ -1630,6 +1646,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             state.borrow_mut().develop.guiding.clear();
             show_geometry(&read_geometry(&app).turned(quarters), &app);
             refit_crop(&app, sw, sh, settled, camera);
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.invoke_view_changed();
         });
     }
@@ -1650,6 +1667,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             show_geometry(&read_geometry(&app).flipped(vertical), &app);
             refit_crop(&app, sw, sh, settled, camera);
+            crate::panel::viewport::update_frame_size(&app, &read_geometry(&app), sw, sh, camera);
             app.invoke_view_changed();
         });
     }

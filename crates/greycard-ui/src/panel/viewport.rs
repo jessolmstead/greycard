@@ -216,6 +216,26 @@ pub(crate) struct OnShow {
     pub(crate) frame: greycard_edit::geometry::Frame,
 }
 
+/// Update `frame_width` and `frame_height` on `app` from `geometry`
+/// and the source dimensions `sw` by `sh`, or `0` when no source is
+/// known yet.
+pub(crate) fn update_frame_size(
+    app: &App,
+    geometry: &greycard_edit::geometry::Geometry,
+    sw: f32,
+    sh: f32,
+    camera: Option<greycard_edit::geometry::Crop>,
+) {
+    if sw > 0.0 && sh > 0.0 {
+        let exported = geometry.frame(sw, sh, camera).size;
+        app.set_frame_width(exported.0 as i32);
+        app.set_frame_height(exported.1 as i32);
+    } else {
+        app.set_frame_width(0);
+        app.set_frame_height(0);
+    }
+}
+
 /// The frame on show under `edit` (the edit the view draws; `panel`
 /// the panel's), laid out: the picture's size as an export writes it
 /// goes to the sheet, a frame of a new size is centered unless a zoomed
@@ -249,10 +269,8 @@ pub(crate) fn frame_on_show(
         edit.geometry.frame(sw, sh, camera)
     };
     // The picture's size as an export writes it, for the sheet's
-    // arithmetic.
-    let exported = panel.geometry.frame(sw, sh, camera).size;
-    app.set_frame_width(exported.0 as i32);
-    app.set_frame_height(exported.1 as i32);
+    // arithmetic and the Crop section's size readout.
+    update_frame_size(app, &panel.geometry, sw, sh, camera);
     let size = (frame.size.0 as u32, frame.size.1 as u32);
     // Only onto the develop it was noted for, of the open frame: a
     // frame chosen since clears it (`browser::current_moved`), and a
