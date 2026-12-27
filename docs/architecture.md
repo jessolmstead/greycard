@@ -179,6 +179,46 @@ shelf and the prefetch hold the same. The open file's export resumes
 from a copy of it that shares every picture by `Arc`, so the window's
 device points survive the export (§501, §505, §506).
 
+**The shelf** (`worker/shelf.rs`). When another frame is opened, the
+base of the frame left goes on the shelf, with its patched picture,
+its learned pair, and its raw's decode, and an open of that frame
+takes it back (§378, §956). The prefetch (`worker/prefetch.rs`) puts
+the bases of the frames around the open one there ahead of their
+opens (§379). Where such a frame's edit asks for the learned denoiser,
+and the denoiser, though installed, gives no answer ahead of the open
+or the prefetch gives way, the decode is kept alone, four at most and
+only where no base has to go for it (§1076). One frame's way through the shelf:
+
+```mermaid
+stateDiagram-v2
+    direction LR
+    state "open" as Open
+    state "base on the shelf" as Base
+    state "decode alone on the shelf" as Decode
+    [*] --> Open: opened
+    [*] --> Base: prefetched
+    [*] --> Decode: prefetched, no base yet
+    Open --> Base: another frame opened
+    Open --> [*]: another frame opened, not shelved
+    Base --> Open: opened
+    Decode --> Open: opened, its base made
+    Decode --> Base: prefetched again
+    Base --> Base: short of room, first its pair goes
+    Decode --> [*]: short of room, second
+    Base --> [*]: short of room, last
+```
+
+A base is taken back only for the same file, turn, and steps to the
+base (`Shelf::take`). The budget follows the machine's memory and the
+open frame (§755). Short of room, every pair goes before any decode
+kept alone, and those before any base, the oldest first each time
+(`Shelf::fit`, §980); a base of a frame the prefetch's list names
+counts as just left. A base also goes when its file or its edit has
+changed so that no open would take it, and a new lens database empties
+the shelf. Three kinds of base are not shelved: a picture file's, one made
+with a stand-in while the learned denoiser can be had, and one over
+the whole budget even without its pair.
+
 **The highlight fill's rounds** (§719 §3, `worker/develop.rs`). A
 window's first round whose walk would make the fill delivers its
 picture without it: the list without the fill (`Steps::without_fill`),
