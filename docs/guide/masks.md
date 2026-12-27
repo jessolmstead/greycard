@@ -5,6 +5,44 @@ a darker sky, a warmer lamp. You build masks on the **Masks** tab.
 Each mask has its own shapes and its own sliders, and the global edit
 on the **Edit** tab stays under all of them.
 
+## Quick Brushes
+
+A Quick Brush creates a named mask with an adjustment already set, so
+you can start painting straight away.
+
+1. Open a picture and choose the **Masks** tab.
+2. Click **+ Quick Brush** beside **+ Mask**, then choose a brush:
+
+   | Quick Brush | Starting adjustment |
+   |---|---|
+   | **Midtones (-)** | **Midtones** -2 EV |
+   | **Midtones (+)** | **Midtones** +2 EV |
+
+   The brushes do not have keyboard shortcuts yet.
+3. Paint over the picture. **Show mask** starts off so you can see
+   the adjustment; switch it on, or press **O**, to see the red mask.
+4. Change the brush's **Size**, **Feather**, **Opacity**, or operation
+   as needed. These changes apply to later strokes, not ones already
+   painted. Change the mask's **Midtones** or other local sliders to
+   adjust the whole painted area, including earlier strokes.
+
+Each Quick Brush has at most one associated mask per image. To return
+to it, choose the brush again from the menu, or
+select its named mask in **ADJUSTMENTS**. The image's last-used brush
+settings and local adjustments return with it; they do not change the
+starting settings for another image. If the list shows only some rows,
+scroll inside it to find the mask.
+
+Changing the brush's settings is not a step in the history: Undo and
+Redo leave them as you last set them.
+
+A newly created Quick Brush mask with no stroke is removed when you
+leave it. A duplicate or pasted mask that would have the same brush
+association stays as an ordinary mask.
+
+User-defined brushes and controls for saving new defaults are not
+available yet.
+
 ## The Masks tab
 
 - **M** opens the Masks tab, and pressing **M** again hides the right
@@ -60,13 +98,17 @@ type is kept.
 **Show mask** paints the mask red over the picture, stronger where it
 acts more, and as strong as its **Opacity** lets it act. A mask with
 no edit yet shows its red: **Show mask** turns on when you choose it
-or give it a shape, and while you are drawing a shape.
+or give it a shape, and while you are drawing a shape. A Quick Brush
+starts with it off instead.
 
 The first move of a slider in the mask's own sections turns **Show
-mask** off, so you see the edit rather than the red; reset them and
-it turns back on. A shape's settings, such as **Feather** or a range,
-**Invert**, **Refine edge**, and the brush leave it as it is, since
-those are about the shape.
+mask** off, so you see the edit rather than the red. It stays off,
+even with the sliders back at zero, until you turn it on, take up a
+drawing tool, give a mask with no edit a shape, or choose another mask
+with no edit yet. A drawing tool put down with nothing drawn leaves
+it as it was before. A shape's settings, such as **Feather** or a
+range, **Invert**, **Refine edge**, and the brush leave it as it is,
+since those are about the shape.
 
 **Invert** flips the whole mask: the adjustment then acts everywhere
 the shapes are not.
@@ -111,6 +153,7 @@ its kind, such as "+ Radial".
 - The dot switches the shape on and off without deleting it.
 - The half-filled circle inverts that shape alone. It lights when on.
 - **×** deletes the shape. Deleting the last one leaves the mask empty, as **New mask** makes it.
+  If the first shape is deleted, the next shape switches to Add.
 - Click a row to choose it and see its settings. **Delete** then
   deletes that shape alone. On a mask with no shape, it deletes the
   mask. With Global chosen, it does nothing. On a Mac, so does the
@@ -122,14 +165,18 @@ its kind, such as "+ Radial".
   words ("finding the sky...").
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
+- If a newly added learned shape finds nothing, it is removed (along
+  with its mask if you have not renamed or edited it and hold no tool
+  for it), and a message over the picture says what was not found.
 
-Each shape in the selected mask displays a round pin with its icon over
-the picture: at a radial's center, a linear gradient's midpoint, the start
-of a brush stroke, the center of an AI-detected region, or along the top
-edge for Luminance and Color ranges. Click a pin to select that shape
-(then press **Delete** to remove it). Pins and the
-active shape's handles appear while the pointer is over the viewport and
-fade out when it moves to a panel. Pins hide while placing a new shape.
+Each shape in the selected mask displays a round pin with its icon
+over the picture: at a radial's center, a linear gradient's midpoint,
+the start of a brush stroke, the center of an AI-detected region, or
+along the top edge for Luminance and Color ranges and Fill frame.
+Click a pin to select that shape (then press **Delete** to remove it).
+Pins and the active shape's handles appear while the pointer is over
+the viewport and fade out when it moves to a panel. Pins hide while
+placing a new shape.
 
 ## Adding shapes
 
@@ -153,6 +200,15 @@ so you can see the picture. With them away, a drag over the shape
 pans the picture; click its row, or its mask's row, to bring them
 back. Press **Esc** again (or once on a shape with no handles) to
 step out of the mask back to **Global**.
+
+### Fill frame
+
+**Fill frame** covers the picture from edge to edge, in one click. Use
+it for an adjustment over the whole picture that stays in a mask: in a
+preset, for example, so the main sliders are left where they were. It
+has no settings and nothing to drag. With **Subtract** it takes away
+everything the mask had before it, and with **Intersect** it changes
+nothing.
 
 ### Linear
 
@@ -181,7 +237,7 @@ a steep curve the fade looks slightly narrower.
 Press at the center and drag outward. Drag anywhere inside the
 ellipse, or its center handle, to move it; the pointer turns to a
 move arrow there. Drag a handle at the end of either axis to change
-that radius and turn the ellipse. **Feather** (50% to start) is how
+that radius. **Feather** (50% to start) is how
 much of the ellipse fades out toward its edge. The four dots on the
 inner ring are where the fade begins: drag one out to fade less, in
 to fade more. With **Feather** near 0% or 100% they stay a little
@@ -232,9 +288,9 @@ click makes it. A mask with both costs one run of the model.
 ### Sky
 
 **Sky** finds the sky. It refuses a frame where it finds none rather
-than inventing one; the status line says "no sky found". With a Sky
-shape chosen, the button reads **Pick**: click sky it missed to add it,
-or right-click what isn't sky to remove it.
+than inventing one; a message over the picture says "no sky found".
+With a Sky shape chosen, the button reads **Pick**: click sky it missed
+to add it, or right-click what isn't sky to remove it.
 
 It works least well on sky seen through a window or behind dense
 blossom.
@@ -249,9 +305,9 @@ of leaves against the sky keep a clean edge at 1:1.
 what it found, largest first, in a menu under the button: **Water**,
 **Foliage**, **Mountain**, **Building** and **Sky**, each with the
 share of the frame it covers ("Foliage 33%"). Only what it found is
-offered; with nothing found there is no menu, and the status line
-says "no landscape found". Choose one to add it to the mask, joined as
-the row above the buttons says; press **Esc** to add none.
+offered; with nothing found there is no menu, and a message over the
+picture says "no landscape found". Choose one to add it to the mask,
+joined as the row above the buttons says; press **Esc** to add none.
 
 Each is a shape edged from the picture: water and foliage follow the
 color line along their edge, mountains and buildings a softer one.

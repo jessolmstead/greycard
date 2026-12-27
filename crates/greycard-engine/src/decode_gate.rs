@@ -203,11 +203,14 @@ pub fn picture_cost(
 const DECODER: u64 = 1 << 20;
 
 /// [`picture_cost`] of the picture `decoder` is about to decode, from
-/// what it read of the header, taken to sRGB by `to_srgb`.
+/// what it read of the header, taken to sRGB by `to_srgb`, with what the
+/// decode holds by the pixel beside it; no less than the decode itself
+/// holds at its most.
 pub fn picture_cost_of(
-    decoder: &impl image::ImageDecoder,
+    decoder: &greycard_core::picture::PictureDecoder<'_>,
     to_srgb: &greycard_core::picture::ToSrgb,
 ) -> u64 {
+    use image::ImageDecoder;
     let (w, h) = decoder.dimensions();
     let color = decoder.color_type();
     let bytes = u64::from(color.bytes_per_pixel());
@@ -219,6 +222,30 @@ pub fn picture_cost_of(
         bytes / u64::from(color.channel_count().max(1)),
         float || !to_srgb.is_srgb(),
     )
+    .saturating_add(decoder.working())
+    .max(decoder.decoding())
+}
+
+/// The bytes a thumbnail's reader (`picture_cost`'s table, less its last
+/// row) copies of the picture `decoder` is about to decode, or a
+/// preview's for `preview`: what is judged beside the picture against
+/// the memory one may take.
+pub fn picture_copies(
+    decoder: &greycard_core::picture::PictureDecoder<'_>,
+    to_srgb: &greycard_core::picture::ToSrgb,
+    preview: bool,
+) -> u64 {
+    use image::ImageDecoder;
+    let (w, h) = decoder.dimensions();
+    let color = decoder.color_type();
+    let float = matches!(color, image::ColorType::Rgb32F | image::ColorType::Rgba32F);
+    let a_channel = u64::from(color.bytes_per_pixel()) / u64::from(color.channel_count().max(1));
+    let a_pixel = match (float || !to_srgb.is_srgb(), preview) {
+        (false, _) => 3,
+        (true, false) => 3 * a_channel,
+        (true, true) => 3 * a_channel + 3,
+    };
+    u64::from(w) * u64::from(h) * a_pixel
 }
 
 /// The gate every background job shares.

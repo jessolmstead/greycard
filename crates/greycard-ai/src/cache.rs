@@ -218,24 +218,9 @@ impl Cache {
         model: &Model,
         providers: &[Provider],
     ) -> Option<(Tiling, Runs)> {
-        let line = std::fs::read_to_string(self.runs_path(model)).ok()?;
-        let mut words = line.split_whitespace();
-        if words.next()? != model.files[0].sha256 {
-            return None;
-        }
-        let name = words.next()?;
-        let providers = crate::denoise::offered_on(store, providers);
-        let provider = [
-            Provider::Cuda,
-            Provider::CoreMl,
-            Provider::Npu,
-            Provider::WebGpu,
-            Provider::Cpu,
-        ]
-        .into_iter()
-        .find(|p| p.name() == name)
-        .filter(|p| providers.contains(p))?;
+        let provider = self.kept_provider(store, model, providers)?;
         let (tile, _) = crate::denoise::tile_on(provider, Tier::of(model));
+        let providers = crate::denoise::offered_on(store, providers);
         let fp16 = provider == Provider::Npu
             || (provider == Provider::CoreMl
                 && crate::denoise::core_ml_choice(store, model, &providers)
@@ -248,6 +233,34 @@ impl Cache {
             },
             Runs::new(fp16),
         ))
+    }
+
+    /// The provider `model`'s last load settled on
+    /// ([`Cache::keep_runs`]), while a load would still be offered it:
+    /// `None` as for [`Cache::kept_runs`].
+    pub fn kept_provider(
+        &self,
+        store: &Store,
+        model: &Model,
+        providers: &[Provider],
+    ) -> Option<Provider> {
+        let line = std::fs::read_to_string(self.runs_path(model)).ok()?;
+        let mut words = line.split_whitespace();
+        if words.next()? != model.files[0].sha256 {
+            return None;
+        }
+        let name = words.next()?;
+        let providers = crate::denoise::offered_on(store, providers);
+        [
+            Provider::Cuda,
+            Provider::CoreMl,
+            Provider::Npu,
+            Provider::WebGpu,
+            Provider::Cpu,
+        ]
+        .into_iter()
+        .find(|p| p.name() == name)
+        .filter(|p| providers.contains(p))
     }
 
     /// The answer for `key`, in `prepared`'s units and size, if it is

@@ -60,9 +60,14 @@ use crate::{
     LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
     WhiteBalance,
     camera::ProfileChoice,
+    grading::Range,
     grading::Wheel,
     grain::Grain,
-    levels::{CURVATURE_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL},
+    harmony::{Harmony, Rule},
+    levels::{
+        CURVATURE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL,
+        PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+    },
     look::LutChoice,
 };
 
@@ -145,6 +150,12 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
         CURVATURE_LEVEL,
         "0.0",
     ),
+    (
+        "adjustments[].mask.components[].shape{fill_frame}.kind",
+        FILL_FRAME_LEVEL,
+        "(unread)",
+    ),
+    ("enum Shape::FillFrame", FILL_FRAME_LEVEL, "variant"),
     ("enum LensFilter::None", 32, "variant"),
     ("enum LensFilter::Yellow", 32, "variant"),
     ("enum LensFilter::Orange", 32, "variant"),
@@ -154,6 +165,18 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("geometry.fill_edge", FILL_EDGE_LEVEL, "false"),
+    ("adjustments[].masking_brush", QUICK_BRUSH_LEVEL, "null"),
+    ("grading.harmony", HARMONY_LEVEL, "null"),
+    ("adjustments[].look.grading.harmony", HARMONY_LEVEL, "null"),
+    ("enum Rule::Monochromatic", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Analogous", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Complementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::SplitComplementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Triad", HARMONY_LEVEL, "variant"),
+    ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
+    ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
+    ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -505,6 +528,7 @@ fn shape_enum() -> Enum<Shape> {
         Shape::Luminance { .. } => "Luminance {..}",
         Shape::Color { .. } => "Color {..}",
         Shape::Depth { .. } => "Depth {..}",
+        Shape::FillFrame {} => "FillFrame",
         Shape::Unknown => "Unknown",
     })
 }
@@ -729,6 +753,33 @@ fn grading_tree(g: &Grading) -> Value {
         midtones => wheel_tree,
         highlights => wheel_tree,
         balance,
+        harmony => opt_of(harmony_tree),
+    })
+}
+
+fn harmony_tree(h: &Harmony) -> Value {
+    take!(h, Harmony {
+        rule => en_of(rule_enum),
+        anchor => en_of(range_enum),
+        swapped,
+    })
+}
+
+fn rule_enum() -> Enum<Rule> {
+    variants!("Rule", Rule {
+        Rule::Monochromatic => "Monochromatic",
+        Rule::Analogous => "Analogous",
+        Rule::Complementary => "Complementary",
+        Rule::SplitComplementary => "SplitComplementary",
+        Rule::Triad => "Triad",
+    })
+}
+
+fn range_enum() -> Enum<Range> {
+    variants!("Range", Range {
+        Range::Shadows => "Shadows",
+        Range::Midtones => "Midtones",
+        Range::Highlights => "Highlights",
     })
 }
 
@@ -795,6 +846,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         aspect => aspect_tree,
         portrait,
         past_edge,
+        fill_edge,
     } never { decided })
 }
 
@@ -870,6 +922,8 @@ fn film_tree(f: &crate::Film) -> Value {
             exposure,
             halation,
             grain,
+            halation_amount,
+            grain_amount,
             filter => en_of(lens_filter_enum),
         }
     )
@@ -945,8 +999,19 @@ fn adjustment_tree(a: &Adjustment) -> Value {
         enabled,
         mask => mask_tree,
         look => look_tree,
+        quick_brush as "masking_brush" => opt_of(quick_brush_tree),
         opacity,
     })
+}
+
+fn quick_brush_tree(b: &crate::brush::QuickBrush) -> Value {
+    take!(b, crate::brush::QuickBrush {
+        id,
+        radius,
+        feather,
+        opacity,
+        op => en_of(op_enum),
+    } never { fresh })
 }
 
 fn look_tree(l: &Look) -> Value {
@@ -1037,7 +1102,7 @@ fn shape_tree(s: &Shape) -> Value {
             ],
         ),
         Shape::Brush { strokes } => tagged(s, [("strokes", list_of(stroke_tree)(strokes))]),
-        Shape::Subject {} | Shape::Background {} => tagged(s, []),
+        Shape::Subject {} | Shape::Background {} | Shape::FillFrame {} => tagged(s, []),
         Shape::Sky { picks } => tagged(s, [("picks", list_of(pick_tree)(picks))]),
         Shape::Landscape { group } => tagged(s, [("group", en_of(landscape_group_enum)(group))]),
         Shape::Object { picks, boxes } => tagged(
@@ -1181,6 +1246,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         radius: 1.2,
         threshold: 0.3,
     };
+    e.grading.harmonize(Some(Rule::Triad), Range::Midtones);
+    e.grading.swap();
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
     e.vignette.center = [0.3, 0.6];
@@ -1221,6 +1288,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         exposure: 0.25,
         halation: false,
         grain: false,
+        halation_amount: 0.5,
+        grain_amount: 1.5,
         filter: crate::LensFilter::Red,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
@@ -1236,6 +1305,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.geometry.shear = -3.0;
     e.geometry.strength = 70.0;
     e.geometry.past_edge = true;
+    e.geometry.fill_edge = true;
     e.negative = Negative {
         enabled: true,
         film_type: NegativeKind::ColorNegative,
@@ -1255,9 +1325,20 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     };
     e.placed_under = 1;
     let a = &mut e.adjustments[0];
+    a.quick_brush = Some(crate::brush::QuickBrush {
+        id: "midtones-minus".into(),
+        radius: 0.1,
+        feather: 0.4,
+        opacity: 0.8,
+        op: crate::brush::Op::Subtract,
+        fresh: false,
+    });
     a.opacity = 0.5;
     a.mask.refine = 0.25;
     a.look.tint.enabled = false;
+    a.look
+        .grading
+        .harmonize(Some(Rule::Analogous), Range::Highlights);
     a.look.light.baseline = Some(0.2);
     a.look.light.tone.midtones = -0.1;
     a.look.detail = Detail {
@@ -1300,6 +1381,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         near_feather: 0.05,
         far_feather: 0.2,
     }));
+    a.mask.components.push(shape(Shape::FillFrame {}));
     let p = &mut e.retouch.patches[0];
     p.seed = 3;
     p.remove = true;
@@ -1879,6 +1961,24 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
             "### Light, color, and curves",
             &[("Channels", "`channels`"), ("Agx", "`agx`")],
         ),
+        "Rule" => (
+            "### Light, color, and curves",
+            &[
+                ("Monochromatic", "`monochromatic`"),
+                ("Analogous", "`analogous`"),
+                ("Complementary", "`complementary`"),
+                ("SplitComplementary", "`split_complementary`"),
+                ("Triad", "`triad`"),
+            ],
+        ),
+        "Range" => (
+            "### Light, color, and curves",
+            &[
+                ("Shadows", "`shadows`"),
+                ("Midtones", "`midtones`"),
+                ("Highlights", "`highlights`"),
+            ],
+        ),
         "Demosaic" => (
             "### Lens, camera, look, and finish",
             &[
@@ -2055,6 +2155,7 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Luminance", "`luminance`"),
                 ("Color", "`color`"),
                 ("Depth", "`depth`"),
+                ("FillFrame", "`fill_frame`"),
                 ("Unknown", "unknown `kind`"),
             ],
         ),
@@ -2189,13 +2290,22 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.strength = crate::geometry::FULL_STRENGTH;
         e.own_render = None;
         e.own_tone_curve = false;
+        e.grading.harmony = None;
+        for a in &mut e.adjustments {
+            a.look.grading.harmony = None;
+        }
         e.geometry.past_edge = false;
+        e.geometry.fill_edge = false;
         e.effects = Effects::default();
         e.lens_blur = Default::default();
         e.film = Default::default();
         e.hot_pixels = HotPixels::Normal;
         e.look_lut.enabled = true;
         e.vignette.center = crate::vignette::MIDDLE;
+        for a in &mut e.adjustments {
+            let shapes = &mut a.mask.components;
+            shapes.retain(|c| !matches!(c.shape, Shape::FillFrame {}));
+        }
         for c in e
             .adjustments
             .iter_mut()
@@ -2209,6 +2319,9 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
         e.lens.ca_mode = None;
+        for a in &mut e.adjustments {
+            a.quick_brush = None;
+        }
         assert!(crate::levels::write_floor([&e]) < 13, "{name}");
         let json = serde_json::to_value(&e).unwrap();
         assert!(json.get("lift").is_none(), "{name}");
