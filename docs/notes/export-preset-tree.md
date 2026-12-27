@@ -15,7 +15,10 @@ Folding hides the children without changing the batch.
 A press captures the checked presets in tree order and requests the
 selection's sidecars once. Validate all sheets before appending any
 entries, then keep one queue entry per preset. Export starts at the
-first new entry so earlier queued work stays put. Cancel and recovery
+first new entry and ends at the last frame id assigned to the batch.
+Later additions wait even when earlier entries are removed. The normal
+queue run still includes additions. Check the shared destination before
+adding immediate sets so a canceled folder chooser leaves no entries. Cancel and recovery
 follow the existing queue rules.
 
 Before adding checked sets, resolve the names through the last preset
@@ -25,8 +28,9 @@ on disk. Refuse a later overwrite of an earlier output.
 
 For Export, ask once for existing files that need confirmation. Under
 Overwrite if changed, carry approval for each named file by queued
-frame id for this run alone. Keep both switches the batch's overwrite
-policies to Increment, leaving the saved presets alone.
+frame id for this run alone. Keep both uses the same ids for the files
+to write beside, so unchanged exports in that set can still be skipped.
+Plain Overwrite uses Increment for Keep both as in a single export.
 
 Add to queue keeps the saved policies without asking. Overwrite if
 changed can write beside a file the frame's records cannot account

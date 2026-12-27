@@ -68,6 +68,10 @@ pub(crate) struct Whole {
     pub(crate) places: Vec<String>,
     // One run only. A later run of the queue has no overwrite confirmation.
     over: std::collections::HashMap<u64, PathBuf>,
+    beside: std::collections::HashMap<u64, PathBuf>,
+    // Frame ids increase across submissions, even as earlier entries are
+    // removed. An explicit queue run, unlike a checked export, has no end id.
+    checked_through: Option<u64>,
 }
 
 impl Whole {
@@ -78,7 +82,14 @@ impl Whole {
             started: std::time::Instant::now(),
             places: Vec::new(),
             over: Default::default(),
+            beside: Default::default(),
+            checked_through: None,
         }
+    }
+
+    fn includes(&self, entry: &Entry) -> bool {
+        self.checked_through
+            .is_none_or(|end| entry.frames.first().is_some_and(|f| f.id <= end))
     }
 
     /// `set`'s tally added in, the set done with.
@@ -99,16 +110,10 @@ impl Whole {
 
 /// The frames the queue's run is to send in all, while `set` is its
 /// running set: those sent before it, its own, and every frame of the
-/// entries after it. A frame later found not there, or taken out of the
+/// entries after it in this run. A frame later found not there, or taken out of the
 /// queue, leaves the count as it is found.
 fn run_total(st: &State, run: &Run, set: &queue::Set) -> usize {
-    let after: usize = st
-        .work
-        .export_queue
-        .iter()
-        .skip(run.entry + 1)
-        .map(|e| e.frames.len())
-        .sum();
+    let after: usize = run.following(st).map(|e| e.frames.len()).sum();
     run.whole.before + set.total + after
 }
 
@@ -137,6 +142,14 @@ pub(crate) fn position(st: &State, set: &Arc<queue::Set>, index: usize) -> (usiz
 }
 
 impl Run {
+    fn following<'a>(&'a self, st: &'a State) -> impl Iterator<Item = &'a Entry> {
+        st.work
+            .export_queue
+            .iter()
+            .skip(self.entry + 1)
+            .take_while(|e| self.whole.includes(e))
+    }
+
     /// Whether `set` is this run's.
     fn is(&self, set: &Arc<queue::Set>) -> bool {
         self.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, set))
@@ -453,7 +466,9 @@ impl PendingBatch {
         match answer {
             1 => {
                 for plan in &mut self.plans {
-                    if plan.replaces() {
+                    // As for one preset, Overwrite if changed keeps its
+                    // records and only moves the files in the question.
+                    if plan.sheet.on_exists() == OnExists::Overwrite {
                         plan.sheet.on_exists = OnExists::Increment.name().into();
                     }
                 }
@@ -476,9 +491,15 @@ impl PendingBatch {
         }
         entries.push(last.entry(self.frames));
         let mut whole = Whole::new();
-        if overwrite {
+        if self.run {
+            whole.checked_through = entries.last().and_then(|e| e.frames.last()).map(|f| f.id);
+            let answers = if overwrite {
+                &mut whole.over
+            } else {
+                &mut whole.beside
+            };
             for (index, frame, path) in self.asked {
-                whole.over.insert(entries[index].frames[frame].id, path);
+                answers.insert(entries[index].frames[frame].id, path);
             }
         }
         append(st, app, entries);
@@ -539,6 +560,40 @@ fn queue_pressed(
             }
         }
     }
+    // Until the user accepts the destination, there must be nothing
+    // in the queue for a retry to duplicate. All non-relative presets
+    // share the current output folder.
+    if immediate && let Some(folder) = plans.iter().find_map(|plan| plan.folder.clone()) {
+        drop(st);
+        deliver::with_export_folder(
+            state,
+            app,
+            folder,
+            frames,
+            false,
+            false,
+            move |st, app, frames, folder| {
+                for plan in &mut plans {
+                    if plan.folder.is_some() {
+                        plan.folder = Some(folder.clone());
+                    }
+                }
+                submit_plans(st, app, frames, plans, checked, immediate);
+            },
+        );
+    } else {
+        submit_plans(&mut st, app, frames, plans, checked, immediate);
+    }
+}
+
+fn submit_plans(
+    st: &mut State,
+    app: &App,
+    frames: SetFrames,
+    plans: Vec<Plan>,
+    checked: bool,
+    immediate: bool,
+) {
     let mut batch = PendingBatch {
         frames,
         plans,
@@ -547,21 +602,21 @@ fn queue_pressed(
     };
     if checked {
         app.set_export_tree_problem(Default::default());
-        match batch.conflicts(&st) {
+        match batch.conflicts(st) {
             Err(why) => {
                 app.set_export_tree_problem(why.into());
                 app.set_export_open(true);
                 return;
             }
             Ok(there) if !there.is_empty() => {
-                deliver::ask_overwrite(&mut st, app, &there);
+                deliver::ask_overwrite(st, app, &there);
                 st.work.pending_batch = Some(batch);
                 return;
             }
             Ok(_) => {}
         }
     }
-    batch.submit(&mut st, app, false);
+    batch.submit(st, app, false);
 }
 
 /// An entry of `frames` under `sheet`, its folder still to be named.
@@ -651,7 +706,12 @@ fn run_from(st: &mut State, app: &App, first: usize, whole: Whole) {
 /// run is over. `left_behind` counts the frames earlier entries left
 /// queued for not being there.
 fn begin_at(st: &mut State, app: &App, index: usize, left_behind: usize, whole: Whole) {
-    let Some(entry) = st.work.export_queue.get(index) else {
+    let Some(entry) = st
+        .work
+        .export_queue
+        .get(index)
+        .filter(|e| whole.includes(e))
+    else {
         // Past the last entry with nothing sent since the last set: the
         // run's whole said, as a set's end says it, its frames not there
         // with it; with nothing sent at all, the status line's why.
@@ -763,6 +823,7 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
     else {
         return;
     };
+    let after = run.following(st).count();
     let (index, mut left) = (run.entry, run.left_behind);
     let Some(entry) = st.work.export_queue.get(index) else {
         st.work.queue_run = None;
@@ -811,11 +872,15 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         .collect();
     let (mut frames, mut at, mut missing) = (Vec::new(), Vec::new(), Vec::new());
     let mut over = Vec::new();
+    let mut beside = Vec::new();
     let mut deleted: Vec<usize> = Vec::new();
     let mut deleted_names: Vec<String> = Vec::new();
     for (i, (f, presence)) in entry.frames.iter().zip(&found.present).enumerate() {
         match presence {
             Presence::There => {
+                if let Some(path) = run.whole.beside.get(&f.id) {
+                    beside.push(path.clone());
+                }
                 if let Some(path) = run.whole.over.get(&f.id) {
                     over.push(path.clone());
                 }
@@ -929,7 +994,6 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         return;
     }
     let count = frames.len();
-    let after = st.work.export_queue.len() - index - 1;
     #[cfg(test)]
     let sent: Vec<PathBuf> = frames.iter().map(|f| f.0.clone()).collect();
     let stems = crate::panel::deliver::set_stems(st, &frames, &name);
@@ -941,11 +1005,14 @@ fn found_files(st: &mut State, app: &App, probe: u64, found: Found) {
         preset,
         stems,
     };
-    let Some(set) = deliver::start_set_answered(st, app, set, on_exists, Vec::new(), over) else {
+    let Some(set) = deliver::start_set_answered(st, app, set, on_exists, beside, over) else {
         st.work.queue_run = None;
         show_queue(st, app);
         return;
     };
+    if let Some(name) = &set.preset {
+        deliver::remember_recent_preset(st, name);
+    }
     if let Some(run) = st.work.queue_run.as_mut() {
         run.set = Some(set.clone());
         run.at = at;
@@ -1067,7 +1134,12 @@ pub(crate) fn set_done(
         crate::panel::deliver::ended(st, app, &said, held);
         return;
     }
-    if next >= st.work.export_queue.len() {
+    if !st
+        .work
+        .export_queue
+        .get(next)
+        .is_some_and(|entry| run.whole.includes(entry))
+    {
         let end = if st.work.export_queue.is_empty() {
             tr!("the queue is done")
         } else {

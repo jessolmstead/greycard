@@ -1644,6 +1644,166 @@ fn checked_presets_queue_each_selected_frame_and_keep_groups_when_folded() {
 }
 
 #[test]
+fn checked_run_stops_before_later_additions_and_records_only_started_presets() {
+    let (dir, files) = shoot("checked-limit", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    let settings = dir.join("settings.json");
+    let recent = || crate::settings::Settings::load_from(&settings).export_recent_presets;
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.window.settings_file = Some(settings.clone());
+        give_edits(&mut st);
+    }
+    for name in ["Web", "Print"] {
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(true);
+    app.invoke_export_checked(false);
+    {
+        let st = state.borrow();
+        assert_eq!(st.work.export_queue.len(), 4);
+        assert_eq!(
+            position(&st, st.work.exporting.as_ref().unwrap(), 0),
+            (0, 2)
+        );
+    }
+    assert_eq!(recent(), ["Web"]);
+    for name in ["Web", "Print"] {
+        assert_eq!(
+            state
+                .borrow()
+                .work
+                .exporting
+                .as_ref()
+                .unwrap()
+                .preset
+                .as_deref(),
+            Some(name)
+        );
+        frame(&app, &state, 0, exported("/nowhere/checked.jpg"));
+        finish(&app, &state);
+    }
+    let st = state.borrow();
+    assert!(st.work.queue_run.is_none());
+    assert_eq!(st.work.export_queue.len(), 2);
+    assert_eq!(recent(), ["Print", "Web"]);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn checked_export_replaces_a_missing_folder_before_adding_any_sets() {
+    let (dir, files) = shoot("checked-folder", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    let gone = dir.join("unplugged");
+    let out = dir.join("replacement");
+    std::fs::create_dir(&out).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(gone.clone());
+        give_edits(&mut st);
+    }
+    for (name, sub) in [("Web", ""), ("Proofs", "proofs")] {
+        app.set_export_subfolder(sub.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    deliver::CHOSEN.with(|c| *c.borrow_mut() = Some(None));
+    app.invoke_export_checked(true);
+    assert_eq!(deliver::ASKED.with(|a| a.borrow_mut().take()), Some(gone));
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(!state.borrow().work.export_choosing);
+    deliver::CHOSEN.with(|c| *c.borrow_mut() = Some(Some(out.clone())));
+    app.invoke_export_checked(true);
+    let st = state.borrow();
+    assert_eq!(st.work.export_last_folder.as_ref(), Some(&out));
+    assert_eq!(st.work.export_queue.len(), 2);
+    assert_eq!(st.work.export_queue[0].folder.as_ref(), Some(&out));
+    assert!(st.work.export_queue[1].folder.is_none());
+    assert!(st.work.queue_run.is_some());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn checked_groups_share_the_first_spelling_even_after_reload() {
+    let (dir, files) = shoot("group-case", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    for (preset, group) in [("Web", "Website"), ("Proofs", "website")] {
+        app.invoke_export_preset_saved(preset.into());
+        app.invoke_export_tree_toggle(preset.into(), false);
+        app.invoke_export_tree_group(group.into());
+        app.invoke_export_tree_clear();
+    }
+    assert_eq!(app.get_export_tree_rows().row_count(), 3);
+    {
+        let mut st = state.borrow_mut();
+        assert!(
+            st.work
+                .export_tree
+                .groups
+                .values()
+                .all(|name| name == "Website")
+        );
+        st.work
+            .export_tree
+            .groups
+            .insert("proofs".into(), "WEBSITE".into());
+        crate::panel::export_tree::refresh(&mut st, &app);
+    }
+    assert_eq!(app.get_export_tree_rows().row_count(), 3);
+    let group = app.get_export_tree_rows().row_data(0).unwrap();
+    app.invoke_export_tree_toggle(group.name, true);
+    assert_eq!(app.get_export_tree_count(), 2);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn checked_keep_both_only_numbers_the_unrecognized_file() {
+    let dir = crate::testing::scratch_dir("checked-keep-both");
+    let sources: Vec<_> = ["one", "two"]
+        .iter()
+        .map(|name| {
+            let source = dir.join(format!("{name}.png"));
+            image::RgbImage::new(64, 48).save(&source).unwrap();
+            source
+        })
+        .collect();
+    let app = crate::testing::window(2);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, sources, worker.clone());
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.picked = vec![0, 1];
+    }
+    app.set_export_subfolder("out".into());
+    app.set_export_on_exists("Overwrite if changed".into());
+    app.invoke_export_preset_saved("Web".into());
+    app.invoke_export_tree_toggle("Web".into(), false);
+    app.invoke_export_checked(true);
+    assert_eq!(crate::testing::run_set(&app, &heard).exported, 2);
+    let out = dir.join("out");
+    std::fs::write(out.join("two.jpg"), b"keep").unwrap();
+    app.invoke_export_checked(true);
+    assert!(app.get_overwrite_open());
+    assert_eq!(app.get_overwrite_files().row_count(), 1);
+    app.invoke_overwrite_answered(1);
+    let tally = crate::testing::run_set(&app, &heard);
+    assert_eq!((tally.exported, tally.skipped), (1, 1));
+    assert!(!out.join("one-1.jpg").exists());
+    assert!(out.join("two-1.jpg").is_file());
+    assert_eq!(std::fs::read(out.join("two.jpg")).unwrap(), b"keep");
+    assert!(worker.stop_all(std::time::Duration::from_secs(20)));
+    crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
 fn immediate_checked_export_leaves_previous_queue_alone() {
     let (dir, files) = shoot("tree-run", 1);
     let app = crate::testing::window(1);
@@ -1838,7 +1998,7 @@ fn only_immediate_checked_exports_ask_about_existing_files() {
         assert_eq!(
             policies(),
             if answer == 1 {
-                [OnExists::Increment; 2]
+                [OnExists::Increment, OnExists::OverwriteIfChanged]
             } else {
                 saved
             }

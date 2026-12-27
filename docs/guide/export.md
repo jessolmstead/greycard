@@ -199,7 +199,7 @@ file.
 
 After you save a preset, a list appears on the left of **Export...**.
 Check the presets you want. Click a name to see its settings without
-changing the checks. With nothing checked, the sheet works as before.
+changing the checks. With nothing checked, the menu works as before.
 
 An amber **(edited)** beside a preset means it has unsaved changes.
 If the preset is checked, a warning above **Export** names it. Both
@@ -207,7 +207,8 @@ If the preset is checked, a warning above **Export** names it. Both
 changes, click **Save as...** and save under the same name.
 
 To group presets, check them, type a **Group name**, and click **Move
-checked to group**. Use an existing name to add to that group. Each
+checked to group**. Use an existing name to add to that group.
+Capitalization does not matter. Each
 preset belongs to at most one group. **Ungroup checked** moves presets
 out of their groups. Empty groups disappear.
 
@@ -216,13 +217,17 @@ checked. Click the group name to fold or unfold it. Folding keeps the
 checks. Groups are saved, and checks last until you quit.
 
 With three frames and two presets checked, **Export** sends two sets of
-three straight away, leaving earlier queued work alone. **Add to queue**
-keeps both sets for later. The file count is before skips or failures.
+three straight away. Earlier batches and anything added while those sets
+run stay queued. If the output folder is missing, choose a replacement
+before the sets start. Cancel adds nothing. Each preset joins the recent
+ones in the Export button as its set starts. **Add to queue** keeps both
+sets for later. The file count is before skips or failures.
 
 If a preset would overwrite another set in the same batch, change its
 name pattern or subfolder, or use **Increment**. For files already on disk,
 **Export** asks once about all the files that need confirmation.
-**Keep both** uses **Increment** for this batch's overwrite choices.
+With **Overwrite if changed**, **Keep both** writes numbered copies only
+for the files in the question. Unchanged exports are still skipped.
 **Add to queue** keeps each preset's **If it exists** choice without
 asking. Neither action changes the saved presets.
 

@@ -46,12 +46,18 @@ impl Tree {
             return;
         }
         let name = name.trim();
-        self.collapsed.remove(name);
+        let name = self
+            .groups
+            .values()
+            .find(|g| g.eq_ignore_ascii_case(name))
+            .cloned()
+            .unwrap_or_else(|| name.to_owned());
+        self.collapsed.remove(&name);
         for key in &self.checked {
             if name.is_empty() {
                 self.groups.remove(key);
             } else {
-                self.groups.insert(key.clone(), name.to_owned());
+                self.groups.insert(key.clone(), name.clone());
             }
         }
     }
@@ -86,6 +92,14 @@ impl Tree {
             .collect();
         self.checked.retain(|k| keys.contains(k));
         self.groups.retain(|k, g| keys.contains(k) && !g.is_empty());
+        // Older settings can contain several spellings of a single group.
+        let mut spellings = BTreeMap::new();
+        for group in self.groups.values_mut() {
+            let first = spellings
+                .entry(group.to_ascii_lowercase())
+                .or_insert_with(|| group.clone());
+            group.clone_from(first);
+        }
         let ordered = self.ordered(presets);
         let mut rows = Vec::new();
         for part in ordered.chunk_by(|a, b| self.group(&a.name) == self.group(&b.name)) {

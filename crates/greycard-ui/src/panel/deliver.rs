@@ -3619,7 +3619,7 @@ pub(crate) fn refuse(app: &App, menu: bool, why: &str) {
 }
 
 /// Record `name` at the front of `export_recent_presets` in the settings file.
-fn remember_recent_preset(st: &State, name: &str) {
+pub(super) fn remember_recent_preset(st: &State, name: &str) {
     let Some(path) = &st.window.settings_file else {
         return;
     };
@@ -3801,6 +3801,39 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
     // and the next chooser where they were.
     let picked = chosen.is_some();
     let folder = chosen.unwrap_or_else(|| sheet_folder(&state.borrow(), &raw));
+    with_export_folder(
+        state,
+        app,
+        folder,
+        frames,
+        menu.is_some(),
+        picked,
+        move |st, app, frames, folder| {
+            let stems = set_stems(st, &frames, &name);
+            let set = Pending {
+                frames,
+                folder: Some(folder),
+                sub: None,
+                settings,
+                preset,
+                stems,
+            };
+            start_or_ask(st, app, set, on_exists);
+        },
+    );
+}
+
+/// Check the one shared output folder before either kind of immediate
+/// export is submitted. Source-relative subfolders bypass this chooser.
+pub(super) fn with_export_folder(
+    state: &Rc<Shared>,
+    app: &App,
+    folder: PathBuf,
+    frames: SetFrames,
+    menu: bool,
+    picked: bool,
+    start: impl FnOnce(&mut State, &App, SetFrames, PathBuf) + Send + 'static,
+) {
     // The frames' edits held while the export waits, so a switch
     // flipped back keeps the state its record will need
     // (`Line::record_rested`): by a token the waiting closures own, so
@@ -3830,16 +3863,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             return;
         };
         let mut st = state.borrow_mut();
-        let stems = set_stems(&st, &frames, &name);
-        let set = Pending {
-            frames,
-            folder: Some(folder),
-            sub: None,
-            settings,
-            preset,
-            stems,
-        };
-        start_or_ask(&mut st, app, set, on_exists);
+        start(&mut st, app, frames, folder);
     };
     check_folder(app, folder.clone(), move |app, problem| {
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
@@ -3855,7 +3879,8 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
             }
             st.work.export_looking = None;
             // Another export under way since: this one is not started.
-            if st.work.exporting.is_some() || st.work.export_choosing {
+            if st.work.exporting.is_some() || st.work.export_choosing || st.work.queue_run.is_some()
+            {
                 app.set_status(tr!("not exported: another export is under way").into());
                 return;
             }
@@ -3869,7 +3894,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, raw: PathBuf, frames: SetFrame
         tracing::warn!("export folder: {why}");
         // The user just picked this folder in the menu's chooser: say so
         // rather than ask again at once.
-        if menu.is_some() {
+        if menu {
             refuse(app, true, &why);
             return;
         }
