@@ -406,6 +406,16 @@ macro_rules! taken_at {
 /// reads, so every Panasonic RW2 row with no position has its EXIF
 /// read again, once ([`RW2_GPS_FROM`]).
 ///
+/// Schema 41 adds how the camera was set, for Info: `style_settings`,
+/// what a Fujifilm frame had set on top of its film simulation
+/// (`CameraStyle::settings`), and `exposure_bias`, `program`,
+/// `metering`, `flash`, `white_balance`, and `light_source`
+/// (`greycard_core::raw::Taking`), each NULL where the file does not
+/// say. Where the step adds them, it marks every row's EXIF unread and
+/// zeroes every `.raf` row's `style_read` ([`WHEN_ADDED`]), and the
+/// next pass over its folder reads each file's head, and a RAF's maker
+/// note, again, once.
+///
 /// Schema 42 adds `artist` and `copyright`: the file's own EXIF
 /// `Artist` and `Copyright` (`Probe::artist`), NULL for none, so the
 /// window shows them over a selection without opening a file. Where the

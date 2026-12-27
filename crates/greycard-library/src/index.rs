@@ -10309,6 +10309,77 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A schema 40 library steps through 41 and 42 in one open. Each step
+    /// adds its columns and marks every row's EXIF unread, and one pass
+    /// fills in both: how the camera was set, and the artist and the
+    /// copyright.
+    #[test]
+    fn a_schema_40_library_learns_the_settings_and_the_rights_in_one_pass() {
+        use crate::fixture::{write_frame_by, write_frame_set};
+        use greycard_core::raw::Taking;
+        let dir = scratch("migrate-40-taking-and-rights");
+        let db = dir.join("library.sqlite");
+        let shoot_dir = dir.join("shoot");
+        std::fs::create_dir_all(&shoot_dir).unwrap();
+        let set = shoot_dir.join("set.tif");
+        write_frame_set(&set, &R6, 1);
+        let by = shoot_dir.join("by.tif");
+        write_frame_by(&by, &R5, 2, "Zoë Ångström", "© 2026 Zoë");
+        let exif = |lib: &Library, path: &Path| lib.by_path(path).unwrap().unwrap().exif;
+        let unread = |lib: &Library| -> i64 {
+            lib.conn
+                .query_row(
+                    "SELECT count(*) FROM files WHERE exif_unread IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        };
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+            for (_, table, name, _) in crate::COLUMNS_ADDED
+                .iter()
+                .filter(|(from, ..)| [crate::TAKING_FROM, crate::RIGHTS_FROM].contains(from))
+            {
+                lib.conn
+                    .execute_batch(&format!("ALTER TABLE {table} DROP COLUMN {name};"))
+                    .unwrap();
+            }
+            lib.conn
+                .execute_batch(&format!("PRAGMA user_version = {};", crate::TAKING_FROM))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        let version: i32 = lib
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, crate::SCHEMA_VERSION);
+        assert_eq!(exif(&lib, &set).taking, Taking::default());
+        assert_eq!(exif(&lib, &by).artist, None);
+        assert_eq!(exif(&lib, &by).copyright, None);
+        assert_eq!(unread(&lib), 2, "both rows are to be read again");
+        lib.index_folder(&shoot_dir, &mut quiet()).unwrap();
+        assert_eq!(
+            exif(&lib, &set).taking,
+            Taking {
+                bias: Some(-0.67),
+                program: Some(3),
+                metering: Some(5),
+                flash: Some(16),
+                white_balance: Some(1),
+                light_source: Some(1),
+            }
+        );
+        let rights = exif(&lib, &by);
+        assert_eq!(rights.artist.as_deref(), Some("Zoë Ångström"));
+        assert_eq!(rights.copyright.as_deref(), Some("© 2026 Zoë"));
+        assert_eq!(unread(&lib), 0, "once");
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A schema 42 library's RAF rows have their maker note marked to
     /// read again, for a white balance shift that is of the look now:
     /// fixed or not, since a shifted frame was read as fixed and a
