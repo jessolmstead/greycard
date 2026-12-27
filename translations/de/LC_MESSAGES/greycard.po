@@ -10,7 +10,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: greycard\n"
 "Report-Msgid-Bugs-To: https://github.com/jessolmstead/greycard/issues\n"
-"PO-Revision-Date: 2026-12-16 15:30+0100\n"
+"POT-Creation-Date: \n"
+"PO-Revision-Date: 2026-12-27 10:49+0100\n"
 "Last-Translator: revised by a native speaker, 2026-12\n"
 "Language-Team: German\n"
 "Language: de\n"
@@ -49,6 +50,14 @@ msgstr "Anpassen"
 #: crates/greycard-slint/ui/app.slint
 msgid "preparing..."
 msgstr "wird vorbereitet..."
+
+#: crates/greycard-slint/ui/app.slint
+msgid "developing..."
+msgstr "wird entwickelt..."
+
+#: crates/greycard-slint/ui/app.slint
+msgid "decoding..."
+msgstr "wird dekodiert..."
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Proof: {}"
@@ -803,6 +812,10 @@ msgstr "Keine passenden Apps."
 #: crates/greycard-slint/ui/app.slint
 msgid "No matching archives."
 msgstr "Keine passenden Archive."
+
+#: crates/greycard-slint/ui/app.slint
+msgid "New folder"
+msgstr "Neuer Ordner"
 
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
@@ -2357,6 +2370,11 @@ msgstr "Mit Unterordnern"
 msgid "Make local previews..."
 msgstr "Lokale Vorschauen erstellen..."
 
+#. A folder's menu in the FOLDERS tree: make a folder inside it
+#: crates/greycard-slint/ui/panel/folders.slint
+msgid "New folder..."
+msgstr "Neuer Ordner..."
+
 #. Frame menu: pin a readout at the point right-clicked
 #: crates/greycard-slint/ui/panel/frame-menu.slint
 msgid "Add RGB readout"
@@ -2953,6 +2971,18 @@ msgid "Mask"
 msgstr "Maske"
 
 #: crates/greycard-slint/ui/panel/mask.slint
+msgid "Quick Brush"
+msgstr "Schnellpinsel"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Midtones (-)"
+msgstr "Mitteltöne (-)"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Midtones (+)"
+msgstr "Mitteltöne (+)"
+
+#: crates/greycard-slint/ui/panel/mask.slint
 msgid "MASK"
 msgstr "MASKE"
 
@@ -3180,6 +3210,11 @@ msgstr "Alle Kleidung"
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Depth"
 msgstr "Tiefe"
+
+#. Add a shape: a mask over all of the picture
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Fill frame"
+msgstr "Gesamtes Bild"
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit this camera's look"
@@ -3930,6 +3965,29 @@ msgstr ""
 "Mit Vorschauen lassen sich Laufwerke offline sichten; etwa 0.5 MB je Bild."
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "MISSING FRAMES"
+msgstr "FEHLENDE BILDER"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Forget missing frames"
+msgstr "Fehlende Bilder vergessen"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Forget {n} missing frame?"
+msgid_plural "Forget {n} missing frames?"
+msgstr[0] "{n} fehlendes Bild vergessen"
+msgstr[1] "{n} fehlende Bilder vergessen"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Only the library's records go; no file is touched."
+msgstr ""
+"Nur die Einträge der Bibliothek werden entfernt; keine Datei wird angerührt."
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Forget"
+msgstr "Vergessen"
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "NETWORK FOLDERS"
 msgstr "NETZWERKORDNER"
 
@@ -4298,6 +4356,7 @@ msgstr "Dieses Bild links anheften"
 
 #. The word over the stand-in picture while the frame develops
 #: crates/greycard-slint/ui/panel/viewport.slint
+#: crates/greycard-ui/src/placeholder.rs
 msgid "camera preview"
 msgstr "Kameravorschau"
 
@@ -4402,11 +4461,6 @@ msgstr "Zeigt die Bearbeitung"
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Showing the camera preview"
 msgstr "Zeigt die Kameravorschau"
-
-#. A thumbnail's tip and badge: making the picture from the edit failed
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Could not render the edit"
-msgstr "Die Bearbeitung ließ sich nicht rendern"
 
 #. A thumbnail's tip and badge: the picture from the edit is on its way
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
@@ -5322,6 +5376,10 @@ msgid "Fit or 3:1"
 msgstr "Einpassen oder 3:1"
 
 #: crates/greycard-ui/src/keys.rs
+msgid "In Compare, fit or zoom the open frame alone"
+msgstr "Im Vergleich nur das aktive Bild einpassen oder zoomen"
+
+#: crates/greycard-ui/src/keys.rs
 msgid "A mat of the canvas around the picture at Fit, or none"
 msgstr "Rand um das Bild bei „Einpassen“ oder keiner"
 
@@ -5528,6 +5586,13 @@ msgstr ""
 "auf einem Pfeil für mehr, Ctrl auf dem Regler für weniger, und Shift beim "
 "Ziehen für feiner"
 
+#. Keys sheet: Alt held on a tone slider, Dehaze, or the histogram
+#: crates/greycard-ui/src/keys.rs
+msgid "On a tone slider, Dehaze, or the histogram, show what clips"
+msgstr ""
+"Auf einem Tonwertregler, bei Dunst entfernen oder im Histogramm anzeigen, "
+"was beschnitten wird"
+
 #: crates/greycard-ui/src/keys.rs
 msgid "The previous or the next slider"
 msgstr "Der vorige oder nächste Regler"
@@ -5580,6 +5645,11 @@ msgstr "{} oder {}"
 #: crates/greycard-ui/src/keys.rs
 msgid "click"
 msgstr "Klick"
+
+#. A drag's word, after its chord: "Alt+drag".
+#: crates/greycard-ui/src/keys.rs
+msgid "drag"
+msgstr "Ziehen"
 
 #. The mouse wheel's word, after its chord: "Alt+wheel".
 #: crates/greycard-ui/src/keys.rs
@@ -6323,7 +6393,8 @@ msgstr "und {} weitere"
 #: crates/greycard-ui/src/panel/archive/rejects.rs
 msgid "The {n} reject in this folder has no backup copy on {label}."
 msgid_plural "The {n} rejects in this folder have no backup copy on {label}."
-msgstr[0] "The {n} rejects in this folder have no backup copy on {label}."
+msgstr[0] ""
+"Das abgelehnte Bild in diesem Ordner hat keine Sicherungskopie auf {label}."
 msgstr[1] ""
 "Die {n} abgelehnten Bilder in diesem Ordner haben keine Sicherungskopie auf "
 "{label}."
@@ -6978,12 +7049,6 @@ msgstr "fehlgeschlagen: {message}"
 msgid "With the camera's JPEG, {}"
 msgstr "Mit dem JPEG der Kamera, {}"
 
-#: crates/greycard-ui/src/panel/browser.rs crates/greycard-ui/src/panel/cull.rs
-#: crates/greycard-ui/src/panel/deliver.rs crates/greycard-ui/src/panel/edit.rs
-#: crates/greycard-ui/src/panel/history.rs
-msgid "developing..."
-msgstr "wird entwickelt..."
-
 #: crates/greycard-ui/src/panel/browser.rs
 msgid "Read-only: made with a newer greycard"
 msgstr "Schreibgeschützt: mit einem neueren greycard erstellt"
@@ -7018,10 +7083,6 @@ msgstr "Filialdatei von {} wird gelesen..."
 #: crates/greycard-ui/src/panel/browser/open.rs
 msgid ": nothing to develop, and no change is kept"
 msgstr ": nichts zu entwickeln, und keine Änderung wird behalten"
-
-#: crates/greycard-ui/src/panel/browser/open.rs
-msgid "decoding..."
-msgstr "wird dekodiert..."
 
 #: crates/greycard-ui/src/panel/bursts.rs
 #: crates/greycard-ui/src/panel/stacks.rs
@@ -7525,18 +7586,6 @@ msgid "{said}; {status}"
 msgstr "{said}; {status}"
 
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{version}, {what}"
-msgstr "{version}, {what}"
-
-#: crates/greycard-ui/src/panel/cull.rs
-msgid "culling, {n} up"
-msgstr "Sichten, {n} zu sehen"
-
-#: crates/greycard-ui/src/panel/cull.rs
-msgid "culling"
-msgstr "Sichten"
-
-#: crates/greycard-ui/src/panel/cull.rs
 msgid "{mode}: nothing to show; {why}"
 msgstr "{mode}: nichts zu zeigen; {why}"
 
@@ -7547,14 +7596,6 @@ msgstr "{mode}: keine Kameravorschau ({why}); Enter entwickelt"
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "{mode}: decoding the camera JPEG..."
 msgstr "{mode}: das Kamera-JPEG wird dekodiert..."
-
-#: crates/greycard-ui/src/panel/cull.rs
-msgid "{mode}: {what}, {at}; Enter develops; {note}"
-msgstr "{mode}: {what}, {at}; Enter entwickelt; {note}"
-
-#: crates/greycard-ui/src/panel/cull.rs
-msgid "{mode}: {what}, {at}; Enter develops"
-msgstr "{mode}: {what}, {at}; Enter entwickelt"
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "a rejects folder in each of the {n} folder they are in"
@@ -7949,6 +7990,10 @@ msgstr "die Objektivprofile ließen sich nicht laden: {message}"
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already: nothing exported"
 msgstr "{name} ist schon da: nichts exportiert"
+
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name}: could not render the edit"
+msgstr "{name}: Die Bearbeitung ließ sich nicht rendern"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid " ({note})"
@@ -9696,6 +9741,58 @@ msgstr[1] "{n} Bilder zu {name} zusammengefügt"
 msgid "{line}; {why}"
 msgstr "{line}; {why}"
 
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "The library index could not be read."
+msgstr "Der Bibliotheksindex war nicht lesbar"
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "No missing frames."
+msgstr "Keine fehlenden Bilder."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "{n} missing frame, since {date}."
+msgid_plural "{n} missing frames, the oldest since {date}."
+msgstr[0] "{n} fehlendes Bild seit {date}."
+msgstr[1] "{n} fehlende Bilder, das älteste seit {date}."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "{n} other may be on an offline drive or a network folder, and is kept."
+msgid_plural ""
+"{n} others may be on an offline drive or a network folder, and are kept."
+msgstr[0] ""
+"{n} weiteres ist möglicherweise auf einem Laufwerk, das offline ist, oder in "
+"einem Netzwerkordner und wird behalten."
+msgstr[1] ""
+"{n} weitere sind möglicherweise auf einem Laufwerk, das offline ist, oder in "
+"einem Netzwerkordner und werden behalten."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "Shown when the library has been indexed."
+msgstr "Wird angezeigt, sobald die Bibliothek indiziert wurde."
+
+#: crates/greycard-ui/src/panel/missing.rs
+#: crates/greycard-ui/src/panel/prefs.rs
+msgid "Counting..."
+msgstr "Wird gezählt..."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "Nothing forgotten: the library is being indexed."
+msgstr "Nichts vergessen: die Bibliothek wird indiziert."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "Forgetting the missing frames..."
+msgstr "Vergesse fehlende Bilder..."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "The missing frames could not be forgotten; see the log."
+msgstr "Die fehlenden Bilder konnten nicht vergessen werden; siehe Log."
+
+#: crates/greycard-ui/src/panel/missing.rs
+msgid "Forgot {n} missing frame."
+msgid_plural "Forgot {n} missing frames."
+msgstr[0] "{n} fehlendes Bild vergessen."
+msgstr[1] "{n} fehlende Bilder vergessen."
+
 #. Models list: a model's state
 #: crates/greycard-ui/src/panel/models.rs
 msgid "after the runtime"
@@ -10103,10 +10200,6 @@ msgstr " {k} ließen sich nicht verschieben; das Log nennt den Grund."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "No cache folder: thumbnails are rebuilt each time."
 msgstr "Kein Cache-Ordner: Miniaturen werden jedes Mal neu erstellt."
-
-#: crates/greycard-ui/src/panel/prefs.rs
-msgid "Counting..."
-msgstr "Wird gezählt..."
 
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "Off: thumbnails are rebuilt each time."
@@ -11002,6 +11095,10 @@ msgid "nothing to go forward to"
 msgstr "nichts zum Vorwärtsgehen"
 
 #: crates/greycard-ui/src/placeholder.rs
+msgid "camera preview"
+msgstr "Kameravorschau"
+
+#: crates/greycard-ui/src/placeholder.rs
 msgid "{word}: {what}, {at}; developing..."
 msgstr "{word}: {what}, {at}; wird entwickelt..."
 
@@ -11028,6 +11125,34 @@ msgstr "eine kleine Kameravorschau, {w} × {h}"
 #: crates/greycard-ui/src/placeholder.rs
 msgid "the camera JPEG, {w} × {h}"
 msgstr "das Kamera-JPEG, {w} × {h}"
+
+#. On the photo: a kept picture of the frame's edit
+#: crates/greycard-ui/src/placeholder.rs
+msgid "Edit preview"
+msgstr "Bearbeitungsvorschau"
+
+#. On the photo: greycard's own kept copy
+#: crates/greycard-ui/src/placeholder.rs
+msgid "Local preview"
+msgstr "Lokale Vorschau"
+
+#. On the photo: the camera's JPEG file, not the raw's preview
+#: crates/greycard-ui/src/placeholder.rs
+msgid "JPEG beside the raw"
+msgstr "JPEG neben dem Raw"
+
+#: crates/greycard-ui/src/placeholder.rs
+msgid "Small JPEG beside the raw"
+msgstr "Kleines JPEG neben dem Raw"
+
+#. On the photo: the JPEG inside the raw
+#: crates/greycard-ui/src/placeholder.rs
+msgid "Camera preview"
+msgstr "Kameravorschau"
+
+#: crates/greycard-ui/src/placeholder.rs
+msgid "Small camera preview"
+msgstr "Kleine Kameravorschau"
 
 #. Culling status: the zoom when the picture is fitted to the window
 #: crates/greycard-ui/src/placeholder.rs
@@ -11553,8 +11678,12 @@ msgstr[0] "{n} Bild wurde verschoben oder ist fort; {not_applied}"
 msgstr[1] "{n} Bilder wurden verschoben oder sind fort; {not_applied}"
 
 #: crates/greycard-ui/src/rows.rs
-msgid "{} dropped: the sidecars did not come in"
-msgstr "{} verworfen: die Filialdateien kamen nicht an"
+msgid "gave up on {}: the sidecars took too long to read"
+msgstr "bei {} aufgegeben: Filialdateien brauchten zu lange zum Lesen"
+
+#: crates/greycard-ui/src/rows.rs
+msgid "{name}: could not read its sidecar"
+msgstr "{name}: konnte Filialdatei nicht lesen"
 
 #: crates/greycard-ui/src/rows.rs
 msgid ": left out"
@@ -11872,6 +12001,30 @@ msgstr ""
 "nichts direkt in {name}: schalten Sie Mit Unterordnern ein, um die Bilder "
 "darunter zu sehen"
 
+#: crates/greycard-ui/src/tree/make.rs
+msgid "That name cannot be used for a folder."
+msgstr "Dieser Name kann nicht als Ordnername verwendet werden."
+
+#: crates/greycard-ui/src/tree/make.rs
+msgid "A folder's name cannot have a slash."
+msgstr "Der Name eines Ordners darf keinen Schrägstrich enthalten."
+
+#: crates/greycard-ui/src/tree/make.rs
+msgid "A folder's name cannot have a colon."
+msgstr "Der Name eines Ordners darf keinen Doppelpunkt enthalten."
+
+#: crates/greycard-ui/src/tree/make.rs
+msgid "\"{name}\" is there already."
+msgstr "\"{name}\" existiert schon."
+
+#: crates/greycard-ui/src/tree/make.rs
+msgid "The folder was not made: {e}"
+msgstr "Der Ordner wurde nicht erstellt: {e}"
+
+#: crates/greycard-ui/src/tree/make.rs
+msgid "{} made"
+msgstr "{} erstellt"
+
 #: crates/greycard-ui/src/update.rs
 msgid "This is the latest version"
 msgstr "Dies ist die neueste Version"
@@ -11891,6 +12044,33 @@ msgstr "Wird geprüft..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "die Release-Seite ist im Browser geöffnet: {url}"
+
+#~ msgid "{name} pinned on the left"
+#~ msgstr "{name} links angeheftet"
+
+#~ msgid "{version}, {what}"
+#~ msgstr "{version}, {what}"
+
+#~ msgid "culling, {n} up"
+#~ msgstr "Sichten, {n} zu sehen"
+
+#~ msgid "culling"
+#~ msgstr "Sichten"
+
+#~ msgid "{mode}: no camera preview ({why}); Enter develops"
+#~ msgstr "{mode}: keine Kameravorschau ({why}); Enter entwickelt"
+
+#~ msgid "{mode}: decoding the camera JPEG..."
+#~ msgstr "{mode}: das Kamera-JPEG wird dekodiert..."
+
+#~ msgid "{mode}: {what}, {at}; Enter develops; {note}"
+#~ msgstr "{mode}: {what}, {at}; Enter entwickelt; {note}"
+
+#~ msgid "{mode}: {what}, {at}; Enter develops"
+#~ msgstr "{mode}: {what}, {at}; Enter entwickelt"
+
+#~ msgid "{} dropped: the sidecars did not come in"
+#~ msgstr "{} verworfen: die Filialdateien kamen nicht an"
 
 #, fuzzy
 #~| msgid ""
