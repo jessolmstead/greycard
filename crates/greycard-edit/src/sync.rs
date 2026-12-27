@@ -3500,7 +3500,7 @@ mod simulation {
     /// `heavy`, `old`, `skew`, `versions` and `nine`; with no mode, light and
     /// heavy alternate by seed.
     #[test]
-    #[ignore]
+    #[ignore = "a sweep, run by hand with SIM_SEEDS"]
     fn many_seeds_by_hand() {
         let Ok(range) = std::env::var("SIM_SEEDS") else {
             return;

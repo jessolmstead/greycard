@@ -2268,7 +2268,7 @@ fn preset_guide_check_rejects_unknown_nested_shape() {
 
 /// Writes the fixture again. Only before schema 10's cut.
 #[test]
-#[ignore]
+#[ignore = "writes the filled defaults fixture"]
 fn write_the_filled_defaults() {
     if !crate::testing::may_write_golden() {
         return;
