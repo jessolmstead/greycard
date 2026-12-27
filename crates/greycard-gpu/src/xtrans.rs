@@ -583,13 +583,32 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, top), 8);
-        assert_eq!(offset_of!(Params, first), 12);
-        assert_eq!(offset_of!(Params, count), 16);
-        assert_eq!(offset_of!(Params, band_start), 20);
-        assert_eq!(offset_of!(Params, ceiling), 24);
-        assert_eq!(offset_of!(Params, ndir), 28);
-        assert_eq!(offset_of!(Params, pass_index), 32);
+        let module =
+            naga::front::wgsl::parse_str(include_str!("xtrans.wgsl")).expect("xtrans.wgsl parses");
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("xtrans.wgsl has Params");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Params is not a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<Params>());
+        for (field, offset) in [
+            ("size", offset_of!(Params, size)),
+            ("top", offset_of!(Params, top)),
+            ("first", offset_of!(Params, first)),
+            ("count", offset_of!(Params, count)),
+            ("band_start", offset_of!(Params, band_start)),
+            ("ceiling", offset_of!(Params, ceiling)),
+            ("ndir", offset_of!(Params, ndir)),
+            ("pass_index", offset_of!(Params, pass_index)),
+        ] {
+            let member = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("Params.{field}"));
+            assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
     }
 }
