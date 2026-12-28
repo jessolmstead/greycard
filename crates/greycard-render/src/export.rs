@@ -777,7 +777,7 @@ impl Sharpen {
     /// A Lanczos downsize leaves a point spread of about half a pixel,
     /// so the radius sits near the narrowest the deconvolution
     /// assumes, and the levels differ mostly in how far it iterates;
-    /// the contrast threshold is measured on the small picture as the
+    /// the contrast threshold is measured on the resized picture as the
     /// capture sharpening measures its own, so its flat parts keep
     /// their grain. An enlarging takes the same: at 1.25, 1.5, and 2
     /// times, the radius nearest to the picture from before it was made

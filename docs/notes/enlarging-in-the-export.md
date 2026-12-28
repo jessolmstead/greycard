@@ -20,10 +20,12 @@ gives little that the steps do not.
 
 ## The sharpen
 
-The three Sharpen levels stay as they are, at radii of 0.45, 0.55, and
-0.65. They were chosen for a downsize, so we checked them: 27 patches of
-nine frames, ISO 64 to 10000, made smaller by each factor, enlarged again
-by the same, sharpened at nine radii, and compared with the patch.
+This departs from §43, where Sharpen acts only on an export smaller than
+the picture: it now acts on an enlarged one too. The three levels stay
+as they are, at radii of 0.45, 0.55, and 0.65. They were chosen for a
+downsize, so we checked them: 27 patches of nine frames, ISO 64 to
+10000, made smaller by each factor, enlarged again by the same,
+sharpened at nine radii, and compared with the patch.
 
 | Factor | Best SSIM at radius | SSIM there | Not sharpened | Standard, 0.55 |
 | --- | --- | --- | --- | --- |

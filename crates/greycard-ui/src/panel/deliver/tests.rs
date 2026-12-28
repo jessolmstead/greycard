@@ -3010,8 +3010,8 @@ fn enter_exports_and_escape_cancels_unless_a_field_has_it() {
 }
 
 /// The sheet says, under its Sharpen row, that a frame with an Output
-/// sharpen goes by it instead: only when the export is made smaller,
-/// the row is not Off, and a frame to be exported has one that acts.
+/// sharpen goes by it instead: only when the export is made smaller or
+/// enlarged, the row is not Off, and a frame to be exported has one that acts.
 #[test]
 fn the_sheet_says_an_output_sharpen_takes_its_sharpens_place() {
     use i_slint_backend_testing::ElementHandle;

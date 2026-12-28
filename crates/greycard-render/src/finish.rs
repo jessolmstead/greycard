@@ -727,8 +727,8 @@ impl Local {
 ///
 /// What that pixel has been through: the develop up to the Detail
 /// section — the white balance, the camera profile, the denoise, the
-/// lens corrections, the retouch — and the geometry, and in an export
-/// made smaller the resize, but not the output sharpen after it
+/// lens corrections, the retouch — and the geometry, and in a
+/// resized export the resize, but not the output sharpen after it
 /// (`export::render` hands the finish the picture from before it).
 /// With the Detail section on, not that section (texture, clarity,
 /// structure, dehaze) nor the capture sharpen after it: the picture
@@ -3041,7 +3041,7 @@ pub fn finish_with<T: Copy + Default + Send>(
 }
 
 /// [`finish_with`] of an image `reach` of its pixels to a pixel of the
-/// full-size develop, as an export made smaller is: the mean a color
+/// full-size develop, as a resized export is: the mean a color
 /// window and the mixer read a hue from spans the same part of the
 /// scene as in the viewport ([`local_ab_at`]). The output sharpen is
 /// not scaled by it: its radius is in this image's own pixels.
