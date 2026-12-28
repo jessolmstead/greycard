@@ -752,7 +752,8 @@ impl Fill {
             )));
         }
         self.last_tile = pw * ph;
-        // One arm only without `testing`: with it there is a second to match.
+        // One arm only outside tests and without `testing`: with either there is
+        // a second to match.
         #[allow(clippy::infallible_destructuring_match)]
         let loaded = match &mut self.runs {
             Runs::Model(loaded) => loaded,
