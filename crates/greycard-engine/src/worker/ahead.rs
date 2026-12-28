@@ -49,6 +49,11 @@ pub(super) trait Denoises {
     fn steps(&mut self) -> StepTimes {
         Vec::new()
     }
+
+    /// What `model` would run by now ([`crate::walk::Models::denoises_by`]).
+    fn by(&mut self, _model: &'static greycard_ai::Model) -> crate::walk::DenoisedBy {
+        None
+    }
 }
 
 /// No learned denoiser: a frame that asks for one is skipped.
@@ -111,6 +116,10 @@ impl Denoises for Own<'_> {
     fn steps(&mut self) -> StepTimes {
         use crate::walk::Models;
         self.models.denoise_steps()
+    }
+
+    fn by(&mut self, model: &'static greycard_ai::Model) -> crate::walk::DenoisedBy {
+        self.models.looked_by(model)
     }
 }
 

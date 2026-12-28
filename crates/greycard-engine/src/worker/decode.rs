@@ -60,7 +60,8 @@ pub(super) fn kept_open(
     (kept.input, kept.metadata)
 }
 
-/// `open`, with a line in the log for what it was and how long it took.
+/// `open` of a file the user asked for, with a line in the log for what
+/// it was and how long it took.
 pub(super) fn timed_open(
     path: &std::path::Path,
 ) -> anyhow::Result<(Input, greycard_core::decode::RawMetadata)> {
@@ -95,12 +96,21 @@ pub(super) fn timed_open(
     result
 }
 
-/// Read a file: a raw with its metadata, or a picture with its own.
+/// Read a file the user asked for: a raw with its metadata, or a picture
+/// with its own.
 pub(super) fn open(
     path: &std::path::Path,
 ) -> anyhow::Result<(Input, greycard_core::decode::RawMetadata)> {
+    open_for(path, Opened::ByHand)
+}
+
+/// [`open`] for who `asked`.
+pub(super) fn open_for(
+    path: &std::path::Path,
+    asked: Opened,
+) -> anyhow::Result<(Input, greycard_core::decode::RawMetadata)> {
     if is_picture_path(path) {
-        let mut picture = decode_picture_path(path)?;
+        let mut picture = decode_picture_path_for(path, asked)?;
         let image = std::mem::replace(&mut picture.image, WorkingImage::new(0, 0));
         let metadata = picture.metadata.clone();
         return Ok((

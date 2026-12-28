@@ -126,6 +126,10 @@ What we mean to build, in no order within a theme.
       by a clean-room decoder from someone who has not read the DNG
       SDK's source, each fact's source written down; until then `.cube`
       is the way in (issue 334)
+- [ ] Fit this camera's look from a JPEG beside the raw (a maker's
+      desktop render such as X RAW Studio, Digital Photo Professional,
+      or NX Studio) as well as the embedded one, checked against an
+      embedded JPEG first (pixls 61420, 2026-12-20; issue 1059)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -574,7 +578,7 @@ What we mean to build, in no order within a theme.
       selection go, as Camera Raw's Alt+click and Lightroom's click on
       a chosen frame do (issue 110, 2026-11-09)
 - [ ] A color label of its own for each version of a frame, kept in
-      our sidecar, the frame's own still the XMP's (issue 431)
+      our sidecar, the frame's own still the XMP's (issues 431 and 1083)
 - [ ] A time zone set for a camera that records none, so its frames'
       capture time carries an offset, beside the capture time shift
       (issue 326)
@@ -624,6 +628,11 @@ What we mean to build, in no order within a theme.
 - [ ] Several export presets checked at once in the Export menu, in
       groups that check together, each written as its own set on the
       selection (discussion 774, PR 908)
+- [ ] A Subfolder made inside the Output folder, by a choice of where it
+      goes, Beside each original (the default) or In the Output folder;
+      choosing an Output folder then keeps the Subfolder (issue 1013,
+      taken by @Bokehlicious; with the folder kept per preset,
+      discussion 774)
 - [ ] The export's Folder row offers the frame's own folder again
       once a folder was chosen (issues 389, 343)
 
@@ -762,6 +771,12 @@ What we mean to build, in no order within a theme.
       stale request for information closed
 - [ ] A scope page, what greycard is not, written with the roadmap's
       tidy; and the items a pull request is welcome for marked
+- [ ] Before anyone else gets write access: the signing and notary
+      secrets in a GitHub environment that asks for the maintainer's
+      approval, used by the release and package workflows
+- [ ] Before anyone else gets write access: master takes changes by pull
+      request with a code owner's approval, and a `CODEOWNERS` file
+      names who owns which area
 - [ ] The AppImage offering to install its desktop file and icon, as
       the tarball's `install.sh` does: without one GNOME has nothing
       to match the window to, shows no icon, and may group it under
@@ -977,7 +992,7 @@ What we mean to build, in no order within a theme.
       toggle shows its difference at once under the wipe instead of
       after the whole chain runs again; two snapshots side by side
       asked for too (pixls, 2026-11-01; issue 107, 2026-11-09; issue
-      100, 2026-11-13; issue 339)
+      100, 2026-11-13; issues 339 and 1092)
 
 ## Waiting
 

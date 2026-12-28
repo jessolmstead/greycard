@@ -1400,9 +1400,8 @@ pub(crate) static HEADER_READS: std::sync::Mutex<std::collections::BTreeMap<Path
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
 /// The window's [`greycard_edit_io::on_disk::FrameShape`] for a read on
-/// its own thread: the frame's header through a memory map, as
-/// [`stance`] reads it, never the unmapped read that takes a raw whole
-/// where its format has no other way.
+/// its own thread: the frame's header at once, as [`stance`] reads it,
+/// never waiting its turn behind the background's reads.
 pub(crate) fn header_shape(frame: &Path, turn: u8) -> Option<f32> {
     #[cfg(test)]
     {

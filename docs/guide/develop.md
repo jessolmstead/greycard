@@ -253,10 +253,9 @@ the camera maker put in every raw file. That is what most people
 develop with.
 
 A DNG can carry more, and greycard applies some of it: the forward
-matrix made for the camera, and a phone's correction for its lens's
-dark corners. Not yet applied: a DNG's correction for lens
-distortion, and a phone's own color tables (a Pixel's look table),
-so the color is greycard's rather than the phone's. A phone's DNG
+matrix made for the camera, and a phone's corrections for its lens's
+dark corners and distortion. Not yet applied: a phone's own color
+tables (a Pixel's look table), so the color is greycard's rather than the phone's. A phone's DNG
 that carries its own tone rendering (its local tone mapping and tone
 curve, at its own exposure; a default curve where it brings none, as a
 Galaxy's does) opens with it on, under the switch
@@ -340,6 +339,9 @@ Shadows, Whites, and Blacks from the picture's own histogram, as one
 step in the history. It leaves Contrast and Midtones as they are. It
 never clips more than the default develop does, and it keeps a night
 frame's lights under white. Press it again and nothing changes.
+With **Film** on, Auto reads the picture before the film and sets the
+sliders for the film's print. It leaves Blacks at zero there, since the
+paper has a black of its own.
 
 **Highlights**, **Midtones**, and **Shadows** work on areas, not
 single pixels, so the texture inside a sky or a shadow keeps its
@@ -480,21 +482,38 @@ Three wheels: **Shadows**, **Midtones** and **Highlights**.
   The color is read without the wheels and the tint, so a
   second pick on the same spot finds the same hue. Esc, or a control
   in another section, puts it down.
-- Double-click a wheel to clear it.
+- Double-click a wheel to clear it. One linked by a harmony keeps its
+  hue and loses only its strength.
 - Click a wheel, or its name, to choose it. The chosen wheel has a
   ring around it and its name in the accent color.
 - Click a wheel's name to show it larger for finer control. Click it
   again to shrink it. Either click chooses the wheel without moving
   its point.
+- **Harmony** links the wheels' hues by a rule. Choose the wheel to
+  start from, then a rule: that wheel is the **Anchor** and keeps its
+  hue, and the others take theirs from it.
+  - **Monochromatic**: all three at the anchor's hue.
+  - **Analogous**: 30° either side of it.
+  - **Complementary**: one wheel at the opposite hue, the third left
+    free.
+  - **Split complementary**: 30° either side of the opposite hue.
+  - **Triad**: three hues 120° apart.
+
+  A linked wheel has a tick at its rim for its hue, and its distance
+  from the anchor under its name. Change the hue of any linked wheel
+  and they all turn together; each keeps its own strength. The button beside the menu swaps the other two wheels, or
+  under **Complementary** pairs the other one. **Off** unlinks the
+  wheels and leaves their hues where they are.
 - **Hue** (0 to 360°) and **Strength** (0 to 100%) set the chosen
   wheel by number. Choose a wheel by its name to fine-tune it from
   where it stands.
 - **Balance** (−100 to +100) moves the split between shadows and
   highlights.
-- **Reset** clears all three wheels.
+- **Reset** clears all three wheels and sets Harmony to Off.
 
 Each change is a step in the history that names the wheel, such as
-"Color grading shadows 40°".
+"Color grading shadows 40°", or the harmony, such as "Color grading
+harmony Triad".
 
 ## Tint
 

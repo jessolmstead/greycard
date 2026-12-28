@@ -103,11 +103,11 @@ pub enum FillValues {
 }
 
 impl NoFill {
-    /// Why, for the log and a report, of a refusal for the system's
-    /// memory.
-    pub(crate) const MEMORY: &str = "not enough memory for a fill this large";
+    /// Why, for the log and an export's report, of a refusal for the
+    /// system's memory.
+    pub(crate) const MEMORY: &str = "not enough memory for the fill";
     /// And of one the process that was making it died in.
-    pub(crate) const CUT_SHORT: &str = "greycard ended while making it";
+    pub(crate) const CUT_SHORT: &str = "the fill was stopped before it finished";
 }
 
 impl From<FillData> for FillValues {

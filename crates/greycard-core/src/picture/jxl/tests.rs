@@ -384,18 +384,17 @@ fn the_patches_of_a_page_are_counted() {
     }
 }
 
-/// A picture is refused before its decode when what it is counted at,
-/// with the picture itself, is past the memory it may take.
+/// A picture's decode is counted at the picture and what the decoder has
+/// beside it, which is what it is judged by.
 #[test]
-fn a_picture_past_its_memory_is_refused() {
+fn a_decode_is_counted_with_what_the_decoder_holds() {
     let (w, h) = (300, 200);
     let file = encode_image(&vec![90; w * h * 3], w, h, &lossless()).unwrap();
     let decoder = Decoder::new(Cursor::new(&file[..])).unwrap();
     let counted = decoder.total_bytes() + decoder.working();
-    assert!(Decoder::within(Cursor::new(&file[..]), counted).is_ok());
-    let said = Decoder::within(Cursor::new(&file[..]), counted - 1);
-    let said = said.err().unwrap().to_string();
-    assert!(said.contains("Memory limit"), "{said}");
+    let reader = image::ImageReader::new(Cursor::new(&file[..]));
+    let decoder = crate::picture::picture_decoder(reader).unwrap();
+    assert_eq!(decoder.decoding(), counted);
 }
 
 /// A codestream in parts is read in the order they are numbered in; one

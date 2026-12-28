@@ -209,7 +209,13 @@ pub(crate) fn caught<T>(
     run: impl FnOnce() -> std::result::Result<T, lrcat::ImportError>,
 ) -> std::result::Result<T, String> {
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
-        Ok(read) => read.map_err(|e| e.to_string()),
+        Ok(read) => read.map_err(|e| match e {
+            // Lightroom import: why the catalog was not read
+            lrcat::ImportError::Damaged => tr!("this catalog is damaged"),
+            // Lightroom import: why the catalog was not read
+            lrcat::ImportError::TooLarge => tr!("this catalog is too large to read"),
+            e => e.to_string(),
+        }),
         Err(payload) => Err(tr!(
             "the import failed: {}",
             crate::worker::panic_message(&*payload)
@@ -1527,6 +1533,37 @@ mod tests {
         assert_eq!(state.borrow().lightroom.generation, generation);
         let thread = state.borrow_mut().lightroom.thread.take().unwrap();
         thread.join().unwrap();
+        crate::testing::remove_scratch(state, &dir);
+    }
+
+    /// A damaged catalog and one too large are said in our words, on the
+    /// sheet and after a write.
+    #[test]
+    fn a_catalog_that_will_not_read_is_said_on_the_sheet() {
+        let dir = crate::testing::scratch_dir("lightroom-unread");
+        let catalog = catalog(&dir);
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        state.borrow_mut().window.write_sidecars = true;
+        state.borrow_mut().views.index_path = Some(dir.join("library").join("library.sqlite"));
+        type Why = fn() -> lrcat::ImportError;
+        let damaged: Why = || lrcat::ImportError::Damaged;
+        let too_large: Why = || lrcat::ImportError::TooLarge;
+        for (why, words) in [
+            (damaged, "this catalog is damaged"),
+            (too_large, "this catalog is too large to read"),
+        ] {
+            open(&mut state.borrow_mut(), &app, catalog.clone());
+            let generation = state.borrow().lightroom.generation;
+            landed(&state, &app, generation, caught(|| Err(why())));
+            assert_eq!(app.get_lr_note(), words);
+            wrote(&state, &app, caught(|| Err(why())), Vec::new());
+            assert_eq!(app.get_lr_note(), format!("Not imported: {words}"));
+            assert_eq!(
+                app.get_status(),
+                format!("the catalog was not imported: {words}")
+            );
+        }
         crate::testing::remove_scratch(state, &dir);
     }
 

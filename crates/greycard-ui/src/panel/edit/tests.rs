@@ -2402,6 +2402,99 @@ fn a_drag_develops_one_at_a_time_and_the_newest_move_next() {
     drag.developing_the_panel();
 }
 
+/// A section's switch thrown with nothing in flight develops at once,
+/// on and off alike, and takes a slider's waiting rest with it. Thrown
+/// again and again while that develop runs, it asks for one more, after
+/// the rest: never one a click. And it is a step in the history as it
+/// was, after the save's rest.
+#[test]
+fn a_section_s_switch_develops_at_once_and_a_run_of_them_once_more() {
+    let (app, state, _worker, rest) = held_setup(1);
+    let generation = || state.borrow().develop.generation;
+    let landed = || {
+        answer(&app, generation(), true);
+        assert_eq!(state.borrow().develop.live, None);
+    };
+    let throw = |on: bool| {
+        app.set_noise_enabled(on);
+        app.invoke_develop_changed();
+    };
+    landed();
+    let mut sent = generation();
+    for on in [false, true] {
+        throw(on);
+        sent += 1;
+        assert_eq!(generation(), sent, "at once: {on}");
+        assert_eq!(state.borrow().develop.edit.noise.enabled, on);
+        assert!(!state.borrow().develop.debounce.running());
+        landed();
+        wait(DEBOUNCE_MS + 50);
+        assert_eq!(generation(), sent, "and nothing after it: {on}");
+    }
+    throw(false);
+    sent += 1;
+    assert_eq!(generation(), sent);
+    for on in [true, false, true, false, true] {
+        throw(on);
+        wait(DEBOUNCE_MS / 3);
+        assert_eq!(generation(), sent, "one in flight: {on} waits");
+    }
+    wait(DEBOUNCE_MS + 50);
+    sent += 1;
+    assert_eq!(generation(), sent, "one for the run");
+    assert!(state.borrow().develop.edit.noise.enabled);
+    landed();
+
+    // A number typed waits for the rest, and rides in the switch's.
+    app.set_denoise_strength(app.get_denoise_strength() * 0.5);
+    app.invoke_develop_changed();
+    assert_eq!(generation(), sent, "a number waits");
+    assert!(state.borrow().develop.debounce.running());
+    throw(false);
+    sent += 1;
+    assert_eq!(generation(), sent);
+    assert!(!state.borrow().develop.debounce.running());
+    landed();
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(generation(), sent, "sent once, with the switch");
+
+    // Its step waits for the save's rest, though its develop did not.
+    rest();
+    let states = || state.borrow().sidecars[0].states();
+    let before = states();
+    for on in [false, true, false] {
+        app.set_detail_enabled(on);
+        app.invoke_develop_changed();
+        landed();
+    }
+    assert_eq!(states(), before, "no step before the rest");
+    rest();
+    assert_eq!(states(), before + 1, "one step for the run");
+}
+
+/// What goes at once is a section switched and nothing else.
+#[test]
+fn only_a_switch_is_one() {
+    let was = Edit::default();
+    let with = |change: fn(&mut Edit)| {
+        let mut now = was.clone();
+        change(&mut now);
+        only_a_switch(&was, &now)
+    };
+    assert!(!only_a_switch(&was, &was), "nothing changed");
+    assert!(with(|e| e.noise.enabled = !e.noise.enabled));
+    assert!(with(|e| e.sharpen.enabled = !e.sharpen.enabled));
+    assert!(with(|e| e.detail.enabled = !e.detail.enabled));
+    assert!(with(|e| e.lens.enabled = !e.lens.enabled));
+    assert!(with(|e| e.lens_blur.enabled = !e.lens_blur.enabled));
+    assert!(with(|e| e.film.enabled = !e.film.enabled));
+    assert!(!with(|e| e.detail.clarity = 0.2));
+    assert!(!with(|e| {
+        e.noise.enabled = !e.noise.enabled;
+        e.noise.strength = 0.2;
+    }));
+}
+
 /// Let go over a develop of an older value: the last value is sent at
 /// once. The older develop gives way and answers nothing, or its answer
 /// was on its way already: either way the one waited on is the last

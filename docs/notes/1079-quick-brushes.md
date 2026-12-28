@@ -1,9 +1,9 @@
 # §1079. Quick Brushes (2026-12-26)
 
 For [issue 458](https://github.com/jessolmstead/greycard/issues/458).
-The first two brushes, **Midtones (-)** and **Midtones (+)**, are built;
-the rest of the collection, the user's own brushes, and saved defaults
-are the design they are the start of.
+The twelve built-in brushes are done, a minus and a plus for each of six
+local sliders; the user's own brushes and saved defaults are the design
+they are the start of.
 
 ## Purpose
 
@@ -133,13 +133,25 @@ The work is proposed in two stages:
 The core behavior should not depend on which activation path invoked it.
 The first stage still needs a discoverable way to choose and manage brushes.
 
-### The first two brushes
+### The built-in brushes
 
-**Midtones (-)** and **Midtones (+)**, activated from **+ Quick Brush**,
-came before the collection and its management interface. They use local
-**Midtones** adjustments: greycard measures this in EV and it is not the
-same control or scale as Capture One's Brightness. They start at -2 and
-+2 EV. Shortcuts remain unassigned while available keys are reviewed.
+**Exposure**, **Highlights**, **Midtones**, **Shadows**, **Saturation**,
+and **Clarity**, each with a minus and a plus, are activated from
+**+ Quick Brush**, ahead of the user's own brushes and the management
+interface. Each sets one local slider and leaves the others alone:
+
+| Brushes | Start |
+|---|---|
+| Exposure (-) / (+) | -1 / +1 EV |
+| Highlights (-) / (+) | -2 / +2 EV |
+| Midtones (-) / (+) | -2 / +2 EV |
+| Shadows (-) / (+) | -2 / +2 EV |
+| Saturation (-) / (+) | -50% / +50% |
+| Clarity (-) / (+) | -50 / +50 |
+
+**Midtones** is measured in EV, and is not the same control or scale as
+Capture One's Brightness. Shortcuts remain unassigned while available
+keys are reviewed.
 
 They create and return to the same mask, and keep its settings per
 image. They are not the complete first stage: user-defined brushes,

@@ -1439,7 +1439,7 @@ pub fn resolve_settings(frame: &RawFrame, settings: &DevelopSettings) -> Develop
 
 /// Whether the pipeline needs the frame's noise measured: for denoising,
 /// or for a dual demosaic left to set its own threshold.
-fn wants_noise(settings: &DevelopSettings) -> bool {
+pub fn wants_noise(settings: &DevelopSettings) -> bool {
     settings.denoise.is_some()
         || settings.hot_pixels.is_some()
         || (settings.demosaic.is_dual() && settings.dual_contrast == dual::DualContrast::Auto)

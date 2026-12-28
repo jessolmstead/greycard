@@ -4781,6 +4781,63 @@ fn auto_light_sets_the_sliders_in_one_step() {
     assert_eq!(app.get_exposure(), light.exposure);
 }
 
+/// Auto with Film on reads the scene the film printed, which comes with
+/// the print, and never the print: it sets the Exposure it sets with no
+/// film. A picture's under a film, or a print with no scene beside it,
+/// leaves the sliders where they are.
+#[test]
+fn auto_light_reads_the_scene_under_a_film() {
+    use greycard_core::WorkingImage;
+    use greycard_edit::auto::MIDDLE;
+    use greycard_render::finish::{BeforeFilm, FilmPrint, Guide, Source};
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let wait = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ))
+    };
+    wait();
+    // A frame a stop darker than Auto's middle, grey.
+    let mut scene = WorkingImage::new(80, 50);
+    for (i, px) in scene.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let stops = MIDDLE - 3.0 + 4.0 * (i as f32 + 0.5) / 4000.0;
+        px.fill(0.18 * 2f32.powf(stops));
+    }
+    let film = Source::Film(FilmPrint::of(0.8, FilmPrint::GREYS.map(|g| g.min(2.2))));
+    let press = |guide: Guide| {
+        {
+            let mut st = state.borrow_mut();
+            st.develop.shown_turn = Some((0, current_turn(&st)));
+            st.develop.drawn_kind = film;
+            st.develop.drawn_guide = Arc::new(guide);
+        }
+        // The print, were it read: bright, so the Exposure would go down.
+        AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = Some((vec![[0.9; 3]; 4000], 80)));
+        app.invoke_light_auto();
+        wait();
+        AUTO_WHITE_GRID.with(|g| g.borrow_mut().take());
+        let st = state.borrow();
+        st.sidecars[0].current().light
+    };
+    let before = state.borrow().sidecars[0].current().light;
+    assert_eq!(press(Guide::NONE), before);
+    let picture = BeforeFilm::of(&scene, Source::Display);
+    assert_eq!(press(Guide::NONE.with_before_film(picture)), before);
+
+    let raw = || Guide::NONE.with_before_film(BeforeFilm::of(&scene, Source::SCENE));
+    let auto = press(raw());
+    assert!((auto.exposure - 1.0).abs() < 0.05, "{auto:?}");
+    assert_eq!(app.get_exposure(), auto.exposure);
+    assert_eq!(
+        state.borrow().sidecars[0].current_label(),
+        Some(greycard_edit::history::AUTO_LIGHT)
+    );
+    // Again: the same scene gives the same sliders.
+    assert_eq!(press(raw()), auto);
+}
+
 /// Auto is a button in the Light section's header, 12 px after the
 /// title, there for the picture and not for a mask, whose light it
 /// does not set: shown only while the section is open, and a click on

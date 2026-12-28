@@ -293,7 +293,7 @@ impl Set {
             names.contains(&name_key(p))
                 || others
                     .as_ref()
-                    .is_some_and(|o| there(p) || o.have(p, &frame.source, version, None))
+                    .is_some_and(|o| o.have(p, &frame.source, version, None) || there(p))
         });
         match free {
             Some(free) => {
@@ -397,7 +397,7 @@ pub struct Ours {
 }
 
 /// One record's file: its hash, and the fingerprint of what made it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Written {
     pub hash: String,
     pub fingerprint: Option<String>,
@@ -493,23 +493,30 @@ fn sized(path: &Path, bytes: u64) -> bool {
 /// file this is none for, and a set sends it on each frame, so the two
 /// take one answer.
 pub fn ours(sidecar: &greycard_edit::Sidecar, version: Option<&str>, out: &Path) -> Option<Ours> {
+    let name = out.file_name()?;
+    ours_among(sidecar.line(version)?.exports_named(name), out)
+}
+
+/// [`ours`] of the records `named` as `out` is.
+fn ours_among<'a>(
+    named: impl IntoIterator<Item = &'a greycard_edit::Exported>,
+    out: &Path,
+) -> Option<Ours> {
     let there = std::fs::symlink_metadata(out).ok();
     let bytes = there.filter(|m| m.is_file())?.len();
-    // The line's last export is also its state's: one record, once.
+    // The line's last export is also its state's: one record, once. Each
+    // record is looked at once, by a set.
+    let mut met = HashSet::new();
     let mut written: Vec<Written> = Vec::new();
-    let name = out.file_name()?;
-    let line = sidecar.line(version)?;
-    for r in line.exports_named(name) {
+    for r in named {
         if let (Some(b), Some(hash)) = (r.bytes, &r.hash)
             && b == bytes
+            && met.insert((hash, &r.fingerprint))
         {
-            let w = Written {
+            written.push(Written {
                 hash: hash.clone(),
                 fingerprint: r.fingerprint.clone(),
-            };
-            if !written.contains(&w) {
-                written.push(w);
-            }
+            });
         }
     }
     (!written.is_empty()).then_some(Ours { bytes, written })
@@ -517,6 +524,7 @@ pub fn ours(sidecar: &greycard_edit::Sidecar, version: Option<&str>, out: &Path)
 
 /// [`ours`] of the numbered names beside `out` (`X-1.jpg`, `X-2.jpg`)
 /// that the line's records name, lowest first, a gap among them or not.
+/// The records are gone through once, whatever they name.
 pub fn ours_beside(
     sidecar: &greycard_edit::Sidecar,
     version: Option<&str>,
@@ -525,21 +533,24 @@ pub fn ours_beside(
     let Some(line) = sidecar.line(version) else {
         return Vec::new();
     };
-    let numbers: std::collections::BTreeSet<u32> = line
-        .all_exports()
-        .filter_map(|r| {
+    let mut numbers: BTreeMap<u32, Vec<&greycard_edit::Exported>> = BTreeMap::new();
+    for r in line.all_exports() {
+        let number = || {
             let name = Path::new(greycard_edit::file_name_of(&r.file));
             let (_, n) = name.file_stem()?.to_str()?.rsplit_once('-')?;
             let n = n.parse().ok()?;
             let beside = greycard_core::output::numbered(out, n);
             (name_key(Path::new(beside.file_name()?)) == name_key(name)).then_some(n)
-        })
-        .collect();
+        };
+        if let Some(n) = number() {
+            numbers.entry(n).or_default().push(r);
+        }
+    }
     numbers
         .into_iter()
-        .filter_map(|n| {
+        .filter_map(|(n, named)| {
             let path = greycard_core::output::numbered(out, n);
-            let ours = ours(sidecar, version, &path)?;
+            let ours = ours_among(named, &path)?;
             Some((path, ours))
         })
         .collect()
@@ -751,6 +762,75 @@ pub struct Known<'a> {
     pub read: bool,
 }
 
+/// The names one sidecar speaks for, gathered once however many names
+/// are asked about: the file names its lines' records hold, and what its
+/// versions' names add to its stem, each as [`name_key`] has it and with
+/// the line that says so.
+#[derive(Default)]
+struct Spoken {
+    /// Each line by its version's id, none for the file's own.
+    lines: HashMap<Option<String>, usize>,
+    recorded: HashMap<String, Speaker>,
+    called: HashMap<String, Speaker>,
+}
+
+/// Who says a name: one line, or more than one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Speaker {
+    Line(usize),
+    Several,
+}
+
+impl Spoken {
+    fn of(sidecar: &Sidecar) -> Self {
+        fn say(names: &mut HashMap<String, Speaker>, name: String, line: usize) {
+            names
+                .entry(name)
+                .and_modify(|s| {
+                    if *s != Speaker::Line(line) {
+                        *s = Speaker::Several;
+                    }
+                })
+                .or_insert(Speaker::Line(line));
+        }
+        let mut spoken = Self::default();
+        let versions = sidecar
+            .versions
+            .iter()
+            .map(|v| (Some(v.id.clone()), Some(v.name.as_str()), &v.line));
+        for (id, called, line) in std::iter::once((None, None, &sidecar.line)).chain(versions) {
+            let next = spoken.lines.len();
+            let at = *spoken.lines.entry(id).or_insert(next);
+            for r in line.all_exports() {
+                let name = greycard_edit::file_name_of(&r.file).to_lowercase();
+                say(&mut spoken.recorded, name, at);
+            }
+            let called = called.map(safe).filter(|c| !c.is_empty());
+            if let Some(called) = called {
+                say(&mut spoken.called, called.to_lowercase(), at);
+            }
+        }
+        spoken
+    }
+
+    /// Whether a line but the one of `skip` has a record of the file
+    /// `name`, or is a version whose name makes `key` of `stem`
+    /// ([`version_stem`]); all three as [`name_key`] has them.
+    fn speaks(&self, name: &str, key: &str, stem: &str, skip: Option<Option<&str>>) -> bool {
+        let skip = skip.and_then(|id| self.lines.get(&id.map(str::to_string)));
+        let said = |by: Option<&Speaker>| match by {
+            Some(Speaker::Line(line)) => skip != Some(line),
+            Some(Speaker::Several) => true,
+            None => false,
+        };
+        said(self.recorded.get(name))
+            || key
+                .strip_prefix(stem)
+                .and_then(|rest| rest.strip_prefix('-'))
+                .is_some_and(|called| said(self.called.get(called)))
+    }
+}
+
 /// The raws of a frame's own folder and what their sidecars say, for the
 /// numbered names an export moved aside may not take: another raw's own,
 /// another version's, or one an export of theirs was recorded under, in
@@ -759,43 +839,53 @@ pub struct Known<'a> {
 /// record's own bytes are ever written over): this is what keeps
 /// `X-1.jpg` for `X-1.CR3`.
 struct Others {
-    /// Each raw, with its stem as [`name_key`] has it.
-    raws: Vec<(String, PathBuf)>,
+    /// The raws of each stem, as [`name_key`] has it.
+    raws: HashMap<String, Vec<PathBuf>>,
     /// Whether sidecars are read at all.
     read: bool,
-    sidecars: RefCell<HashMap<PathBuf, Option<Rc<Sidecar>>>>,
+    /// What each raw's sidecar on the disk says.
+    spoken: RefCell<HashMap<PathBuf, Option<Rc<Spoken>>>>,
+    /// What the sidecar a caller has of a source says.
+    own: RefCell<HashMap<PathBuf, Rc<Spoken>>>,
 }
 
 impl Others {
     /// Those of the folder `path` is in; none for one that will not list.
     fn beside(path: &Path, read: bool) -> Self {
-        let raws = std::fs::read_dir(folder_of(path))
+        let mut raws: HashMap<String, Vec<PathBuf>> = HashMap::new();
+        for raw in std::fs::read_dir(folder_of(path))
             .into_iter()
             .flatten()
             .filter_map(|e| Some(e.ok()?.path()))
             .filter(|p| greycard_core::decode::is_raw_path(p))
-            .filter_map(|p| Some((name_key(Path::new(p.file_stem()?)), p)))
-            .collect();
+        {
+            if let Some(stem) = raw.file_stem() {
+                raws.entry(name_key(Path::new(stem))).or_default().push(raw);
+            }
+        }
         Self {
             raws,
             read,
-            sidecars: RefCell::default(),
+            spoken: RefCell::default(),
+            own: RefCell::default(),
         }
     }
 
     /// Whether a raw of the stem `stem` is here.
     fn has_raw(&self, stem: &str) -> bool {
-        let stem = name_key(Path::new(stem));
-        self.raws.iter().any(|(s, _)| *s == stem)
+        self.raws.contains_key(&name_key(Path::new(stem)))
     }
 
-    fn sidecar(&self, raw: &Path) -> Option<Rc<Sidecar>> {
+    fn spoken(&self, raw: &Path) -> Option<Rc<Spoken>> {
         if !self.read {
             return None;
         }
-        let mut read = self.sidecars.borrow_mut();
+        let mut read = self.spoken.borrow_mut();
         read.entry(raw.to_path_buf())
-            .or_insert_with(|| Sidecar::load_as_file(raw).ok().flatten().map(Rc::new))
+            .or_insert_with(|| {
+                let sidecar = Sidecar::load_as_file(raw).ok().flatten();
+                sidecar.map(|s| Rc::new(Spoken::of(&s)))
+            })
             .clone()
     }
 
@@ -812,47 +902,37 @@ impl Others {
         let (Some(name), Some(stem)) = (path.file_name(), path.file_stem()) else {
             return false;
         };
-        let key = name_key(Path::new(stem));
-        // Its lines but the one of `skip`: named so, or recorded so.
-        let speaks = |sidecar: &Sidecar, stem: &str, skip: Option<Option<&str>>| {
-            let versions = sidecar
-                .versions
-                .iter()
-                .map(|v| (Some(v.id.as_str()), Some(v.name.as_str()), &v.line));
-            std::iter::once((None, None, &sidecar.line))
-                .chain(versions)
-                .filter(|(id, ..)| skip != Some(*id))
-                .any(|(_, called, line)| {
-                    called.is_some_and(|c| {
-                        !safe(c).is_empty() && name_key(Path::new(&version_stem(stem, c, 0))) == key
-                    }) || line.exports_named(name).next().is_some()
-                })
-        };
-        let stem_of = |p: &Path| {
-            p.file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default()
-        };
+        let (name, key) = (name_key(Path::new(name)), name_key(Path::new(stem)));
         let of_its_own = match own {
-            Some((sidecar, stem)) => speaks(sidecar, stem, Some(version)),
-            None => self
-                .sidecar(source)
-                .is_some_and(|s| speaks(&s, &stem_of(source), Some(version))),
+            Some((sidecar, stem)) => {
+                let mut read = self.own.borrow_mut();
+                let spoken = read
+                    .entry(source.to_path_buf())
+                    .or_insert_with(|| Rc::new(Spoken::of(sidecar)));
+                spoken.speaks(&name, &key, &stem.to_lowercase(), Some(version))
+            }
+            None => self.spoken(source).is_some_and(|s| {
+                let stem = source.file_stem().unwrap_or_default();
+                s.speaks(&name, &key, &name_key(Path::new(stem)), Some(version))
+            }),
         };
-        of_its_own
-            || self
-                .raws
-                .iter()
-                .filter(|(_, raw)| raw.file_name() != source.file_name())
-                .any(|(stem, raw)| {
-                    *stem == key
-                        || (key
-                            .strip_prefix(stem.as_str())
-                            .is_some_and(|r| r.starts_with('-'))
-                            && self
-                                .sidecar(raw)
-                                .is_some_and(|s| speaks(&s, &stem_of(raw), None)))
+        if of_its_own {
+            return true;
+        }
+        let but_the_source = |stem: &str| {
+            let raws = self.raws.get(stem).into_iter().flatten();
+            raws.filter(|raw| raw.file_name() != source.file_name())
+        };
+        // A raw of that very stem, or one the stem goes on from after a
+        // dash whose sidecar says it.
+        but_the_source(&key).next().is_some()
+            || key.match_indices('-').any(|(at, _)| {
+                let stem = &key[..at];
+                but_the_source(stem).any(|raw| {
+                    self.spoken(raw)
+                        .is_some_and(|s| s.speaks(&name, &key, stem, None))
                 })
+            })
     }
 }
 
@@ -1009,6 +1089,12 @@ pub fn named_as<'a>(
     // A JPEG the camera's would be told from by nothing in it.
     let unmarked = settings.metadata == Metadata::None && settings.format == Format::Jpeg;
     let mut listed: HashMap<PathBuf, Rc<Others>> = HashMap::new();
+    // Where the search for a number goes on for each name asked for: a
+    // name the set or the disk has is not free again within the set, so
+    // frames of one name each begin where the last left off. Apart for
+    // the frames beside their own files, which mind more names.
+    let mut numbers: HashMap<PathBuf, Numbers> = HashMap::new();
+    let mut numbers_beside: HashMap<PathBuf, u32> = HashMap::new();
     // A folder chosen that is a frame's own is beside it all the same.
     // Asked once a folder of the set, not a frame, since the file system
     // is asked: keyed by the frame's folder and the one it goes into.
@@ -1058,18 +1144,20 @@ pub fn named_as<'a>(
             };
             let mut base = folder.join(format!("{file_stem}.{ext}"));
             if !beside {
-                let mut path = base.clone();
-                let mut n = 1;
-                let mut moved = false;
-                loop {
+                let from = numbers.entry(base.clone()).or_default();
+                let path = loop {
+                    let path = match from.next {
+                        0 => base.clone(),
+                        n => greycard_core::output::numbered(&base, n),
+                    };
                     let there = on_exists == OnExists::Increment && occupied(&path);
                     if !there && !claimed(&path, &taken) {
-                        break;
+                        break path;
                     }
-                    moved |= there;
-                    path = greycard_core::output::numbered(&base, n);
-                    n += 1;
-                }
+                    from.moved |= there;
+                    from.next += 1;
+                };
+                let moved = from.moved;
                 taken.insert(name_key(&path));
                 return (path, moved.then_some(base));
             }
@@ -1113,8 +1201,15 @@ pub fn named_as<'a>(
                 let others = others();
                 let version = said.and_then(|(_, v)| v);
                 let own = said.map(|(s, _)| (s, frame_stem.as_str()));
-                greycard_core::output::free_name_but(&base, |p| {
-                    claimed(p, &taken) || there(p) || others.have(p, source, version, own)
+                let gone = |p: &Path| claimed(p, &taken) || there(p);
+                let from = numbers_beside.entry(base.clone()).or_insert(1);
+                while *from <= greycard_core::output::LAST_NUMBER
+                    && gone(&greycard_core::output::numbered(&base, *from))
+                {
+                    *from += 1;
+                }
+                greycard_core::output::free_name_from(&base, *from, |p| {
+                    others.have(p, source, version, own) || gone(p)
                 })
                 .unwrap_or_else(|| base.clone())
             };
@@ -1123,6 +1218,15 @@ pub fn named_as<'a>(
             (path, moved.then_some(base))
         })
         .collect()
+}
+
+/// Where a search for a name's free number stands ([`named_as`]).
+#[derive(Default)]
+struct Numbers {
+    /// The first number not known taken, 0 for the name as it is.
+    next: u32,
+    /// Whether a file on the disk had one of those passed over.
+    moved: bool,
 }
 
 /// Whether two paths name one file: the same path in any case and
@@ -2091,6 +2195,210 @@ mod tests {
         }
     }
 
+    /// The record of an export to `file`, which need not be there.
+    fn recorded_at(file: &Path, fingerprint: &str) -> greycard_edit::Exported {
+        greycard_edit::Exported {
+            file: file.to_string_lossy().into_owned(),
+            bytes: Some(3),
+            hash: Some("h".into()),
+            fingerprint: Some(fingerprint.into()),
+            ..Default::default()
+        }
+    }
+
+    /// [`Others::have`] is what asking every line of every raw's sidecar
+    /// in turn says, over sidecars, stems, and names that meet.
+    #[test]
+    fn a_name_spoken_for_is_one_a_line_says() {
+        let mut seed = 0x9e37_79b9_u32;
+        let mut pick = move |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as usize % n
+        };
+        const STEMS: [&str; 5] = [
+            "IMG",
+            "img-1",
+            "IMG-1-2",
+            "\u{39f}\u{3a3}",
+            "\u{39f}\u{3a3}-1",
+        ];
+        const CALLED: [&str; 6] = ["1", "2", "1-2", "Warm", " ", "\u{3a3}"];
+        let dir = crate::testing::scratch_dir("beside-spoken");
+        let mut raws: Vec<(PathBuf, Sidecar)> = Vec::new();
+        for (i, stem) in STEMS.iter().enumerate() {
+            let raw = dir.join(format!("{stem}.{}", ["CR3", "RAF"][i % 2]));
+            std::fs::write(&raw, b"raw").unwrap();
+            for name in CALLED.iter().take(pick(4)) {
+                version_of(&raw, name);
+            }
+            let mut sidecar = Sidecar::load_as_file(&raw).unwrap().unwrap_or_default();
+            let ids: Vec<_> = sidecar.versions.iter().map(|v| v.id.clone()).collect();
+            for _ in 0..pick(5) {
+                let id = ids.get(pick(ids.len() + 1)).cloned();
+                let file = format!("/away/{}-{}.jpg", STEMS[pick(5)], pick(4));
+                let mut line = sidecar.line_mut(id.as_deref()).unwrap();
+                let edit = line.current().clone();
+                line.record_export(&edit, recorded_at(Path::new(&file), &file));
+            }
+            sidecar.save(&raw).unwrap();
+            raws.push((raw, sidecar));
+        }
+
+        let says = |sidecar: &Sidecar, stem: &str, path: &Path, skip: Option<Option<&str>>| {
+            let key = name_key(Path::new(path.file_stem().unwrap()));
+            let versions = sidecar.versions.iter();
+            let versions = versions.map(|v| (Some(&*v.id), Some(&*v.name), &v.line));
+            std::iter::once((None, None, &sidecar.line))
+                .chain(versions)
+                .filter(|(id, ..)| skip != Some(*id))
+                .any(|(_, called, line)| {
+                    called.is_some_and(|c| {
+                        !safe(c).is_empty() && name_key(Path::new(&version_stem(stem, c, 0))) == key
+                    }) || line
+                        .exports_named(path.file_name().unwrap())
+                        .next()
+                        .is_some()
+                })
+        };
+        let stem_of = |p: &Path| p.file_stem().unwrap().to_string_lossy().into_owned();
+        let others = Others::beside(&dir.join("x"), true);
+        let (mut yes, mut no) = (0, 0);
+        for (source, own) in &raws {
+            let mut lines = vec![None];
+            lines.extend(own.versions.iter().map(|v| Some(&*v.id)));
+            for version in lines {
+                for stem in STEMS {
+                    for tail in [
+                        "", "-0", "-1", "-2", "-3", "-1-2", "-warm", "- ", "-\u{3c3}",
+                    ] {
+                        let path = dir.join(format!("{stem}{tail}.jpg"));
+                        let key = name_key(Path::new(&stem_of(&path)));
+                        let want = says(own, &stem_of(source), &path, Some(version))
+                            || raws.iter().any(|(raw, sidecar)| {
+                                let stem = name_key(Path::new(&stem_of(raw)));
+                                raw != source
+                                    && (stem == key
+                                        || key.strip_prefix(&*stem).is_some_and(|r| {
+                                            r.starts_with('-')
+                                                && says(sidecar, &stem_of(raw), &path, None)
+                                        }))
+                            });
+                        let given = Some((own, &*stem_of(source)));
+                        assert_eq!(others.have(&path, source, version, given), want, "{path:?}");
+                        assert_eq!(others.have(&path, source, version, None), want, "{path:?}");
+                        *if want { &mut yes } else { &mut no } += 1;
+                    }
+                }
+            }
+        }
+        assert!(yes > 50 && no > 50, "{yes} and {no}");
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// The search for a free number goes through the records beside a
+    /// frame once, not once a number: all the numbers but the last
+    /// recorded by another version, and as many records over, by the
+    /// frame's own sidecar or by another raw's.
+    #[test]
+    fn a_free_number_is_found_through_the_records_once() {
+        let last = greycard_core::output::LAST_NUMBER;
+        for of_its_own in [true, false] {
+            let dir = crate::testing::scratch_dir("beside-many-records");
+            let raw = dir.join("IMG_1.CR3");
+            std::fs::write(&raw, b"raw").unwrap();
+            std::fs::write(dir.join("IMG_1.jpg"), b"camera").unwrap();
+            let holder = if of_its_own {
+                raw.clone()
+            } else {
+                dir.join("IMG_1.RAF")
+            };
+            std::fs::write(&holder, b"raw").unwrap();
+            let id = version_of(&holder, "Warm").id;
+            let mut sidecar = Sidecar::load_as_file(&holder).unwrap().unwrap();
+            {
+                let mut line = sidecar.line_mut(Some(&id)).unwrap();
+                let edit = line.current().clone();
+                line.record_export(&edit, recorded_at(&dir.join("IMG_1-1.jpg"), "a"));
+            }
+            let mut value: serde_json::Value = serde_json::from_str(&sidecar.to_json()).unwrap();
+            let exports = value["versions"][0]["line"]["exported"]
+                .as_array_mut()
+                .unwrap();
+            let first = exports[0].clone();
+            for i in 2..2 * last {
+                let mut r = first.clone();
+                r["fingerprint"] = format!("{i:064}").into();
+                let n = if i < last { i } else { 1 };
+                r["file"] = format!("/away/IMG_1-{n}.jpg").into();
+                exports.push(r);
+            }
+            let current = sidecar.current().clone();
+            let mut sidecar = Sidecar::from_json(&value.to_string(), &current).unwrap();
+            let line = sidecar.line(Some(&id)).unwrap();
+            assert!(line.all_exports().count() >= 2 * last as usize - 2);
+            sidecar.save(&holder).unwrap();
+
+            let own = Sidecar::load_as_file(&raw).unwrap().unwrap_or_default();
+            let started = std::time::Instant::now();
+            let got = named_as(
+                &[(raw.clone(), None)],
+                &[],
+                None,
+                None,
+                &Settings::default(),
+                OnExists::Increment,
+                &|_| {
+                    Some(Known {
+                        sidecar: Cow::Borrowed(&own),
+                        version: None,
+                        read: true,
+                    })
+                },
+            );
+            let took = started.elapsed();
+            assert_eq!(got[0].0, dir.join(format!("IMG_1-{last}.jpg")));
+            eprintln!("a number among {} records in {took:.1?}", 2 * last);
+            assert!(took.as_secs() < 10, "{took:?}");
+            crate::testing::remove_dir_retry(&dir);
+        }
+    }
+
+    /// Frames a pattern gives one name are numbered in turn, each from
+    /// where the last left off, in a chosen folder and in their own;
+    /// past the last number of their own folder they are all told so.
+    #[test]
+    fn frames_of_one_name_are_numbered_in_one_pass() {
+        let last = greycard_core::output::LAST_NUMBER as usize;
+        let many = last + 2001;
+        let dir = crate::testing::scratch_dir("one-name");
+        let sources: Vec<_> = (0..many)
+            .map(|i| (dir.join(format!("IMG_{i}.CR3")), None))
+            .collect();
+        let stems = vec!["same".to_string(); many];
+        let out = dir.join("out");
+        let settings = Settings::default();
+        let started = std::time::Instant::now();
+        let named = |folder| {
+            let policy = OnExists::Increment;
+            named_as(&sources, &stems, folder, None, &settings, policy, &|_| None)
+        };
+        let (into, own) = (named(Some(&*out)), named(None));
+        let took = started.elapsed();
+        eprintln!("{many} frames of one name, twice, in {took:.1?}");
+        assert!(took.as_secs() < 20, "{took:?}");
+        let name = |dir: &Path, n: usize| match n {
+            0 => dir.join("same.jpg"),
+            n => dir.join(format!("same-{n}.jpg")),
+        };
+        for n in 0..many {
+            assert_eq!(into[n].0, name(&out, n));
+            assert_eq!(own[n].0, name(&dir, if n > last { 0 } else { n }));
+        }
+        crate::testing::remove_dir_retry(&dir);
+    }
+
     /// A recorded path is compared as words, never looked up: a number
     /// another version or raw recorded is passed over by its file name
     /// alone, the folder named being one that is not there, and what we
@@ -2683,6 +2991,38 @@ mod tests {
                 asked: out.clone()
             }
         );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A frame's export records are looked through once, however many.
+    #[test]
+    fn many_export_records_are_looked_through_once() {
+        const MANY: usize = 100_000;
+        let dir = crate::testing::scratch_dir("many-records");
+        let out = dir.join("IMG_0001.jpg");
+        std::fs::write(&out, b"theirs").unwrap();
+        let mut s = greycard_edit::Sidecar::default();
+        let edit = s.current().clone();
+        s.record_export(&edit, record(&out, 100, "a"));
+        let mut value: serde_json::Value = serde_json::from_str(&s.to_json()).unwrap();
+        let exports = value["exported"].as_array_mut().unwrap();
+        let first = exports[0].clone();
+        for i in 1..MANY {
+            let mut r = first.clone();
+            r["fingerprint"] = format!("{i:064}").into();
+            exports.push(r.clone());
+            r["file"] = greycard_core::output::numbered(&out, i as u32)
+                .to_string_lossy()
+                .into();
+            exports.push(r);
+        }
+        let s = greycard_edit::Sidecar::from_json(&value.to_string(), &edit).unwrap();
+        let started = std::time::Instant::now();
+        assert_eq!(super::ours(&s, None, &out).unwrap().written.len(), MANY);
+        assert!(ours_beside(&s, None, &out).is_empty());
+        let took = started.elapsed();
+        eprintln!("{MANY} records of each kind in {took:.1?}");
+        assert!(took.as_secs() < 20, "{took:?}");
         crate::testing::remove_dir_retry(&dir);
     }
 
