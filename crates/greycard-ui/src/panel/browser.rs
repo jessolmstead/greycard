@@ -2995,6 +2995,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 readouts: _,
                 readouts_luma_only: _,
                 curve_drag: _,
+                para_drag: _,
                 source_size: _,
                 shown_size: _,
                 shown_turn: _,
