@@ -4012,12 +4012,12 @@ msgstr "Minuten, 0 für nie"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "LAYOUT"
-msgstr ""
+msgstr "LAYOUT"
 
 #. Settings: how the filmstrip lays out its frames
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Layout"
-msgstr ""
+msgstr "Layout"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Frames side by side at their own aspect ratio, with no text rows."
@@ -7586,16 +7586,17 @@ msgid "{said}; {status}"
 msgstr "{said}; {status}"
 
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{mode}: nothing to show; {why}"
-msgstr "{mode}: nichts zu zeigen; {why}"
+msgid "nothing to show; {why}"
+msgstr "nichts zu zeigen; {why}"
 
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{mode}: no camera preview ({why}); Enter develops"
-msgstr "{mode}: keine Kameravorschau ({why}); Enter entwickelt"
+msgid "no camera preview ({why})"
+msgstr "keine Kameravorschau ({why})"
 
+#. On the photo in Loupe and Compare, until its picture is read
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{mode}: decoding the camera JPEG..."
-msgstr "{mode}: das Kamera-JPEG wird dekodiert..."
+msgid "Decoding..."
+msgstr "Wird dekodiert..."
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "a rejects folder in each of the {n} folder they are in"
@@ -7990,6 +7991,11 @@ msgstr "die Objektivprofile ließen sich nicht laden: {message}"
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} is there already: nothing exported"
 msgstr "{name} ist schon da: nichts exportiert"
+
+#. A picture's badge and tip: making the picture from the edit failed
+#: crates/greycard-slint/ui/panel/viewport.slint
+msgid "Could not render the edit"
+msgstr "Die Bearbeitung ließ sich nicht rendern"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name}: could not render the edit"
@@ -9781,7 +9787,7 @@ msgstr "Nichts vergessen: die Bibliothek wird indiziert."
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "Forgetting the missing frames..."
-msgstr "Vergesse fehlende Bilder..."
+msgstr "Fehlende Bilder werden vergessen..."
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The missing frames could not be forgotten; see the log."
