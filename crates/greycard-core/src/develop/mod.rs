@@ -11,6 +11,7 @@ pub mod bad_pixels;
 pub mod ca;
 pub mod ca_xtrans;
 pub mod clipcodes;
+pub(crate) mod cpu;
 pub mod defringe;
 pub mod dehaze;
 pub mod denoise;
