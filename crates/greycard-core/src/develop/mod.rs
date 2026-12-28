@@ -3111,7 +3111,8 @@ pub(crate) mod tests {
     /// The move into the working space in one pass is the matrix, the
     /// profile's map, the gain table map, the look table, and the turn,
     /// each over the whole picture in that order, to the bit: with every
-    /// choice of the three that may be off, for every tag.
+    /// choice of the three that may be off, for every tag. The picture is
+    /// not square, so its two sides cannot stand for each other.
     #[test]
     fn the_move_in_one_pass_is_its_stages_in_order() {
         use crate::dcp::HueSatMap;
@@ -3129,6 +3130,12 @@ pub(crate) mod tests {
             std::sync::Arc::new(dcp.profile().unwrap())
         };
         let mut frame = flat_frame();
+        frame.crop = Some(Rect {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 2,
+        });
         frame.dng.gain_table = Some(std::sync::Arc::new(crate::gain_table::GainTableMap {
             points_v: 2,
             points_h: 2,
@@ -3154,6 +3161,7 @@ pub(crate) mod tests {
                 let mut prepared = prepare(&frame, &settings, false).unwrap();
                 prepared.orientation = tag;
                 let (w, h) = (prepared.width, prepared.height);
+                assert_ne!(w, h);
                 let rgb: Vec<f32> = (0..w * h * 3)
                     .map(|i| (i as f32 * 0.37).sin() * 0.7 + 0.5)
                     .collect();
