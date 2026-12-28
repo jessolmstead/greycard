@@ -595,7 +595,7 @@ msgstr "Verborgen"
 #. The filmstrip's menu: the badges on a frame's corner
 #: crates/greycard-slint/ui/app.slint
 msgid "Edit badges"
-msgstr "Minisymbole anpassen"
+msgstr "Bearbeitungssymbole"
 
 #. The filmstrip's menu: the 1 px divider line between thumbnails
 #: crates/greycard-slint/ui/app.slint
@@ -7511,11 +7511,11 @@ msgstr "Action-Programm"
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Portrait mode"
-msgstr "Hochformatmodus"
+msgstr "Porträtmodus"
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Landscape mode"
-msgstr "Querformatmodus"
+msgstr "Landschaftsmodus"
 
 #: crates/greycard-ui/src/panel/cull.rs
 msgid "Average metering"
