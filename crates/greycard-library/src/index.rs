@@ -5574,9 +5574,10 @@ fn summary_of(
     // at the write (by its blend) has one too; a develop with no edit
     // to read gets the mark that says so.
     // Keyed with the headroom's version where the raw may decode with
-    // one, the DNG decode's for a DNG, and the Sony decode's for an
-    // ARW, as the engine keys what it keeps (`decode_key`). A state
-    // whose masks wait on the frame's shape is no picture to key.
+    // one, the DNG decode's for a DNG, the Sony decode's for an ARW, and
+    // the picture decode's for a picture file, as the engine keys what
+    // it keeps (`decode_key`). A state whose masks wait on the frame's
+    // shape is no picture to key.
     let develop_key = if p.current.is_some()
         && let Some(current) = sidecar.ready()
     {
@@ -15397,7 +15398,8 @@ pub(crate) mod tests {
     /// A schema 8 library gains the develop key column empty; the next
     /// pass over a folder reads the sidecar of each edited row without
     /// a key and fills it, and nothing else of the folder is read. The
-    /// key is the edit's own, as the editor makes it.
+    /// key is the edit's own with how a picture file is read, as the
+    /// editor makes it.
     #[test]
     fn a_schema_8_library_fills_its_develop_keys_on_the_next_pass() {
         use greycard_edit::Edit;
@@ -15414,6 +15416,11 @@ pub(crate) mod tests {
             ..Sidecar::default()
         };
         s.save(&edited).unwrap();
+        let key_under = |lenses: Option<&str>| {
+            let own = greycard_edit_io::key::develop_key(&brightened, lenses);
+            greycard_edit::key::decode_key(own, &edited) as i64
+        };
+        let key = key_under(None);
         let db = dir.join("library.sqlite");
         let key_of = |lib: &mut Library, p: &Path| -> Option<i64> {
             lib.conn_mut()
@@ -15429,7 +15436,7 @@ pub(crate) mod tests {
             lib.index_folder(&dir, &mut quiet()).unwrap();
             assert_eq!(
                 key_of(&mut lib, &edited),
-                Some(greycard_edit_io::key::develop_key(&brightened, None) as i64),
+                Some(key),
                 "the key is written with the row"
             );
             assert_eq!(key_of(&mut lib, &plain), None, "no sidecar, no key");
@@ -15449,10 +15456,7 @@ pub(crate) mod tests {
         // edited row alone gets a key.
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.meta_refreshed, 2, "{report:?}");
-        assert_eq!(
-            key_of(&mut lib, &edited),
-            Some(greycard_edit_io::key::develop_key(&brightened, None) as i64)
-        );
+        assert_eq!(key_of(&mut lib, &edited), Some(key));
         // Filled, the next pass reads nothing again.
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.meta_refreshed, 0, "{report:?}");
@@ -15465,7 +15469,7 @@ pub(crate) mod tests {
         assert_eq!(report.meta_refreshed, 1, "{report:?}");
         assert_eq!(
             key_of(&mut lib, &edited),
-            Some(greycard_edit_io::key::develop_key(&brightened, Some("elsewhere 2026")) as i64)
+            Some(key_under(Some("elsewhere 2026")))
         );
         drop(named);
         drop(lib);
@@ -15534,7 +15538,10 @@ pub(crate) mod tests {
         assert!(!rows[0].exported && !rows[1].exported);
         assert_eq!(
             rows[0].develop_key,
-            Some(greycard_edit_io::key::develop_key(&brightened, None))
+            Some(greycard_edit::key::decode_key(
+                greycard_edit_io::key::develop_key(&brightened, None),
+                &r5
+            ))
         );
         assert_eq!(
             rows[1].develop_key, None,
@@ -16010,8 +16017,8 @@ pub(crate) mod tests {
     }
 
     /// A row's key takes the DNG decode's version in for a DNG, and the
-    /// Sony decode's for an ARW, as the engine's does, and for a CR3 or
-    /// a RAF neither.
+    /// Sony decode's for an ARW, and the picture decode's for a picture
+    /// file, as the engine's does, and for a CR3 or a RAF none.
     #[test]
     fn a_dng_rows_key_takes_the_dng_decode_in() {
         let _held = lens_name_held();
@@ -16039,6 +16046,10 @@ pub(crate) mod tests {
         assert_eq!(
             row("x.ARW").develop_key,
             Some(greycard_edit::key::sony_decode_key(own, true))
+        );
+        assert_eq!(
+            row("x.tif").develop_key,
+            Some(greycard_edit::key::picture_decode_key(own, true))
         );
     }
 

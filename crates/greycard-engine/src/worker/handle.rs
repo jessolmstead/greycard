@@ -579,8 +579,8 @@ impl Worker {
                                 let at = |recipe| Tag { recipe, stamp };
                                 c.get(&hash, size, at(super::thumbs::thumb_recipe(&frame.path)))
                                     .or_else(|| {
-                                        let earlier = super::thumbs::earlier_recipe(&frame.path)?;
-                                        c.get(&hash, size, at(earlier))
+                                        super::thumbs::earlier_recipes(&frame.path)
+                                            .find_map(|earlier| c.get(&hash, size, at(earlier)))
                                     })
                             })
                             .map(|t| {

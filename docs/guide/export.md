@@ -108,9 +108,8 @@ A WebP has no greyscale form, so it is written as grey in sRGB.
 
 The picture on screen keeps its color; only the file is grey.
 
-**Edit in** writes sRGB, in color, when a grey space is chosen. greycard
-itself does not read a grey profile yet, so a grey export opened in it
-shows shifted tones.
+**Edit in** writes sRGB, in color, when a grey space is chosen. A grey
+export opened in greycard shows the tones it was exported with.
 
 ### Metadata
 

@@ -173,7 +173,8 @@ pub const REDUCED_RECIPE: u16 = 0x8024;
 /// The process the edit's recipes were last raised for, and the recipe:
 /// a new process (`greycard_edit::PROCESS`) that changes the finish
 /// alone, or the develop past the masks' tap, raises both recipes and
-/// this with it. One re-keyed by the DNG or the Sony decode alone
+/// this with it. One re-keyed by the DNG, the Sony, or the picture
+/// files' decode alone
 /// (`greycard_edit::key::PROCESS_BY_DNG_DECODE`,
 /// `greycard_edit::key::PROCESS_BY_SONY_DECODE`), or by the Negative's
 /// measure in the develop key
@@ -2342,8 +2343,8 @@ pub mod tests {
         };
         assert!(
             (RECIPE_FOR_PROCESS.0 + 1..=greycard_edit::PROCESS).all(by_decode),
-            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, or \
-             SONY_DECODE) and RECIPE_FOR_PROCESS"
+            "a new process: raise both recipes (or DEVELOP_RECIPE, DNG_DECODE, \
+             SONY_DECODE, or PICTURE_DECODE) and RECIPE_FOR_PROCESS"
         );
         assert!(RECIPE_FOR_PROCESS.0 <= greycard_edit::PROCESS);
         assert_ne!(EDITED_RECIPE, REDUCED_RECIPE);
@@ -2465,6 +2466,22 @@ pub mod tests {
         assert_eq!(edited.key_known(Path::new("not-there/a.ARW"), &edit), arw);
         assert_eq!(edited.key_of(Path::new("not-there/a.arw"), &edit), arw);
         assert_eq!(edited.key_of(Path::new("not-there/a.NEF"), &edit), own);
+    }
+
+    /// A picture file's pictures are keyed with the picture decode's
+    /// version, as its index row is.
+    #[test]
+    fn a_picture_files_pictures_take_the_picture_decode_in() {
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let edit = Edit::default();
+        let own = edited.key_known(Path::new("not-there/a.RAF"), &edit);
+        let picture = greycard_edit::key::picture_decode_key(own, true);
+        assert_ne!(picture, own);
+        assert_eq!(
+            edited.key_known(Path::new("not-there/a.tif"), &edit),
+            picture
+        );
+        assert_eq!(edited.key_of(Path::new("not-there/a.PNG"), &edit), picture);
     }
 
     /// What the camera's frames are known by: a read only where asked
