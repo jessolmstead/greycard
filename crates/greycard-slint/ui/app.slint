@@ -14,7 +14,7 @@ export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
-export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
+export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
@@ -1776,6 +1776,12 @@ export component App inherits Window {
     in-out property <float> para-darks: 0;
     in-out property <float> para-shadows: 0;
     in-out property <[float]> para-splits: [0.25, 0.5, 0.75];
+    // The parametric region under the pointer, on the curve or on its
+    // slider: 0 the shadows to 3 the highlights, or -1 for none.
+    in-out property <int> para-hover: -1;
+    // Whether each channel's point curve is other than its identity,
+    // in the order of the channel row.
+    in property <[bool]> channel-curves-edited: [false, false, false, false, false, false];
     in-out property <string> curve-channel: "RGB";
     in-out property <[float]> curve-rgb: [0, 0, 1, 1];
     in-out property <[float]> curve-red: [0, 0, 1, 1];
@@ -1788,6 +1794,9 @@ export component App inherits Window {
     // The curve editor's width as last laid out, in physical pixels,
     // which its picture is drawn at; zero before it is first laid out.
     in-out property <float> curve-side;
+    // Shift was down at the curve editor's last move, for a region's
+    // fine drag.
+    in-out property <bool> curve-fine;
     callback curve-resized();
     // How far the panel's sections are scrolled, the ScrollPane's
     // own content-y (so down is negative); set from Rust for a
@@ -2916,6 +2925,8 @@ export component App inherits Window {
     callback curve-move(float, float);
     callback curve-release();
     callback curve-double(float, float);
+    callback curve-hover(bool, float, float);
+    callback para-slider-hover(int, bool);
     // The point curve's selected point, its index in the channel's
     // points or -1, and its In and Out as the fields show them.
     in-out property <int> curve-selected: -1;
@@ -7643,6 +7654,8 @@ export component App inherits Window {
                                     para-lights <=> root.para-lights;
                                     para-darks <=> root.para-darks;
                                     para-shadows <=> root.para-shadows;
+                                    para-hover <=> root.para-hover;
+                                    channel-curves-edited: root.channel-curves-edited;
                                     curve-channel <=> root.curve-channel;
                                     curve-image: root.curve-image;
                                     collapsed-curves <=> root.collapsed-curves;
@@ -7650,10 +7663,13 @@ export component App inherits Window {
                                     picking <=> root.picking;
                                     pick-started(a) => { root.pick-started(a); }
                                     target-name <=> root.target-name;
+                                    curve-fine <=> root.curve-fine;
                                     curve-press(a, b) => { root.curve-press(a, b); }
                                     curve-move(a, b) => { root.curve-move(a, b); }
                                     curve-release => { root.curve-release(); }
                                     curve-double(a, b) => { root.curve-double(a, b); }
+                                    curve-hover(on, a, b) => { root.curve-hover(on, a, b); }
+                                    para-slider-hover(a, on) => { root.para-slider-hover(a, on); }
                                     curve-selected: root.curve-selected;
                                     curve-point-in: root.curve-point-in;
                                     curve-point-out: root.curve-point-out;

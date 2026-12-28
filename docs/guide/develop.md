@@ -397,7 +397,9 @@ fitted look is made for one display curve; see [LOOK](#look).
 
 ## Curves
 
-Choose **Parametric** or **Point** at the top. **Reset** puts back
+Choose **Parametric** or **Point** at the top. A dot beside either
+name, or by a channel's name under **Point**, means that curve has
+edits. **Reset** puts back
 the curve you are looking at. The histogram behind the curve is the
 picture as that curve takes it in, so it holds still while you drag.
 
@@ -405,13 +407,25 @@ picture as that curve takes it in, so it holds still while you drag.
 
 Four sliders, each −100 to +100: **Highlights**, **Lights**,
 **Darks** and **Shadows**. Each raises or lowers its part of the
-tonal range. You can drag the three dividers between the parts on the
-graph. Double-click a divider to put it back.
+tonal range.
+
+You can also work on the graph. Point at a part of the curve, or at
+its slider, and the graph shows a band for how far that part can
+move, with its name and value at the bottom of the graph. Drag up or
+down on the graph to change that part. Hold **Shift** while dragging
+and it moves a tenth as far. Double-click it to put it back to 0.
+
+The three dividers between the parts have handles along the bottom of
+the graph. Drag a handle to move its divider. Double-click the handle
+to put the divider back.
 
 ### Point
 
 Pick a channel: **RGB**, **Red**, **Green**, **Blue**, **R/G** or
-**B/Y**.
+**B/Y**. The **Red**, **Green**, and **Blue** graphs are tinted with
+the color you add by raising the curve and the color you add by
+lowering it, stronger toward the corners. Each shows its channel's
+histogram as a lighter shade of the ground.
 
 - Click the curve to add a point, and drag it to move it.
 - Double-click a point to remove it.
