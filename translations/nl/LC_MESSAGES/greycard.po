@@ -1253,15 +1253,6 @@ msgstr "Filter"
 msgid "Weight"
 msgstr "Gewicht"
 
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "COLOR GRADING"
-msgstr "KLEURGRADATIE"
-
-#. Spoken by a screen reader: the color grading wheel shown large
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "Enlarged wheel"
-msgstr "Vergroot wiel"
-
 # I don’t like ‘Hooglichten’ a better term IMO would be ‘Hoge tonen” (High Tones), but am not 100% what is the standard language used by dutch photographers. So leaving as-is for now. There are plenty of places in the po. where this is used.
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Highlights"
@@ -1275,10 +1266,73 @@ msgstr "Middentonen"
 msgid "Shadows"
 msgstr "Schaduwen"
 
+#. Color grading, Harmony: all three wheels at one hue
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Monochromatic"
+msgstr ""
+
+#. Color grading, Harmony: hues beside each other
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Analogous"
+msgstr ""
+
+#. Color grading, Harmony: two opposite hues
+#: crates/greycard-slint/ui/panel/color.slint
+#, fuzzy
+#| msgid "Compare"
+msgid "Complementary"
+msgstr "Vergelijken"
+
+#. Color grading, Harmony: a hue and the two beside its opposite
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Split complementary"
+msgstr ""
+
+#. Color grading, Harmony: three hues evenly apart
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Triad"
+msgstr ""
+
+#. Color grading, Harmony: no rule, each wheel its own
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Off"
+msgstr "Uit"
+
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "COLOR GRADING"
+msgstr "KLEURGRADATIE"
+
+#. Spoken by a screen reader: the color grading wheel shown large
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Enlarged wheel"
+msgstr "Vergroot wiel"
+
+#. The enlarged grading wheel, the one its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Enlarged wheel, linked, the anchor"
+msgstr ""
+
+#. The enlarged grading wheel; {} is its hue from the anchor, as +150°
+#: crates/greycard-slint/ui/panel/color.slint
+#, fuzzy
+#| msgid "Enlarged wheel"
+msgid "Enlarged wheel, linked at {}"
+msgstr "Vergroot wiel"
+
 #. Spoken by a screen reader: the color grading wheel for {}
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "{} wheel"
 msgstr "Wiel {}"
+
+#. The grading wheel for {}, the one its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "{} wheel, linked, the anchor"
+msgstr ""
+
+#. The grading wheel for {0}; {1} is its hue from the anchor, as +150°
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "{0} wheel, linked at {1}"
+msgstr ""
 
 #. Color grading: show the {} wheel large, or small again
 #: crates/greycard-slint/ui/panel/color.slint
@@ -1289,6 +1343,28 @@ msgstr "{} vergroten"
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Shrink {}"
 msgstr "{} verkleinen"
+
+#. Color grading: under the wheel its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Anchor"
+msgstr ""
+
+#. Color grading: the menu of rules that link the wheels' hues
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Harmony"
+msgstr ""
+
+#. Beside Harmony; {} is the wheel to link in place of the linked one
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Pair {} instead"
+msgstr ""
+
+#. Beside Harmony; {0} and {1} are two wheels that trade hues
+#: crates/greycard-slint/ui/panel/color.slint
+#, fuzzy
+#| msgid "{} and {}"
+msgid "Swap {0} and {1}"
+msgstr "{} en {}"
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Balance"
@@ -1389,9 +1465,13 @@ msgstr "Voorbij de rand"
 # draft
 #. Crop section: the Past the edge switch's hover text
 #: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid ""
+#| "Lets the crop reach past the picture after a rotation or a perspective. "
+#| "What the picture does not cover is exported black."
 msgid ""
 "Lets the crop reach past the picture after a rotation or a perspective. What "
-"the picture does not cover is exported black."
+"the picture does not cover is exported black, unless Fill the corners is on."
 msgstr ""
 "Laat de uitsnede na een draaiing of perspectiefcorrectie voorbij het beeld "
 "reiken. Wat het beeld niet bedekt, wordt zwart geëxporteerd."
@@ -1734,11 +1814,6 @@ msgstr "Hoog"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Low"
 msgstr "Laag"
-
-#. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint
-msgid "Off"
-msgstr "Uit"
 
 #. Export sharpen: the four levels
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -3196,6 +3271,32 @@ msgstr "Penseel"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 #, fuzzy
+#| msgid "Exposure"
+msgid "Exposure (-)"
+msgstr "Belichting"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Exposure"
+msgid "Exposure (+)"
+msgstr "Belichting"
+
+# I don’t like ‘Hooglichten’ a better term IMO would be ‘Hoge tonen” (High Tones), but am not 100% what is the standard language used by dutch photographers. So leaving as-is for now. There are plenty of places in the po. where this is used.
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Highlights"
+msgid "Highlights (-)"
+msgstr "Hooglichten"
+
+# I don’t like ‘Hooglichten’ a better term IMO would be ‘Hoge tonen” (High Tones), but am not 100% what is the standard language used by dutch photographers. So leaving as-is for now. There are plenty of places in the po. where this is used.
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Highlights"
+msgid "Highlights (+)"
+msgstr "Hooglichten"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
 #| msgid "Midtones"
 msgid "Midtones (-)"
 msgstr "Middentonen"
@@ -3205,6 +3306,42 @@ msgstr "Middentonen"
 #| msgid "Midtones"
 msgid "Midtones (+)"
 msgstr "Middentonen"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Shadows"
+msgid "Shadows (-)"
+msgstr "Schaduwen"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Shadows"
+msgid "Shadows (+)"
+msgstr "Schaduwen"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Saturation"
+msgid "Saturation (-)"
+msgstr "Verzadiging"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Saturation"
+msgid "Saturation (+)"
+msgstr "Verzadiging"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Clarity"
+msgid "Clarity (-)"
+msgstr "Helderheid"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Clarity"
+msgid "Clarity (+)"
+msgstr "Helderheid"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "MASK"
@@ -4692,6 +4829,19 @@ msgstr "Vastgemaakt"
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "All people"
 msgstr "Alle personen"
+
+#: crates/greycard-slint/ui/panel/viewport.slint
+#, fuzzy
+#| msgid "Drag along two lines that should stand upright"
+msgid ""
+"Drag along two lines that should stand upright and two that should lie flat"
+msgstr "Sleep langs twee lijnen die rechtop horen te staan"
+
+#: crates/greycard-slint/ui/panel/viewport.slint
+#, fuzzy
+#| msgid "Now the second line"
+msgid "Now the next line"
+msgstr "Nu de tweede lijn"
 
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "Now the second line"
@@ -7985,9 +8135,13 @@ msgstr "de hulplijn heeft twee verschillende lijnen nodig"
 # draft
 #. The Four lines guide, past what Angle or Shear can do.
 #: crates/greycard-ui/src/panel/crop.rs
+#, fuzzy
+#| msgid ""
+#| "these lines need more rotation or shear than there is; draw the two "
+#| "upright ones first"
 msgid ""
-"these lines need more rotation or shear than there is; draw the two upright "
-"ones first"
+"these lines need more rotation or shear than there is; draw two upright ones "
+"and two level"
 msgstr ""
 "deze lijnen vragen meer draaiing of scheeftrekking dan er is; teken eerst de "
 "twee verticale"
@@ -8490,6 +8644,22 @@ msgstr "{name} blijft zoals hij was: het verwijderen heeft een GPU nodig"
 #: crates/greycard-ui/src/panel/lens_blur.rs
 msgid "Lens blur needs the Depth model"
 msgstr "Lensvervaging heeft het Diepte-model nodig"
+
+# draft
+#. Status line: a Fill refused for the system's memory
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+#| msgid "{name} left as it was: the fill model failed"
+msgid "{name} left as it was: not enough memory for the fill"
+msgstr "{name} blijft zoals hij was: het vulmodel is mislukt"
+
+# draft
+#. Status line: a Fill greycard ended in the making of
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+#| msgid "{name} left as it was: the fill model failed"
+msgid "{name} left as it was: the fill was stopped before it finished"
+msgstr "{name} blijft zoals hij was: het vulmodel is mislukt"
 
 # draft
 #. Why is the log's.
@@ -9602,6 +9772,16 @@ msgstr ""
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "reading the catalog..."
 msgstr "de catalogus lezen..."
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is damaged"
+msgstr ""
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is too large to read"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "the import failed: {}"

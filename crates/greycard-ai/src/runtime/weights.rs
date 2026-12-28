@@ -348,6 +348,7 @@ mod tests {
             let (session, told) = with(weights, || {
                 build_session(
                     &fixture(),
+                    None,
                     GraphOptimizationLevel::Level1,
                     Provider::WebGpu,
                     &[],
@@ -411,6 +412,7 @@ mod tests {
             TOLD_BY_TEST.set(None);
             let made = crate::runtime::try_open(
                 &model,
+                None,
                 GraphOptimizationLevel::Level1,
                 Provider::WebGpu,
                 &[],

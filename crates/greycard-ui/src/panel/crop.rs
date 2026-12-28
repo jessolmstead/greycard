@@ -1732,12 +1732,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Lines that say nothing (the same line twice, a pair
             // crossing at the center, or four that no turn and shear
             // in range make true) keep the tool in hand, rather than
-            // setting a wrong angle silently. Of four, an upright pair
-            // that was good is kept.
-            let refuse = |why: String, upright: Option<[GuideStroke; 2]>| {
+            // setting a wrong angle silently. Of four, a first two that
+            // were good are kept.
+            let refuse = |why: String, first: Option<[GuideStroke; 2]>| {
                 let mut st = state.borrow_mut();
-                match upright {
-                    Some(pair) => st.develop.guiding.keep_upright(pair),
+                match first {
+                    Some(pair) => st.develop.guiding.keep_first(pair),
                     None => st.develop.guiding.clear(),
                 }
                 show_guide_kept(&st, &app);
@@ -1745,13 +1745,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.window().request_redraw();
             };
             let Some(guides) = guides else {
-                // Four lines' upright pair is read as it is drawn,
-                // before two more are asked for.
+                // Four lines' first two are read as they are drawn,
+                // before two more are asked for: of one family or one
+                // of each, but not one line twice.
                 let pair = match state.borrow().develop.guiding.kept[..] {
                     [a, b] => Some([a, b]),
                     _ => None,
                 };
-                if pair.is_some_and(|pair| !now.guides_read(pair, sw, sh)) {
+                if pair.is_some_and(|pair| !now.guides_differ(pair, sw, sh)) {
                     refuse(tr!("the guide needs two different lines"), None);
                     return;
                 }
@@ -1771,21 +1772,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         Guide::Horizontal => app.set_geo_horizontal(got.tilt),
                     }
                 }
-                Guides::Four { upright, level } => {
-                    let got = match now.guided_by_four(upright, level, sw, sh) {
+                Guides::Four(lines) => {
+                    let got = match now.guided_by_four(lines, sw, sh) {
                         Ok(got) => got,
                         Err(FourRefused::PastLimits) => {
                             refuse(
                                 // The Four lines guide, past what Angle or Shear can do.
                                 tr!(
-                                    "these lines need more rotation or shear than there is; draw the two upright ones first"
+                                    "these lines need more rotation or shear than there is; draw two upright ones and two level"
                                 ),
                                 None,
                             );
                             return;
                         }
                         Err(why) => {
-                            let kept = (why == FourRefused::Level).then_some(upright);
+                            let kept = (why == FourRefused::Later).then_some([lines[0], lines[1]]);
                             refuse(tr!("the guide needs two different lines"), kept);
                             return;
                         }

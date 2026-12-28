@@ -427,6 +427,48 @@ fn a_fills_sign_asks_again_or_offers_its_model() {
     assert_eq!(missed_rows(&app), [0, 3]);
 }
 
+/// A Fill refused for the system's memory and one cut short each say so,
+/// beside one whose model failed; each has the sign that asks again.
+#[test]
+fn a_fill_short_of_memory_or_cut_short_says_so() {
+    use crate::testing::{folder, land_develop, state_for, window};
+    use crate::worker::FillReport;
+    let app = window(1);
+    let (state, _worker) = state_for(&app, folder(1));
+    with_a_fill(&app, &state);
+    let left = |why: &str| vec![("Fill 2".to_string(), why.to_string())];
+    let named = || vec!["Fill 2".to_string()];
+    for (fills, words) in [
+        (
+            FillReport {
+                failed: left("short"),
+                no_memory: named(),
+                ..FillReport::default()
+            },
+            "Fill 2 left as it was: not enough memory for the fill",
+        ),
+        (
+            FillReport {
+                failed: left("ended"),
+                cut_short: named(),
+                ..FillReport::default()
+            },
+            "Fill 2 left as it was: the fill was stopped before it finished",
+        ),
+        (
+            FillReport {
+                failed: left("bad input"),
+                ..FillReport::default()
+            },
+            "Fill 2 left as it was: the fill model failed",
+        ),
+    ] {
+        let status = land_develop(&app, &state, LearnedReport::Off, fills);
+        assert_eq!(status, words);
+        assert_eq!(missed_rows(&app), [0, 1], "{words}");
+    }
+}
+
 /// A removal waiting on its model, on a card under the remove's
 /// need, is not offered the download: the card could never run it.
 #[test]
@@ -2716,12 +2758,13 @@ fn a_set_of_one_ends_on_the_file_s_own_line() {
     crate::testing::remove_dir_retry(&dir);
 }
 
-/// The card goes by itself only after a plain success. An end that
-/// says more (a rename, something the edit went without, a person's
-/// part left out, a frame skipped or failed, nothing exported) is
-/// held until Close, so what it says is not missed.
+/// The card goes by itself only after a plain success, a new name
+/// beside the earlier file and a write over it among them. An end that
+/// tells of a problem (something the edit went without, a person's part
+/// left out, a frame skipped or failed, nothing exported) is held until
+/// Close, so what it says is not missed.
 #[test]
-fn an_end_that_says_more_than_success_holds_the_card() {
+fn an_end_that_tells_of_a_problem_holds_the_card() {
     let app = crate::testing::window(2);
     let dir = crate::testing::scratch_dir("export-held-notes");
     std::fs::create_dir_all(&dir).unwrap();
@@ -2776,14 +2819,33 @@ fn an_end_that_says_more_than_success_holds_the_card() {
         vec![exported(None, &[])],
         tally(1, 0, 0, (0, 0))
     ));
-    assert!(
-        end(
-            vec![],
-            vec![exported(Some("IMG_0000.jpg was there already"), &[])],
-            tally(1, 0, 0, (0, 0))
-        ),
-        "a rename"
-    );
+    // The notes in the policy's own words, still said on the card.
+    use greycard_core::output::Resolved;
+    let asked = dir.join("IMG_0000.jpg");
+    let renamed = Resolved::Renamed {
+        path: dir.join("IMG_0000-1.jpg"),
+        asked: asked.clone(),
+    };
+    for resolved in [renamed, Resolved::Replaced(asked)] {
+        let note = resolved.note().expect("a note");
+        assert!(
+            !end(
+                vec![],
+                vec![exported(Some(&note), &[])],
+                tally(1, 0, 0, (0, 0))
+            ),
+            "{note}"
+        );
+        assert!(app.get_export_line().contains(&note), "{note}");
+        assert!(
+            end(
+                vec![],
+                vec![exported(Some(&note), &["look Faded: not on this machine"])],
+                tally(1, 0, 0, (0, 0))
+            ),
+            "{note}, and something left out"
+        );
+    }
     assert!(
         end(
             vec![],
@@ -2801,6 +2863,16 @@ fn an_end_that_says_more_than_success_holds_the_card() {
             tally(0, 1, 0, (0, 0))
         ),
         "nothing exported"
+    );
+    assert!(
+        end(
+            vec![],
+            vec![queue::Done::Failed {
+                message: "no".into()
+            }],
+            tally(0, 0, 1, (0, 0))
+        ),
+        "failed"
     );
     // A set of two, on its count.
     let two = || vec![0, 1];

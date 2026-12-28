@@ -5177,8 +5177,8 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
             // keywords over it.
             let shape = |turn| crate::panel::browser::header_shape(&path, turn);
             sidecar.settle_shape(shape);
-            // Mapped, as the shape is: this is the window's thread, and
-            // `orientation_path` can fall back to reading a raw whole.
+            // At once, as the shape is: this is the window's thread, and
+            // `orientation_path` waits its turn.
             let camera = || {
                 greycard_core::decode::stance_path(&path)
                     .inspect_err(|e| tracing::warn!("{}: orientation: {e}", file_name(&path)))

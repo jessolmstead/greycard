@@ -15,6 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
+use greycard_engine::settings::MOST_FILE;
 use serde::{Deserialize, Serialize};
 
 pub(crate) use greycard_engine::settings::Shared;
@@ -1329,7 +1330,8 @@ pub fn install_id() -> Option<String> {
 /// waits a moment for the other's write before taking it.
 fn install_id_at(file: &Path) -> Option<String> {
     let read = || {
-        let text = std::fs::read_to_string(file).ok()?;
+        let bytes = greycard_core::fs::read_regular(file, MOST_FILE).ok()?;
+        let text = String::from_utf8(bytes).ok()?;
         let id = text.trim();
         (id.len() == 16 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| id.to_string())
     };
@@ -1511,7 +1513,7 @@ impl Settings {
     /// parse is moved aside as `.json.bad` (`aside`), over an older
     /// one, so no write of this run's can put a typo out of reach.
     fn read(path: &std::path::Path, aside: bool) -> (Self, Found) {
-        let bytes = match std::fs::read(path) {
+        let bytes = match greycard_core::fs::read_regular(path, MOST_FILE) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Default::default(),
             Err(e) => {
@@ -1672,6 +1674,19 @@ mod tests {
         mine.save_to(&link);
         assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
         assert_eq!(Settings::load_from(&real), mine);
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pipe in the settings' place is the defaults at once, and stays:
+    /// nothing is written over a file that was not read.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_the_settings_place_is_refused() {
+        let dir = crate::testing::scratch_dir("settings-pipe");
+        let (file, path) = (dir.join("settings.json"), dir.join("settings.json"));
+        let read = move || Settings::load_from(&path) == Settings::default();
+        assert!(greycard_core::testing::read_of_a_pipe(&file, read));
+        assert!(file.symlink_metadata().is_ok());
         crate::testing::remove_dir_retry(&dir);
     }
 

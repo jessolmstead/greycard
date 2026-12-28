@@ -553,7 +553,7 @@ fn an_offline_frame_is_culled_from_its_local_preview_and_its_file_is_not_read() 
         st.window.write_sidecars = true;
         st.views.library.roots.add(&a).unwrap();
         st.views.library.roots.add(&b).unwrap();
-        recount(&mut st);
+        recount(&mut st, &app);
     }
     let away = dir.join("b-away");
     greycard_core::testing::rename_retry(&b, &away);
@@ -761,7 +761,7 @@ fn all_roots_lists_the_archives_copy_when_the_local_one_is_away() {
         st.views.library.roots.add(&a).unwrap();
         st.views.library.roots.add(&nas).unwrap();
         st.views.library.roots.set_archive(&nas, true);
-        recount(&mut st);
+        recount(&mut st, &app);
     }
     let listed = |state: &Rc<Shared>| {
         let mut files = state.borrow().files.clone();
@@ -843,7 +843,7 @@ fn an_offline_root_is_listed_dimmed_and_its_frames_left_alone() {
         st.window.write_sidecars = true;
         st.views.library.roots.add(&a).unwrap();
         st.views.library.roots.add(&b).unwrap();
-        recount(&mut st);
+        recount(&mut st, &app);
     }
     // b unplugged: the folder gone from the disk.
     let away = dir.join("b-away");

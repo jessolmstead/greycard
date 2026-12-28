@@ -1651,6 +1651,7 @@ pub(crate) fn open_raced(
         let weight = work(provider);
         let outcome = try_open(
             file,
+            remember.map(|r| r.model),
             level,
             provider,
             fixed,
@@ -2076,6 +2077,44 @@ fn winner_first(providers: &[Provider], winner: Provider) -> Vec<Provider> {
 /// Core ML fuses the pair itself from the weight file.
 pub const CORE_ML_UNFUSED: &str = "MatMulAddFusion";
 
+/// The graph optimizer kept off Subject on the CPU of an ARM64 machine
+/// that is not a Mac. ONNX Runtime's `GeluFusionL2` turns the Div, Erf,
+/// Add, Mul, and Mul of a GELU into one `com.microsoft.Gelu`, at fp16 as
+/// at fp32, and the CPU has that op at fp32 alone (`gelu_fusion.cc` and
+/// `gelu.cc`, 1.28; fixed in 1.31, microsoft/onnxruntime#32386), so the
+/// session fails to build. Only there: the CPU's fp16 kernels for the
+/// five ops are built for ARM64 other than Apple's, and elsewhere no
+/// provider has taken them when the fusion looks, so it passes them by.
+/// The name is the optimizer's own; ONNX Runtime ignores one it does
+/// not know. Goes when ONNX Runtime 1.31 comes in.
+const FP16_GELU_UNFUSED: &str = "GeluFusionL2";
+
+/// The models whose files hold fp16 GELUs written out with Erf, of
+/// those offered on the CPU. People's fp16 encoder has the standard
+/// `Gelu` op, which the CPU has at fp16 on ARM64, and the remove's UNet,
+/// which has them, is not offered without WebGPU.
+const FP16_ERF_GELUS: [&str; 2] = [
+    crate::registry::SUBJECT.id,
+    crate::registry::SUBJECT_WEBGPU.id,
+];
+
+/// Whether this build's ONNX Runtime can have fp16 kernels on the CPU:
+/// ARM64 but Apple's.
+const CPU_HAS_FP16: bool = cfg!(all(target_arch = "aarch64", not(target_vendor = "apple")));
+
+/// The graph optimizer kept off a session of `model` (its registry id,
+/// where it has one) on `provider`, if any; `cpu_has_fp16` is
+/// [`CPU_HAS_FP16`], handed in for the tests.
+fn unfused(provider: Provider, model: Option<&str>, cpu_has_fp16: bool) -> Option<&'static str> {
+    match provider {
+        Provider::CoreMl => Some(CORE_ML_UNFUSED),
+        Provider::Cpu if cpu_has_fp16 && model.is_some_and(|m| FP16_ERF_GELUS.contains(&m)) => {
+            Some(FP16_GELU_UNFUSED)
+        }
+        _ => None,
+    }
+}
+
 /// The CPU's provider, without ONNX Runtime's arena. With it, each
 /// session kept its largest run's working memory after the run, for as
 /// long as the session lived: an export of 26 frames with no GPU, the
@@ -2092,9 +2131,11 @@ fn cpu_ep() -> ort::ep::CPU {
 /// A session on `provider`, warmed up unless `skip_warm`, and with
 /// `timed` the seconds of a second warm run: the first pays for
 /// compiling shaders or a Core ML specialization, which a tile does
-/// not.
+/// not. `model` is the registry's id for the file, where it has one.
+#[allow(clippy::too_many_arguments)]
 fn try_open(
     path: &Path,
+    model: Option<&str>,
     level: GraphOptimizationLevel,
     provider: Provider,
     fixed: &[(&str, i64)],
@@ -2114,7 +2155,7 @@ fn try_open(
     // Built and warmed in its turn on the device: a failure drops the
     // session in it too.
     let session = Gated::open(provider, || {
-        let build = || build_session(path, level, provider, fixed, &weights);
+        let build = || build_session(path, model, level, provider, fixed, &weights);
         let mut session = if provider == Provider::WebGpu {
             build_on_webgpu(path, build)?
         } else {
@@ -2183,6 +2224,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test, sessions made on this thread are built as on a
+    /// CPU with fp16 kernels ([`CPU_HAS_FP16`]).
+    static CPU_FP16_BY_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The optimizer kept off the last session made on this thread.
+    static UNFUSED_LAST: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// A session on `provider`, `weights` handed to ONNX Runtime in memory
 /// where there are any. ONNX Runtime does not fall back to reading a
 /// file once a table is given: every external file the graph names
@@ -2198,6 +2249,7 @@ thread_local! {
 /// itself fails both builds and is recorded as failing once.
 fn build_session(
     path: &Path,
+    model: Option<&str>,
     level: GraphOptimizationLevel,
     provider: Provider,
     fixed: &[(&str, i64)],
@@ -2213,8 +2265,14 @@ fn build_session(
         level
     };
     let mut options = Session::builder()?.with_optimization_level(level)?;
-    if provider == Provider::CoreMl {
-        options = options.with_disabled_optimizers(CORE_ML_UNFUSED)?;
+    let cpu_has_fp16 = CPU_HAS_FP16;
+    #[cfg(test)]
+    let cpu_has_fp16 = cpu_has_fp16 || CPU_FP16_BY_TEST.get();
+    let unfused = unfused(provider, model, cpu_has_fp16);
+    #[cfg(test)]
+    UNFUSED_LAST.set(unfused);
+    if let Some(optimizer) = unfused {
+        options = options.with_disabled_optimizers(optimizer)?;
     }
     if provider.takes_fixed() {
         for &(name, size) in fixed {
@@ -2761,6 +2819,7 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/external/named/add.onnx");
         let mut session = build_session(
             &model,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::Cpu,
             &[],
@@ -2769,6 +2828,133 @@ mod tests {
         .unwrap();
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
+    }
+
+    /// GELU fusion is kept off Subject's two files on the CPU where it
+    /// has fp16 kernels, and nothing else changes: every other session
+    /// has the optimizers it had, Core ML's own among them.
+    #[test]
+    fn gelu_fusion_is_off_for_subject_on_an_arm_cpu_alone() {
+        use crate::registry::{MODELS, SUBJECT, SUBJECT_WEBGPU};
+        let subject = [SUBJECT.id, SUBJECT_WEBGPU.id];
+        let models = MODELS.iter().map(|m| Some(m.id)).chain([None]);
+        for model in models {
+            for provider in [
+                Provider::Cuda,
+                Provider::CoreMl,
+                Provider::Npu,
+                Provider::WebGpu,
+                Provider::Cpu,
+            ] {
+                for cpu_has_fp16 in [false, true] {
+                    let is_subject = model.is_some_and(|m| subject.contains(&m));
+                    let expected = match provider {
+                        Provider::CoreMl => Some("MatMulAddFusion"),
+                        Provider::Cpu if cpu_has_fp16 && is_subject => Some("GeluFusionL2"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        unfused(provider, model, cpu_has_fp16),
+                        expected,
+                        "{model:?} on {} (fp16 on the CPU: {cpu_has_fp16})",
+                        provider.name()
+                    );
+                }
+            }
+        }
+        for id in subject {
+            assert!(MODELS.iter().any(|m| m.id == id), "{id} is a model");
+        }
+        assert_eq!(
+            CPU_HAS_FP16,
+            cfg!(any(
+                all(windows, target_arch = "aarch64"),
+                all(target_os = "linux", target_arch = "aarch64"),
+            ))
+        );
+    }
+
+    /// ONNX Runtime knows the optimizer by the name we give it (it says
+    /// nothing of one it does not): the fp32 fixture's Erf GELU, which
+    /// it fuses left alone, stays as written with the name disabled.
+    #[test]
+    fn gelu_fusion_goes_by_the_name_we_turn_off() {
+        if let Err(why) = init() {
+            absent_in_test(why);
+            return;
+        }
+        let scratch = greycard_core::testing::Scratch::new("gelu-fusion");
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erf-gelu-fp32.onnx");
+        // Whether the graph ONNX Runtime ran holds a Gelu, and an Erf.
+        let ran = |name: &str, optimizer: Option<&str>| {
+            let written = scratch.path().join(name);
+            let mut options = Session::builder()
+                .unwrap()
+                .with_optimization_level(GraphOptimizationLevel::Level3)
+                .unwrap()
+                .with_optimized_model_path(&written)
+                .unwrap();
+            if let Some(optimizer) = optimizer {
+                options = options.with_disabled_optimizers(optimizer).unwrap();
+            }
+            drop(options.commit_from_file(&model).unwrap());
+            let graph = std::fs::read(&written).unwrap();
+            let holds = |op: &[u8]| graph.windows(op.len()).any(|w| w == op);
+            (holds(b"Gelu"), holds(b"Erf"))
+        };
+        assert_eq!(ran("fused.onnx", None), (true, false));
+        assert_eq!(
+            ran("unfused.onnx", Some(FP16_GELU_UNFUSED)),
+            (false, true),
+            "{FP16_GELU_UNFUSED} turned nothing off"
+        );
+    }
+
+    /// Opened as Subject is, by its id through [`open`], an fp16 Erf
+    /// GELU gets the fusion turned off where the CPU has fp16 kernels,
+    /// and answers. On ARM64 Linux and Windows it is the graph ONNX
+    /// Runtime 1.28 should refuse otherwise; elsewhere the test says the
+    /// CPU has them, to follow the id to the session, and the graph
+    /// opens either way.
+    #[test]
+    fn an_fp16_erf_gelu_opens_on_the_cpu_as_subject() {
+        if let Err(why) = init() {
+            absent_in_test(why);
+            return;
+        }
+        let scratch = greycard_core::testing::Scratch::new("gelu-as-subject");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erf-gelu-fp16.onnx");
+        let opened = |model: &str| {
+            let remember = Remembered {
+                store_root: scratch.path(),
+                model,
+                hash: "erf-gelu-fp16",
+            };
+            CPU_FP16_BY_TEST.set(true);
+            let loaded = open(
+                &path,
+                GraphOptimizationLevel::Level3,
+                &[Provider::Cpu],
+                Some(remember),
+                |_| Ok(()),
+            );
+            CPU_FP16_BY_TEST.set(false);
+            (loaded, UNFUSED_LAST.take())
+        };
+        let (loaded, unfused) = opened(crate::registry::SUBJECT.id);
+        assert_eq!(unfused, Some(FP16_GELU_UNFUSED), "the id was lost");
+        let mut loaded = loaded.unwrap();
+        let x = [-2.0f32, -1.0, 0.0, 1.0].map(half::f16::from_f32).to_vec();
+        let x = ort::value::Tensor::from_array(([1usize, 4], x)).unwrap();
+        let outputs = loaded.session.run(ort::inputs!["x" => x]).unwrap();
+        let (_, y) = outputs["y"].try_extract_tensor::<half::f16>().unwrap();
+        assert_eq!(y.len(), 4);
+        // 2 * GELU of -1, 0, 1, and 2.
+        for (y, expected) in y.iter().zip([-0.31731f32, 0.0, 1.68269, 3.90900]) {
+            assert!((y.to_f32() - expected).abs() < 5e-3, "{y} for {expected}");
+        }
+        // Another model's session keeps the fusion.
+        assert_eq!(opened(crate::registry::DEPTH.id).1, None);
     }
 
     /// A build with the table that fails on WebGPU, and the fallback
@@ -2794,6 +2980,7 @@ mod tests {
         let none = ExternalWeights::default();
         let Ok(mut first) = build_session(
             &named,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
@@ -2807,6 +2994,7 @@ mod tests {
         // built again from the files.
         let mut fallback = build_session(
             &unoffered,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
@@ -2818,6 +3006,7 @@ mod tests {
         assert_eq!(add(&mut fallback), [11.0, 22.0, 33.0, 44.0]);
         let mut later = build_session(
             &named,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
@@ -2852,6 +3041,7 @@ mod tests {
             assert!(!weights.files().is_empty(), "{case}: something to offer");
             let mut session = build_session(
                 &model,
+                None,
                 GraphOptimizationLevel::Level1,
                 Provider::Cpu,
                 &[],
@@ -2870,6 +3060,7 @@ mod tests {
         let model = fixtures.join("named").join("add.onnx");
         let mut session = build_session(
             &model,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::Cpu,
             &[],

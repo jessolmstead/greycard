@@ -1007,7 +1007,8 @@ fn auto_picture(
 /// The Light section's Auto: the Light section's exposure and its four
 /// tone sliders set from the open frame's own histogram
 /// ([`greycard_edit::auto`]), read off the same grid of the developed
-/// picture the Auto white balance reads, so nothing is developed again.
+/// picture the Auto white balance reads, so nothing is developed again;
+/// under a film, off the scene it printed ([`finish::BeforeFilm`]).
 /// One step of the history, under the button's name; only those five
 /// sliders change, and pressing it again changes nothing. A raw's
 /// develop only, and only once it is up: a miss is logged, not said.
@@ -1030,29 +1031,44 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
         tracing::info!("auto light: the open frame's develop is not up yet");
         return;
     }
-    let kind = drawn_kind(st);
-    if !kind.is_scene() {
-        tracing::info!("auto light: not a raw");
-        return;
-    }
-    let Some((grid, _)) = auto_white_grid(st) else {
-        tracing::info!("auto light: the picture could not be read");
-        return;
-    };
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
-    let kind = kind.lifted(&edit);
-    let baseline = kind.baseline(&edit.light);
-    let headroom = kind.auto_headroom(&st.develop.drawn_guide);
-    let histogram = greycard_edit::auto::Histogram::of_pixels(&grid);
-    let set = greycard_edit::auto::auto_light_kept(&histogram, baseline, headroom);
-    tracing::info!(
-        "auto light: middle {:+.2}, 0.5/50/99.5% {:+.2} {:+.2} {:+.2} stops, baseline {baseline:.2}, headroom {:.2}: {set:?}",
-        histogram.trimmed_mean(0.1, 0.9),
-        histogram.quantile(0.005),
-        histogram.quantile(0.5),
-        histogram.quantile(0.995),
-        kind.headroom(),
-    );
+    let set = match drawn_kind(st) {
+        kind @ finish::Source::Scene(_) => {
+            let Some((grid, _)) = auto_white_grid(st) else {
+                tracing::info!("auto light: the picture could not be read");
+                return;
+            };
+            let kind = kind.lifted(&edit);
+            let baseline = kind.baseline(&edit.light);
+            let headroom = kind.auto_headroom(&st.develop.drawn_guide);
+            let histogram = greycard_edit::auto::Histogram::of_pixels(&grid);
+            let set = greycard_edit::auto::auto_light_kept(&histogram, baseline, headroom);
+            tracing::info!(
+                "auto light: middle {:+.2}, 0.5/50/99.5% {:+.2} {:+.2} {:+.2} stops, baseline {baseline:.2}, headroom {:.2}: {set:?}",
+                histogram.trimmed_mean(0.1, 0.9),
+                histogram.quantile(0.005),
+                histogram.quantile(0.5),
+                histogram.quantile(0.995),
+                kind.headroom(),
+            );
+            set
+        }
+        // What is drawn is the print: Auto reads the scene it was made
+        // of, which came with it.
+        finish::Source::Film(print) => {
+            let before = st.develop.drawn_guide.before_film.as_ref();
+            let Some(set) = before.and_then(|b| b.auto_light(print, &edit)) else {
+                tracing::info!("auto light: no raw's scene under the film");
+                return;
+            };
+            tracing::info!("auto light: over a film's print: {set:?}");
+            set
+        }
+        finish::Source::Display => {
+            tracing::info!("auto light: not a raw");
+            return;
+        }
+    };
     let mut auto = edit.clone();
     auto.light = set.applied(&edit.light);
     if auto == edit {

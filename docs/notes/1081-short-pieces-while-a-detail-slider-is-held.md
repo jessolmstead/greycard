@@ -23,6 +23,10 @@ Sharpen drag was 362 to 517 ms.
   each piece took in the window's own frames, so a slow frame made the
   next piece shorter, and the one after shorter still: a develop of
   0.1 s grew to over a second under a heavy window.
+  A held run as a whole may still mend the rate down, where it ran
+  quicker than the rate said; it never raises it (`mended`, in
+  `pace.rs`). A test that allowed no change at all failed on a busy
+  CI runner, and now checks that promise.
 - Clarity and Texture at fit are paced the same way. The denoise and
   the defringe always run short while held: each takes well over
   33 ms on the cards we have.

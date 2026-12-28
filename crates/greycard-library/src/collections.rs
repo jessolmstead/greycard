@@ -472,15 +472,26 @@ impl Smart {
 /// A hash of a file's contents.
 pub type Stamp = blake3::Hash;
 
+/// The largest collection's or stack's file read: about two million
+/// frames in one.
+const MOST_FILE: u64 = 512 << 20;
+
+/// The bytes of a collection's or a stack's file, a regular one of at
+/// most [`MOST_FILE`]. One refused is an error as a damaged one is, and
+/// left as it is.
+pub(crate) fn bytes_of(path: &Path) -> std::io::Result<Vec<u8>> {
+    greycard_core::fs::read_regular(path, MOST_FILE)
+}
+
 /// The hash of the file at `path`, none when it cannot be read.
 pub fn stamp_of(path: &Path) -> Option<Stamp> {
-    let bytes = std::fs::read(path).ok()?;
+    let bytes = bytes_of(path).ok()?;
     Some(blake3::hash(&bytes))
 }
 
 /// A collection's file read, whatever its shape says.
 pub fn read_collection(path: &Path) -> Result<CollectionFile, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = bytes_of(path).map_err(|e| e.to_string())?;
     serde_json::from_slice::<CollectionFile>(&bytes).map_err(|e| e.to_string())
 }
 
@@ -544,7 +555,7 @@ pub fn read_folder(dir: &Path, up_to: u32) -> Folder {
         let Some(file) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let read = || std::fs::read(&path);
+        let read = || bytes_of(&path);
         if let Some(id) = file.strip_suffix(SMART_END) {
             match read()
                 .map_err(|e| e.to_string())
@@ -621,7 +632,7 @@ pub fn read_recent(dir: &Path) -> Vec<String> {
     // The file is ours and small; a damaged one is read no further
     // than this, and no further than the ids wanted.
     const MOST: u64 = 64 * 1024;
-    let Ok(file) = std::fs::File::open(dir.join(RECENT_FILE)) else {
+    let Ok(file) = greycard_core::fs::open_regular(&dir.join(RECENT_FILE)) else {
         return Vec::new();
     };
     let mut bytes = Vec::new();
@@ -758,5 +769,25 @@ mod tests {
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(5), "{took:?}");
         assert_eq!(c.refs.len(), 50_000);
+    }
+
+    /// A pipe in the place of a collection's file, or a file past the size
+    /// one is read to, is refused at once and left where it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_no_collection_is_refused() {
+        let dir = crate::index::tests::scratch("refused");
+        let (file, folder) = (file_of(&dir, "a", false), dir.to_path_buf());
+        let (read, whole) = greycard_core::testing::read_of_a_pipe(&file, move || {
+            let read = read_collection(&file_of(&folder, "a", false));
+            (read.is_err(), read_folder(&folder, VERSION))
+        });
+        assert!(read && whole.list.is_empty() && whole.stamps.is_empty());
+        let large = file_of(&dir, "b", true);
+        let made = std::fs::File::create(&large).unwrap();
+        made.set_len(MOST_FILE + 1).unwrap();
+        assert!(stamp_of(&large).is_none());
+        assert!(large.exists() && file.symlink_metadata().is_ok());
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 }

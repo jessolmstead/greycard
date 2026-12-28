@@ -17,7 +17,8 @@
 //! keeps the retouch's patched picture when it has one, so the fills
 //! are not made again ([`crate::walk::Kept::shelve`]). The learned
 //! denoiser's pair the base was blended from, two pictures the size of
-//! the base, goes with it while the shelf has room, and is the first
+//! the base, goes with it while the shelf has room (not where the
+//! frame was left with its denoiser off), and is the first
 //! thing let go when it has not, the oldest frame's first, before any
 //! base: a move of the strength after a return without it makes the
 //! pair again, from the denoiser's answer in its disk cache while that
@@ -526,6 +527,49 @@ impl Shelf {
         gone
     }
 
+    /// Whether a learned pair of `pair` bytes may stay with the open
+    /// frame of `pixels` while its denoiser is off: only in what the
+    /// machine has over everything it may be asked for, the frame and
+    /// the room beside it ([`COST`]), a neighbor's base made under the
+    /// learned denoiser, what a model holds, and the shelf's whole
+    /// budget. So the pair is the first thing let go when memory is
+    /// short, and never costs a neighbor its base. As on the shelf, none
+    /// stays where the machine's memory is not known, and a budget given
+    /// by a setting asks nothing of the machine.
+    pub(super) fn has_room_for_rested(&self, pair: u64, pixels: u64, gpu: Gpu, uses: Uses) -> bool {
+        let Some(machine) = self.machine else {
+            return self.cap != Budget::One;
+        };
+        let Budget::Bytes(budget) = self.budget else {
+            return false;
+        };
+        let (held, making) = COST.charged(pixels, gpu, uses);
+        let learned = pixels.saturating_mul(super::prefetch::LEARNED_MAKING);
+        [held, making, learned, self.beside, budget, pair]
+            .into_iter()
+            .fold(0u64, u64::saturating_add)
+            <= machine.allowance
+    }
+
+    /// What this shelf lets go of given to `let_go`, a test's.
+    #[cfg(test)]
+    pub(super) fn let_go_by_test(&mut self, let_go: LetGo<Gone>) {
+        self.let_go = let_go;
+    }
+
+    /// Let go of the learned pair `held`, the open frame, keeps while its
+    /// denoiser is off, freed where the shelf frees what a step lets go
+    /// of ([`LetGo`]), a little after this. Whether there was one. Not
+    /// for a caller that reads the memory free next, which drops it in
+    /// place.
+    pub(super) fn let_go_rested(&self, held: &mut FrameKept) -> bool {
+        let Some(pair) = held.kept.drop_rested_pair() else {
+            return false;
+        };
+        self.let_go.give(Gone::Pair(pair));
+        true
+    }
+
     /// Room on the machine for a base of `bytes` of the file `file`,
     /// made at a cost of `making`, beside the open frame (as the last
     /// sizing counted it) and the shelf. Where there is not, the bases
@@ -720,6 +764,8 @@ impl Shelf {
             self.let_go.give(Gone::Held(Box::new(held)));
             return false;
         }
+        // Freed off the worker, before the shelve would free it here.
+        self.let_go_rested(&mut held);
         held.kept.shelve();
         held.planes = None;
         held.printed = None;
@@ -1980,6 +2026,63 @@ mod tests {
         let mut one_base = Shelf::new(Budget::One);
         one_base.put(file("c"), paired(0.5), false);
         assert_eq!(one_base.pairs(), 0);
+    }
+
+    /// A frame left with its denoiser off goes on the shelf without the
+    /// pair it kept for the switch back on, however much room there is.
+    #[test]
+    fn a_frame_left_with_its_denoiser_off_leaves_its_pair() {
+        let input = crate::walk::Input::Raw(raw(32, 24));
+        let on = learned(0.5);
+        let mut off = on.clone();
+        off.noise.enabled = false;
+        let mut b = cpu_points(FrameKept::walked_with(&input, &on, 0, &mut Network));
+        let (steps, plan) = window_steps(&off, &b.facts_at(0), None, false);
+        crate::walk::walk(
+            &steps,
+            &plan,
+            &input,
+            &mut b.kept,
+            &mut Network,
+            &mut None,
+            &crate::walk::NoHold,
+        )
+        .expect("the walk");
+        b.edit = off.clone();
+        assert!(b.kept.rested_pair_bytes() > 0);
+        let mut shelf = Shelf::new(Budget::Bytes(1 << 30));
+        assert!(shelf.put(file("a"), b, false));
+        assert_eq!(shelf.pairs(), 0);
+        let b = shelf
+            .take(&file("a"), &off, 0, (true, false), None)
+            .expect("its base");
+        assert!(!b.kept.holds(Keep::Pair));
+    }
+
+    /// The pair of an open frame whose denoiser is off stays only in
+    /// what the machine has over the frame, what is made beside it, and
+    /// the shelf's whole budget: a 45 MP frame's on 16 GB with a card,
+    /// not on 8 GB nor beside what a model holds, and none where the
+    /// memory is not known.
+    #[test]
+    fn a_resting_pair_stays_only_in_room_nothing_else_may_ask_for() {
+        const G: u64 = 1 << 30;
+        let pixels = 45_000_000;
+        let pair = pixels * 24;
+        let stays = |ram: u64, gpu: Gpu, beside: u64| {
+            let mut shelf = Shelf::on(Budget::of(ram), Machine::of(ram));
+            shelf.size_for(pixels, gpu, Uses::NONE);
+            shelf.set_beside(beside);
+            shelf.has_room_for_rested(pair, pixels, gpu, Uses::NONE)
+        };
+        assert!(stays(16 * G, Gpu::Discrete, 0));
+        assert!(!stays(16 * G, Gpu::Discrete, 4 * G));
+        assert!(!stays(8 * G, Gpu::Discrete, 0));
+        assert!(!stays(16 * G, Gpu::Unified, 0));
+        assert!(stays(32 * G, Gpu::Unified, 0));
+        let asks = |cap| Shelf::new(cap).has_room_for_rested(pair, pixels, Gpu::None, Uses::NONE);
+        assert!(!asks(Budget::One));
+        assert!(asks(Budget::Bytes(0)));
     }
 
     /// Whether the frame of `name` holds its learned pair on `shelf`.

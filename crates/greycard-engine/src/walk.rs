@@ -37,7 +37,7 @@ use greycard_edit::retouch::{Patch, Retouch};
 use greycard_edit::{DetailWants, WhiteShift};
 use greycard_gpu::wgpu;
 use greycard_render::detail::DetailPlanes;
-use greycard_render::finish::{Guide, Source, guide_plane};
+use greycard_render::finish::{BeforeFilm, Guide, Source, guide_plane};
 
 use crate::highlight_fill::{Filled, KeptFill, StandIn};
 use crate::stages::{Delta, Facts, Fills, Keep, Masks, Purpose, Stage, Step, Steps, Tap, quarters};
@@ -449,6 +449,10 @@ pub struct Patched<'a> {
     pub shown: Option<&'a crate::shown::Shown>,
 }
 
+/// The tiling a learned denoiser runs at and what on, as its disk cache
+/// keys its answers; none where neither is known.
+pub type DenoisedBy = Option<(greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs)>;
+
 /// The models a walk runs, lent by whoever holds them.
 pub trait Models {
     /// Whether the learned denoiser `model` is to be had, and why not
@@ -477,6 +481,13 @@ pub trait Models {
         _stop: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, NoLearned> {
         self.denoise(model, frame, prepared)
+    }
+
+    /// What the learned denoiser `model` would run by now: a pair kept
+    /// while the denoiser was off serves again only where that is what
+    /// it was made by. None where nothing says, as for a test's.
+    fn denoises_by(&mut self, _model: &'static greycard_ai::Model) -> DenoisedBy {
+        None
     }
 
     /// The steps of the last [`Models::denoise_until`] and their
@@ -854,6 +865,12 @@ struct Point {
     /// retouch.
     retouch: Option<Applied>,
     ran: Ran,
+    /// A learned pair's: what its network ran by
+    /// ([`Models::denoises_by`]).
+    by: DenoisedBy,
+    /// A learned pair kept through a walk with the learned denoiser off
+    /// ([`Kept::rests_at`]).
+    rested: bool,
 }
 
 /// The learned denoiser's pair [`Kept::drop_pair`] let go: its pictures
@@ -1116,6 +1133,9 @@ impl Kept {
             .filter_map(|(i, p)| {
                 let (at, map) = align(&p.steps, &steps.steps)?;
                 let serves = Self::point_serves(p, steps, plan, at, &map)
+                    && (!p.rested
+                        || learned_of(&p.steps)
+                            .is_some_and(|model| models.denoises_by(model) == p.by))
                     && match (&p.retouch, &p.buf) {
                         (Some(a), KeptBuf::Working(image)) if !a.unmade.is_empty() => {
                             models.shown(a.shown.as_ref());
@@ -1131,13 +1151,109 @@ impl Kept {
             .points
             .iter()
             .enumerate()
-            .map(|(i, p)| i == best || align(&p.steps, &steps.steps).is_some_and(|(a, _)| a <= at))
+            .map(|(i, p)| {
+                i == best
+                    || align(&p.steps, &steps.steps).is_some_and(|(a, _)| a <= at)
+                    || Self::rests_at(p, steps).is_some()
+            })
             .collect();
         let index = keep[..best].iter().filter(|k| **k).count();
         let mut flags = keep.into_iter();
         self.points.retain(|_| flags.next().unwrap_or(false));
+        self.mark_rested(steps);
         self.drop_orphaned_upload();
         Some(index)
+    }
+
+    /// Where a walk of `steps`, which runs no learned denoiser, meets
+    /// point `p`, a learned pair of the very list `steps` is with the
+    /// denoiser on: the index in `steps` past the move into the working
+    /// space, and the index there of each of `p`'s steps ([`align`]).
+    /// None for any other point and any other list. Nor where a
+    /// highlight fill reads the clipped cells: it is made on the
+    /// network's picture, and its rounds hold as few pictures as they
+    /// can.
+    fn rests_at(p: &Point, steps: &Steps) -> Option<(usize, Vec<Option<usize>>)> {
+        if p.keep != Keep::Pair || learned_of(&steps.steps).is_some() {
+            return None;
+        }
+        let made = undenoised(&p.steps);
+        if made
+            .iter()
+            .any(|s| matches!(s, Step::Op(Stage::Prepare(p)) if p.settings.clip_codes))
+        {
+            return None;
+        }
+        align(&made, &undenoised(&steps.steps))
+    }
+
+    /// The learned pair marked as resting through a walk of `steps`, or
+    /// as in use by one.
+    fn mark_rested(&mut self, steps: &Steps) {
+        let off = learned_of(&steps.steps).is_none();
+        for p in self.points.iter_mut().filter(|p| p.keep == Keep::Pair) {
+            p.rested = off;
+        }
+    }
+
+    /// The start of a walk of `steps` under `plan` with the learned
+    /// denoiser off from the plain half of the pair resting here, which
+    /// is that walk's own picture after its move into the working space,
+    /// to the bit: the same demosaic of the same mosaic, moved by the
+    /// same code. Only where every step ran where `plan` puts it, so
+    /// neither a device's demosaic stands in for the CPU's nor the
+    /// CPU's for a device's; and, with a CA correction, only where the
+    /// walk measures the noise too, which X-Trans's reads.
+    fn start_from_plain(
+        &self,
+        steps: &Steps,
+        plan: &[Place],
+    ) -> Option<(usize, Carried, Vec<Place>)> {
+        let (p, (at, map)) = self
+            .points
+            .iter()
+            .find_map(|p| Some((p, Self::rests_at(p, steps)?)))?;
+        let KeptBuf::Pair { plain, .. } = &p.buf else {
+            return None;
+        };
+        let mut places = vec![Place::Cpu; at];
+        for (place, j) in p.places.iter().zip(&map) {
+            if let Some(j) = *j {
+                if plan.get(j) != Some(place) {
+                    return None;
+                }
+                places[j] = *place;
+            }
+        }
+        let settings = settings_of(steps);
+        let ran = steps.ops().find_map(|s| match s {
+            Stage::Demosaic(ran, _) => Some(*ran),
+            _ => None,
+        })?;
+        let measures = core_develop::wants_noise(&DevelopSettings {
+            demosaic: ran,
+            ..settings.clone()
+        });
+        if !measures && steps.ops().any(|s| matches!(s, Stage::Ca(_))) {
+            return None;
+        }
+        Some((
+            at,
+            Carried {
+                buf: Buf::Working(plain.clone()),
+                meta: Meta {
+                    // The network is the pair's demosaic, so the pair
+                    // says nothing of the one the edit chose.
+                    gave_way: demosaic_gave_way(ran, settings.demosaic),
+                    ..p.meta.clone()
+                },
+                taps: p.taps.clone(),
+                retouch: None,
+                ran: p.ran.clone(),
+                settings,
+            },
+            places,
+        ))
     }
 
     /// Whether point `p`, whose steps make the start of `steps`' picture
@@ -1319,11 +1435,12 @@ impl Kept {
     /// the masks' bands, which are made again beside the develop and
     /// cost as much as the base. The pair is two pictures the size of
     /// the base, kept only while the shelf has room for it
-    /// ([`Kept::drop_pair`]).
+    /// ([`Kept::drop_pair`]), and never for a frame whose denoiser is
+    /// off.
     pub fn shelve(&mut self) {
         self.forget_device();
         self.points
-            .retain(|p| matches!(p.keep, Keep::Pair | Keep::Base | Keep::Patched));
+            .retain(|p| matches!(p.keep, Keep::Pair | Keep::Base | Keep::Patched) && !p.rested);
         self.planes = None;
         self.sharpen = None;
         self.mask_picture = None;
@@ -1350,6 +1467,27 @@ impl Kept {
         self.points = rest;
         self.drop_orphaned_upload();
         DroppedPair(pair)
+    }
+
+    /// The bytes of the learned pair kept while the denoiser is off
+    /// ([`Kept::drop_rested_pair`]): none where it is on, or no pair is
+    /// kept.
+    pub fn rested_pair_bytes(&self) -> u64 {
+        if self.points.iter().any(|p| p.rested) {
+            self.pair_bytes()
+        } else {
+            0
+        }
+    }
+
+    /// Let go of the learned pair where the denoiser is off, as
+    /// [`Kept::drop_pair`] does: turning it on makes the pair again.
+    /// None where it is on, or no pair is kept.
+    pub fn drop_rested_pair(&mut self) -> Option<DroppedPair> {
+        self.points
+            .iter()
+            .any(|p| p.rested)
+            .then(|| self.drop_pair())
     }
 
     /// The bytes [`Kept::drop_pair`] would let go: the pair's pictures
@@ -1635,6 +1773,61 @@ impl Kept {
                 })
         })
     }
+}
+
+/// The learned denoiser `steps` run, if they do.
+fn learned_of(steps: &[Step]) -> Option<&'static greycard_ai::Model> {
+    steps.iter().find_map(|s| match s {
+        Step::Op(Stage::Learned(model)) => Some(*model),
+        _ => None,
+    })
+}
+
+/// `steps` with the learned denoiser taken out as the engine's own path
+/// stands in for it ([`Steps::without_learned`]), the prepare's demosaic
+/// the one that runs: an X-Trans list names it there only under the
+/// denoiser.
+fn undenoised(steps: &[Step]) -> Vec<Step> {
+    let mut out = Steps {
+        steps: steps.to_vec(),
+        skipped: Vec::new(),
+    }
+    .without_learned()
+    .steps;
+    let ran = out.iter().find_map(|s| match s {
+        Step::Op(Stage::Demosaic(ran, _)) => Some(*ran),
+        _ => None,
+    });
+    for s in &mut out {
+        if let (Step::Op(Stage::Prepare(p)), Some(ran)) = (s, ran) {
+            p.settings.demosaic = ran;
+        }
+    }
+    out
+}
+
+/// The settings `steps`' prepare was given; the default without one.
+fn settings_of(steps: &Steps) -> DevelopSettings {
+    steps
+        .ops()
+        .find_map(|s| match s {
+            Stage::Prepare(p) => Some(p.settings.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// What a mosaic's develop says where the demosaic that `ran` is not the
+/// one `asked` for, the engine's default aside, which is what an edit
+/// stores when nobody chose.
+fn demosaic_gave_way(ran: DemosaicMethod, asked: DemosaicMethod) -> Option<String> {
+    (ran != asked && asked != DemosaicMethod::default()).then(|| {
+        format!(
+            "the demosaic: {} is not one for this raw's mosaic; {} instead",
+            asked.name(),
+            ran.name()
+        )
+    })
 }
 
 /// The steps with every turn left out: what two lists that differ only
@@ -2276,13 +2469,7 @@ fn start(
                     _ => None,
                 });
         }
-        let settings = steps
-            .ops()
-            .find_map(|s| match s {
-                Stage::Prepare(p) => Some(p.settings.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
+        let settings = settings_of(steps);
         return Ok((
             at,
             Carried {
@@ -2299,9 +2486,20 @@ fn start(
     }
     // A fresh start: the lens blur's planes, and the picture they hold,
     // are no later point's, and would sit on the card through the walk
-    // to the base.
-    kept.points.clear();
+    // to the base. A learned pair whose denoiser this list has off, and
+    // nothing before it changed, rests here for the switch back on, but
+    // only where its plain half is this walk's start: a walk from the
+    // decode needs the room itself, and most of all where the device's
+    // demosaic gave way for want of it.
     kept.blurred = None;
+    let plain = kept.start_from_plain(steps, plan);
+    kept.points
+        .retain(|p| plain.is_some() && Kept::rests_at(p, steps).is_some());
+    kept.mark_rested(steps);
+    if let Some((at, carried, places)) = plain {
+        log::debug!("the learned denoiser off: from the pair's plain demosaic");
+        return Ok((at, carried, Some(Keep::Pair), places));
+    }
     let (buf, meta) = match input {
         Input::Raw(frame) => (
             // Made by the prepare, which reads the frame itself.
@@ -2452,6 +2650,11 @@ fn attempt(
                     taps: st.taps.clone(),
                     retouch: st.retouch.clone(),
                     ran: Ran::of(&walked),
+                    by: match (keep, learned_of(&steps.steps)) {
+                        (Keep::Pair, Some(model)) => models.denoises_by(model),
+                        _ => None,
+                    },
+                    rested: false,
                 });
                 i += 1;
             }
@@ -3189,19 +3392,10 @@ fn cpu_op(
                 .or_else(|| greycard_core::color::profile_from_frame(frame).ok())
                 .map(Arc::new);
             st.meta.full = (prepared.width as u32, prepared.height as u32);
-            st.meta.gave_way = Some(prepared.demosaic)
-                .filter(|ran| {
-                    *ran != options.settings.demosaic
-                        && options.settings.demosaic != DemosaicMethod::default()
-                        && prepared.pattern.is_some()
-                })
-                .map(|ran| {
-                    format!(
-                        "the demosaic: {} is not one for this raw's mosaic; {} instead",
-                        options.settings.demosaic.name(),
-                        ran.name()
-                    )
-                });
+            st.meta.gave_way = prepared
+                .pattern
+                .as_ref()
+                .and_then(|_| demosaic_gave_way(prepared.demosaic, options.settings.demosaic));
             st.buf = Buf::Mosaic(prepared);
         }
         Stage::Ca(options) => {
@@ -3630,10 +3824,11 @@ fn cpu_op(
                 Some(_) => None,
             };
             let stage = quick.as_ref().unwrap_or(stage);
+            let before = BeforeFilm::of(&image, st.meta.source);
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
+                    place_on_print(st, &print, stage, before);
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -3657,14 +3852,21 @@ fn cpu_op(
 }
 
 /// The regions' plane under `stage`'s `print`, whose cells place a
-/// pixel in them ([`greycard_render::finish::Guide::over`]).
-fn place_on_print(st: &mut Carried, print: &WorkingImage, stage: &crate::film::FilmStage) {
+/// pixel in them ([`greycard_render::finish::Guide::over`]), and beside
+/// it the scene printed, which Auto reads.
+fn place_on_print(
+    st: &mut Carried,
+    print: &WorkingImage,
+    stage: &crate::film::FilmStage,
+    before: BeforeFilm,
+) {
     let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
     st.taps.guide = st.taps.guide.take().map(|g| {
-        Arc::new(match stage.reduced_by {
+        let over = match stage.reduced_by {
             1 => g.over(print),
             k => g.over_reduced(print, k as usize, full),
-        })
+        };
+        Arc::new(over.with_before_film(before))
     });
 }
 
@@ -3953,10 +4155,11 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             let mut let_go = |need, free| models.let_go_for_op(need, free);
+            let before = BeforeFilm::of(input, st.meta.source);
             match crate::film::apply_on_device(ctx, input, stage, &give_way, &mut let_go)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
+                    place_on_print(st, &print, stage, before);
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -4050,6 +4253,8 @@ fn device_run(
                     taps: st.taps.clone(),
                     retouch: st.retouch.clone(),
                     ran: Ran::of(walked),
+                    by: None,
+                    rested: false,
                 });
             }
             Step::Op(Stage::LocalContrast(options)) => {
@@ -4510,6 +4715,7 @@ mod tests {
     use crate::stages::{self, Purpose};
 
     mod fill_tests;
+    mod rested_tests;
 
     /// A small Bayer raw with edges and texture for every stage to
     /// bite on: a ramp, a bright disk, and a fine checker.
@@ -6314,7 +6520,14 @@ mod tests {
         let guide = before.taps.guide.clone().expect("a guide plane");
         // Placed on the print, whose own cells they are read among.
         let printed = after.taps.guide.clone().expect("a guide plane");
-        assert_eq!(*printed, guide.over(&picture(&after)));
+        // Beside them the scene printed, which Auto reads: it aims at it,
+        // not at the print of it.
+        let scene = BeforeFilm::of(&picture(&before), before.meta.source);
+        assert_eq!(
+            *printed,
+            guide.over(&picture(&after)).with_before_film(scene)
+        );
+        assert!(guide.before_film.is_none(), "no film, nothing before it");
         assert_eq!((&printed.data, printed.range), (&guide.data, guide.range));
         assert_ne!(printed.cells, guide.cells);
 
@@ -8689,7 +8902,7 @@ mod tests {
         };
         let input = match std::env::var_os("GREYCARD_PRINT_RAW") {
             Some(path) => Input::Raw(Arc::new(
-                greycard_core::decode::decode_path_unmapped(std::path::Path::new(&path))
+                greycard_core::decode::decode_path_in_turn(std::path::Path::new(&path))
                     .expect("the raw decodes"),
             )),
             None => Input::Raw(frame_of(640, 480, [1.0, 1.0])),

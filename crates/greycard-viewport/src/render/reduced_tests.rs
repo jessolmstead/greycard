@@ -602,6 +602,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
             hold: data.iter().map(|v| 0.1 + 0.5 * v.abs()).collect(),
             data,
             picture: None,
+            before_film: None,
         };
         let halves = Halves::from_image(&image, None);
         let made = |r: &mut Renderer| {
