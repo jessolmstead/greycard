@@ -3707,6 +3707,7 @@ export component App inherits Window {
     in-out property <string> export-size: "Full";
     /// The long edge typed for the Custom size, as typed.
     in-out property <string> export-custom: "1600";
+    in-out property <string> export-enlarge: "Off";
     /// The picture's size as an export writes it at Full: the frame
     /// after the crop, in pixels.
     in-out property <int> frame-width: 0;
@@ -3792,6 +3793,7 @@ export component App inherits Window {
     changed export-quality => { root.export-sheet-changed(); }
     changed export-size => { root.export-sheet-changed(); }
     changed export-custom => { root.export-sheet-changed(); }
+    changed export-enlarge => { root.export-sheet-changed(); }
     changed export-space => { root.export-sheet-changed(); }
     changed export-embed => { root.export-sheet-changed(); }
     changed export-sharpen => { root.export-sheet-changed(); }
@@ -10212,6 +10214,7 @@ export component App inherits Window {
         export-quality <=> root.export-quality;
         export-size <=> root.export-size;
         export-custom <=> root.export-custom;
+        export-enlarge <=> root.export-enlarge;
         frame-width <=> root.frame-width;
         frame-height <=> root.frame-height;
         custom-edge(a) => { return root.custom-edge(a); }

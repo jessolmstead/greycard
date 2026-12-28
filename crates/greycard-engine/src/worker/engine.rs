@@ -1703,11 +1703,7 @@ pub(super) fn run(
                     stepped,
                 } => {
                     let held = unwritten.held();
-                    let reserve = super::writer::reserve(
-                        unwritten.developed(),
-                        crate::memory::Gpu::of(gpu.as_ref()),
-                        crate::memory::Uses::of(&owed.edit),
-                    );
+                    let reserve = unwritten.next(crate::memory::Gpu::of(gpu.as_ref()));
                     // What the system read, never the whole memory
                     // standing in for it.
                     let available = greycard_ai::ram::measured_available();

@@ -793,6 +793,8 @@ fn the_sheet_picks_saves_marks_and_deletes_presets() {
     state.borrow_mut().window.batch = true;
     let web = Sheet {
         size: "2048".into(),
+        // Kept with the preset though this size does not read it.
+        enlarge: "1.5x".into(),
         quality: 85.0,
         mark: sheet::MARK_TEXT.into(),
         mark_text: "© me".into(),
@@ -3039,6 +3041,9 @@ fn the_sheet_says_an_output_sharpen_takes_its_sharpens_place() {
     app.set_export_sharpen("Standard".into());
     app.set_export_size("Full".into());
     assert_eq!(said(&app), 0, "the export at full size");
+    app.set_export_enlarge("2x".into());
+    assert_eq!(said(&app), 1, "the export enlarged");
+    app.set_export_enlarge("Off".into());
     app.set_export_size("1024".into());
     app.set_output_sharpen_enabled(false);
     reopen(&app);
@@ -3222,14 +3227,14 @@ fn the_sheets_fields_and_sliders_hand_enter_back_to_the_sheet() {
     assert_eq!(*exports.borrow(), 2);
 
     // Tab and Space keep their places: from the slider, Tab past
-    // the size, sharpening, the color space choice, and the button
+    // the size, Enlarge, sharpening, the color space choice, and the button
     // that loads a profile from a file to the toggle, Space flips it,
     // and Tab goes on past the metadata choice to Subfolder.
     app.set_export_open(true);
     let embed = app.get_export_embed();
     let (p, s) = quality();
     click(&app, p.x + 90.0, p.y + s.height / 2.0);
-    for _ in 0..5 {
+    for _ in 0..6 {
         press(&app, Key::Tab);
     }
     press(&app, " ");

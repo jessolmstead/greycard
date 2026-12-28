@@ -198,6 +198,7 @@ pub(crate) fn read_sheet(app: &App) -> Sheet {
         quality: app.get_export_quality(),
         size: app.get_export_size().into(),
         custom: app.get_export_custom().into(),
+        enlarge: app.get_export_enlarge().into(),
         space: app.get_export_space().into(),
         embed: app.get_export_embed(),
         sharpen: app.get_export_sharpen().into(),
@@ -234,6 +235,7 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     app.set_export_quality(s.quality);
     app.set_export_size(s.size.as_str().into());
     app.set_export_custom(s.custom.as_str().into());
+    app.set_export_enlarge(s.enlarge.as_str().into());
     app.set_export_space(s.space.as_str().into());
     app.set_export_embed(s.embed);
     app.set_export_sharpen(s.sharpen.as_str().into());

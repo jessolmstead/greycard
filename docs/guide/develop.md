@@ -787,8 +787,8 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the Export menu's **Sharpen**
-for a frame with an Output sharpen, the picture's or a mask's, so the
+at zero. An export made smaller or enlarged skips the Export menu's
+**Sharpen** for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
 ## Soft proof and monitor
