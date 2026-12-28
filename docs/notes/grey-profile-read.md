@@ -21,6 +21,13 @@ floats are in the file's own values takes the curve in its own reader,
 and takes the same one. §1053 says a grey PNG's profile is not read;
 it is now.
 
+**Both ways.** Gamma 2.2 opened too light. Adobe's Dot Gain 20% opened
+too dark: a sample of 102 of 255 is 124.6 under it, and was shown as 102.
+
+**Edit in stays sRGB in color** when a grey space is chosen. §751 gave
+our reader as the reason, which no longer holds. The toning does: one
+grey channel would drop it before the other program has the picture.
+
 **What is not read.** A grey profile to Lab: its curve goes to
 lightness, not to light. It is taken as sRGB, as any profile we cannot
 read is, and the picture's space says so.
