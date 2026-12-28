@@ -12,6 +12,7 @@ use greycard_library::fixture::{A7, R5, R6, write_frame};
 use std::cell::RefCell;
 use std::time::Duration;
 
+mod counted;
 mod lists;
 mod loading;
 mod pairs;
@@ -25,6 +26,9 @@ thread_local! {
     /// The reads sent off the window's thread, waiting for the
     /// test to run and land them.
     pub(super) static SENT: RefCell<Vec<Look>> = const { RefCell::new(Vec::new()) };
+    /// The roots' counts sent off the window's thread, waiting for the
+    /// test to run and land them.
+    pub(super) static COUNTS_SENT: RefCell<Vec<counts::Read>> = const { RefCell::new(Vec::new()) };
     /// The watchers asked for, waiting for the test to build and
     /// take them.
     pub(super) static BUILDS: RefCell<Vec<Plan>> = const { RefCell::new(Vec::new()) };

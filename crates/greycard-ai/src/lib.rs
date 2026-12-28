@@ -21,6 +21,7 @@ pub mod landscape;
 pub mod matte;
 pub mod moving;
 pub mod npu;
+pub mod peaks;
 pub mod ram;
 pub mod refine;
 pub mod registry;

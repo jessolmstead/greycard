@@ -867,7 +867,7 @@ pub(crate) fn jpegs_apart_changed(state: &Rc<Shared>, app: &App, worker: &Rc<Wor
         if let Some(lib) = st.views.index_reader.as_mut() {
             lib.set_jpegs_apart(apart);
         }
-        crate::roots::recount(&mut st);
+        crate::roots::recount(&mut st, app);
         crate::tree::recounted(&mut st, app);
         crate::roots::show(&st, app);
     }

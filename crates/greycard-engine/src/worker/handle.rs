@@ -1166,6 +1166,17 @@ impl Worker {
         cv.notify_one();
     }
 
+    /// What the shelf lets go of from now on, kept to be looked at
+    /// rather than freed: what is freed in place never comes here.
+    #[cfg(test)]
+    pub(super) fn let_go_by_test(&self) -> Arc<Mutex<Vec<super::shelf::Gone>>> {
+        let (let_go, given) = super::let_go::LetGo::keeping();
+        let (lock, cv) = &*self.queue;
+        lock.lock().expect("worker queue").let_go_by_test = Some(let_go);
+        cv.notify_one();
+        given
+    }
+
     /// The open frame's masks read from and made with the models in
     /// `store`, and the mask cache beside it, before the first open.
     #[cfg(test)]

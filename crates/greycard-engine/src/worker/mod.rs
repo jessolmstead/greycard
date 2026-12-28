@@ -13,7 +13,7 @@ use greycard_core::develop::local_contrast::LocalContrastStats;
 use greycard_core::develop::sharpen::SharpenStats;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, Prepared, develop};
 use greycard_core::image::WorkingImage;
-use greycard_core::picture::{Picture, decode_picture_path, is_picture_path};
+use greycard_core::picture::{Opened, Picture, decode_picture_path_for, is_picture_path};
 use greycard_core::raw::{Shot, ShotSummary};
 use greycard_library::thumbs::{Tag, Thumb, Thumbs};
 
@@ -26,6 +26,8 @@ mod depth;
 #[cfg(test)]
 mod depth_tests;
 mod develop;
+#[cfg(test)]
+mod drag_tests;
 mod edges;
 #[cfg(test)]
 mod edges_tests;
@@ -191,20 +193,24 @@ pub enum Job {
         /// None for one the worker makes itself.
         of: Option<DevelopOf>,
     },
-    /// A develop of the open frame for the screen alone, while Texture,
-    /// Clarity, Structure, or Dehaze is held at fit: reduced by `factor`
+    /// A develop of the open frame while a slider is held, its long
+    /// submissions cut short for the window's frames behind them
+    /// ([`crate::walk::Hold::budget`]).
+    ///
+    /// With a `factor`, for the screen alone, while Texture, Clarity,
+    /// Structure, or Dehaze is held at fit: reduced by it
     /// ([`crate::stages::held_factor`]) from what the frame keeps, with
     /// no capture sharpen, and answered with [`Developed::Reduced`].
     /// The window sends the develop itself after it. Where the frame
     /// keeps nothing to start from, or there is no device, it is
-    /// that develop, answered as one.
+    /// that develop, answered as one, as it is with no factor.
     DevelopHeld {
         edit: Edit,
         generation: u64,
         turn: u8,
         /// As a develop's.
         of: Option<DevelopOf>,
-        factor: u32,
+        factor: Option<u32>,
     },
     /// Another edit of the open frame developed beside its own, as a
     /// before and after shows it: answered as a develop of
@@ -426,6 +432,12 @@ pub struct FillReport {
     pub engines: Vec<(u64, crate::ai::Engine)>,
     /// Patches left as they were, and why: the model could not run.
     pub failed: Vec<(String, String)>,
+    /// Of those, the ones refused for the system's memory before the
+    /// model ran ([`crate::ai::NoFill::Memory`]).
+    pub no_memory: Vec<String>,
+    /// Of those, the ones whose making was cut short, greycard having
+    /// ended in it ([`crate::ai::NoFill::CutShort`]).
+    pub cut_short: Vec<String>,
     /// Of those, the ones no try again can help on this machine: no
     /// ONNX Runtime and none to fetch, a card whose whole memory is
     /// under the remove's need, or one whose shaders take no 16-bit
@@ -1107,6 +1119,9 @@ struct Queue {
     /// The shelf's budget, as a test has it, for a shelf made anew.
     #[cfg(test)]
     shelf_by_test: Option<(shelf::Budget, Option<shelf::Machine>)>,
+    /// Where a test has the shelf give what it lets go of.
+    #[cfg(test)]
+    let_go_by_test: Option<let_go::LetGo<shelf::Gone>>,
     /// A develop a test sends as a fill round asks its hold first, as
     /// the window would send one while the round runs.
     #[cfg(test)]

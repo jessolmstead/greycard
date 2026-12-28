@@ -1590,7 +1590,9 @@ fn run_develop(
     let (frame, mut metadata) = RawlerDecoder
         .decode_path_with_metadata(file)
         .with_context(|| format!("decoding {}", file.display()))?;
-    // The outputs name the lens where the file names none.
+    // The outputs name the body as the camera wrote it, and the lens
+    // where the file names none.
+    greycard_core::exif::name_camera(&mut metadata, frame.shot.camera.as_ref());
     let identity = (frame.make.as_str(), frame.model.as_str(), &frame.shot, true);
     if let Some(name) = greycard_engine::lens::named(identity, lens, db.as_ref()) {
         greycard_core::exif::name_lens(&mut metadata, &name);
@@ -1876,8 +1878,11 @@ fn run_develop_picture(
         return Ok(());
     }
     let db = lens_database(lens)?;
-    let mut p = greycard_core::picture::decode_picture_path(file)
-        .with_context(|| format!("decoding {}", file.display()))?;
+    let mut p = greycard_core::picture::decode_picture_path_for(
+        file,
+        greycard_core::picture::Opened::ByHand,
+    )
+    .with_context(|| format!("decoding {}", file.display()))?;
     tracing::info!(
         "{}-bit picture taken as {}; {}x{}",
         p.bits,

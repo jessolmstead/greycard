@@ -215,16 +215,19 @@ impl Written {
         (under % 4 != self.shown_for && edit.placed()) || edit.needs_frame()
     }
 
-    /// Whether two states are written the same.
+    /// Whether two states are written the same, a Quick Brush's
+    /// settings with them, which an edit's own comparison leaves out.
     fn same(&self, shown: &Edit, other: &Self, other_shown: &Edit) -> bool {
         let (a, b) = (self.parts(shown), other.parts(other_shown));
-        a.0 % 4 == b.0 % 4 && {
-            if a.1.placed_under == b.1.placed_under {
-                a.1 == b.1
-            } else {
-                self.edit(shown) == other.edit(other_shown)
+        a.0 % 4 == b.0 % 4
+            && {
+                if a.1.placed_under == b.1.placed_under {
+                    a.1 == b.1
+                } else {
+                    self.edit(shown) == other.edit(other_shown)
+                }
             }
-        }
+            && a.1.same_brush_settings(b.1)
     }
 
     /// The shown copy `shown` given the sources `sources` keeps for its
@@ -2451,6 +2454,30 @@ impl Line {
         self.record_with(edit, label, turn, None)
     }
 
+    /// The current state's Quick Brushes given the settings `live`, the
+    /// panel's edit, has for them: what the next stroke is set to, kept
+    /// with the mask and written with it, and no step. The state, its id,
+    /// its records, and what was undone stay as they are. True when any
+    /// moved, for the caller to write the sidecar. A line nobody
+    /// developed holds no state to keep them on, and none is made.
+    pub fn keep_brush_settings(&mut self, live: &Edit) -> bool {
+        self.recorded && self.carry_brush_settings(live)
+    }
+
+    /// [`Self::keep_brush_settings`], and what an undo, a redo, or a
+    /// snapshot's restore does with the state it left, so the brush in
+    /// hand stays as it was last set. A mask `live` has not keeps the
+    /// settings it was recorded with.
+    fn carry_brush_settings(&mut self, live: &Edit) -> bool {
+        let moved = self.current.take_brush_settings(live);
+        // The state as written, where that is not the shown copy.
+        if moved && let Some(k) = self.current_written.kept.as_deref_mut() {
+            k.edit.take_brush_settings(live);
+            k.made.take_brush_settings(live);
+        }
+        moved
+    }
+
     /// [`Self::record`] of the panel at rest: the step its pause makes
     /// and nothing else (not the record an Undo, a Redo, or a click in
     /// the history makes of the panel first, whose position the action
@@ -3370,7 +3397,10 @@ impl Line {
             s.written.clone(),
             history::snapshot_label(&s.name),
         );
-        self.push_recorded(edit, written, Some(label))
+        let live = self.current.clone();
+        let restored = self.push_recorded(edit, written, Some(label));
+        self.carry_brush_settings(&live);
+        restored
     }
 
     /// Back to the previous state; false at the beginning. The state
@@ -3403,6 +3433,7 @@ impl Line {
             written: std::mem::replace(&mut self.current_written, previous.written),
         };
         self.current_order = previous.order;
+        self.carry_brush_settings(&undone.edit);
         self.redo.push(undone);
         self.head_at = Some(HeadAt::now());
         true
@@ -3495,6 +3526,7 @@ impl Line {
             order: std::mem::replace(&mut self.current_order, Order::next()),
             written: std::mem::replace(&mut self.current_written, next.written),
         };
+        self.carry_brush_settings(&current.edit);
         self.history.push(current);
         self.head_at = Some(HeadAt::now());
         true
@@ -3619,7 +3651,8 @@ impl Line {
 /// Whether `a` and `b` differ, as their fields are written, in fields
 /// that are true or false and nothing else: a field one has and the
 /// other leaves out at its default counts when it is one of those.
-/// The process each was made under is no difference.
+/// The process each was made under is no difference, nor are a Quick
+/// Brush's settings.
 fn switches_only(a: &Edit, b: &Edit) -> bool {
     use serde_json::Value;
     fn same_but_switches(a: Option<&Value>, b: Option<&Value>) -> bool {
@@ -3639,7 +3672,10 @@ fn switches_only(a: &Edit, b: &Edit) -> bool {
             _ => false,
         }
     }
-    let (Ok(mut a), Ok(mut b)) = (serde_json::to_value(a), serde_json::to_value(b)) else {
+    let (Ok(mut a), Ok(mut b)) = (
+        serde_json::to_value(&*a.with_bare_brushes()),
+        serde_json::to_value(&*b.with_bare_brushes()),
+    ) else {
         return false;
     };
     for v in [&mut a, &mut b] {

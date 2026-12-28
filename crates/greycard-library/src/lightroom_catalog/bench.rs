@@ -284,7 +284,7 @@ fn a_frame_named_over_and_over_in_a_stack_does_not_hold_the_write() {
     let at: HashMap<i64, PathBuf> = c
         .images
         .iter()
-        .filter_map(|i| Some((i.id, under(&here, &i.relative)?)))
+        .filter_map(|i| Some((i.id, under(&here, &i.relative())?)))
         .filter(|(_, p)| p.is_file())
         .collect();
     // Three frames of one folder, and none of them the same file.
@@ -642,7 +642,7 @@ fn stacks_are_made_as_a_scan_of_each_would_make_them() {
     let at: HashMap<i64, PathBuf> = first
         .images
         .iter()
-        .filter_map(|i| Some((i.id, under(&here, &i.relative)?)))
+        .filter_map(|i| Some((i.id, under(&here, &i.relative())?)))
         .filter(|(_, p)| p.is_file())
         .collect();
     // Runs of two to four frames, many over one another.
@@ -1651,8 +1651,8 @@ fn lrcat_scale() {
                 .unwrap()
                 .execute(rusqlite::params![
                     i.id,
-                    i.relative,
-                    serde_json::to_string(&i.meta).unwrap(),
+                    i.relative(),
+                    serde_json::to_string(&i.meta()).unwrap(),
                     i.develop
                 ])
                 .unwrap();

@@ -281,12 +281,13 @@ pub struct CameraStyle {
     pub adaptive: Vec<Adaptive>,
     /// The camera's own vignetting correction, where the file says.
     pub peripheral_correction: Option<bool>,
-    /// Deterministic non-neutral settings on top of a fixed style when
-    /// dynamic range is at 100% (Fujifilm's Color, Color Chrome Effect,
-    /// Color Chrome FX Blue, Highlight Tone, and Shadow Tone): formatted
-    /// in canonical order for naming a recipe group, `None` for neutral
-    /// frames, frames with DR > 100% or D-Range Priority, unknown tag
-    /// values, and other makers.
+    /// Deterministic non-neutral settings on top of a fixed style at
+    /// DR100, DR200, or DR400 (Manual or DR Auto): Fujifilm's Color,
+    /// Color Chrome Effect, Color Chrome FX Blue, Highlight Tone,
+    /// Shadow Tone, and look-side white balance shift, formatted in
+    /// canonical order for naming a recipe group. `None` for neutral
+    /// frames, Wide modes, D-Range Priority, unknown tag values, and
+    /// other makers.
     pub recipe: Option<String>,
     /// What was set on top of the style, in words to show: "DR400,
     /// Color +2, Highlight -1, WB R+2 B-5". Unlike
@@ -2429,11 +2430,11 @@ fn fujifilm_tweaks(
     .collect()
 }
 
-/// Canonical Fujifilm recipe suffix for a DR100 frame with deterministic
-/// non-neutral tweaks ([`fujifilm_tweaks`]), a white balance shift that
-/// is of the look (`wb_shift`, red then blue in steps) after them, said
-/// as Info says it ([`fujifilm_shift_label`]); `None` when neutral or
-/// any nonzero value is unknown.
+/// Canonical Fujifilm recipe suffix for a DR100, DR200, or DR400 frame
+/// with deterministic non-neutral tweaks ([`fujifilm_tweaks`]), a white
+/// balance shift that is of the look (`wb_shift`, red then blue in
+/// steps) after them, said as Info says it ([`fujifilm_shift_label`]);
+/// `None` when neutral or any nonzero value is unknown.
 fn fujifilm_recipe(tweaks: &[Option<String>], wb_shift: (i32, i32)) -> Option<String> {
     let mut parts: Vec<String> = tweaks.iter().cloned().collect::<Option<_>>()?;
     let (red, blue) = (i64::from(wb_shift.0), i64::from(wb_shift.1));
@@ -2528,7 +2529,7 @@ fn fujifilm_from_note(note: &[u8], shift_in_look: bool) -> Result<CameraStyle> {
     // falls back to the Dynamic Range tags, as before.
     const DR: &str = "Dynamic Range";
     const DRP: &str = "D-Range Priority";
-    let mut dr_is_100 = false;
+    let mut dr_is_recipe = false;
     if let Some((level, _)) = fujifilm_dr_priority(get) {
         if style.style_fixed
             && let Some(name) = style.style.take()
@@ -2561,7 +2562,12 @@ fn fujifilm_from_note(note: &[u8], shift_in_look: bool) -> Result<CameraStyle> {
             Some(0 | 1) => Adaptive::known(DRP, true),
             Some(_) => Adaptive::unknown(DRP),
         };
-        dr_is_100 = !dr.on && !drp.on;
+        dr_is_recipe = !drp.on
+            && (!dr.on
+                || matches!(
+                    (setting, development, auto),
+                    (Some(0), _, Some(200 | 400)) | (Some(1) | None, Some(200 | 400), _)
+                ));
         style.adaptive.push(dr);
         style.adaptive.push(drp);
     }
@@ -2638,7 +2644,7 @@ fn fujifilm_from_note(note: &[u8], shift_in_look: bool) -> Result<CameraStyle> {
             .push(Adaptive::unknown("White Balance Shift")),
     }
 
-    if dr_is_100
+    if dr_is_recipe
         && style.group_key().is_some()
         && let Some(wb_shift) = wb_shift
     {
@@ -4688,7 +4694,8 @@ pub(crate) mod tests {
             entries.sort_by_key(|e| e.0);
             fuji(&entries)
         };
-        // An X-T5's, as the camera wrote it: DR400, so no recipe.
+        // An X-T5's, as the camera wrote it: DR400 pools into the same
+        // recipe without DR400 or Grain, while `settings` shows all of them.
         let xt5 = base(vec![
             short(FUJI_COLOR, 0x100),
             shift(40, -100),
@@ -4702,7 +4709,10 @@ pub(crate) mod tests {
             short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 400),
         ]);
         assert_eq!(xt5.style.as_deref(), Some("Classic Chrome"));
-        assert_eq!(xt5.recipe, None);
+        assert_eq!(
+            xt5.recipe.as_deref(),
+            Some("Color +2, Chrome Strong, Chrome Blue Weak, Highlight -2, Shadow -1")
+        );
         assert_eq!(
             xt5.settings.as_deref(),
             Some(
@@ -4816,15 +4826,91 @@ pub(crate) mod tests {
         ]);
         assert_eq!(mono.recipe.as_deref(), Some("Highlight +1, Shadow -1"));
 
-        // DR > 100% never gets a recipe.
-        let dr200 = fuji(&[
+        // Lifted DR200 and DR400 frames (Manual or DR Auto -> 200/400) get
+        // the same canonical recipe string as DR100 (no DR prefix) while
+        // keeping Dynamic Range marked adaptive.
+        for dr_entries in [
+            vec![
+                short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 200),
+            ],
+            vec![
+                short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 400),
+            ],
+            vec![
+                short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+                short(FUJI_AUTO_DYNAMIC_RANGE, 200),
+            ],
+            vec![
+                short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+                short(FUJI_AUTO_DYNAMIC_RANGE, 400),
+            ],
+        ] {
+            let mut entries = vec![
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, 0x100),
+                slong(FUJI_HIGHLIGHT_TONE, 8),
+            ];
+            entries.extend(dr_entries);
+            let s = fuji(&entries);
+            assert!(!s.is_fixed());
+            assert!(s.adaptive.contains(&Adaptive::known("Dynamic Range", true)));
+            assert_eq!(s.recipe.as_deref(), Some("Color +2, Highlight -0.5"));
+        }
+
+        // Neutral DR200/DR400 frames (all tweaks 0) keep recipe = None.
+        let neutral_dr400 = fuji(&[
             short(FUJI_FILM_MODE, 0x120),
-            short(FUJI_COLOR, 0x100),
-            slong(FUJI_HIGHLIGHT_TONE, 8),
+            short(FUJI_COLOR, 0),
             short(FUJI_DYNAMIC_RANGE_SETTING, 1),
-            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 200),
+            short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 400),
         ]);
-        assert_eq!(dr200.recipe, None);
+        assert!(!neutral_dr400.is_fixed());
+        assert_eq!(neutral_dr400.recipe, None);
+
+        // DR400 with a look-side WB shift includes the shift in the recipe.
+        let shifted_dr400 = fujifilm_from_note(
+            &fuji_note(&[
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, 0x100),
+                (
+                    FUJI_WHITE_BALANCE_SHIFT,
+                    SLONG,
+                    2,
+                    [60i32.to_le_bytes(), (-40i32).to_le_bytes()].concat(),
+                ),
+                short(FUJI_DYNAMIC_RANGE_SETTING, 1),
+                short(FUJI_DEVELOPMENT_DYNAMIC_RANGE, 400),
+            ]),
+            true,
+        )
+        .unwrap();
+        assert!(!shifted_dr400.is_fixed());
+        assert_eq!(
+            shifted_dr400.recipe.as_deref(),
+            Some("Color +2, WB R+3 B-2")
+        );
+
+        // Wide modes (512, 513) and DR Auto without a known AutoDynamicRange
+        // never get a recipe.
+        for bad_dr in [
+            vec![short(FUJI_DYNAMIC_RANGE_SETTING, 512)],
+            vec![short(FUJI_DYNAMIC_RANGE_SETTING, 513)],
+            vec![short(FUJI_DYNAMIC_RANGE_SETTING, 0)],
+            vec![
+                short(FUJI_DYNAMIC_RANGE_SETTING, 0),
+                short(FUJI_AUTO_DYNAMIC_RANGE, 300),
+            ],
+        ] {
+            let mut entries = vec![
+                short(FUJI_FILM_MODE, 0x120),
+                short(FUJI_COLOR, 0x100),
+                slong(FUJI_HIGHLIGHT_TONE, 8),
+            ];
+            entries.extend(bad_dr);
+            assert_eq!(fuji(&entries).recipe, None);
+        }
 
         // Unknown nonzero code fails safe to None.
         let unknown = fuji(&[

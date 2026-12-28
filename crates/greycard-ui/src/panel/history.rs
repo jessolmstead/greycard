@@ -1062,7 +1062,11 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 // Named by what moved, not by the words it had: it
                 // follows the panel's state now, not the one the
                 // preset or sync was laid over.
-                target.is_some_and(|t| line.record(t))
+                target.is_some_and(|mut t| {
+                    // The brush in hand stays as it is set, as at a redo.
+                    t.take_brush_settings(line.current());
+                    line.record(t)
+                })
             } else {
                 line.go_to(index)
             };

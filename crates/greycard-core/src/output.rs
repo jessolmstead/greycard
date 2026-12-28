@@ -168,11 +168,21 @@ pub fn free_name(path: &Path) -> Option<PathBuf> {
 
 /// [`free_name`], passing over the names `taken` says are spoken for
 /// though nothing is there yet.
+/// `taken` is asked first, the disk only for a name it lets go.
 pub fn free_name_but(path: &Path, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    free_name_from(path, 1, taken)
+}
+
+/// The last number [`free_name`] tries.
+pub const LAST_NUMBER: u32 = 9999;
+
+/// [`free_name_but`] from the number `first` on, for a caller that knows
+/// those before it taken.
+pub fn free_name_from(path: &Path, first: u32, taken: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     path.file_stem()?;
-    (1..=9999u32)
+    (first..=LAST_NUMBER)
         .map(|n| numbered(path, n))
-        .find(|candidate| !occupied(candidate) && !taken(candidate))
+        .find(|candidate| !taken(candidate) && !occupied(candidate))
 }
 
 /// The longest a file name goes on the file systems we write to, in

@@ -63,6 +63,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use crate::rows::Held;
 
 mod checks;
+mod counts;
 mod kept_up;
 mod landing;
 mod look;
@@ -85,10 +86,9 @@ use self::{
 };
 pub(crate) use self::{
     checks::{answer_of, answers, answers_of},
+    counts::recount,
     kept_up::{ask_owed, background_done, changed_among, folders_passed, placed},
-    pane::{
-        add_and_open, edit_roots, one_root_named, recount, root_name, said, show, taken_from_file,
-    },
+    pane::{add_and_open, edit_roots, one_root_named, root_name, said, show, taken_from_file},
     view::{
         On, loading_done, loading_words, open_listing, open_nothing, open_view, open_view_on,
         read_view_now, refresh_view,
@@ -121,10 +121,10 @@ fn rows_listed(
 fn count_listed(lib: &greycard_library::Library, under: &[PathBuf], only: bool) -> usize {
     match (only, under) {
         (true, [folder]) => lib.count_in_canonical(folder).unwrap_or(0),
-        _ => under
-            .iter()
-            .map(|r| lib.count_under_canonical(r).unwrap_or(0))
-            .sum(),
+        (_, [one]) => lib.count_under_canonical(one).unwrap_or(0),
+        _ => lib
+            .counts_under_canonical(under)
+            .map_or(0, |counts| counts.iter().sum()),
     }
 }
 
@@ -138,6 +138,7 @@ pub(crate) struct Library {
     /// file could not be read, so it is not written over.
     pub(crate) file: Option<PathBuf>,
     pub(crate) counts: Vec<usize>,
+    pub(crate) counted: counts::Counted,
     pub(crate) watcher: Option<greycard_library::Watcher>,
     /// The number of the watcher asked for last: one built for roots
     /// that have changed since is dropped when it lands.
@@ -955,10 +956,12 @@ fn land_sent_in(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, reversed: bo
         if reversed {
             looks.reverse();
         }
-        // The folder trees a landing asked for, built and landed with
-        // it; not counted, since they are not reads of the list.
+        // The folder trees and the roots' counts a landing asked for,
+        // read and landed with it; not counted, since they are not reads
+        // of the list.
         let trees = crate::tree::land_sent(state, app);
-        if looks.is_empty() && trees == 0 {
+        let counts = counts::land_counts_sent(state, app);
+        if looks.is_empty() && trees == 0 && counts == 0 {
             return landed;
         }
         for look in looks {

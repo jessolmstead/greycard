@@ -907,7 +907,7 @@ const STALE: &[u8] = br#"{"saved": 1}"#;
 fn a_newer_build_s_orphan_is_neither_written_over_nor_taken_away() {
     let (dir, rejects) = shoot_with_rejects("newer-orphan");
     let hidden = greycard_edit::SIDECAR_FOLDER;
-    let newer = r#"{"floors": {"read": 10, "write": 41}, "current": {"version": 41}}"#;
+    let newer = r#"{"floors": {"read": 10, "write": 43}, "current": {"version": 43}}"#;
     for (name, orphan, body) in [
         ("A.CR3", rejects.join("A.CR3.gcd"), newer.as_bytes()),
         (
@@ -1673,13 +1673,11 @@ fn a_broken_picture_is_not_developed() {
 }
 
 /// A raw and the camera's JPEG beside it, loaded for a lightbox
-/// tile, map no raw: the frame's size the JPEG is weighed against
-/// is read into memory. The lightbox loads and prefetches every
-/// pair of a folder, a share's among them, and a mapped raw whose
-/// volume drops while the machine sleeps is a SIGBUS nothing
-/// catches.
+/// tile, read the raw in its turn, for the frame's size the JPEG is
+/// weighed against: the lightbox loads and prefetches every pair of a
+/// folder.
 #[test]
-fn a_pair_in_the_lightbox_maps_no_raw() {
+fn a_pair_in_the_lightbox_reads_its_raw_in_turn() {
     let dir = greycard_engine::testing::scratch_dir("cull-pair-unmapped");
     let raw = dir.join("A.dng");
     greycard_library::fixture::write_mosaic_dng(&raw, "RGGB");
@@ -1687,7 +1685,7 @@ fn a_pair_in_the_lightbox_maps_no_raw() {
     image::RgbImage::from_pixel(60, 40, image::Rgb([200, 120, 40]))
         .save(&jpeg)
         .unwrap();
-    greycard_core::decode::watch_maps_under(&dir);
+    greycard_core::decode::watch_direct_reads_under(&dir);
     let want = Want {
         lightbox: true,
         ..Want::for_loupe(0, raw.clone(), 0).with_picture(Some(jpeg.clone()))
@@ -1698,7 +1696,11 @@ fn a_pair_in_the_lightbox_maps_no_raw() {
         matches!(&got.into_inner()[..], [Loaded::Ok { preview, .. }] if preview.companion),
         "the JPEG, the raw having no preview"
     );
-    assert_eq!(greycard_core::decode::maps_under(&dir), 0, "raws mapped");
+    assert_eq!(
+        greycard_core::decode::direct_reads_under(&dir),
+        0,
+        "raws read out of turn"
+    );
     greycard_render::testing::remove_dir_retry(&dir);
 }
 

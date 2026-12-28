@@ -133,7 +133,7 @@ impl Database {
 
     /// Read one file's worth of entries into the database.
     pub fn read_xml(&mut self, text: &str) -> Result<(), Error> {
-        let doc = roxmltree::Document::parse(text).map_err(|e| Error::Xml(e.to_string()))?;
+        let doc = greycard_core::xml::parse(text).map_err(|e| Error::Xml(e.to_string()))?;
         let root = doc.root_element();
         for node in root.children().filter(|n| n.is_element()) {
             match node.tag_name().name() {

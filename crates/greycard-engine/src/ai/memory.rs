@@ -3,6 +3,7 @@
 //! for a short, and what this machine can never run (`Here`).
 
 use super::*;
+use greycard_ai::peaks;
 
 /// What this machine can run, as the refusals above read it: whether
 /// ONNX Runtime can be had (why not, and the CPU-only runtime that
@@ -185,8 +186,7 @@ impl Here {
     }
 }
 
-/// Bytes in a tenth of a GiB, the precision the peaks below were read to.
-pub(super) const TENTH_GIB: u64 = (1 << 30) / 10;
+pub(super) use greycard_ai::peaks::TENTH_GIB;
 
 /// What a removal asks of the card at its peak, at 512 and at 1024,
 /// and the same with its UNet held open for a queue: measured with
@@ -194,7 +194,7 @@ pub(super) const TENTH_GIB: u64 = (1 << 30) / 10;
 /// peak over the desktop, 5.8 and 6.6 GiB one at a time, 6.6 and 9.9
 /// with the UNet held between them.
 const REMOVE_PEAK_512: u64 = 58 * TENTH_GIB;
-const REMOVE_PEAK_1024: u64 = 66 * TENTH_GIB;
+const REMOVE_PEAK_1024: u64 = peaks::REMOVE;
 const REMOVE_HELD_PEAK_512: u64 = 66 * TENTH_GIB;
 const REMOVE_HELD_PEAK_1024: u64 = 99 * TENTH_GIB;
 
@@ -250,14 +250,13 @@ pub enum MaskModel {
 /// input (504 by 504), its largest, and 1.89 at a 3:2 one, its load and
 /// warm-up all of it; what a run adds after is [`depth_adds`]'s.
 const fn mask_peak(model: MaskModel) -> u64 {
-    let tenths = match model {
-        MaskModel::Sky => 9,
-        MaskModel::Subject => 60,
-        MaskModel::Sam => 25,
-        MaskModel::People => 45,
-        MaskModel::Depth => 20,
-    };
-    tenths * TENTH_GIB
+    match model {
+        MaskModel::Sky => peaks::SKY,
+        MaskModel::Subject => peaks::SUBJECT,
+        MaskModel::Sam => peaks::SAM,
+        MaskModel::People => peaks::PEOPLE,
+        MaskModel::Depth => peaks::DEPTH,
+    }
 }
 
 /// What one fill of LaMa's asks of the card, its session loaded for
@@ -267,7 +266,7 @@ const fn mask_peak(model: MaskModel) -> u64 {
 /// GiB, the most of thirteen sizes; a window's tiles are all one size,
 /// and its later tiles took no more. A queue of mixed sizes reached
 /// 2.77, but each of its fills is asked for by itself.
-const LAMA_PEAK: u64 = 22 * TENTH_GIB;
+const LAMA_PEAK: u64 = peaks::LAMA;
 
 /// What a fill adds to a session held: at most 1.33 GiB where its tile
 /// is larger than the last one run (1024 square straight after the

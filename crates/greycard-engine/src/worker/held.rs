@@ -71,6 +71,11 @@ impl Hold for FromKept<'_> {
     fn give_way_inside(&self, stage: &Stage) -> bool {
         self.newer.give_way_inside(stage)
     }
+
+    /// As a held slider's develop in full ([`super::supersede`]).
+    fn budget(&self) -> greycard_gpu::Budget {
+        greycard_gpu::Budget::HELD
+    }
 }
 
 /// Develop `edit` for the screen at `turn` under `generation`, reduced

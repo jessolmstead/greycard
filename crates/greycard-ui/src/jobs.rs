@@ -397,13 +397,18 @@ impl Jobs {
 
     /// Average progress across active jobs with a known total, for the
     /// button's ring; none when no running job reports a total.
+    /// A root's walk takes hours and an export minutes, so walks count only
+    /// where nothing else has a total.
     pub(crate) fn share_done(&self) -> Option<f32> {
+        let known = |j: &&Job| !j.phase.finished() && j.total > 0;
+        let others = self.list.iter().filter(known).any(|j| !j.queued_pass());
         let mut sum = 0.0f32;
         let mut count = 0usize;
         for j in self
             .list
             .iter()
-            .filter(|j| !j.phase.finished() && j.total > 0)
+            .filter(known)
+            .filter(|j| !others || !j.queued_pass())
         {
             sum += j.done as f32 / j.total as f32;
             count += 1;
@@ -589,6 +594,22 @@ pub(crate) fn index_root_queued(st: &mut crate::State, root: &std::path::Path) -
         tr!("Index {name}", name = name),
         0,
     )
+}
+
+/// A root's walk is `done` files into the `total` the index held under
+/// it: its row's bar, if it has a row (a timer's walk has none).
+pub(crate) fn index_root_progress(
+    st: &mut crate::State,
+    app: &App,
+    root: &std::path::Path,
+    done: usize,
+    total: usize,
+) {
+    let jobs = &mut st.work.jobs;
+    if let Some(id) = jobs.running_key(Kind::Index, &root.display().to_string()) {
+        jobs.progress_of(id, done, total, String::new());
+        jobs.show(app);
+    }
 }
 
 /// A root's pass set aside reads again: its row, dropped when it was set

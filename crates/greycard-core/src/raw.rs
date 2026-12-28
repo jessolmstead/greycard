@@ -781,7 +781,9 @@ pub struct RawFrame {
     pub model: String,
     /// The other names the same body is sold under (an EOS 850D is
     /// also an EOS Rebel T8i and an EOS Kiss X10i), as the decoder's
-    /// table of cameras gives them; empty for a body with one name.
+    /// table of cameras gives them, and its own as the EXIF spells it
+    /// where that is another name (a DC-G9 II is a DC-G9M2 there);
+    /// empty for a body with one name.
     pub other_names: Vec<String>,
     /// Full sensor dimensions of `samples`.
     pub width: usize,
@@ -914,15 +916,46 @@ impl DngTags {
     }
 }
 
+/// A file's `Make` and `Model` as the camera wrote them ("NIKON
+/// CORPORATION", "NIKON Z 8"), less the padding after them. Either is
+/// empty where the file has none.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CameraTags {
+    pub make: String,
+    pub model: String,
+}
+
+impl CameraTags {
+    /// The two tags less the spaces and NULs that pad them, nothing
+    /// else of them changed; none when both are blank.
+    pub fn new(make: &str, model: &str) -> Option<CameraTags> {
+        let unpadded = |s: &str| s.trim_end_matches([' ', '\0']).to_string();
+        let tags = CameraTags {
+            make: unpadded(make),
+            model: unpadded(model),
+        };
+        (tags != CameraTags::default()).then_some(tags)
+    }
+}
+
 /// What the file says about the taking: the lens, and what the camera
 /// and the lens were set to. Every field is optional, since every one
 /// is a tag a camera may leave out.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shot {
+    /// The body as the file's own `Make` and `Model` spell it, for the
+    /// files we write; none for a picture, whose `make` and `model`
+    /// are the file's already. Everything that matches a body by name
+    /// reads the frame's tidied ones ([`RawFrame::make`]).
+    pub camera: Option<CameraTags>,
     pub lens_make: Option<String>,
-    /// The lens's name as the camera wrote it (`LensModel`), or as the
-    /// decoder's own lens table names it when the tag is missing.
+    /// The lens name greycard displays and matches against lensfun, from
+    /// EXIF `LensModel` or the decoder's lens database.
     pub lens_model: Option<String>,
+    /// The decoder's lens database's name for the lens, where it is
+    /// another than `lens_model`: only for finding a lens profile,
+    /// tried before `lens_model`, never shown or exported.
+    pub decoder_lens_model: Option<String>,
     /// Focal length, millimeters.
     pub focal_length: Option<f32>,
     /// The aperture, as an f-number.
@@ -1088,6 +1121,16 @@ pub fn camera_name(make: &str, model: &str) -> String {
     } else {
         format!("{make} {model}")
     }
+}
+
+/// A camera's name folded to its letters and digits, lowercase: how a
+/// camera profile's camera is compared with a frame's. "Z 5" and "Z5"
+/// are one name so, "EOS R6" and "EOS R6 Mark II" are not.
+pub fn folded_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 /// A focal length: "50 mm".
@@ -1408,8 +1451,10 @@ mod tests {
     #[test]
     fn a_summary_is_the_camera_then_the_triangle() {
         let shot = Shot {
+            camera: None,
             lens_model: Some("RF50mm F1.2 L USM".into()),
             lens_make: Some("Canon".into()),
+            decoder_lens_model: None,
             focal_length: Some(50.0),
             f_number: Some(1.2),
             exposure_time: Some(1.0 / 250.0),

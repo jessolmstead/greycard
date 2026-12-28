@@ -273,7 +273,7 @@ fn a_save_waits_past_a_held_slider_s_picture() {
         generation: 2,
         turn: 0,
         of: None,
-        factor: 2,
+        factor: Some(2),
     });
     assert_eq!(rig.next().developed(), Some((2, true, 0)), "reduced");
     rig.save(&edit);
@@ -335,7 +335,7 @@ fn the_whole_print_follows_a_held_one_with_nothing_between() {
             generation,
             turn: 0,
             of: None,
-            factor: 4,
+            factor: Some(4),
         });
         let said = rig.next().developed();
         assert_eq!(said, Some((generation, true, 0)), "reduced");
@@ -347,6 +347,47 @@ fn the_whole_print_follows_a_held_one_with_nothing_between() {
     assert!(settles(0.6, 7), "another edit's");
     // What was up is gone with that develop.
     assert!(settles(0.5, 8), "gone");
+    rig.end();
+}
+
+/// On a slow device the sharpen of a develop made while its slider is
+/// held goes in short submissions, for the window's frames between
+/// them; the same edit's sent as it is let go, in as few as ever. The
+/// picture is the same to the bit.
+#[test]
+fn a_held_slider_s_sharpen_goes_in_short_submissions() {
+    let Some(rig) = Rig::new(None, "Cam", false) else {
+        skipped("a held slider's sharpen");
+        return;
+    };
+    // A device whose whole sharpen here takes about a tenth of a second:
+    // under the default's budget, and many times the short one.
+    let slow = 0.1 / (W * H * 20) as f64 / 2.0;
+    let radius = |radius: f32| {
+        let mut edit = clarity(0.0);
+        edit.sharpen.radius = radius;
+        edit
+    };
+    let run = |job: Job, generation: u64| {
+        rig.watch.pace_by(slow);
+        rig.worker.send(job);
+        let said = rig.next();
+        assert_eq!(said.developed(), Some((generation, false, 20)));
+        (rig.watch.submissions(), rig.rows(&said))
+    };
+    let held = |edit: &Edit, generation| Job::DevelopHeld {
+        edit: edit.clone(),
+        generation,
+        turn: 0,
+        of: None,
+        factor: None,
+    };
+    let (in_hand, dragged) = run(held(&radius(0.8), 2), 2);
+    run(develop(&radius(0.6), 3), 3);
+    let (at_rest, whole) = run(develop(&radius(0.8), 4), 4);
+    assert_eq!(at_rest, 1);
+    assert!(in_hand > at_rest, "{in_hand}");
+    assert!(dragged == whole, "the same picture");
     rig.end();
 }
 

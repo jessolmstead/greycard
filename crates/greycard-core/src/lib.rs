@@ -67,6 +67,7 @@ pub mod stack;
 pub mod stop;
 pub mod tone_curve;
 pub mod vanishing;
+pub mod xml;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

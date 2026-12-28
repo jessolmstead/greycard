@@ -150,12 +150,13 @@ and from one side:
 3. Drag along two edges that should run straight across.
 
 This sets the angle, **Vertical**, **Horizontal**, and **Shear**
-together, so that all four lines run true. **Stretch** stays where you
-set it. The line at the top of the picture says which edge is wanted
-next. If the lines cannot be used, the status line says why and you can
-draw again; when only the second pair was at fault, the first is kept.
-A tilt past 40° stops there, and the pair that asked for it still leans
-a little.
+together, so that all four lines run true. The order does not matter:
+you can also go round a window's frame, one side after another.
+**Stretch** stays where you set it. The line at the top of the picture
+says what to draw, then asks for each next line. If the lines cannot be
+used, the status line says why and you can draw again; when only the
+last two were at fault, the first two are kept. A tilt past 40° stops
+there, and the pair that asked for it still leans a little.
 
 **Auto** finds the lines by itself: the long straight edges near
 upright and near level, such as a building's sides and its windows'

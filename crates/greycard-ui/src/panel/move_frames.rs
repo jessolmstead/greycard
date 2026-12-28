@@ -1947,6 +1947,72 @@ mod tests {
         crate::testing::remove_scratch(state, &root);
     }
 
+    /// A Quick Brush's size set while its frame moves is no step, and is
+    /// written where the frame lands all the same.
+    #[test]
+    fn a_quick_brush_s_size_set_while_its_frame_moves_is_kept() {
+        for heard_first in [true, false] {
+            let root = scratch("move-brush-size");
+            let (src, dst) = (root.join("src"), root.join("dest"));
+            for d in [&src, &dst] {
+                std::fs::create_dir_all(d).unwrap();
+            }
+            let a = src.join("A.CR3");
+            std::fs::write(&a, b"raw").unwrap();
+            let with = |radius: f32| {
+                let mut e = greycard_edit::Edit::default();
+                e.adjustments.push(greycard_edit::Adjustment {
+                    id: 1,
+                    quick_brush: Some(greycard_edit::brush::QuickBrush {
+                        id: "midtones-minus".into(),
+                        radius,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                });
+                e
+            };
+            let mut old = Sidecar::default();
+            old.record(with(0.05));
+            old.save(&a).unwrap();
+            let app = window(1);
+            let (state, worker) = state_for(&app, vec![a.clone()]);
+            {
+                let mut st = state.borrow_mut();
+                st.window.write_sidecars = true;
+                st.sidecars[0] = Sidecar::load_as_file(&a).unwrap().unwrap();
+                start_move(&mut st, &app, &worker, vec![a.clone()], dst.clone());
+                assert!(st.sidecars[0].keep_brush_settings(&with(0.2)));
+                crate::sidecars::write_file(&mut st, 0);
+            }
+            let job = SENT.with(|s| s.borrow_mut().pop()).unwrap();
+            let (dest, result) = job.run();
+            let moved_a = dst.join("A.CR3");
+            let hear = || record_moved_frame(&mut state.borrow_mut(), result.moved.clone());
+            if heard_first {
+                hear();
+            }
+            let files = vec![moved_a.clone()];
+            let held = files
+                .iter()
+                .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &Default::default()))
+                .collect();
+            crate::panel::browser::open_loaded(&state, &app, &worker, files, held, true, 0);
+            if !heard_first {
+                hear();
+            }
+            land(&mut state.borrow_mut(), &app, &worker, dest, result);
+            let on_disk = Sidecar::load_as_file(&moved_a).unwrap().unwrap();
+            let r = on_disk.current().adjustments[0]
+                .quick_brush
+                .as_ref()
+                .unwrap()
+                .radius;
+            assert_eq!(r, 0.2, "heard first: {heard_first}");
+            crate::testing::remove_scratch(state, &root);
+        }
+    }
+
     /// The same with the destination opened before a move of two lands:
     /// the frame that is there already shows the edit made while it
     /// moved, whether its list was read before or after the window heard

@@ -6,11 +6,28 @@
 
 pub mod dcp;
 pub mod exports;
+pub mod heads;
 pub mod heif;
 pub mod mosaic;
 pub mod own_render;
 pub mod panorama;
 pub mod raf;
+
+/// What `read` makes of a named pipe put at `path`, for a reader that
+/// is to refuse one at once: it fails when the read waits on the pipe,
+/// the reader left to its wait, since it may well open the pipe again.
+#[cfg(unix)]
+pub fn read_of_a_pipe<T: Send + 'static>(
+    path: &std::path::Path,
+    read: impl FnOnce() -> T + Send + 'static,
+) -> T {
+    let made = std::process::Command::new("mkfifo").arg(path).status();
+    assert!(made.expect("mkfifo runs").success());
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(read()));
+    rx.recv_timeout(std::time::Duration::from_secs(5))
+        .expect("the read answers, and does not wait on the pipe")
+}
 
 /// A test's scratch folder, removed when it drops: the scratch helpers
 /// return one so a passing test leaves nothing in the temporary

@@ -157,11 +157,6 @@ fn held(frames: &frames::Frames, threads: usize) -> u64 {
     frames.largest * MAKING + frames.kept * KEPT + frames.patches * PATCH + threads * THREAD
 }
 
-/// The share of the machine's memory a decode may take, its picture
-/// counted: a half. The background's budget is a quarter, which on a
-/// 16 GB machine is under what an ordinary file of 150 MP is counted at.
-const SHARE: u64 = 2;
-
 /// What the decoder is asked for, holding no picture or frame of
 /// `samples` (pixels times channels) or more.
 fn options(samples: u64) -> JxlDecoderOptions {
@@ -286,14 +281,8 @@ impl<R: Read + Seek> Decoder<R> {
     }
 
     /// The header of the JPEG XL in `reader`, from its start. No pixel is
-    /// read; refused past [`MAX_PICTURE_PIXELS`], as HDR, as CMYK, or as
-    /// more than its [`SHARE`] of the machine's memory.
-    pub(super) fn new(reader: R) -> crate::error::Result<Self> {
-        Self::within(reader, crate::decode::physical_memory() / SHARE)
-    }
-
-    /// [`Self::new`], in no more than `memory` bytes.
-    fn within(mut reader: R, memory: u64) -> crate::error::Result<Self> {
+    /// read; refused past [`MAX_PICTURE_PIXELS`], as HDR, or as CMYK.
+    pub(super) fn new(mut reader: R) -> crate::error::Result<Self> {
         use crate::error::Error;
         let len = reader.seek(SeekFrom::End(0))?;
         let exif = exif(&mut crate::decode::rating::Plain::new(&mut reader, len));
@@ -388,17 +377,6 @@ impl<R: Read + Seek> Decoder<R> {
             icc = JxlColorProfile::Simple(JxlColorEncoding::srgb(false))
                 .try_as_icc()
                 .map(|icc| icc.into_owned());
-        }
-        let picture = u64::from(size.0) * u64::from(size.1) * u64::from(color.bytes_per_pixel());
-        if picture + working > memory {
-            log::warn!(
-                "a JPEG XL counted at {} MiB, over the {} MiB one may take",
-                (picture + working) >> 20,
-                memory >> 20
-            );
-            return Err(super::decode_error(ImageError::Limits(
-                LimitError::from_kind(LimitErrorKind::InsufficientMemory),
-            )));
         }
         // Back to where the decoder left off.
         input.seek(SeekFrom::Start(read_to))?;

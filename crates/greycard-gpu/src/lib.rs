@@ -84,7 +84,7 @@ pub use film_frame::{FilmPasses, FilmRate, FilmStage};
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room, no_room_lately};
-pub use pace::PacedRun;
+pub use pace::{Budget, PacedRun};
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
 
 #[derive(Debug, thiserror::Error)]
@@ -192,6 +192,9 @@ fn wait_on_until(
     drop(waiting);
     match polled {
         Ok(Ok(_)) => Ok(()),
+        // A lost device refuses a submission and gives no index to wait
+        // for: everything sent, then, and what comes after shows the loss.
+        Ok(Err(wgpu::PollError::WrongSubmissionIndex(..))) => wait_on(device, lost),
         Ok(Err(e)) => Err(Error::ReadBack(format!("waiting for the device: {e}"))),
         Err(payload) => {
             lost.store(true, Ordering::Release);

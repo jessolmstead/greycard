@@ -850,24 +850,115 @@ fn save(app: &App, state: &Rc<Shared>) {
     show_history(&st, app);
 }
 
-#[test]
-fn quick_brush_settings_follow_undo_and_redo() {
+/// The first frame with Midtones (-) in hand and one stroke of it
+/// painted and saved.
+fn quick_brush_in_hand() -> (App, Rc<Shared>, Rc<Worker>) {
     let app = crate::testing::window(1);
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
     app.invoke_select(0);
     state.borrow_mut().develop.source_size = (400, 300);
     state.borrow_mut().develop.image_size = (400, 300);
     app.set_panel_tab("Masks".into());
     app.invoke_darken_quick_brush();
-    app.invoke_place_pressed(300.0, 200.0, false);
+    quick_stroke(&app, &state, 300.0);
+    (app, state, worker)
+}
+
+fn quick_stroke(app: &App, state: &Rc<Shared>, x: f32) {
+    app.invoke_place_pressed(x, 200.0, false);
     app.invoke_place_released();
+    save(app, state);
+}
+
+/// The current state's strokes, and the size its Quick Brush is set to.
+fn quick_mask(state: &Rc<Shared>) -> (usize, f32) {
+    let st = state.borrow();
+    let a = &st.sidecars[0].current().adjustments[0];
+    let greycard_edit::mask::Shape::Brush { strokes } = &a.mask.components[0].shape else {
+        panic!("no brush");
+    };
+    (strokes.len(), a.quick_brush.as_ref().unwrap().radius)
+}
+
+#[test]
+fn a_quick_brush_s_settings_make_no_history() {
+    let (app, state, _worker) = quick_brush_in_hand();
+    let before = rows(&app);
+    assert_eq!(
+        before.len(),
+        2,
+        "the mask comes with its stroke: {before:?}"
+    );
+    let id = state.borrow().sidecars[0].current_id().map(str::to_string);
+    for size in [0.1, 0.2] {
+        app.set_brush_size(size);
+        save(&app, &state);
+        assert_eq!(quick_mask(&state), (1, size), "kept with the mask");
+    }
+    app.set_brush_feather(0.3);
+    app.set_brush_flow(0.6);
+    app.set_brush_op("Subtract".into());
     save(&app, &state);
+    assert_eq!(rows(&app), before);
+    assert_eq!(
+        state.borrow().sidecars[0].current_id().map(str::to_string),
+        id
+    );
+
+    // Closed and opened again: the file has them.
+    let back = {
+        let st = state.borrow();
+        Sidecar::from_json(&st.sidecars[0].to_json(), &Edit::default()).unwrap()
+    };
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    state.borrow_mut().sidecars[0] = back;
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_darken_quick_brush();
+    assert_eq!(app.get_brush_size(), 0.2);
+    assert_eq!(app.get_brush_feather(), 0.3);
+    assert_eq!(app.get_brush_flow(), 0.6);
+    assert_eq!(app.get_brush_op(), "Subtract");
+}
+
+#[test]
+fn undo_takes_back_a_quick_brush_s_stroke_and_leaves_its_size() {
+    let (app, state, _worker) = quick_brush_in_hand();
+    quick_stroke(&app, &state, 320.0);
     app.set_brush_size(0.1);
     save(&app, &state);
 
+    // The stroke is what goes, not the size, and not at a second press.
     app.invoke_undo();
-    assert_eq!(app.get_brush_size(), 0.05);
+    assert_eq!(quick_mask(&state), (1, 0.1));
+    assert_eq!(app.get_brush_size(), 0.1);
+    // Set again and not yet saved: Redo is there still.
+    app.set_brush_size(0.2);
     app.invoke_redo();
+    assert_eq!(quick_mask(&state), (2, 0.2));
+    assert_eq!(app.get_brush_size(), 0.2);
+
+    // The whole mask undone and brought back, as it was last set.
+    app.invoke_undo();
+    app.invoke_undo();
+    assert!(state.borrow().sidecars[0].current().adjustments.is_empty());
+    app.invoke_redo();
+    assert_eq!(quick_mask(&state), (1, 0.2));
+}
+
+/// A row clicked forward goes where Redo does, the size set since not a
+/// change that cuts what was undone.
+#[test]
+fn a_history_row_leaves_a_quick_brush_s_size() {
+    let (app, state, _worker) = quick_brush_in_hand();
+    quick_stroke(&app, &state, 320.0);
+    let count = rows(&app).len();
+    app.invoke_undo();
+    app.set_brush_size(0.1);
+    app.invoke_history_clicked(0);
+    assert_eq!(quick_mask(&state), (2, 0.1));
+    assert_eq!(rows(&app).len(), count);
     assert_eq!(app.get_brush_size(), 0.1);
 }
 

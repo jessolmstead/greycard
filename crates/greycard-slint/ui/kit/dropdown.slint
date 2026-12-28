@@ -40,6 +40,8 @@ component PopChoice inherits VerticalLayout {
 export component DropdownButton inherits Rectangle {
     in property <string> text;
     in property <string> current: "";
+    /// Choices over the rest, a separator after them: a menu's Off.
+    in property <[MenuOption]> first: [];
     in property <[MenuOption]> options: [];
     /// Per-option disable reasons indexed parallel to `options`. Any non-empty
     /// entry disables that item in the popup menu.
@@ -82,6 +84,7 @@ export component DropdownButton inherits Rectangle {
             font-size: Theme.font-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
+            overflow: elide;
         }
         Image {
             accessible-role: none;
@@ -102,6 +105,12 @@ export component DropdownButton inherits Rectangle {
     }
 
     menu := PopMenu {
+        for opt in root.first: PopChoice {
+            option: opt;
+            current: root.current;
+            selected(key) => { root.selected(key); }
+        }
+        if root.first.length > 0: PopLine { }
         for opt[i] in root.options: PopChoice {
             option: opt;
             current: root.current;

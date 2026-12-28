@@ -340,11 +340,25 @@ export component TopBar inherits Rectangle {
             drop-shadow-color: #00000080;
             VerticalLayout {
                 padding: Theme.space-3;
-                if root.jobs.length > 0: ScrollPane {
+                // The pane runs to the list's right edge, so its bar lies
+                // in the padding there and not over the rows' buttons.
+                padding-right: 1px;
+                if root.jobs.length > 0: jobs-scroll := ScrollPane {
                     height: min(jobs-rows.preferred-height, 360px);
+                    // The rows' own height, their wrapped lines counted.
+                    content-height: jobs-rows.preferred-height;
+                    content-width: self.visible-width;
+                    band-width: Theme.space-3 - 1px;
+                    bar-track-inset: 1px;
+                    bar-thumb-inset: 1px;
+                    bar-most: Theme.space-3 - 3px;
                     jobs-rows := VerticalLayout {
+                        // Its width said, so that the lines are wrapped,
+                        // and the list's height counted, at it.
+                        width: jobs-list.width - Theme.space-3 - 1px;
+                        padding-right: Theme.space-3 - 1px;
                         spacing: Theme.space-3;
-                        for job in root.jobs: JobLine {
+                        for job in root.jobs: job-line := JobLine {
                             job: job;
                             stopped(id) => { root.job-stopped(id); }
                             dismissed(id) => { root.job-dismissed(id); }

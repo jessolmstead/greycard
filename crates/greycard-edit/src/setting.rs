@@ -235,7 +235,9 @@ fn adjustment(
             refine: a.mask.refine,
         },
         look: a.look.clone(),
-        quick_brush: a.quick_brush.clone(),
+        // Which brush, and not what its next stroke is set to, which is
+        // no setting of the picture's.
+        quick_brush: a.quick_brush.as_ref().map(|b| b.bare()),
         opacity: a.opacity,
     };
     diff(&value(&bare(x)), &value(&bare(y)), path.clone(), out);

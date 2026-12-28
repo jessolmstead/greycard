@@ -3024,3 +3024,59 @@ fn a_run_ahead_lets_no_model_go_for_its_load() {
     assert!(ai.denoise_small_load_room(model).is_ok());
     assert_eq!((ai.freed_by_test, ai.unet_by_test), (0, None));
 }
+
+/// An AMD card under Mesa has no free figure, whatever the kernel counts
+/// of it for where a model's weights go: nothing is refused on it, taken
+/// smaller, or judged by an offer, at any size, as before that count was
+/// read. The same table on a card of 5.4 GiB free is refused in part, so
+/// it is one that can be.
+#[test]
+fn a_card_with_no_free_figure_is_refused_nothing() {
+    let refused = |free: Option<u64>| {
+        set_free_by_test(Some(vec![free]));
+        let mut no = Vec::new();
+        for (_, model) in greycard_ai::DENOISERS
+            .iter()
+            .chain(greycard_ai::registry::XTRANS_DENOISERS)
+        {
+            for tile in [256, 384, 512, 1024] {
+                if denoise_room(model, tile).is_err() {
+                    no.push(format!("{} at {tile}", model.id));
+                }
+            }
+        }
+        let mut ai = Ai::for_test(Store::at("no-store"), vec![Provider::WebGpu, Provider::Cpu]);
+        let mut ask = |what: &str, need: u64| {
+            if ai
+                .room(what, &|_| need, &|_| None, false, false, false)
+                .is_err()
+            {
+                no.push(what.to_string());
+            }
+        };
+        for size in [512, 1024] {
+            for held in [false, true] {
+                ask(&format!("removal {size} {held}"), remove_needs(size, held));
+            }
+        }
+        for (what, model) in [
+            ("sky", MaskModel::Sky),
+            ("subject", MaskModel::Subject),
+            ("sam", MaskModel::Sam),
+            ("people", MaskModel::People),
+            ("depth", MaskModel::Depth),
+        ] {
+            ask(what, mask_needs(model));
+        }
+        assert_eq!(ai.card_budget(), None);
+        if !op_fits(64 * GIB) {
+            no.push("an op".into());
+        }
+        set_free_by_test(None);
+        no
+    };
+    assert_eq!(refused(None), Vec::<String>::new());
+    let some = refused(Some(54 * GIB / 10));
+    assert!(some.iter().any(|w| w == "removal 1024 false") && some.iter().any(|w| w == "subject"));
+    assert!(!some.iter().any(|w| w == "sky"));
+}

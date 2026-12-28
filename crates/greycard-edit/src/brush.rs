@@ -179,13 +179,22 @@ impl Op {
 
 /// The identity and next-stroke settings of a named quick brush.
 /// Strokes keep their own settings independently of these values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// The settings are the hand's and not the picture's: they are kept
+/// with the mask and written with it, but two edits that differ in
+/// them alone are equal (its `PartialEq` reads the id), so a change to
+/// them is no step, and develops nothing. What must see them asks
+/// [`QuickBrush::same_settings`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct QuickBrush {
+    /// Which brush made the mask: a built-in one's plain name, or one
+    /// this build does not know, kept and written back as it is.
     pub id: String,
     pub radius: f32,
     pub feather: f32,
-    pub flow: f32,
+    /// How much the next stroke lays down, 0 to 1: the panel's Opacity.
+    pub opacity: f32,
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub op: Op,
     /// An unpainted mask in this editing session; never written.
@@ -199,10 +208,122 @@ impl Default for QuickBrush {
             id: String::new(),
             radius: 0.05,
             feather: 0.5,
-            flow: 1.0,
+            opacity: 1.0,
             op: Op::Add,
             fresh: false,
         }
+    }
+}
+
+/// Two are equal when they are the same brush, whatever its next
+/// stroke is set to.
+impl PartialEq for QuickBrush {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl QuickBrush {
+    /// The brush with no settings of its own: which one it is.
+    pub(crate) fn bare(&self) -> Self {
+        Self {
+            id: self.id.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the next stroke is set the same in both.
+    pub fn same_settings(&self, other: &Self) -> bool {
+        // Every field named, so one added is a compile error here until
+        // it is compared or passed over.
+        let Self {
+            id: _,
+            radius,
+            feather,
+            opacity,
+            op,
+            fresh: _,
+        } = self;
+        *radius == other.radius
+            && *feather == other.feather
+            && *opacity == other.opacity
+            && *op == other.op
+    }
+
+    /// The settings `from` has, taken; true when any moved.
+    fn take_settings(&mut self, from: &Self) -> bool {
+        if self.same_settings(from) {
+            return false;
+        }
+        *self = Self {
+            fresh: self.fresh,
+            ..from.clone()
+        };
+        true
+    }
+}
+
+impl crate::Edit {
+    fn has_quick_brush(&self) -> bool {
+        self.adjustments.iter().any(|a| a.quick_brush.is_some())
+    }
+
+    /// Each mask here a Quick Brush made that `live` has too, with the
+    /// brush's settings as `live` has them; true when any moved.
+    pub fn take_brush_settings(&mut self, live: &Self) -> bool {
+        let mut moved = false;
+        for a in &mut self.adjustments {
+            let Some(brush) = &mut a.quick_brush else {
+                continue;
+            };
+            let from = live
+                .adjustments
+                .iter()
+                .filter(|l| l.id == a.id)
+                .find_map(|l| l.quick_brush.as_ref().filter(|b| *b == brush));
+            if let Some(from) = from {
+                moved |= brush.take_settings(from);
+            }
+        }
+        moved
+    }
+
+    /// Whether an edit equal to `other` has its Quick Brushes' settings
+    /// as well.
+    pub(crate) fn same_brush_settings(&self, other: &Self) -> bool {
+        self.adjustments
+            .iter()
+            .zip(&other.adjustments)
+            .all(|(a, b)| match (&a.quick_brush, &b.quick_brush) {
+                (Some(a), Some(b)) => a.same_settings(b),
+                _ => true,
+            })
+    }
+
+    /// The edit with which Quick Brush made each mask, and none of the
+    /// brushes' settings: what a state's id is made of.
+    pub(crate) fn with_bare_brushes(&self) -> std::borrow::Cow<'_, Self> {
+        self.brushes_by(|b| Some(b.bare()))
+    }
+
+    /// The edit with no word of its Quick Brushes: what makes the
+    /// picture, as the develop key and an exported file have it.
+    pub fn without_quick_brushes(&self) -> std::borrow::Cow<'_, Self> {
+        self.brushes_by(|_| None)
+    }
+
+    fn brushes_by(
+        &self,
+        to: impl Fn(&QuickBrush) -> Option<QuickBrush>,
+    ) -> std::borrow::Cow<'_, Self> {
+        if !self.has_quick_brush() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut edit = self.clone();
+        for a in &mut edit.adjustments {
+            a.quick_brush = a.quick_brush.as_ref().and_then(&to);
+        }
+        std::borrow::Cow::Owned(edit)
     }
 }
 
@@ -711,6 +832,9 @@ impl Raster16 {
 
 #[cfg(test)]
 mod far_tests;
+
+#[cfg(test)]
+mod quick_tests;
 
 #[cfg(test)]
 mod tests {
