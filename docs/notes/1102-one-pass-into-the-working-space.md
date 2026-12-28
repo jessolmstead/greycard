@@ -1,4 +1,4 @@
-# One pass into the working space
+# §1102. One pass into the working space (2026-12-28)
 
 §949 made the move into the working space (`develop::finish`) faster
 and left one step out: the matrix, the profile's map, the file's gain

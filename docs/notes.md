@@ -1112,3 +1112,5 @@ in its section; the roadmap and the changelog only point at it.
 - [§1098. A long list opened and read again](notes/1098-a-long-list-in-pieces.md) (2026-12-28)
 - [§1099. A ring that steps, and a view counted off the window](notes/1099-a-ring-that-steps.md) (2026-12-28)
 - [§1100. Tethering Nikon and Sony](notes/1100-tether-nikon-sony.md) (2026-12-28)
+- [§1101. The Fields menu in METADATA](notes/1101-the-fields-menu-in-metadata.md) (2026-12-28)
+- [§1102. One pass into the working space](notes/1102-one-pass-into-the-working-space.md) (2026-12-28)

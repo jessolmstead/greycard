@@ -1,4 +1,4 @@
-# The Fields menu in METADATA
+# §1101. The Fields menu in METADATA (2026-12-28)
 
 The second step of the IPTC fields (issue 106): the credit a frame has
 kept since the first (see "A frame's creator and rights") can be typed,

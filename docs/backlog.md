@@ -651,9 +651,8 @@ Requests nobody has agreed to yet. A line here is not a promise.
       tint, by a setting (discussion 59, 2026-11-15)
 - [ ] The search field kept when the filter bar is off, by a setting
       of its own (issue 123, 2026-11-11)
-- [ ] The METADATA section's fields chosen in Settings, shown as one
-      plain list whatever IPTC section each belongs to (issue 106,
-      2026-12-06)
+- [ ] Single fields chosen for the METADATA section, past the Fields
+      menu's four views (§1101; issue 106, 2026-12-06)
 - [ ] A color label set by the mouse on a thumbnail, as stars and
       flags are since §988 (issue 123, 2026-11-12)
 - [ ] A record of the frames ever imported, so a frame deleted from
@@ -1827,9 +1826,9 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] "Not now" on a download for a shape below one that removed
       itself leaves that shape listed, masking nothing (PR 961, read
       only)
-- [ ] After an Undo brings back an earlier mask or shape, the chosen
+- [ ] After an Undo brings back an earlier shape, the chosen shape's
       row stays at its old place, so the panel shows the neighbor
-      (confirmed on master, 2026-12-26)
+      (confirmed on master, 2026-12-26; masks are PR 1113)
 - [ ] An Object asked for under Subtract, undone until its mask is
       empty, makes a Subtract first shape at the next press; a Sky's
       Pick with the Sky itself undone makes a new Sky without that pick
