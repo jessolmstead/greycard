@@ -818,7 +818,13 @@ mod tests {
     #[test]
     fn an_edges_outline_is_not_borrowed() {
         let grain = |x: usize, y: usize| 0.06 * hash(y * W + x);
-        let course = |y: usize| if y / 40 % 2 == 0 { 0.36 } else { 0.44 };
+        let course = |y: usize| {
+            if (y / 40).is_multiple_of(2) {
+                0.36
+            } else {
+                0.44
+            }
+        };
         let (_, fill) = window(|x, y| course(y) + grain(x, y));
         let (out, share) = lent(&fill);
         // The mean of a row has the outline and next to no grain.
