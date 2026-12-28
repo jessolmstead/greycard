@@ -376,6 +376,44 @@ pub(crate) fn seed_landed(st: &mut State, c: usize, blend: f32) -> bool {
     }
 }
 
+/// A list's files as the window keeps them, one of each a file, taken
+/// apart off its thread: a list of hundreds of thousands is a gigabyte
+/// of sidecars, and moving it there held the window for as long as
+/// reading a folder does.
+#[derive(Default)]
+pub(crate) struct HeldList {
+    pub(crate) sidecars: crate::sidecar_list::Sidecars,
+    pub(crate) from_row: Vec<FromRow>,
+    pub(crate) ids: Vec<Option<i64>>,
+    /// The files' names for their tiles; those not here are made when the
+    /// list is shown.
+    pub(crate) titles: Vec<crate::panel::browser::Title>,
+    /// What a raw with no edit started with as these were held, when it
+    /// is known ([`follow_read`]).
+    pub(crate) under: Option<greycard_edit_io::on_disk::Fresh>,
+}
+
+impl From<Vec<Held>> for HeldList {
+    fn from(held: Vec<Held>) -> Self {
+        let mut from_row = Vec::with_capacity(held.len());
+        let mut ids = Vec::with_capacity(held.len());
+        let sidecars = held
+            .into_iter()
+            .map(|h| {
+                from_row.push(h.from_row);
+                ids.push(h.id);
+                h.sidecar
+            })
+            .collect();
+        HeldList {
+            sidecars,
+            from_row,
+            ids,
+            ..HeldList::default()
+        }
+    }
+}
+
 /// Each of `files` held: from its row where the index has one, else
 /// read from disk on the rayon pool. `read`, when given, is bumped for
 /// each sidecar read from disk, for the window's bar. The order is the
@@ -2141,6 +2179,20 @@ pub(crate) fn follow_fresh(st: &mut State) -> Vec<usize> {
         .collect()
 }
 
+/// [`follow_fresh`] for a list just read, its frames held `under` what
+/// the settings said when the read was sent. A frame standing in from its
+/// row that nobody has changed since has nothing to follow: it was made
+/// under that same say, or followed when the settings last changed. With
+/// `under` not known or not what they say now, every frame follows.
+pub(crate) fn follow_read(st: &mut State, under: Option<&greycard_edit_io::on_disk::Fresh>) {
+    let same = under.is_some_and(|under| under.is(&st.window.fresh()));
+    for file in 0..st.files.len().min(st.sidecars.len()) {
+        if !same || file_is_loaded(st, file) {
+            follow_fresh_file(st, file);
+        }
+    }
+}
+
 /// [`follow_fresh`] for file `file` alone; whether its start changed.
 fn follow_fresh_file(st: &mut State, file: usize) -> bool {
     let fresh = st.window.fresh();
@@ -2173,9 +2225,14 @@ pub(crate) fn versions_differ(st: &State, file: usize) -> bool {
 /// lists that the cells lack, or one gone, moves the list at the next
 /// turn: the caller may hold cell numbers.
 pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
-    // A frame whose camera's frame the row read anew asks again for its
-    // pictures, which are cut to it (a row whose maker's tags the step
-    // to schema 17 left unread, read since).
+    apply_camera(st, file, row);
+    take_row(st, file, row)
+}
+
+/// [`apply_row`]'s first half: a frame whose camera's frame the row read
+/// anew asks again for its pictures, which are cut to it (a row whose
+/// maker's tags the step to schema 17 left unread, read since).
+pub(crate) fn apply_camera(st: &mut State, file: usize, row: &RowMeta) {
     if st
         .files
         .get(file)
@@ -2183,6 +2240,71 @@ pub(crate) fn apply_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     {
         reframed(st, file);
     }
+}
+
+/// Whether [`take_row`] of `row` would leave a frame held as `from` and
+/// `held` as it is: one read, or one its row stands in for unchanged.
+fn is_as_row(from: &FromRow, held: &Sidecar, row: &RowMeta) -> bool {
+    from.read
+        || (from.is_of(row)
+            && held.meta == row.meta
+            && (held.versions.iter().map(|v| (&v.id, &v.name)))
+                .eq(row.versions.iter().map(|v| (&v.id, &v.name))))
+}
+
+/// [`take_row`] of each of `rows`, by file; whether any said so. Nearly
+/// every row of a list read again says what is held already, and in a
+/// long list each is a look at memory no longer at hand: those are told
+/// on a few threads side by side, which the window waits for.
+pub(crate) fn take_rows(st: &mut State, rows: &[(usize, &RowMeta)]) -> bool {
+    const A_THREAD: usize = 10_000;
+    let (from_row, sidecars) = (&st.from_row, &st.sidecars);
+    let moved_of = |rows: &[(usize, &RowMeta)]| -> Vec<usize> {
+        (rows.iter().enumerate())
+            .filter(
+                |(_, (file, row))| match (from_row.get(*file), sidecars.get(*file)) {
+                    (Some(from), Some(held)) => !is_as_row(from, held, row),
+                    _ => false,
+                },
+            )
+            .map(|(n, _)| n)
+            .collect()
+    };
+    let each = rows.len().div_ceil(4).max(A_THREAD);
+    let moved: Vec<usize> = if rows.len() <= each {
+        moved_of(rows)
+    } else {
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = (rows.chunks(each))
+                .map(|part| {
+                    std::thread::Builder::new()
+                        .name("greycard rows compared".into())
+                        .spawn_scoped(scope, || moved_of(part))
+                        // With no thread to be had, compared here.
+                        .map_err(|_| moved_of(part))
+                })
+                .collect();
+            (parts.into_iter().enumerate())
+                .flat_map(|(n, part)| {
+                    let part = match part {
+                        Ok(thread) => thread.join().expect("a row compared"),
+                        Err(here) => here,
+                    };
+                    part.into_iter().map(move |at| n * each + at)
+                })
+                .collect()
+        })
+    };
+    let mut shows = false;
+    for n in moved {
+        let (file, row) = rows[n];
+        shows |= take_row(st, file, row);
+    }
+    shows
+}
+
+/// [`apply_row`]'s second half: all but the camera's frame.
+fn take_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
     let Some(from) = st.from_row.get_mut(file) else {
         return false;
     };
@@ -2355,6 +2477,19 @@ pub(crate) fn thumb_job(st: &State, c: usize) -> Job {
     Job::Thumbnail { index: c, frame }
 }
 
+/// [`thumb_job`] for each of `cells`, sent: the pool looks at its queue
+/// once for them all ([`crate::worker::Worker::ask_thumbnails`]).
+pub(crate) fn ask_all(st: &State, worker: &Worker, cells: impl IntoIterator<Item = usize>) {
+    let mut asked = Vec::new();
+    for c in cells {
+        match thumb_job(st, c) {
+            Job::Thumbnail { index, frame } => asked.push((index, frame)),
+            cached => worker.send(cached),
+        }
+    }
+    worker.ask_thumbnails(asked);
+}
+
 /// The roots found offline changed under the list: a frame whose root
 /// came back has its picture asked for again, since a miss in the
 /// cache while it was offline was counted as a failure, and so has one
@@ -2373,7 +2508,7 @@ pub(crate) fn roots_changed(
     }
     crate::panel::cull::read_again_under(st, &back);
     crate::panel::cull::tiles_ask_again(st, worker);
-    let mut again = 0;
+    let mut again = Vec::new();
     let want = st.views.thumb_want;
     for c in 0..st.cells.len() {
         if !back.iter().any(|r| st.path_of(c).starts_with(r)) {
@@ -2390,12 +2525,16 @@ pub(crate) fn roots_changed(
             if small {
                 st.views.thumb_asked[c] = want;
             }
-            ask_shown(st, worker, c);
-            again += 1;
+            again.push(c);
         }
     }
-    if again > 0 {
-        tracing::info!("library: {again} picture(s) asked for again, their root back online");
+    if !again.is_empty() {
+        let now = Instant::now();
+        let frames: Vec<_> = again.iter().filter_map(|&c| st.key_of(c)).collect();
+        (st.views.asked_again).extend(frames.into_iter().map(|frame| (frame, now)));
+        let asked = again.len();
+        ask_all(st, worker, again);
+        tracing::info!("library: {asked} picture(s) asked for again, their root back online");
     }
 }
 
@@ -3371,6 +3510,51 @@ mod camera_frames {
             marks: Default::default(),
             owed: false,
         }
+    }
+
+    /// Rows past what one thread compares, taken all at once: each frame
+    /// left as taken one at a time, whichever thread's part it is in.
+    #[test]
+    fn a_long_list_of_rows_is_taken_as_one_by_one() {
+        const N: usize = 45_003;
+        let files: Vec<PathBuf> = (0..N)
+            .map(|i| PathBuf::from(format!("/r/{i}.CR3")))
+            .collect();
+        let plain = row(None);
+        let rows: Vec<(usize, RowMeta)> = (0..N)
+            .filter(|i| i % 11 != 0)
+            .map(|i| {
+                let mut r = plain.clone();
+                if i % 977 == 0 || i == N - 1 || i == 1 {
+                    r.meta.rating = 1 + (i % 5) as u8;
+                    r.edited = i % 2 == 0;
+                }
+                (i, r)
+            })
+            .collect();
+        let taken = |at_once: bool| {
+            let app = crate::testing::window(0);
+            let (state, _worker) = crate::testing::state_for(&app, files.clone());
+            let mut st = state.borrow_mut();
+            for (f, row) in st.from_row.iter_mut().enumerate() {
+                if f % 7 != 0 {
+                    *row = FromRow::of(&plain);
+                }
+            }
+            let hits: Vec<(usize, &RowMeta)> = rows.iter().map(|(i, r)| (*i, r)).collect();
+            let moved = if at_once {
+                take_rows(&mut st, &hits)
+            } else {
+                hits.iter()
+                    .fold(false, |m, (i, r)| take_row(&mut st, *i, r) | m)
+            };
+            let metas: Vec<_> = (0..N).map(|f| st.sidecars[f].meta.clone()).collect();
+            (moved, st.from_row.clone(), metas)
+        };
+        let (a, b) = (taken(true), taken(false));
+        assert_eq!(a.0, b.0);
+        assert!(a.1 == b.1 && a.2 == b.2);
+        assert!(a.2.iter().any(|m| m.rating > 0));
     }
 
     /// A row that comes to say a frame's camera frame, after the

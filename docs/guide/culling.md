@@ -173,10 +173,12 @@ to put it on the rest), and titles that differ show as **Mixed**; a
 title typed there replaces all of them. **Ctrl+Z** takes back a
 keyword or a title like a rating.
 
-Under the fields, **Author** and **Copyright** show the name and the
-notice in the file itself, as set in the camera. They are there to
-read, not to type in, and a frame with neither shows neither. The ones
-you want written into your exports are in
+Under the fields, **Author** and **Copyright** show the frame's own name
+and notice when it has them (see
+[Which fields METADATA shows](#which-fields-metadata-shows)), and
+otherwise the ones in the file itself, as set in the camera. They are
+there to read, not to type in, and a frame with neither shows neither.
+The ones you want written into every export are in
 [Settings](settings.md#metadata).
 
 The caption and the place fields work as the title does. All of them
@@ -186,6 +188,36 @@ Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**
 column and its `keyword:` term find the words you add, and
 `keyword=Places` finds every keyword under Places too.
+
+### Which fields METADATA shows
+
+**Fields**, at the top of the section, chooses what it shows. The choice
+is the same in Library, the Loupe, and Info, and greycard remembers it.
+
+| **Fields** | What the section shows |
+|---|---|
+| **Default** | The fields above. |
+| **EXIF** | What the camera wrote: the camera and lens, the exposure and how it was set, the white balance, the flash, the capture time, the position, and the camera's own author and copyright. To read, not to type in; what the file does not say is left out. |
+| **IPTC** | The title, the caption, the keywords, and the place, and under them who made the frame and how it may be used. |
+| **EXIF + IPTC** | Both, one under the other. |
+
+The fields **IPTC** adds are typed as the title is, and go on every
+selected frame:
+
+| Field | What it holds |
+|---|---|
+| **Author** | Who made the frame. Put a semicolon between two names. |
+| **Copyright** | The notice, such as "© 2026 Jo Berg". |
+| **Copyright status** | **Unknown**, **Copyrighted**, or **Public domain**. |
+| **Usage terms** | What the frame may be used for. |
+| **Copyright web page** | The address of a page with the terms. |
+| **E-mail**, **Website** | How to reach the author. |
+
+They start empty, whatever the camera wrote. A frame's own **Author** and
+**Copyright** go into its exports in place of the ones in
+[Settings](settings.md#metadata) and the camera's, and the rest go into
+the exports' XMP. All are saved in the `.gcd`, and in the `.xmp` with
+**Write XMP sidecars** on.
 
 ## Culling mode
 

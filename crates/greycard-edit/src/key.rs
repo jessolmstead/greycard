@@ -114,7 +114,7 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// as at 8: the Detail section is past the masks' tap. 18: the Bayer
 /// CA fitted as a lens, the finish's guide at an edge, a mask's Refine
 /// edge under a Light section off, and a Heal along the slope around
-/// it, by the engine's recipes (0x8021 and 0x8022; 0x801b to 0x8020 as
+/// it, by the engine's recipes (0x8023 and 0x8024; 0x801b to 0x8022 as
 /// each came), as at 7: the CA is before the masks' tap, and the finish
 /// is past it.
 pub const PROCESS_KEYED: u32 = 18;

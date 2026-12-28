@@ -1209,52 +1209,62 @@ pub fn finish(
     denoise: Option<denoise::DenoiseStats>,
     settings: &DevelopSettings,
 ) -> Result<Developed> {
-    let mut image = WorkingImage::from_data(prepared.width, prepared.height, rgb)?;
-    // The matrix waits for the first stage that reads the working
-    // space; when none does, it goes in with the turn, one pass for
-    // both ([`orient_matrixed`]).
-    let mut matrix = Some(prepared.white_balance.matrix_f32());
-    let mut into_working = |image: &mut WorkingImage| {
-        if let Some(cols) = matrix.take() {
-            apply_matrix(&mut image.data, cols);
-        }
-    };
+    let image = WorkingImage::from_data(prepared.width, prepared.height, rgb)?;
+    let cols = prepared.white_balance.matrix_f32();
     // The profile's map, straight after the matrix it is defined
     // against, and before anything that moves a pixel: this is the
     // last of the camera's own color. A map that does nothing is not
     // run at all.
-    if let Some(profile) = &settings.profile
-        && let Some(map) = profile.map_at_cct(prepared.white_balance.temp_tint.cct)?
-        && !map.is_identity()
-    {
-        let stage = profile::MapStage::new(map)?;
-        into_working(&mut image);
-        stage.apply(&mut image);
-    }
+    let map = match &settings.profile {
+        Some(profile) => profile
+            .map_at_cct(prepared.white_balance.temp_tint.cct)?
+            .filter(|map| !map.is_identity())
+            .map(profile::MapStage::new)
+            .transpose()?,
+        None => None,
+    };
     // The file's gain table map, where DNG puts it: after the profile's
-    // map and before its look table, and before the turn, while the
-    // picture is still the image the map is over.
-    if let (Some(stops), Some(at)) = (settings.gain_table, &prepared.gain_table) {
-        into_working(&mut image);
-        gain_table::apply(&mut image, at, stops);
-    }
+    // map and before its look table, and at the pixel's place before
+    // the turn, in the image the map is over.
+    let gains = match (settings.gain_table, &prepared.gain_table) {
+        (Some(stops), Some(at)) => {
+            gain_table::GainStage::new((image.width, image.height), at, stops)
+        }
+        _ => None,
+    };
     // Then its look table, where DNG puts it: after the map and before
     // the tone curve, which is the consumer's. DNG reads it after the
     // exposure, the file's BaselineExposure plus the profile's offset;
     // the consumer's baseline stands for the first.
-    if settings.profile_look
-        && let Some(profile) = &settings.profile
-        && let Some(look) = &profile.look
-        && !look.is_identity()
-    {
-        let stops = settings.look_baseline + profile.baseline_exposure_offset.unwrap_or(0.0);
-        let stage = profile::MapStage::look((**look).clone(), stops)?;
-        into_working(&mut image);
-        stage.apply(&mut image);
-    }
-    let image = match matrix {
-        Some(cols) => orient_matrixed(image, prepared.orientation, cols),
-        None => orient(image, prepared.orientation),
+    let look = match &settings.profile {
+        Some(profile) if settings.profile_look => match &profile.look {
+            Some(look) if !look.is_identity() => {
+                let offset = profile.baseline_exposure_offset.unwrap_or(0.0);
+                let stops = settings.look_baseline + offset;
+                Some(profile::MapStage::look((**look).clone(), stops)?)
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    // Each of them reads its own pixel alone, so all that are on go in
+    // one pass, with the turn. A row goes through one stage and then
+    // the next while it is in the cache.
+    let image = if map.is_none() && gains.is_none() && look.is_none() {
+        orient_matrixed(image, prepared.orientation, cols)
+    } else {
+        let matrix = |px| matrix_pixel(cols, px);
+        orient_through(image, prepared.orientation, matrix, |run, px| {
+            if let Some(map) = &map {
+                map.run(px);
+            }
+            if let Some(gains) = &gains {
+                gains.run(run, px);
+            }
+            if let Some(look) = &look {
+                look.run(px);
+            }
+        })
     };
     let clip_level = prepared.ceiling * CLIP_FRACTION;
     Ok(Developed {
@@ -2046,7 +2056,10 @@ fn matrix_pixel(cols: [[f32; 3]; 3], [r, g, b]: [f32; 3]) -> [f32; 3] {
 
 /// Rotate or flip an image into display orientation.
 pub fn orient(image: WorkingImage, orientation: Orientation) -> WorkingImage {
-    orient_through(image, orientation, |px| px)
+    if orientation == Orientation::Normal {
+        return image;
+    }
+    orient_through(image, orientation, |px| px, |_, _| ())
 }
 
 /// [`apply_matrix`] then [`orient`], in one pass when there is a turn:
@@ -2060,20 +2073,59 @@ fn orient_matrixed(
         apply_matrix(&mut image.data, cols);
         return image;
     }
-    orient_through(image, orientation, |px| matrix_pixel(cols, px))
+    orient_through(image, orientation, |px| matrix_pixel(cols, px), |_, _| ())
 }
 
-/// [`orient`] with each pixel taken through `f` on its way; `f` is not
-/// run when there is no turn.
+/// Where a run of pixels sits in a picture: its first pixel's column
+/// and row, and the step from each pixel to the next.
+#[derive(Clone, Copy)]
+pub(crate) struct Run {
+    x: usize,
+    y: usize,
+    step: (isize, isize),
+}
+
+impl Run {
+    /// Row `y` from its left end.
+    pub(crate) fn along_row(y: usize) -> Self {
+        let step = (1, 0);
+        Self { x: 0, y, step }
+    }
+
+    /// The column and row of the run's pixel `i`, which is in the
+    /// picture.
+    #[inline(always)]
+    pub(crate) fn at(self, i: usize) -> (usize, usize) {
+        let along = |from: usize, step: isize| from.wrapping_add_signed(step * i as isize);
+        (along(self.x, self.step.0), along(self.y, self.step.1))
+    }
+}
+
+/// [`orient`] with each pixel taken through `first` as it is copied, and
+/// then `rest` run on the row it lands in; in place when there is no
+/// turn. `rest` is also given where the row's pixels were before the
+/// turn.
 fn orient_through(
-    image: WorkingImage,
+    mut image: WorkingImage,
     orientation: Orientation,
-    f: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    first: impl Fn([f32; 3]) -> [f32; 3] + Sync,
+    rest: impl Fn(Run, &mut [[f32; 3]]) + Sync,
 ) -> WorkingImage {
+    let (w, h) = (image.width, image.height);
     if orientation == Orientation::Normal {
+        image
+            .data
+            .par_chunks_mut(w.max(1) * 3)
+            .enumerate()
+            .for_each(|(y, row)| {
+                let row = row.as_chunks_mut::<3>().0;
+                for px in row.iter_mut() {
+                    *px = first(*px);
+                }
+                rest(Run::along_row(y), row);
+            });
         return image;
     }
-    let (w, h) = (image.width, image.height);
     let swaps = matches!(
         orientation,
         Orientation::Transpose
@@ -2100,11 +2152,16 @@ fn orient_through(
         .par_chunks_mut(ow * 3)
         .enumerate()
         .for_each(|(oy, row)| {
-            for (ox, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let row = row.as_chunks_mut::<3>().0;
+            for (ox, px) in row.iter_mut().enumerate() {
                 let (sx, sy) = source(ox, oy);
                 let at = (sy * w + sx) * 3;
-                *px = f([image.data[at], image.data[at + 1], image.data[at + 2]]);
+                *px = first([image.data[at], image.data[at + 1], image.data[at + 2]]);
             }
+            let (x, y) = source(0, oy);
+            let next = if ow > 1 { source(1, oy) } else { (x, y) };
+            let step = (next.0 as isize - x as isize, next.1 as isize - y as isize);
+            rest(Run { x, y, step }, row);
         });
     out
 }
@@ -3048,6 +3105,102 @@ pub(crate) mod tests {
                 "{tag:?}"
             );
             assert_eq!(together.data, apart.data, "{tag:?}");
+        }
+    }
+
+    /// The move into the working space in one pass is the matrix, the
+    /// profile's map, the gain table map, the look table, and the turn,
+    /// each over the whole picture in that order, to the bit: with every
+    /// choice of the three that may be off, for every tag. The picture is
+    /// not square, so its two sides cannot stand for each other.
+    #[test]
+    fn the_move_in_one_pass_is_its_stages_in_order() {
+        use crate::dcp::HueSatMap;
+        let shifted = |h, s, v| {
+            let mut map = HueSatMap::identity(h, s, v);
+            for (i, e) in map.data.iter_mut().enumerate() {
+                *e = [(i % 7) as f32 - 3.0, 1.0 + (i % 5) as f32 * 0.02, 1.1];
+            }
+            map
+        };
+        let profile = |map: bool, look: bool| {
+            let map = map.then(|| shifted(6, 4, 1));
+            let mut dcp = crate::dcp::tests::test_dcp(map.clone(), map);
+            dcp.look = look.then(|| shifted(6, 4, 3));
+            std::sync::Arc::new(dcp.profile().unwrap())
+        };
+        let mut frame = flat_frame();
+        frame.crop = Some(Rect {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 2,
+        });
+        frame.dng.gain_table = Some(std::sync::Arc::new(crate::gain_table::GainTableMap {
+            points_v: 2,
+            points_h: 2,
+            points_n: 2,
+            spacing_v: 1.0,
+            spacing_h: 1.0,
+            origin_v: 0.0,
+            origin_h: 0.0,
+            weights: [0.2, 0.3, 0.1, 0.1, 0.3],
+            gamma: 1.0,
+            gains: vec![1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 5.0, 5.5],
+        }));
+        for on in 0..8 {
+            let (map, gains, look) = (on & 1 != 0, on & 2 != 0, on & 4 != 0);
+            let settings = DevelopSettings {
+                profile: Some(profile(map, look)),
+                profile_look: true,
+                look_baseline: 0.3,
+                gain_table: gains.then_some(0.4),
+                ..Default::default()
+            };
+            for tag in (1..=8u16).map(|c| Orientation::from_exif(c).unwrap()) {
+                let mut prepared = prepare(&frame, &settings, false).unwrap();
+                prepared.orientation = tag;
+                let (w, h) = (prepared.width, prepared.height);
+                assert_ne!(w, h);
+                let rgb: Vec<f32> = (0..w * h * 3)
+                    .map(|i| (i as f32 * 0.37).sin() * 0.7 + 0.5)
+                    .collect();
+
+                let mut apart = WorkingImage::from_data(w, h, rgb.clone()).unwrap();
+                apply_matrix(&mut apart.data, prepared.white_balance.matrix_f32());
+                let the = settings.profile.as_ref().unwrap();
+                let cct = prepared.white_balance.temp_tint.cct;
+                let before = apart.data.clone();
+                if map {
+                    let map = the.map_at_cct(cct).unwrap().unwrap();
+                    profile::MapStage::new(map).unwrap().apply(&mut apart);
+                }
+                if gains {
+                    let at = prepared.gain_table.as_ref().unwrap();
+                    gain_table::apply(&mut apart, at, 0.4);
+                }
+                if look {
+                    let table = (**the.look.as_ref().unwrap()).clone();
+                    let stops = 0.3 + the.baseline_exposure_offset.unwrap_or(0.0);
+                    let stage = profile::MapStage::look(table, stops).unwrap();
+                    stage.apply(&mut apart);
+                }
+                assert_eq!(
+                    apart.data != before,
+                    on != 0,
+                    "stages {on:03b} do something"
+                );
+                let apart = orient(apart, tag);
+
+                let together = finish(prepared, rgb, None, None, &settings).unwrap().image;
+                assert_eq!(
+                    (together.width, together.height),
+                    (apart.width, apart.height),
+                    "{on:03b} {tag:?}"
+                );
+                let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                assert_eq!(bits(&together.data), bits(&apart.data), "{on:03b} {tag:?}");
+            }
         }
     }
 

@@ -243,7 +243,8 @@ pub const VERSION: u32 = 10;
 /// sky glowed along a dark ridge, 2026-12-24; and a mask's Refine edge
 /// leaves out the Exposure of a Light section switched off, 2026-12-26;
 /// and a Heal carries the light around it across along its slope, where
-/// a sky's gradient came out as a step at each side, 2026-12-27.
+/// a sky's gradient came out as a step at each side, as far as its rim
+/// bears the slope out, and a stroke's from across its width, 2026-12-27.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light

@@ -971,6 +971,11 @@ msgstr "Ajouter, importer ou enregistrer"
 msgid "Reset"
 msgstr "Réinitialiser"
 
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/kit/segmented.slint
+msgid "Edited"
+msgstr "Modifiée"
+
 #. Spoken by a screen reader: the typed value of the slider named {}
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
@@ -1624,6 +1629,16 @@ msgstr "Point"
 msgid "Channel"
 msgstr "Couche"
 
+#. Parametric curve: the slider for the dark tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Darks"
+msgstr "Tons foncés"
+
+#. Parametric curve: the slider for the light tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Lights"
+msgstr "Tons clairs"
+
 #. Curves: the input axis of the point under the pointer
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "In"
@@ -1641,16 +1656,6 @@ msgstr "Sortie"
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "Point out"
 msgstr "Point de sortie"
-
-#. Parametric curve: the slider for the light tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Lights"
-msgstr "Tons clairs"
-
-#. Parametric curve: the slider for the dark tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Darks"
-msgstr "Tons foncés"
 
 #: crates/greycard-slint/ui/panel/delete-sheet.slint
 msgid "Delete permanently"
@@ -4932,11 +4937,6 @@ msgstr "Affiche l'aperçu de l'appareil"
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
 msgstr "Mise à jour avec les modifications..."
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
-msgstr "Modifiée"
 
 # draft
 #. Spoken by a screen reader: a thumbnail's badge

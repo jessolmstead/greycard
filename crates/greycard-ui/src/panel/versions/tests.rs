@@ -2121,7 +2121,7 @@ fn a_new_list_ends_a_versions_compare() {
     let files: Vec<PathBuf> = (0..5)
         .map(|i| PathBuf::from(format!("/other/B_{i}.CR3")))
         .collect();
-    let held = files
+    let held: Vec<_> = files
         .iter()
         .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();

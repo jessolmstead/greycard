@@ -19,6 +19,7 @@ members = [
     "crates/greycard-library",
     "crates/greycard-match",
     "crates/greycard-film",
+    "crates/greycard-tether",
     "crates/ort-dylib",
     "crates/greycard-version",
 ]

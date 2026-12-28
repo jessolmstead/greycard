@@ -15,6 +15,7 @@ design note behind it.
 - Photos still developing are labeled, the preview on screen says what it is, and Compare zooms to the focus point or a click. Thanks to @alanqchen (PR 864, [§1068](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1068-library-says-developing.md))!
 - On a Mac, the top bar sits in the window's title bar, leaving more height for the picture. Thanks to @nordqvist (PR 969, [§1078](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1078-the-top-bar-in-the-title-bar.md))!
 - A History row names the control it moved, such as "Vignette feather 75%" or "Film paper", not only its section. Thanks to @iblazhko (PR 1089, [§1087](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1087-a-history-row-names-its-control.md))!
+- Studio and Studio Light, two new themes in Settings: cooler greys under a deeper blue. Thanks to @ohheyitsdave (PR 870)!
 
 ### Develop
 
@@ -42,6 +43,7 @@ design note behind it.
 - Switching Denoise off and on, or undoing and redoing it, is several times quicker, and a section's switch acts at once ([§1084](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1084-a-denoise-switch-from-the-kept-pair.md)).
 - Camera match puts a Fujifilm recipe's DR200 and DR400 frames, DR Auto's too, in one group with its DR100 ones. Thanks to @fmontagut and @farewell-ladmin (PR 1057, [§1085](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1085-fujifilm-dr-recipe-groups.md))!
 - COLOR GRADING has a Harmony menu that links the three wheels' hues by a rule, such as Complementary or Triad. Thanks to @haecksenwerk (PR 842, [§1086](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1086-color-harmony.md))!
+- Drag a region on the parametric curve's graph to move it; a dot marks each curve with edits, and Red, Green, and Blue are tinted. Thanks to @alanqchen (PR 1058, [§1097](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1097-working-the-parametric-curve-on-its-graph.md))!
 
 ### Library
 
@@ -52,6 +54,7 @@ design note behind it.
 - Open JPEG XL files as pictures, with their color, orientation, and metadata, and filter for them with `kind:jxl` ([§1053](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1053-jpeg-xl-opened-and-exported.md)).
 - Settings can forget missing frames: it says how many and since when, and keeps those on offline drives. Thanks to @Bokehlicious (PR 888, [§1067](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1067-forget-missing-frames-from-settings.md))!
 - A right-click on a folder in FOLDERS offers New folder..., which makes a folder inside it. Thanks to @chaminaud (PR 931, [§1077](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1077-a-folder-made-from-the-tree.md))!
+- A frame keeps its creator, copyright, usage terms, and contact from its XMP, and writes them into its exports. Thanks to @Bokehlicious (PR 1066, [§1096](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1096-creator-and-rights.md))!
 
 ### Export
 
@@ -70,6 +73,8 @@ design note behind it.
 
 ### Interface
 
+- Folding or unfolding a stack by its badge no longer scrolls the grid or the filmstrip away to the selected frame ([§592](https://github.com/jessolmstead/greycard/blob/master/docs/notes/592-the-strip-holds-still-under-a-delete.md)).
+- The window no longer redraws at the screen's full rate for as long as a folder is being indexed or a card imported ([§1099](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1099-a-ring-that-steps.md)).
 - Every translation now covers the whole window; text no native speaker has read yet is marked as a draft in its catalog for review.
 - On Windows, moving the window between monitors at different scales no longer makes it grow until the editor ends ([§1030](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1030-a-window-moved-between-two-scales.md)).
 - Under Last used, a crop turned to Portrait against the frame now opens that way on the next frames. Thanks to @christianheussy (PR 900, [§1033](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1033-last-used-keeps-portrait.md))!
@@ -85,6 +90,7 @@ design note behind it.
 
 ### Develop
 
+- Files left in the denoiser's cache when greycard closes or crashes mid-write are now removed after a day. Thanks to @voida6 (PR 1071)!
 - A sidecar or preset holding a brush or repair point far off the picture no longer freezes the window or an export ([§1025](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1025-bounds-on-a-stroke-from-a-file.md)).
 - Holding **Space** and dragging pans the picture in Crop, as it does with the other tools, and a held key no longer repeats a button.
 - **Show mask** stays off once it is turned off: a slider crossing neutral, a reset, or a learned mask finishing no longer brings the red back ([§1026](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1026-show-mask-stays-off.md)).
@@ -120,8 +126,9 @@ design note behind it.
 - A picture, DNG, or RW2 too large for the machine's memory is now refused with a plain message instead of being opened.
 - A camera profile named by the camera's EXIF model, such as Panasonic DC-G9M2, is no longer flagged as another camera's.
 - Four lines corrects the perspective whichever order you draw them in, such as round a window's frame (issue 630, [§1088](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1088-four-lines-in-any-order.md)).
-- A Heal over a sky or a plain wall now follows its gradient, with no visible step at the sides (issue 1091, [§1089](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1089-heal-over-a-gradient.md)).
+- A Heal over a sky or a plain wall now follows its gradient, with no visible step at the sides (issue 1091, [§1089](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1089-heal-over-a-gradient.md), [§1094](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1094-heal-slope-held.md)).
 - **Auto** in Light now works with Film on: it reads the picture before the film and sets the sliders for the print. Thanks to @Bokehlicious (PR 1097, [§1093](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1093-auto-under-a-film.md))!
+- A Sony raw shows the lens name the camera wrote, and uses it to find the lens profile and in exports. Thanks to @RyanBreaker (PR 1065)!
 
 ### Library
 
@@ -160,6 +167,7 @@ design note behind it.
 - The window no longer freezes after each index pass on a large library with many folders added to it ([§1091](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1091-root-counts-off-the-window.md)).
 - A folder's row in the jobs list now fills its bar while the library checks it again ([§1092](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1092-index-pass-progress-and-place.md)).
 - A library check cut short by a quit now begins at the folder it had reached, then covers the rest ([§1092](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1092-index-pass-progress-and-place.md)).
+- Opening a library of hundreds of thousands of photos on a slow disk no longer freezes the window for a minute or more ([§1098](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1098-a-long-list-in-pieces.md)).
 
 ### Export
 

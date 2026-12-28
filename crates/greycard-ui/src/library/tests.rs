@@ -121,7 +121,7 @@ fn odd_state(app: &App, dir: &Path) -> State {
     writer.index_folder(dir, &mut |_| {}).unwrap();
     drop(writer);
     let mut st = State::empty(files, app);
-    st.sidecars = vec![Sidecar::default(); 3];
+    st.sidecars = vec![Sidecar::default(); 3].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert!(
@@ -185,7 +185,7 @@ fn a_focal_stop_off_the_whole_millimeter_passes_its_own_terms() {
 fn state(app: &App, dir: &Path) -> State {
     let (files, sidecars, reader) = folder(dir);
     let mut st = State::empty(files, app);
-    st.sidecars = sidecars;
+    st.sidecars = sidecars.into();
     st.views.index_reader = Some(reader);
     refresh_ids(&mut st);
     st
@@ -458,7 +458,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
         .unwrap();
     let app = crate::testing::window(4);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 4];
+    st.sidecars = vec![Sidecar::default(); 4].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert_eq!(st.views.index_ids[3], None, "the JPEG has no row");
@@ -526,7 +526,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     drop(Library::open(&db).unwrap());
     let app = crate::testing::window(2);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 2];
+    st.sidecars = vec![Sidecar::default(); 2].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     // The note is counted while a Metadata column is open.
@@ -551,7 +551,7 @@ fn a_chip_pressed_on_the_bar_narrows_the_browser() {
     let (state, _worker) = state_for(&app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         refresh_ids(&mut st);
         crate::panel::browser::rebuild_browser(&mut st, &app);
@@ -5383,7 +5383,7 @@ fn columns_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.filter_columns = columns.to_vec();
         refresh_ids(&mut st);
@@ -6030,7 +6030,7 @@ fn narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh() {
     }
     let app = crate::testing::window(0);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); N];
+    st.sidecars = vec![Sidecar::default(); N].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     st.views.index_ids = (1..=N as i64).map(Some).collect();
     let best = |f: &mut dyn FnMut() -> f64| {
@@ -6100,7 +6100,7 @@ fn threaded_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.index_path = Some(dir.join("index").join("library.sqlite"));
         st.views.filter_columns = columns.to_vec();

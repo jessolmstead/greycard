@@ -1736,3 +1736,195 @@ fn shadows_and_whites_keep_to_the_scenes_regions_on_a_print() {
         }
     }
 }
+
+/// `input` walked as the window's develop under `edit`, on the CPU: the
+/// picture the finish is handed, its kind, and its regions' plane.
+fn walked(
+    input: &crate::walk::Input,
+    edit: &greycard_edit::Edit,
+) -> (
+    Arc<WorkingImage>,
+    greycard_render::finish::Source,
+    Arc<greycard_render::finish::Guide>,
+) {
+    use crate::stages::{Purpose, stages};
+    use crate::walk::{Buf, Kept, NoHold, NoModels, plan, walk};
+    let steps = stages(edit, &Purpose::Viewport, &input.facts(0), None);
+    let places = plan(&steps, &Purpose::Viewport, false);
+    let walked = walk(
+        &steps,
+        &places,
+        input,
+        &mut Kept::new(),
+        &mut NoModels,
+        &mut None,
+        &NoHold,
+    )
+    .unwrap();
+    let Buf::Working(image) = walked.buf else {
+        panic!("the walk ends in the working space");
+    };
+    let guide = walked.taps.guide.expect("the regions' plane");
+    (image, walked.meta.source, guide)
+}
+
+/// What Auto asks before it reads a print: the stock an edit's film is
+/// printed on here, which is the drawn print's until the film, its
+/// paper, its filter, or its print's exposure changes, and no other
+/// setting. None for a film off or one this pack lacks, and no answer
+/// while the pair's grey match is still to find.
+#[test]
+fn the_stock_here_is_the_drawn_prints_until_the_film_changes() {
+    let pack = test_pack();
+    let on = greycard_edit::Film {
+        base: Some(-0.5),
+        ..film(&pack)
+    };
+    let mut edit = greycard_edit::Edit {
+        film: on.clone(),
+        ..Default::default()
+    };
+    edit.light.exposure = 0.7;
+    let input = crate::walk::Input::Raw(crate::walk::tests::frame());
+    let guide = walked(&input, &edit).2;
+    let before = guide.before_film.as_ref().expect("the scene");
+    let drawn = Some(Some(before.stock().clone()));
+    assert_eq!(stock_here(&on), drawn);
+    let mut same = on.clone();
+    same.set_grain(0.3);
+    same.set_halation(0.0);
+    assert_eq!(stock_here(&same), drawn);
+
+    let changed = |change: fn(&mut greycard_edit::Film)| {
+        let mut f = on.clone();
+        change(&mut f);
+        stock_here(&f)
+    };
+    assert_eq!(changed(|f| f.enabled = false), Some(None));
+    assert_eq!(changed(|f| f.negative = "not_a_film".into()), Some(None));
+    for other in [
+        changed(|f| f.negative = "test_slide".into()),
+        changed(|f| f.filter = greycard_edit::LensFilter::Red),
+        changed(|f| f.exposure += 0.2),
+        changed(|f| f.base = Some(0.1)),
+    ] {
+        assert!(matches!(other, Some(Some(_))), "{other:?}");
+        assert_ne!(other, drawn);
+    }
+    // A pairing no test finds the match of.
+    let unmatched = changed(|f| {
+        f.base = None;
+        f.negative = "test_slide".into();
+        f.paper = "test_film".into();
+    });
+    let known = base_known(&pack, "test_slide", "test_film").is_some();
+    assert_eq!(unmatched.is_none(), !known);
+}
+
+/// Auto on the raws named by `GREYCARD_AUTO_RAWS` (paths split by `:`)
+/// with no film and with each of `GREYCARD_AUTO_FILMS` (ids split by
+/// `:`) from the real pack, and what the finish shows at the default
+/// and at Auto: encoded quantiles, and the shares at black and white.
+/// On the develop taken down to about 1500 across, which prints in
+/// seconds in a debug build. The grid is read as the window reads it.
+#[test]
+#[ignore = "needs the real film pack in GREYCARD_FILM_DATA, and raws"]
+fn auto_on_named_raws_and_films() {
+    use greycard_edit::auto::{Histogram, auto_light_kept};
+    use greycard_render::finish::{
+        Baked, BeforeFilm, Guide, Source, encode, finish_pixel_with, guide_luminance, guide_plane,
+    };
+    let grid = |image: &WorkingImage| -> Vec<[f32; 3]> {
+        let step = (image.width / 512).max(1);
+        let on = |n: usize| (step / 2..n).step_by(step);
+        on(image.height)
+            .flat_map(|y| on(image.width).map(move |x| image.pixel(x, y)))
+            .collect()
+    };
+    let pack = real_pack();
+    let var = |k: &str| std::env::var(k).unwrap_or_else(|_| panic!("{k} names none"));
+    let (raws, films) = (var("GREYCARD_AUTO_RAWS"), var("GREYCARD_AUTO_FILMS"));
+    let to = greycard_render::export::Space::Srgb.matrix();
+    let shows =
+        |what: &str, edit: &greycard_edit::Edit, image: &WorkingImage, at: (Source, &Guide)| {
+            let (source, guide) = at;
+            let baked = Baked::global(edit, source);
+            let mut shown: Vec<f32> = Vec::new();
+            let (mut black, mut white) = (0usize, 0usize);
+            for y in (0..image.height).step_by(2) {
+                for x in (0..image.width).step_by(2) {
+                    let px = image.pixel(x, y);
+                    let g = guide.at(x as f32 + 0.5, y as f32 + 0.5, guide_luminance(px));
+                    let guide = Some((g, guide.frame_range()));
+                    let o =
+                        finish_pixel_with(px, &baked, &[], 0.0, None, None, guide, None, None, &to)
+                            .map(|v| (encode(v) * 255.0).round());
+                    black += usize::from(o.iter().all(|v| *v <= 0.0));
+                    white += usize::from(o.iter().any(|v| *v >= 255.0));
+                    shown.push(0.2126 * o[0] + 0.7152 * o[1] + 0.0722 * o[2]);
+                }
+            }
+            shown.sort_by(f32::total_cmp);
+            let n = shown.len();
+            let q = [0.005, 0.03, 0.25, 0.5, 0.75, 0.97, 0.995]
+                .map(|q| shown[((n - 1) as f64 * q) as usize].round());
+            let share = |k: usize| 100.0 * k as f64 / n as f64;
+            println!(
+                "    {what:7} {q:?} black {:.2}% white {:.2}%",
+                share(black),
+                share(white)
+            );
+        };
+    for raw in raws.split(':') {
+        let frame = greycard_core::decode::decode_path(std::path::Path::new(raw)).unwrap();
+        let input = crate::walk::Input::Raw(Arc::new(frame));
+        let plain = greycard_edit::Edit::default();
+        let (scene, source, _) = walked(&input, &plain);
+        let k = (scene.width / 1500).max(1);
+        let scene = shrink(&scene, (scene.width / k, scene.height / k));
+        let guide = guide_plane(&scene);
+        let baseline = source.baseline(&plain.light);
+        let set = auto_light_kept(&Histogram::of_pixels(&grid(&scene)), baseline, None);
+        println!("{raw}\n  no film: {set:?}");
+        shows("default", &plain, &scene, (source, &guide));
+        let mut at = plain.clone();
+        at.light = set.applied(&plain.light);
+        shows("auto", &at, &scene, (source, &guide));
+        for id in films.split(':') {
+            let mut edit = plain.clone();
+            edit.film = film(&pack);
+            edit.film.negative = id.into();
+            edit.film.paper = default_paper(&pack, id).unwrap();
+            let print = |edit: &greycard_edit::Edit| {
+                let stops = baseline + edit.light.exposure;
+                let stage = stage_with(&pack, &edit.film, stops).unwrap();
+                let Applied::Printed(print, read) =
+                    apply_with(&pack, scene.clone(), &stage, &|| false).unwrap()
+                else {
+                    panic!("gave way unasked")
+                };
+                let before = BeforeFilm::of(&scene, source, stage.stock());
+                (
+                    guide.over(&print).with_before_film(before),
+                    print,
+                    Source::Film(read),
+                )
+            };
+            let auto = |guide: &Guide, kind: Source, edit: &greycard_edit::Edit| {
+                let Source::Film(print) = kind else {
+                    unreachable!("a print's")
+                };
+                let before = guide.before_film.as_ref().unwrap();
+                before.auto_light(print, edit).expect("a raw's scene")
+            };
+            let (over, picture, kind) = print(&edit);
+            let set = auto(&over, kind, &edit);
+            println!("  {id}: {set:?}");
+            shows("default", &edit, &picture, (kind, &over));
+            edit.light = set.applied(&edit.light);
+            let (over, picture, kind) = print(&edit);
+            assert_eq!(auto(&over, kind, &edit), set, "a second press");
+            shows("auto", &edit, &picture, (kind, &over));
+        }
+    }
+}

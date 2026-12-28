@@ -105,6 +105,10 @@
 "Gray Gamma 2.2"
 "AgX"
 "B/Y"
+# Metadata standards, by their names.
+"EXIF"
+"IPTC"
+"EXIF + IPTC"
 # Vectorscope Rec.709 primary/secondary marks and zoom labels.
 "R"
 "Mg"

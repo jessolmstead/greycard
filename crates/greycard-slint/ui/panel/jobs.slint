@@ -5,7 +5,7 @@
 import { Theme } from "../theme.slint";
 import { JobRow } from "../structs.slint";
 import { TipArea } from "../kit/tip.slint";
-import { Meter } from "../controls.slint";
+import { JobsClock, Meter } from "../controls.slint";
 
 // Borderless square icon button for row actions (Stop, Dismiss).
 component JobActionButton inherits Rectangle {
@@ -39,7 +39,7 @@ component JobActionButton inherits Rectangle {
 // The ring of how far the work running has got: a full turn is all
 // of it. `share` below 0 is work that cannot say how far it is (a
 // root's pass, which finds its folders as it walks them): a quarter
-// arc turning once a second.
+// arc going round in 12 steps, ten a second (`JobsClock`).
 export component Ring inherits Rectangle {
     in property <float> share;
     in property <color> ink;
@@ -48,9 +48,9 @@ export component Ring inherits Rectangle {
     property <bool> spins: root.share < 0;
     property <float> s: root.spins ? 0.25 : clamp(root.share, 0.001, 0.999);
     // Where the arc starts: the top, or while it spins, where the turn
-    // has got. The tick is read only while it spins, so a ring that
+    // has got. The clock is read only while it spins, so a ring that
     // can say asks for no frames.
-    property <angle> from: root.spins ? mod(animation-tick() / 1ms, 1000) / 1000 * 360deg : 0deg;
+    property <angle> from: root.spins ? mod(JobsClock.step, 12) * 30deg : 0deg;
     // The track and the arc on one circle: the view box is the ring's
     // 20 px, the radius 9, 1 px in. Both are paths, so they land on the
     // same pixels at any scale; a border would round apart from the arc.
@@ -115,6 +115,7 @@ export component JobLine inherits Rectangle {
                 fill: root.job.progress >= 0 ? root.job.progress : 0;
                 ink: root.job.phase == "failed" ? Theme.warn-red : Theme.accent;
                 sliding: root.job.progress < 0 && root.job.phase == "running" && !root.job.waiting;
+                stepped: true;
             }
         }
         // Reserve the action column on every row so progress bars align

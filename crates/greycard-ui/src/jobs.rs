@@ -434,6 +434,8 @@ impl Jobs {
         // is doing, then how many more run and how many are pending.
         let mut lead: Option<String> = None;
         let (mut running, mut pending, mut failed) = (0usize, 0usize, 0usize);
+        // A row's bar slides: work under way with no total.
+        let mut slides = false;
         let rows: Vec<JobRow> = self
             .list
             .iter()
@@ -451,6 +453,7 @@ impl Jobs {
                     _ if waiting => pending += 1,
                     _ => {
                         running += 1;
+                        slides |= row.progress < 0.0 && j.phase == Phase::Running;
                         lead.get_or_insert_with(|| j.verb());
                     }
                 }
@@ -464,7 +467,10 @@ impl Jobs {
         keep_rows(app, rows);
         app.set_jobs_running(self.running() as i32);
         app.set_jobs_failed(self.any_failed());
-        app.set_jobs_share(self.share_done().unwrap_or(-1.0));
+        let share = self.share_done();
+        app.set_jobs_share(share.unwrap_or(-1.0));
+        // The ring turns when no work can say how far it is.
+        app.set_jobs_turning(slides || (self.running() > 0 && share.is_none()));
     }
 }
 

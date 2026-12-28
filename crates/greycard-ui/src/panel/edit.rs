@@ -323,7 +323,7 @@ pub(crate) fn refused_waiting(st: &mut State, app: &App) -> bool {
             crate::panel::browser::file_name(st.path_of(c))
         );
     }
-    let target = st.develop.target.filter(|&m| m < edit.adjustments.len());
+    let target = crate::panel::mask::target_after(st, &edit);
     st.develop.target = target;
     show_edit(st, &edit, app, target);
     st.develop.edit = edit;

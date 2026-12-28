@@ -59,6 +59,14 @@ tags (Canon.pm, FujiFilm.pm, MakerNotes.pm, Nikon.pm, Olympus.pm,
 Panasonic.pm, Pentax.pm, and Sony.pm). The reading code is greycard's
 own.
 
+From libgphoto2 (https://github.com/gphoto/libgphoto2), LGPL version 2
+or later, copyright 2001-2005 Mariusz Woloszyn, 2003-2026 Marcus
+Meissner, 2005 Hubert Figuiere, 2006-2008 Linus Walleij, 2007 Tero
+Saarni, and 2009-2024 Axel Waggershauser: the operation codes, record
+layouts, and call order of Canon, Fujifilm, Nikon, and Sony tethering,
+and the care its USB transport takes (camlibs/ptp2: ptp.h, ptp.c,
+ptp-pack.c, config.c, library.c, and usb.c). The code is greycard's own.
+
 From Pillow (https://python-pillow.org), Pillow's bilinear resampling
 (src/libImaging/Resample.c), used to size a picture for the people
 model:

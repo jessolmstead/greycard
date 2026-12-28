@@ -966,6 +966,11 @@ msgstr "추가, 가져오기 또는 저장"
 msgid "Reset"
 msgstr "재설정"
 
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/kit/segmented.slint
+msgid "Edited"
+msgstr "편집됨"
+
 #. Spoken by a screen reader: the typed value of the slider named {}
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
@@ -1617,6 +1622,16 @@ msgstr "점"
 msgid "Channel"
 msgstr "채널"
 
+#. Parametric curve: the slider for the dark tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Darks"
+msgstr "어두운 톤"
+
+#. Parametric curve: the slider for the light tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Lights"
+msgstr "밝은 톤"
+
 #. Curves: the input axis of the point under the pointer
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "In"
@@ -1634,16 +1649,6 @@ msgstr "출력"
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "Point out"
 msgstr "점 출력값"
-
-#. Parametric curve: the slider for the light tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Lights"
-msgstr "밝은 톤"
-
-#. Parametric curve: the slider for the dark tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Darks"
-msgstr "어두운 톤"
 
 #: crates/greycard-slint/ui/panel/delete-sheet.slint
 msgid "Delete permanently"
@@ -4875,11 +4880,6 @@ msgstr "카메라 미리 보기 표시 중"
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
 msgstr "편집 결과를 표시하도록 업데이트 중..."
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
-msgstr "편집됨"
 
 # draft
 #. Spoken by a screen reader: a thumbnail's badge

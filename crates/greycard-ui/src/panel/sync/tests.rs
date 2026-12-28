@@ -387,8 +387,11 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     // The press returns with the reads out and nothing laid yet.
     assert_eq!(app.get_status(), "reading 4 frames...");
     assert!(
-        state.borrow().sidecars[1..]
+        state
+            .borrow()
+            .sidecars
             .iter()
+            .skip(1)
             .all(|s| s.history.is_empty())
     );
     assert_eq!(state.borrow().views.loads.whats(), ["sync"]);
@@ -400,7 +403,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     );
     {
         let st = state.borrow();
-        for s in &st.sidecars[1..] {
+        for s in st.sidecars.iter().skip(1) {
             assert_eq!(s.current().light.exposure, 1.25);
         }
         assert!(st.views.loads.queue.is_empty());

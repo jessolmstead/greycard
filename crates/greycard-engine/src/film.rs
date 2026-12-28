@@ -35,7 +35,7 @@ use greycard_film::{
     COUPLERS, EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path,
     SPEKTRAFILM, SpatialParams, Store,
 };
-use greycard_render::finish::FilmPrint;
+use greycard_render::finish::{FilmPrint, PrintedOn};
 
 /// Mid grey, linear.
 const MID_GREY: f64 = 0.18;
@@ -126,7 +126,7 @@ static READING: Mutex<()> = Mutex::new(());
 /// The first takes a moment, and a call while another thread reads it
 /// waits for that read: the window asks [`pack_if_loaded`].
 pub fn pack() -> Option<Arc<Pack>> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(read) = overridden() {
         return read.flatten();
     }
@@ -197,7 +197,7 @@ fn read_pack() -> Option<Arc<Pack>> {
 
 /// The pack once [`pack`] has read it; none before, never waiting.
 pub fn pack_if_loaded() -> Option<Arc<Pack>> {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(read) = overridden() {
         return read.flatten();
     }
@@ -214,7 +214,7 @@ pub fn pack_if_loaded() -> Option<Arc<Pack>> {
 /// Whether [`pack`] has read the store yet, there being a pack or not;
 /// never waiting.
 pub fn pack_read() -> bool {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     if let Some(read) = overridden() {
         return read.is_some();
     }
@@ -225,7 +225,7 @@ pub fn pack_read() -> bool {
     PACK.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 thread_local! {
     /// The pack's read as a test on this thread has it, over the
     /// process's ([`with_read`]).
@@ -233,15 +233,15 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 fn overridden() -> Option<Option<Option<Arc<Pack>>>> {
     READ_BY_TEST.with(|r| r.borrow().clone())
 }
 
 /// `f` with the pack's read, on this thread, as `read`: none for a read
 /// that has not answered, `Some(None)` for one that found no pack.
-#[cfg(test)]
-pub(crate) fn with_read<R>(read: Option<Option<Arc<Pack>>>, f: impl FnOnce() -> R) -> R {
+#[cfg(any(test, feature = "testing"))]
+pub fn with_read<R>(read: Option<Option<Arc<Pack>>>, f: impl FnOnce() -> R) -> R {
     let was = READ_BY_TEST.with(|r| r.replace(Some(read)));
     let out = f();
     READ_BY_TEST.with(|r| *r.borrow_mut() = was);
@@ -520,6 +520,15 @@ pub fn lens_filter(f: greycard_edit::LensFilter) -> LensFilter {
     }
 }
 
+/// The edit's own name for it, back from [`lens_filter`].
+fn edit_filter(f: LensFilter) -> greycard_edit::LensFilter {
+    greycard_edit::LensFilter::ALL
+        .iter()
+        .copied()
+        .find(|e| lens_filter(*e) == f)
+        .unwrap_or_default()
+}
+
 /// The models' parts of one pack, kept between builds.
 struct Models {
     pack_id: String,
@@ -676,6 +685,26 @@ pub struct FilmStage {
     /// passes are the whole frame's, seen as small ([`film_for`]). One
     /// for the frame's own.
     pub reduced_by: u32,
+}
+
+impl FilmStage {
+    /// What tells its print from another film's at the same exposure.
+    pub fn stock(&self) -> PrintedOn {
+        PrintedOn {
+            negative: self.negative.clone(),
+            paper: (!self.scan).then(|| self.paper.clone()),
+            filter: edit_filter(self.filter),
+            print_stops: self.print_stops,
+        }
+    }
+}
+
+/// What a develop of a raw under `film` prints it on: `Some(None)` where
+/// no film is printed here. None while that cannot be said without
+/// waiting ([`without_waiting`]): the pack's read or the pair's grey
+/// match still out.
+pub fn stock_here(film: &greycard_edit::Film) -> Option<Option<PrintedOn>> {
+    without_waiting(|| stage(film, 0.0).and_then(Result::ok).map(|s| s.stock()))
 }
 
 /// The stage for `film` with the scene at `scene_stops`, or why there

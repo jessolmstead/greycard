@@ -882,6 +882,11 @@ msgstr ""
 msgid "Reset"
 msgstr ""
 
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/kit/segmented.slint
+msgid "Edited"
+msgstr ""
+
 #. Spoken by a screen reader: the typed value of the slider named {}
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
@@ -1505,6 +1510,16 @@ msgstr ""
 msgid "Channel"
 msgstr ""
 
+#. Parametric curve: the slider for the dark tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Darks"
+msgstr ""
+
+#. Parametric curve: the slider for the light tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Lights"
+msgstr ""
+
 #. Curves: the input axis of the point under the pointer
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "In"
@@ -1521,16 +1536,6 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "Point out"
-msgstr ""
-
-#. Parametric curve: the slider for the light tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Lights"
-msgstr ""
-
-#. Parametric curve: the slider for the dark tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Darks"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/delete-sheet.slint
@@ -4526,11 +4531,6 @@ msgstr ""
 #. A thumbnail's tip and badge: the picture from the edit is on its way
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
-msgstr ""
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
 msgstr ""
 
 #. Spoken by a screen reader: a thumbnail's badge

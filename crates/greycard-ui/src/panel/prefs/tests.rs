@@ -159,7 +159,7 @@ fn listed_with_lens_on(
         assert!(st.window.lens_on_new);
     }
     let fresh = state.borrow().window.fresh();
-    let held = files
+    let held: Vec<_> = files
         .iter()
         .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &fresh))
         .collect();
@@ -252,7 +252,7 @@ fn frames_listed_with_the_lens_switch_off_follow_it_on() {
     }
     {
         let fresh = state.borrow().window.fresh();
-        let held = files
+        let held: Vec<_> = files
             .iter()
             .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &fresh))
             .collect();

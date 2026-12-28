@@ -1680,6 +1680,15 @@ fn tools_follow(st: &mut State, app: &App, key: Key, index: usize) {
     }
 }
 
+/// Where the chosen mask is once the edit is `now`: the place of that
+/// mask itself, which an Undo that brings back one above it moves, and
+/// none when it is gone, not the mask that took its place. Asked with the
+/// edit moved from still in place, as [`tools_after`] is.
+pub(crate) fn target_after(st: &State, now: &Edit) -> Option<usize> {
+    let id = st.develop.edit.adjustments.get(st.develop.target?)?.id;
+    now.adjustments.iter().position(|a| a.id == id)
+}
+
 /// The edit is about to be `now`, by an Undo, a Redo, or anything else that
 /// makes a state current ([`crate::panel::history::take_current`]): the tool
 /// in hand goes down if its next stroke or pick would land in another shape

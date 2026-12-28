@@ -691,6 +691,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     ));
     app.set_wheel_resizes(remembered.grid_wheel);
     app.set_info_expanded(remembered.info_expanded);
+    crate::panel::fields::set(&app, &remembered.metadata_fields);
     app.set_lightbox_across(crate::lightbox::held(remembered.lightbox_across));
     app.set_range_sample(crate::panel::viewport::sample_size(remembered.range_sample));
     // Library's grid at the start when the last run left it there, or
@@ -2796,6 +2797,7 @@ fn merged(
         keep_zoom,
         grid_wheel,
         info_expanded,
+        metadata_fields,
         folder_tree_subfolders,
         made_folders,
         profiles_all_cameras,
@@ -2894,6 +2896,7 @@ fn merged(
     settings.grid_wheel = grid_wheel;
     settings.strip_look = strip_look;
     settings.info_expanded = info_expanded;
+    settings.metadata_fields = metadata_fields;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.made_folders = made_folders;
     settings.profiles_all_cameras = profiles_all_cameras;
@@ -3323,6 +3326,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         grid_wheel: true,
         // Written when toggled, so `merged` preserves the saved value.
         info_expanded: false,
+        // Written when picked, as the one above.
+        metadata_fields: String::new(),
         lightbox_across: app.get_lightbox_across(),
         range_sample: app.get_range_sample(),
         // The lightbox puts the panes away for as long as it is on:

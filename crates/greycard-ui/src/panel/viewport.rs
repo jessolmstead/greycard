@@ -1031,7 +1031,13 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
         tracing::info!("auto light: the open frame's develop is not up yet");
         return;
     }
+    // Any change shows the edit again, this one too, even where Auto then
+    // waits for the edit's own print.
+    crate::panel::original::off(st, app, false);
     let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    if !draws_the_edits_film(st, &edit) {
+        return;
+    }
     let set = match drawn_kind(st) {
         kind @ finish::Source::Scene(_) => {
             let Some((grid, _)) = auto_white_grid(st) else {
@@ -1083,6 +1089,28 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
         line.record_as(auto, Some(greycard_edit::history::AUTO_LIGHT.to_string()));
     }
     crate::panel::history::take_current(st, app, worker);
+}
+
+/// Whether the picture drawn is on the film `edit` asks for, or on none
+/// as it asks for none, so what Auto reads of it is what its sliders
+/// act on; logged where it is not: a film just switched, or changed,
+/// whose develop has not landed, or the Original's scene under it.
+fn draws_the_edits_film(st: &State, edit: &greycard_edit::Edit) -> bool {
+    let drawn = match drawn_kind(st) {
+        // No Auto either way, which the caller says.
+        finish::Source::Display => return true,
+        finish::Source::Scene(_) => None,
+        finish::Source::Film(_) => match &st.develop.drawn_guide.before_film {
+            Some(before) => Some(before.stock()),
+            None => return true,
+        },
+    };
+    let asked = greycard_engine::film::stock_here(&edit.film);
+    let same = asked.as_ref().map(Option::as_ref) == Some(drawn);
+    if !same {
+        tracing::info!("auto light: the edit's film is not the drawn picture's yet");
+    }
+    same
 }
 
 /// `source_size` brought to the size the open frame is drawn at, for

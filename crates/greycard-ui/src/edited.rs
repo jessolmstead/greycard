@@ -136,15 +136,10 @@ pub(crate) fn note_editing(
 /// are edited, and under what key where the index knows, before their
 /// thumbnails are asked for.
 pub(crate) fn note_list(st: &crate::State, worker: &crate::worker::Worker) {
+    // Only those: the worker keeps no other.
     let list: Vec<(Key, bool, Iso, Option<u64>)> = (0..st.cells.len())
-        .filter_map(|c| {
-            Some((
-                st.key_of(c)?,
-                held_edited(st, c),
-                iso_of(st, c),
-                key_of(st, c),
-            ))
-        })
+        .filter(|&c| held_edited(st, c))
+        .filter_map(|c| Some((st.key_of(c)?, true, iso_of(st, c), key_of(st, c))))
         .collect();
     worker.edited().note_all(list);
     // A read that failed may go now: the list read again tries it.

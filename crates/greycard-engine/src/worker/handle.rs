@@ -1280,6 +1280,23 @@ impl Worker {
         }
     }
 
+    /// How many times the asks for thumbnails so far have looked through
+    /// the whole queue: what a test reads to know a list was asked for at
+    /// once ([`crate::thumbpool::Pool::push_all`]).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn thumbnail_asks_looked(&self) -> u64 {
+        self.pool().map_or(0, |p| p.asks_looked())
+    }
+
+    /// Ask for these thumbnails, each as [`Job::Thumbnail`] asks for one,
+    /// with one look at the queue for them all
+    /// ([`crate::thumbpool::Pool::push_all`]).
+    pub fn ask_thumbnails(&self, list: Vec<(usize, Frame)>) {
+        if let Some(pool) = self.pool() {
+            pool.push_all(list);
+        }
+    }
+
     /// Put these thumbnails in the queue in place of the ones there:
     /// a new list, or the same list renumbered by a merge, whose
     /// queued jobs name files by numbers that now mean others. Those
@@ -1287,13 +1304,15 @@ impl Worker {
     /// path), and a frame whose job was among them would never get its
     /// picture, which is how a merge blanked the grid.
     /// `wanted`, the files on screen, are made first, as the grid's
-    /// range would have them. `cells` numbers every frame of the list
-    /// now, for what waits behind the thumbnails.
+    /// range would have them. `cells` numbers the frames now of the
+    /// files it is handed, for what waits behind the thumbnails.
     pub fn replace_thumbnails(
         &self,
         list: Vec<(usize, Frame)>,
         wanted: Option<(usize, usize)>,
-        cells: &std::collections::HashMap<Frame, usize>,
+        cells: impl FnOnce(
+            &std::collections::HashSet<&std::path::Path>,
+        ) -> std::collections::HashMap<Frame, usize>,
     ) {
         let Some(pool) = self.pool() else {
             return;

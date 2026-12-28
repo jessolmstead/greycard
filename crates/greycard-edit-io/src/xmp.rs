@@ -526,7 +526,7 @@ fn scalar_value(
             .place()
             .map(|t| meta.text(t))
             .filter(|t| !t.is_empty())
-            .map(str::to_string),
+            .map(|t| t.into_owned()),
         Prop::Flag => match meta.flag {
             Flag::None => None,
             Flag::Pick => Some("pick".into()),
@@ -1257,7 +1257,7 @@ impl Packet {
             if self.has(prop)
                 && let Some(field) = prop.place()
             {
-                out.put_text(field, self.meta.text(field));
+                out.put_text(field, &self.meta.text(field));
             }
         }
         self.credit_over(&mut out.credit);
@@ -3235,8 +3235,10 @@ fn taken_over(meta: &Meta, said: &Packet, now: &Culled, was: Option<&Culled>) ->
 /// The file is parsed only while a word of the frame's holds a U+FFFD.
 fn letters_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
     let lost = |s: &str| s.contains(char::REPLACEMENT_CHARACTER);
+    // No build that lost letters read the credit.
+    let words = || Text::ALL.into_iter().filter(|f| !f.is_credit());
     let meta = &mut sidecar.meta;
-    if !Text::ALL.iter().any(|f| lost(meta.text(*f))) && !meta.keywords.iter().any(|k| lost(k)) {
+    if !words().any(|f| lost(&meta.text(f))) && !meta.keywords.iter().any(|k| lost(k)) {
         return false;
     }
     let (Ok(was), Ok(now)) = (read(&String::from_utf8_lossy(bytes)), read(&text_of(bytes))) else {
@@ -3244,9 +3246,9 @@ fn letters_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool
     };
     let (was, now) = (was.meta, now.meta);
     let mut moved = false;
-    for field in Text::ALL {
+    for field in words() {
         if meta.text(field) == was.text(field) && was.text(field) != now.text(field) {
-            meta.put_text(field, now.text(field));
+            meta.put_text(field, &now.text(field));
             moved = true;
         }
     }
@@ -3298,7 +3300,7 @@ fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
             && let Some(field) = prop.place()
             && !packet.meta.text(field).is_empty()
         {
-            sidecar.meta.put_text(field, packet.meta.text(field));
+            sidecar.meta.put_text(field, &packet.meta.text(field));
             moved = true;
         }
     }

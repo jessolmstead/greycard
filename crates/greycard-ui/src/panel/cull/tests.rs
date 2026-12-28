@@ -1932,7 +1932,7 @@ fn a_new_list_forgets_the_full_asks_of_the_last() {
     let files: Vec<PathBuf> = (0..4)
         .map(|i| PathBuf::from(format!("/other/B_{i}.CR3")))
         .collect();
-    let held = files
+    let held: Vec<_> = files
         .iter()
         .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();
@@ -5988,7 +5988,7 @@ fn a_rating_under_a_hiding_filter_says_where_the_frame_went() {
     let (state, _worker) = state_for(&app, folder(3));
     {
         let mut st = state.borrow_mut();
-        for s in &mut st.sidecars[..3] {
+        for s in st.sidecars.iter_mut().take(3) {
             s.meta.set_rating(2);
         }
         st.views.shown = (0..3).collect();

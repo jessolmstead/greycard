@@ -337,6 +337,15 @@ What we mean to build, in no order within a theme.
 
 ### Develop tools and film
 
+- [ ] With Film on, the six tone sliders act on the scene, before the film
+      (issue 1004, agreed there): Contrast, Shadows, Midtones, Highlights,
+      Whites, and Blacks do the same job with Film on or off, global and
+      in a mask, and §1013's print readings go. The Film section gains a
+      slider for going past paper white, and perhaps one for going below
+      the film's black, since the paper's limits are the film's property;
+      Curves stay on the print. The cost is that every one of the six then
+      waits on the film's print, so it comes with whatever makes that
+      print quicker. After PR 1011, which is its first part.
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -551,7 +560,9 @@ What we mean to build, in no order within a theme.
       as it lands, with a preset if chosen, and a raw half written
       waits; the watch works today, the follow does not. Then our own
       PTP layer in Rust, with a transport for each system and no C
-      library; a prototype for Canon is unlanded and has met no camera
+      library; the library and a probe are in for Canon (§1095), tried
+      on one R6 Mark II, and for Nikon and Sony (§1100), which have met
+      no camera yet; the editor does not use them yet
 - [ ] A root on a bare mount point dimmed in the window: its look
       has no connection to the library's recorded mount points
       (§771, issue 231)
@@ -617,6 +628,10 @@ What we mean to build, in no order within a theme.
       which fields land (keywords above all) and whether it writes back
       into the sidecar; an Immich in a container over a copied shoot
       (§195)
+- [ ] Edit in with a set of frames, for an outside focus stacker
+      (Helicon Focus, Shine Stacker), and its result back beside them
+      as a merge's DNG is; also for a panorama tool or a keywording
+      script (asked by a tester, issue 1056)
 - [ ] Edit in on the picture itself, for a TIFF, PSD, JPEG, or PNG:
       a second entry an app, chosen at each send and never a
       setting, that hands over the file and no copy, so layers stay

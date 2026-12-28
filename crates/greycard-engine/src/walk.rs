@@ -3824,7 +3824,7 @@ fn cpu_op(
                 Some(_) => None,
             };
             let stage = quick.as_ref().unwrap_or(stage);
-            let before = BeforeFilm::of(&image, st.meta.source);
+            let before = BeforeFilm::of(&image, st.meta.source, stage.stock());
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
@@ -4155,7 +4155,7 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             let mut let_go = |need, free| models.let_go_for_op(need, free);
-            let before = BeforeFilm::of(input, st.meta.source);
+            let before = BeforeFilm::of(input, st.meta.source, stage.stock());
             match crate::film::apply_on_device(ctx, input, stage, &give_way, &mut let_go)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
@@ -4701,7 +4701,7 @@ impl PlanesJob {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
 
     use greycard_core::develop::defringe::defringe;
@@ -4719,7 +4719,7 @@ mod tests {
 
     /// A small Bayer raw with edges and texture for every stage to
     /// bite on: a ramp, a bright disk, and a fine checker.
-    fn frame() -> Arc<RawFrame> {
+    pub(crate) fn frame() -> Arc<RawFrame> {
         frame_of(160, 120, [1.0, 1.0])
     }
 
@@ -6522,7 +6522,7 @@ mod tests {
         let printed = after.taps.guide.clone().expect("a guide plane");
         // Beside them the scene printed, which Auto reads: it aims at it,
         // not at the print of it.
-        let scene = BeforeFilm::of(&picture(&before), before.meta.source);
+        let scene = BeforeFilm::of(&picture(&before), before.meta.source, stage.stock());
         assert_eq!(
             *printed,
             guide.over(&picture(&after)).with_before_film(scene)

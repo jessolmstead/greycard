@@ -190,6 +190,10 @@ pub struct Settings {
     /// Whether the photo info card is expanded (persisted on click).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) info_expanded: bool,
+    /// Which fields METADATA shows, by its Fields menu's key: empty for
+    /// the default. Written as it is picked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) metadata_fields: String,
     /// How many tiles go across the lightbox, as it was left. Held to
     /// the lightbox's own range when read.
     pub lightbox_across: i32,
@@ -1215,6 +1219,7 @@ impl Default for Settings {
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             info_expanded: false,
+            metadata_fields: String::new(),
             lightbox_across: crate::lightbox::ACROSS,
             range_sample: crate::panel::viewport::SAMPLE_SIZES[0],
             hide_left: false,
@@ -2069,6 +2074,7 @@ mod tests {
             grid_cell: 256.0,
             grid_wheel: false,
             info_expanded: true,
+            metadata_fields: "exif-iptc".into(),
             lightbox_across: 5,
             range_sample: 21,
             hide_left: true,
