@@ -13,12 +13,15 @@ exists only where the processor has AVX2, so the one `unsafe` call is in
 the helper and the loops have none. The tests take a copy as a value,
 and compare the two without `unsafe` or a `cfg` of their own.
 
+On ARM the helper has only the base copy. NEON is part of the base
+target there, so the base copy may already use it.
+
 **What it cannot check.** The closure, and every function of ours
-that its hot loops call, must be `#[inline(always)]`. One left out of line is compiled for
-the base target only, and the AVX2 copy calls that. The bits stay right
-and the speed is lost, so no test tells. The helper's comment says so. A
-new loop needs each copy timed, and its assembly read for calls to
-functions of ours.
+that its hot loops call, must be `#[inline(always)]`. One left out of
+line is compiled for the base target only, and the AVX2 copy calls that.
+The bits stay right and the speed is lost, so no test tells. The
+helper's comment says so. A new loop needs each copy timed, and its
+assembly read for calls to functions of ours.
 
 **The bits.** The same to the bit, by the two tests that compare the
 copies and by the outputs' hashes before and after.
