@@ -1451,7 +1451,8 @@ fn halved(ray: &Ray, span: f32, t0: f32, n: f32, chord: f32) -> Option<f32> {
 
 /// The secant's edge is the shader's halvings' within their rounding: in
 /// every output, under a scene's thresholds and thresholds of one, over
-/// colors in the working cube, past it, dark, and near grey.
+/// colors in the working cube, past it, dark, near grey, and with next to
+/// no lightness for their chroma.
 #[test]
 fn the_secants_edge_is_the_halvings() {
     use rayon::prelude::*;
@@ -1469,13 +1470,16 @@ fn the_secants_edge_is_the_halvings() {
                         h as f32 / u32::MAX as f32
                     };
                     let (a, k) = ([r(), r(), r()], r());
-                    let c = match i % 4 {
+                    let c = match i % 5 {
                         0 => a,
                         1 => a.map(|v| v * 1.6 - 0.3),
                         2 => a.map(|v| v * v * v * k),
                         _ => a.map(|v| k + (v - 0.5) * 0.2),
                     };
-                    let lab = op.lab(c);
+                    let lab = match i % 5 {
+                        4 => [a[0] * 10f32.powf(-6.0 * k), a[1] - 0.5, a[2] - 0.5],
+                        _ => op.lab(c),
+                    };
                     let ray = op.ray(lab);
                     let Some((rise, span)) = op.rise_along(&ray, lab) else {
                         return 0.0;
