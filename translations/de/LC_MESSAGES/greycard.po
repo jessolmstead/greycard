@@ -7578,10 +7578,6 @@ msgid "Flash fired"
 msgstr "Blitz ausgelöst"
 
 #: crates/greycard-ui/src/panel/cull.rs
-msgid "{name} pinned on the left"
-msgstr "{name} links angeheftet"
-
-#: crates/greycard-ui/src/panel/cull.rs
 msgid "{said}; {status}"
 msgstr "{said}; {status}"
 
@@ -11099,10 +11095,6 @@ msgstr "nichts zum Zurückgehen"
 #: crates/greycard-ui/src/panel/visited.rs
 msgid "nothing to go forward to"
 msgstr "nichts zum Vorwärtsgehen"
-
-#: crates/greycard-ui/src/placeholder.rs
-msgid "camera preview"
-msgstr "Kameravorschau"
 
 #: crates/greycard-ui/src/placeholder.rs
 msgid "{word}: {what}, {at}; developing..."
