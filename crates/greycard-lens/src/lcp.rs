@@ -188,10 +188,18 @@ impl Lcp {
     /// A profile from the file's text.
     pub fn parse(text: &str) -> Result<Self, Error> {
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-        let doc = roxmltree::Document::parse(text).map_err(|e| Error::Xml(e.to_string()))?;
+        let doc = greycard_core::xml::parse(text).map_err(|e| Error::Xml(e.to_string()))?;
+        // The outermost only, each with all under it: an entry is read
+        // once.
+        let mut past = 0;
         let entries: Vec<roxmltree::Node> = doc
             .descendants()
             .filter(|n| n.has_tag_name_local("CameraProfiles"))
+            .filter(|n| {
+                let outermost = n.range().start >= past;
+                past = past.max(n.range().end);
+                outermost
+            })
             .flat_map(|n| n.descendants().filter(|c| c.has_tag_name_local("li")))
             .map(resource)
             .collect();
@@ -1832,5 +1840,17 @@ mod tests {
             path_in(&dir, "Canon/Lens.LCP"),
             Some(dir.join("Canon").join("Lens.LCP"))
         );
+    }
+
+    /// A list of profiles within another gives its entries once, not
+    /// again for each list around them.
+    #[test]
+    fn a_list_within_a_list_gives_its_entries_once() {
+        let (open, close) = ("<photoshop:CameraProfiles>", "</photoshop:CameraProfiles>");
+        let nested = HAND
+            .replace(open, &open.repeat(3))
+            .replace(close, &close.repeat(3));
+        let (one, three) = (Lcp::parse(HAND).unwrap(), Lcp::parse(&nested).unwrap());
+        assert_eq!(three.samples.len(), one.samples.len());
     }
 }

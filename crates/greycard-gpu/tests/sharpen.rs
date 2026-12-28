@@ -1727,8 +1727,11 @@ fn the_viewports_sharpen_gives_way_when_asked() {
 /// A sharpen nobody waits on, under a budget no batch of the atlas
 /// fits: batches of a tile and submissions of an iteration, many more
 /// of them, its whole-picture passes in bands of rows, and the picture,
-/// the delta, and the stats of the default's to the bit;
-/// and what it measured never paces a run under the default.
+/// the delta, and the stats of the default's to the bit. It never
+/// slows the default's pace: the rate is only ever mended down, where
+/// the whole short run was quicker than it said, and the last
+/// submission's work, twice which is the most the next may hold, stays
+/// the default's.
 #[test]
 fn a_short_budget_splits_the_batches_and_not_the_picture() {
     let Some(ctx) = context() else {
@@ -1767,10 +1770,18 @@ fn a_short_budget_splits_the_batches_and_not_the_picture() {
     let pace = ctx.sharpen_pace();
     assert!(pace.0.is_some(), "a rate measured");
     let (short_stats, short_rows, short_submits) = run(std::time::Duration::from_nanos(1));
-    // The next run under the default is paced as if the short one never
-    // ran: its batches are the atlas's and its first submission sized
-    // from the default's last.
-    assert_eq!(ctx.sharpen_pace(), pace, "the background's pace not kept");
+    // How the two runs' speeds compare is the clock's to say: on a busy
+    // machine the default's may have been read slow, and is mended.
+    let after = ctx.sharpen_pace();
+    assert_eq!(after.1, pace.1, "the default's last submission");
+    assert!(after.0 <= pace.0, "{after:?} slower than {pace:?}");
+    // A rate no device reaches has nothing to mend: every submission is
+    // slower than it, and it is kept to the bit.
+    let fastest = 1e-12;
+    ctx.sharpen_watch().pace_by(fastest);
+    let (_, _, submits_at_fastest) = run(std::time::Duration::from_nanos(1));
+    assert_eq!(submits_at_fastest, short_submits);
+    assert_eq!(ctx.sharpen_pace(), (Some(fastest), None));
     assert_eq!(short_stats, stats);
     assert!(short_rows == rows, "the picture is the default's");
     let tile = greycard_core::develop::sharpen::tile_for(h);
@@ -1819,8 +1830,12 @@ fn a_slow_window_does_not_shorten_the_submissions() {
     let (Some(rate), Some(work)) = ctx.sharpen_pace() else {
         panic!("a rate measured");
     };
-    // A quarter of it a submission: five of the twenty iterations.
+    // A quarter of it a submission: five of the twenty iterations. On a
+    // device whose quarter is no short budget we pace by a rate that
+    // makes it one, or the run would follow the times it measures.
+    let rate = rate.min(4.0 * 0.1 / work);
     let piece = std::time::Duration::from_secs_f64(rate * work / 4.0);
+    assert!(piece < SUBMIT_BUDGET);
     watch.pace_by(rate);
     let alone = run(piece, &|| false);
     assert!((3..=6).contains(&alone), "{alone}");

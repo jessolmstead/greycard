@@ -282,7 +282,7 @@ export component CropSection inherits Section {
             // Crop section: the switch that lets the crop past the picture's edge
             label: @tr("Past the edge");
             // Crop section: the Past the edge switch's hover text
-            tip: @tr("Lets the crop reach past the picture after a rotation or a perspective. What the picture does not cover is exported black.");
+            tip: @tr("Lets the crop reach past the picture after a rotation or a perspective. What the picture does not cover is exported black, unless Fill the corners is on.");
             checked: root.past-edge;
             follows: true;
             toggled => {

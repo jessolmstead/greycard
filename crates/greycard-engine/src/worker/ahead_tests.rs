@@ -1024,3 +1024,283 @@ fn step_onto_a_run_timing() {
         greycard_ai::runtime::end(0);
     }
 }
+
+/// What a worker said of a develop, an export, or a frame's corners.
+enum Told {
+    Developed {
+        generation: u64,
+        learned: LearnedReport,
+        /// Fills still to come.
+        pending: bool,
+    },
+    Exported,
+    Edges,
+}
+
+/// A worker over two frames of its own with the real session, the first
+/// open under the learned denoiser and then switched off.
+struct Switched {
+    dir: crate::testing::Scratch,
+    p: Vec<PathBuf>,
+    worker: super::Worker,
+    told: std::sync::mpsc::Receiver<Told>,
+    /// What the shelf gave to be freed off the worker.
+    given: Arc<Mutex<Vec<super::shelf::Gone>>>,
+    off: Edit,
+    on: Edit,
+}
+
+impl Switched {
+    /// On a machine of `ram`, under the edit `change` makes; `lost`, with
+    /// a device lent for the first develop and lost before the switch.
+    /// None where there is no runtime, or no device to lose.
+    fn new(what: &str, ram: u64, lost: bool, change: impl Fn(&mut Edit)) -> Option<Self> {
+        let (load, _) = real(&Arc::default(), 0, |_| {})?;
+        let (a, b) = (format!("{what}-A.dng"), format!("{what}-B.dng"));
+        let (dir, p) = raws(what, &[&a, &b]);
+        let cache = greycard_ai::DenoiseCache::at(dir.join("denoise"));
+        cache.keep_runs(MODEL, greycard_ai::Provider::WebGpu);
+        let (tx, told) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let worker = super::Worker::new(move |o| {
+            let said = match o {
+                Outcome::Developed {
+                    generation,
+                    learned,
+                    fills,
+                    ..
+                } => Told::Developed {
+                    generation,
+                    learned,
+                    pending: !fills.pending.is_empty(),
+                },
+                Outcome::Failed { message, .. } => panic!("{message}"),
+                Outcome::SetFrameDone { .. } => Told::Exported,
+                Outcome::Edges { .. } => Told::Edges,
+                _ => return,
+            };
+            let _ = tx.lock().unwrap().send(said);
+        });
+        worker.models_by_test(greycard_ai::Store::at(dir.join("models")));
+        worker.free_by_test(4 * GIB, 0, 0);
+        worker.fill_by_test(0.9);
+        worker.denoiser_by_test(load, SMALL, cache);
+        worker.shelf_on_by_test(Budget::of(ram), super::shelf::Machine::of(ram));
+        let given = worker.let_go_by_test();
+        if lost {
+            let Some((device, queue)) = super::tests::device_to_lend("a switch") else {
+                super::tests::skipped("a device lost before a switch");
+                return None;
+            };
+            worker.set_gpu(&device, &queue);
+        }
+        let mut on = learned_edit();
+        change(&mut on);
+        let mut off = on.clone();
+        off.noise.enabled = false;
+        let s = Self {
+            dir,
+            p,
+            worker,
+            told,
+            given,
+            off,
+            on,
+        };
+        s.worker
+            .send(super::tests::open_under(&s.p[0], s.on.clone(), 1));
+        s.lands(1);
+        if lost {
+            // Told to a worker already waiting, past its own look for a
+            // loss: the develop is what has it look again.
+            until("the worker at rest", || s.worker.doing().0.is_none());
+            (s.worker.gpu_lost_teller())(false);
+        }
+        assert!(matches!(s.develop(&s.off, 2), LearnedReport::Off), "{what}");
+        Some(s)
+    }
+
+    fn next(&self) -> Told {
+        self.told
+            .recv_timeout(Duration::from_secs(60))
+            .expect("the worker says")
+    }
+
+    /// The develop `generation` landed, every fill of it made.
+    fn lands(&self, generation: u64) -> LearnedReport {
+        loop {
+            if let Told::Developed {
+                generation: g,
+                learned,
+                pending: false,
+            } = self.next()
+                && g == generation
+            {
+                return learned;
+            }
+        }
+    }
+
+    fn develop(&self, edit: &Edit, generation: u64) -> LearnedReport {
+        self.worker.send(Job::Develop {
+            edit: edit.clone(),
+            generation,
+            turn: 0,
+            of: None,
+        });
+        self.lands(generation)
+    }
+
+    /// The learned pairs given to be freed off the worker so far.
+    fn pairs(&self) -> usize {
+        let given = self.given.lock().unwrap();
+        given
+            .iter()
+            .filter(|g| matches!(g, super::shelf::Gone::Pair(_)))
+            .count()
+    }
+
+    /// The switch back on: whether it had the pair, and how many pairs
+    /// had been given to be freed off the worker by then.
+    fn back_on(self) -> (bool, usize) {
+        let pairs = self.pairs();
+        let kept = match self.develop(&self.on, 90) {
+            LearnedReport::Kept => true,
+            LearnedReport::Cached { .. } => false,
+            other => panic!("{other:?}"),
+        };
+        assert!(self.worker.stop());
+        crate::testing::remove_dir_retry(&self.dir);
+        (kept, pairs)
+    }
+}
+
+/// With room and nothing asked between, the pair waits for the switch
+/// back on.
+#[test]
+fn the_worker_keeps_a_resting_pair_for_the_switch_back_on() {
+    let Some(s) = Switched::new("rest-none", 64 * GIB, false, |_| {}) else {
+        return;
+    };
+    // Past the worker's look at the room once idle.
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(s.back_on(), (true, 0));
+}
+
+/// On a machine with no room for it, the pair goes once the worker is
+/// idle, freed off it.
+#[test]
+fn the_worker_lets_a_resting_pair_go_at_idle_without_the_room() {
+    let Some(s) = Switched::new("rest-idle", GIB, false, |_| {}) else {
+        return;
+    };
+    until("the pair let go", || s.pairs() == 1);
+    assert_eq!(s.back_on(), (false, 1));
+}
+
+/// An export lets the open frame's go before its own work.
+#[test]
+fn the_worker_lets_a_resting_pair_go_for_an_export() {
+    let Some(s) = Switched::new("rest-export", 64 * GIB, false, |_| {}) else {
+        return;
+    };
+    s.worker.send(Job::ExportSet {
+        set: Arc::new(crate::queue::Set::new(
+            1,
+            None,
+            greycard_render::export::Settings::default(),
+            greycard_render::export::OnExists::Overwrite,
+        )),
+        frames: vec![crate::queue::Frame {
+            source: s.p[0].clone(),
+            edit: s.off.clone(),
+            version: None,
+            turn: 0,
+            time_shift: 0,
+            said: Default::default(),
+            read_position: false,
+            seed_blend: false,
+            ours: None,
+            ours_beside: Vec::new(),
+            out: s.p[0].with_extension("jpg"),
+            moved_from: None,
+        }],
+    });
+    assert!(matches!(s.next(), Told::Exported));
+    assert_eq!(s.back_on(), (false, 1));
+}
+
+/// The corners filled past the frame's edge: the pair goes first, and is
+/// freed in place, before the memory free is read. Never given to be
+/// freed a little later.
+#[test]
+fn the_worker_frees_a_resting_pair_in_place_for_the_corners() {
+    let corners = |e: &mut Edit| {
+        e.geometry.angle = 6.0;
+        e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.0, 0.0, 1.0, 1.0]));
+        e.geometry.past_edge = true;
+        e.geometry.fill_edge = true;
+    };
+    let Some(s) = Switched::new("rest-edges", 64 * GIB, false, corners) else {
+        return;
+    };
+    let reach = greycard_render::edges::Reach::of(&s.off.geometry, 96, 64, None)
+        .expect("a reach")
+        .expect("corners past the edge");
+    s.worker.send(Job::Edges {
+        reach,
+        generation: 2,
+        again: false,
+    });
+    assert!(matches!(s.next(), Told::Edges));
+    assert_eq!(s.back_on(), (false, 0));
+}
+
+/// A removal's round, the same: gone, and freed in place.
+#[test]
+fn the_worker_frees_a_resting_pair_in_place_for_a_fill() {
+    let Some(s) = Switched::new("rest-fill", 64 * GIB, false, |_| {}) else {
+        return;
+    };
+    let mut filled = s.off.clone();
+    filled.retouch = greycard_edit::retouch::Retouch {
+        enabled: true,
+        patches: vec![greycard_edit::retouch::Patch {
+            id: 1,
+            method: greycard_edit::retouch::Method::Fill,
+            points: vec![[0.5, 0.3]],
+            radius: 0.05,
+            feather: 0.2,
+            ..Default::default()
+        }],
+    };
+    s.develop(&filled, 3);
+    assert_eq!(s.back_on(), (false, 0));
+}
+
+/// The frame left and opened again: the shelf has its base without the
+/// pair, given to be freed off the worker.
+#[test]
+fn the_worker_lets_a_resting_pair_go_with_its_frame() {
+    let Some(s) = Switched::new("rest-left", 64 * GIB, false, |_| {}) else {
+        return;
+    };
+    for (path, edit, generation) in [(&s.p[1], Edit::default(), 3), (&s.p[0], s.off.clone(), 4)] {
+        s.worker
+            .send(super::tests::open_under(path, edit, generation));
+        s.lands(generation);
+    }
+    assert_eq!(s.back_on(), (false, 1));
+}
+
+/// The device lost between: the pair's demosaic was the device's and the
+/// switch off's is the CPU's, so the pair goes as that walk begins, and
+/// the worker finds none resting to let go when idle.
+#[test]
+fn the_worker_rests_no_pair_past_a_lost_device() {
+    let Some(s) = Switched::new("rest-lost", GIB, true, |_| {}) else {
+        return;
+    };
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(s.back_on(), (false, 0));
+}

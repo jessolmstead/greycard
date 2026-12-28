@@ -1878,8 +1878,11 @@ fn run_develop_picture(
         return Ok(());
     }
     let db = lens_database(lens)?;
-    let mut p = greycard_core::picture::decode_picture_path(file)
-        .with_context(|| format!("decoding {}", file.display()))?;
+    let mut p = greycard_core::picture::decode_picture_path_for(
+        file,
+        greycard_core::picture::Opened::ByHand,
+    )
+    .with_context(|| format!("decoding {}", file.display()))?;
     tracing::info!(
         "{}-bit picture taken as {}; {}x{}",
         p.bits,

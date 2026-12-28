@@ -14,8 +14,8 @@ export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
-export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { ViewSection } from "panel/view-section.slint";
@@ -1776,6 +1776,12 @@ export component App inherits Window {
     in-out property <float> para-darks: 0;
     in-out property <float> para-shadows: 0;
     in-out property <[float]> para-splits: [0.25, 0.5, 0.75];
+    // The parametric region under the pointer, on the curve or on its
+    // slider: 0 the shadows to 3 the highlights, or -1 for none.
+    in-out property <int> para-hover: -1;
+    // Whether each channel's point curve is other than its identity,
+    // in the order of the channel row.
+    in property <[bool]> channel-curves-edited: [false, false, false, false, false, false];
     in-out property <string> curve-channel: "RGB";
     in-out property <[float]> curve-rgb: [0, 0, 1, 1];
     in-out property <[float]> curve-red: [0, 0, 1, 1];
@@ -1788,6 +1794,9 @@ export component App inherits Window {
     // The curve editor's width as last laid out, in physical pixels,
     // which its picture is drawn at; zero before it is first laid out.
     in-out property <float> curve-side;
+    // Shift was down at the curve editor's last move, for a region's
+    // fine drag.
+    in-out property <bool> curve-fine;
     callback curve-resized();
     // How far the panel's sections are scrolled, the ScrollPane's
     // own content-y (so down is negative); set from Rust for a
@@ -2491,6 +2500,7 @@ export component App inherits Window {
     callback brush-settings-changed();
     callback darken-quick-brush();
     callback brighten-quick-brush();
+    callback select-quick-brush(string);
     in-out property <float> brush-scale: 0;
     // The color pick's square: its side in the picture's pixels, one
     // of 5, 11, 21, and 41, and a picture pixel's side on the view.
@@ -2852,6 +2862,10 @@ export component App inherits Window {
     // pixel widths from layout; and which wheel is enlarged, none at -1.
     in property <[image]> grade-images: [];
     in property <[WheelPoint]> grade-markers: [{ x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }, { x: 0.5, y: 0.5 }];
+    // The harmony that links the wheels' hues, and each wheel's place
+    // in it.
+    in property <GradeHarmony> grade-harmony: { rule: "off", free: -1 };
+    in property <[WheelLink]> grade-links: [{}, {}, {}];
     in-out property <float> grade-small-px: 0;
     in-out property <float> grade-big-px: 0;
     in-out property <float> tint-ring-px: 0;
@@ -2867,6 +2881,10 @@ export component App inherits Window {
     callback grade-chose(int);
     callback grade-changed();
     callback grade-reset();
+    // A harmony chosen by its rule's name, from the wheel the sliders
+    // act on, or let go (`off`); and the other two wheels swapped.
+    callback grade-rule(string);
+    callback grade-swap();
     // A tint toward one hue: the section's switch, the hue in Oklab
     // degrees, how far 0 to 1, nothing at 0. The track is the Oklab
     // hue circle at the grading wheels' lightness and chroma, a stop
@@ -2907,6 +2925,8 @@ export component App inherits Window {
     callback curve-move(float, float);
     callback curve-release();
     callback curve-double(float, float);
+    callback curve-hover(bool, float, float);
+    callback para-slider-hover(int, bool);
     // The point curve's selected point, its index in the channel's
     // points or -1, and its In and Out as the fields show them.
     in-out property <int> curve-selected: -1;
@@ -7118,10 +7138,7 @@ export component App inherits Window {
                             }
                         }
                         has-frame: root.selected >= 0;
-                        quick-brush(which) => {
-                            if (which == 0) { root.darken-quick-brush(); }
-                            else { root.brighten-quick-brush(); }
-                        }
+                        quick-brush(which) => { root.select-quick-brush(which); }
                         delete-adjustment => { root.delete-adjustment(); }
                         ctrl-click-menu: root.ctrl-click-menu;
                         mask-held: root.mask-held;
@@ -7637,6 +7654,8 @@ export component App inherits Window {
                                     para-lights <=> root.para-lights;
                                     para-darks <=> root.para-darks;
                                     para-shadows <=> root.para-shadows;
+                                    para-hover <=> root.para-hover;
+                                    channel-curves-edited: root.channel-curves-edited;
                                     curve-channel <=> root.curve-channel;
                                     curve-image: root.curve-image;
                                     collapsed-curves <=> root.collapsed-curves;
@@ -7644,10 +7663,13 @@ export component App inherits Window {
                                     picking <=> root.picking;
                                     pick-started(a) => { root.pick-started(a); }
                                     target-name <=> root.target-name;
+                                    curve-fine <=> root.curve-fine;
                                     curve-press(a, b) => { root.curve-press(a, b); }
                                     curve-move(a, b) => { root.curve-move(a, b); }
                                     curve-release => { root.curve-release(); }
                                     curve-double(a, b) => { root.curve-double(a, b); }
+                                    curve-hover(on, a, b) => { root.curve-hover(on, a, b); }
+                                    para-slider-hover(a, on) => { root.para-slider-hover(a, on); }
                                     curve-selected: root.curve-selected;
                                     curve-point-in: root.curve-point-in;
                                     curve-point-out: root.curve-point-out;
@@ -7736,6 +7758,8 @@ export component App inherits Window {
                                     grade-balance <=> root.grade-balance;
                                     grade-images: root.grade-images;
                                     grade-markers: root.grade-markers;
+                                    grade-harmony: root.grade-harmony;
+                                    grade-links: root.grade-links;
                                     grade-small-px <=> root.grade-small-px;
                                     grade-big-px <=> root.grade-big-px;
                                     wheel-resized => { root.wheel-resized(); }
@@ -7750,6 +7774,8 @@ export component App inherits Window {
                                     grade-chose(a) => { root.grade-chose(a); }
                                     grade-changed => { root.grade-changed(); }
                                     grade-reset => { root.grade-reset(); }
+                                    grade-rule(name) => { root.grade-rule(name); }
+                                    grade-swap => { root.grade-swap(); }
                                     view-changed => { root.view-changed(); }
                                 }
                                 // A tint toward one hue, the last thing the
@@ -10661,9 +10687,12 @@ export component App inherits Window {
         // no further than it must, it would lie under the pointer.
         property <bool> above: root.tip-up || (root.tip-over >= 0px && root.tip-y > self.lowest);
         property <length> foot: root.tip-up ? root.tip-y : root.tip-over;
+        // Words longer than this wrap, a sentence in two or three lines
+        // rather than one across the window.
+        property <length> most: min(420px, root.width - 2 * Theme.space-1);
         x: max(0px, min(root.tip-x, root.width - self.width - Theme.space-1));
         y: max(0px, min(self.above ? self.foot - self.height : root.tip-y, self.lowest));
-        width: min(tip-label.preferred-width + 2 * Theme.space-2, root.width);
+        width: min(tip-label.preferred-width + 2 * Theme.space-2, self.most);
         height: tip-label.preferred-height + 2 * Theme.space-1;
         background: Theme.raised;
         border-color: Theme.border-strong;
@@ -10676,6 +10705,7 @@ export component App inherits Window {
             color: Theme.text;
             font-size: Theme.font-xs;
             vertical-alignment: center;
+            wrap: word-wrap;
             overflow: elide;
         }
     }

@@ -607,11 +607,13 @@ impl WorkerModels<'_> {
                     self.fills.failed.push((patch.name(), why));
                 }
                 Some(NoFill::Memory) => {
+                    self.fills.no_memory.push(patch.name());
                     self.fills
                         .failed
                         .push((patch.name(), NoFill::MEMORY.into()));
                 }
                 Some(NoFill::CutShort(_)) => {
+                    self.fills.cut_short.push(patch.name());
                     self.fills
                         .failed
                         .push((patch.name(), NoFill::CUT_SHORT.into()));
@@ -660,6 +662,16 @@ impl WorkerModels<'_> {
         Some(rgb)
     }
 
+    /// What the disk cache would be looked in by for `model` now, with
+    /// nothing loaded ([`WorkerModels::on_disk`]).
+    pub(super) fn looked_by(&mut self, model: &'static greycard_ai::Model) -> LookedBy {
+        self.ai.denoiser_tiling(model).or_else(|| {
+            let store = self.ai.store()?.clone();
+            let providers = self.ai.providers().to_vec();
+            self.cache?.kept_runs(&store, model, &providers)
+        })
+    }
+
     /// The disk cache's answer for `prepared` with nothing loaded: by
     /// the tier's tiling, kept when its session was dropped to give the
     /// card back, or, before this session has loaded it, as its last
@@ -674,11 +686,7 @@ impl WorkerModels<'_> {
             return Err(None);
         };
         let held = self.ai.denoiser_tiling(model);
-        let kept = held.or_else(|| {
-            let store = self.ai.store()?.clone();
-            let providers = self.ai.providers().to_vec();
-            c.kept_runs(&store, model, &providers)
-        });
+        let kept = self.looked_by(model);
         let Some(rgb) = kept.and_then(|(t, r)| self.cached(c, model, t, r, prepared)) else {
             return Err(kept);
         };
@@ -869,7 +877,7 @@ impl WorkerModels<'_> {
 
 /// What the disk cache was looked in by for a denoiser's answer: the
 /// tiling and what it ran on, or none where neither was known.
-pub(super) type LookedBy = Option<(greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs)>;
+pub(super) type LookedBy = crate::walk::DenoisedBy;
 
 /// Whether a run ahead stops here: for what `stop` says has been asked,
 /// a merge, the remove's UNet open or being opened, or a model about to
@@ -942,6 +950,10 @@ impl crate::walk::Models for WorkerModels<'_> {
             return Ok(rgb);
         }
         self.denoise_run(model, frame, prepared, stop)
+    }
+
+    fn denoises_by(&mut self, model: &'static greycard_ai::Model) -> crate::walk::DenoisedBy {
+        self.looked_by(model)
     }
 
     fn denoise_steps(&mut self) -> StepTimes {
@@ -1155,12 +1167,14 @@ impl crate::walk::Models for WorkerModels<'_> {
                 if self.patient {
                     self.short = Some(format!("fill {}: {}", patch.name(), NoFill::MEMORY));
                 }
+                self.fills.no_memory.push(patch.name());
                 self.fills
                     .failed
                     .push((patch.name(), NoFill::MEMORY.into()));
                 None
             }
             Err(NoFill::CutShort(_)) => {
+                self.fills.cut_short.push(patch.name());
                 self.fills
                     .failed
                     .push((patch.name(), NoFill::CUT_SHORT.into()));

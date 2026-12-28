@@ -1155,15 +1155,6 @@ msgid "Weight"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
-msgid "COLOR GRADING"
-msgstr ""
-
-#. Spoken by a screen reader: the color grading wheel shown large
-#: crates/greycard-slint/ui/panel/color.slint
-msgid "Enlarged wheel"
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/color.slint
 msgid "Highlights"
 msgstr ""
 
@@ -1175,9 +1166,68 @@ msgstr ""
 msgid "Shadows"
 msgstr ""
 
+#. Color grading, Harmony: all three wheels at one hue
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Monochromatic"
+msgstr ""
+
+#. Color grading, Harmony: hues beside each other
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Analogous"
+msgstr ""
+
+#. Color grading, Harmony: two opposite hues
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Complementary"
+msgstr ""
+
+#. Color grading, Harmony: a hue and the two beside its opposite
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Split complementary"
+msgstr ""
+
+#. Color grading, Harmony: three hues evenly apart
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Triad"
+msgstr ""
+
+#. Color grading, Harmony: no rule, each wheel its own
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Off"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "COLOR GRADING"
+msgstr ""
+
+#. Spoken by a screen reader: the color grading wheel shown large
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Enlarged wheel"
+msgstr ""
+
+#. The enlarged grading wheel, the one its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Enlarged wheel, linked, the anchor"
+msgstr ""
+
+#. The enlarged grading wheel; {} is its hue from the anchor, as +150°
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Enlarged wheel, linked at {}"
+msgstr ""
+
 #. Spoken by a screen reader: the color grading wheel for {}
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "{} wheel"
+msgstr ""
+
+#. The grading wheel for {}, the one its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "{} wheel, linked, the anchor"
+msgstr ""
+
+#. The grading wheel for {0}; {1} is its hue from the anchor, as +150°
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "{0} wheel, linked at {1}"
 msgstr ""
 
 #. Color grading: show the {} wheel large, or small again
@@ -1188,6 +1238,26 @@ msgstr ""
 #. Color grading: show the {} wheel large, or small again
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Shrink {}"
+msgstr ""
+
+#. Color grading: under the wheel its harmony is set from
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Anchor"
+msgstr ""
+
+#. Color grading: the menu of rules that link the wheels' hues
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Harmony"
+msgstr ""
+
+#. Beside Harmony; {} is the wheel to link in place of the linked one
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Pair {} instead"
+msgstr ""
+
+#. Beside Harmony; {0} and {1} are two wheels that trade hues
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Swap {0} and {1}"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
@@ -1281,7 +1351,7 @@ msgstr ""
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid ""
 "Lets the crop reach past the picture after a rotation or a perspective. What "
-"the picture does not cover is exported black."
+"the picture does not cover is exported black, unless Fill the corners is on."
 msgstr ""
 
 #. Crop section: the switch that fills the corners past the edge
@@ -1615,11 +1685,6 @@ msgstr ""
 #. Export sharpen: the four levels
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Low"
-msgstr ""
-
-#. Export sharpen: the four levels
-#: crates/greycard-slint/ui/panel/deliver.slint
-msgid "Off"
 msgstr ""
 
 #. Export sharpen: the four levels
@@ -2955,11 +3020,51 @@ msgid "Quick Brush"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/mask.slint
+msgid "Exposure (-)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Exposure (+)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Highlights (-)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Highlights (+)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
 msgid "Midtones (-)"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "Midtones (+)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Shadows (-)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Shadows (+)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Saturation (-)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Saturation (+)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Clarity (-)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/mask.slint
+msgid "Clarity (+)"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/mask.slint
@@ -4319,6 +4424,15 @@ msgstr ""
 #. People mask: the button over the picture that takes everyone in it
 #: crates/greycard-slint/ui/panel/viewport.slint
 msgid "All people"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/viewport.slint
+msgid ""
+"Drag along two lines that should stand upright and two that should lie flat"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/viewport.slint
+msgid "Now the next line"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/viewport.slint
@@ -7273,8 +7387,8 @@ msgstr ""
 #. The Four lines guide, past what Angle or Shear can do.
 #: crates/greycard-ui/src/panel/crop.rs
 msgid ""
-"these lines need more rotation or shear than there is; draw the two upright "
-"ones first"
+"these lines need more rotation or shear than there is; draw two upright ones "
+"and two level"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/cull.rs
@@ -7701,6 +7815,16 @@ msgstr ""
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/lens_blur.rs
 msgid "Lens blur needs the Depth model"
+msgstr ""
+
+#. Status line: a Fill refused for the system's memory
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} left as it was: not enough memory for the fill"
+msgstr ""
+
+#. Status line: a Fill greycard ended in the making of
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "{name} left as it was: the fill was stopped before it finished"
 msgstr ""
 
 #. Why is the log's.
@@ -8699,6 +8823,16 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "reading the catalog..."
+msgstr ""
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is damaged"
+msgstr ""
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is too large to read"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs

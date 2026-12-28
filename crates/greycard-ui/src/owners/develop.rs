@@ -237,6 +237,8 @@ pub(crate) struct Develop {
     pub(crate) readouts_luma_only: bool,
     /// The curve point under the pointer while it is held.
     pub(crate) curve_drag: Option<usize>,
+    /// The parametric region held on the curve.
+    pub(crate) para_drag: Option<crate::panel::curve::ParaDrag>,
     /// The developed picture's size, the source of the geometry.
     /// Cleared on every select: until this frame's develop lands
     /// nothing may take the last frame's shape for this one's.

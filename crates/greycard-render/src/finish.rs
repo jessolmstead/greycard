@@ -135,10 +135,12 @@ impl Default for FilmPrint {
 }
 
 impl FilmPrint {
-    /// The greys the print is read at, half a stop apart: the reach of
-    /// [`WHITES_PIVOT`] at the least contrast the slider gives.
-    pub const GREYS: [f32; 11] = [
-        -5.0, -4.5, -4.0, -3.5, -3.0, -2.5, -2.0, -1.5, -1.0, -0.5, 0.0,
+    /// The greys the print is read at, half a stop apart: from the reach
+    /// of [`WHITES_PIVOT`] at the least contrast the slider gives to
+    /// well over scene white, where Auto aims Highlights and Whites.
+    pub const GREYS: [f32; 23] = [
+        -5.0, -4.5, -4.0, -3.5, -3.0, -2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5,
+        3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0,
     ];
 
     /// A film exposed at `stops`, whose print has each of
@@ -172,6 +174,52 @@ impl FilmPrint {
         let i = (x as usize).min(last - 1);
         let [a, b] = [self.greys[i], self.greys[i + 1]].map(|v| f32::from(v) / 1000.0);
         a + (b - a) * (x - i as f32)
+    }
+}
+
+/// The scene a film printed, as Auto reads it ([`Guide::before_film`]):
+/// the print is no measure of the picture the Exposure acts on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeforeFilm {
+    /// Of a grid of its pixels, before any exposure.
+    histogram: greycard_edit::auto::Histogram,
+    /// What it was: a raw's scene, or a picture already rendered.
+    source: Source,
+}
+
+impl BeforeFilm {
+    /// About how many pixels across the grid is: the viewport's, which
+    /// Auto reads a picture with no film by.
+    const ACROSS: usize = 512;
+
+    pub fn of(image: &WorkingImage, source: Source) -> Self {
+        let step = (image.width / Self::ACROSS).max(1);
+        let on = |n: usize| (step / 2..n).step_by(step);
+        let pixels: Vec<[f32; 3]> = on(image.height)
+            .flat_map(|y| on(image.width).map(move |x| image.pixel(x, y)))
+            .collect();
+        BeforeFilm {
+            histogram: greycard_edit::auto::Histogram::of_pixels(&pixels),
+            source,
+        }
+    }
+
+    /// The light Auto sets under `edit` over `print`, the film's of this
+    /// scene: none for a picture that was no raw's.
+    pub fn auto_light(
+        &self,
+        print: FilmPrint,
+        edit: &Edit,
+    ) -> Option<greycard_edit::auto::LightChanges> {
+        let source = self.source.lifted(edit);
+        source.is_scene().then(|| {
+            greycard_edit::auto::auto_light_printed(
+                &self.histogram,
+                source.baseline(&edit.light),
+                source.headroom(),
+                &|stops| print.at(stops),
+            )
+        })
     }
 }
 
@@ -881,6 +929,9 @@ pub struct Guide {
     /// for an edit that refines a mask, and set beside the plane by
     /// whoever made it ([`Guide::with_picture`]).
     pub picture: Option<Arc<crate::refine::MaskPicture>>,
+    /// The scene a film printed, under the print of it alone
+    /// ([`Guide::over`]).
+    pub before_film: Option<Arc<BeforeFilm>>,
 }
 
 impl Guide {
@@ -900,7 +951,16 @@ impl Guide {
         hold: Vec::new(),
         range: [0.0, 0.0],
         picture: None,
+        before_film: None,
     };
+
+    /// This plane with the scene a film printed beside it.
+    pub fn with_before_film(self, before: BeforeFilm) -> Self {
+        Self {
+            before_film: Some(Arc::new(before)),
+            ..self
+        }
+    }
 
     /// This plane with `picture` beside it.
     pub fn with_picture(&self, picture: Option<Arc<crate::refine::MaskPicture>>) -> Self {
@@ -1012,6 +1072,7 @@ impl Guide {
             cells: cells.data,
             range: self.range,
             picture: self.picture.clone(),
+            before_film: self.before_film.clone(),
         }
     }
 
@@ -1073,6 +1134,7 @@ pub fn guide_plane(image: &WorkingImage) -> Guide {
         cells: cells.data,
         range,
         picture: None,
+        before_film: None,
     }
 }
 
@@ -3726,6 +3788,7 @@ mod tests {
         assert_eq!(auto::SPAN, HIGHLIGHTS_SPAN);
         assert_eq!(auto::WHITES_PIVOT, WHITES_PIVOT);
         assert_eq!(auto::WHITES_FLOOR, WHITES_RANGE.0);
+        assert_eq!(auto::PRINT_PIVOT_TOP, PRINT_PIVOT_TOP);
     }
 
     /// Auto's reading of a merge's pull is the finish's at contrast

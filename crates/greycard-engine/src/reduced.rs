@@ -254,7 +254,7 @@ pub(crate) fn open(path: &Path) -> anyhow::Result<Input> {
     // Read whole, never mapped: the thumbnails' pool develops every
     // edited frame of a folder, a share's among them, and a mapped file
     // whose volume goes away is a SIGBUS.
-    let frame = greycard_core::decode::decode_path_unmapped(path)?;
+    let frame = greycard_core::decode::decode_path_in_turn(path)?;
     // The decode's camera frame is the last word for the keys
     // (`edited_pictures::note_decoded`).
     crate::edited_pictures::note_decoded(path, frame.shot.camera_frame);
@@ -2663,15 +2663,14 @@ mod tests {
     }
 
     /// The pool's develop of an edited raw, and the Sky's read of the
-    /// frame's size beside it, map no raw: the pool works through every
-    /// edited frame of a folder while the window is idle, a share's
-    /// among them, and a mapped raw whose volume drops while the
-    /// machine sleeps is a SIGBUS nothing catches. The test DNGs carry
+    /// frame's size beside it, read each raw in its turn: the pool works
+    /// through every edited frame of a folder while the window is idle.
+    /// The test DNGs carry
     /// no color matrix, so the develop fails after the decode has read
     /// the file; with no Sky model in the store, the Sky's frame stops
     /// once its size is read.
     #[test]
-    fn an_edited_raw_is_developed_without_a_map() {
+    fn an_edited_raw_is_read_in_its_turn() {
         let dir = scratch("unmapped");
         let raws = dir.join("raws");
         std::fs::create_dir_all(&raws).unwrap();
@@ -2698,7 +2697,7 @@ mod tests {
             frames.push(Key::file(&path));
         }
         edited.note_all(frames.iter().map(|f| (f.clone(), true, None, None)));
-        greycard_core::decode::watch_maps_under(&raws);
+        greycard_core::decode::watch_direct_reads_under(&raws);
         // A store of its own, empty, so a Sky model fetched on this
         // machine does not turn the Sky's frame into one asking for
         // masks.
@@ -2713,7 +2712,11 @@ mod tests {
             );
         }
         // Each read its file: the decode, and the Sky's size.
-        assert_eq!(greycard_core::decode::maps_under(&raws), 0, "raws mapped");
+        assert_eq!(
+            greycard_core::decode::direct_reads_under(&raws),
+            0,
+            "raws read out of turn"
+        );
         crate::testing::remove_dir_retry(&dir);
     }
 

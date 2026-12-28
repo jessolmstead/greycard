@@ -25,6 +25,7 @@ pub mod film;
 pub mod geometry;
 pub mod grading;
 pub mod grain;
+pub mod harmony;
 pub mod history;
 pub mod kept;
 pub mod key;
@@ -73,6 +74,7 @@ pub use film::{Film, LensFilter};
 pub use geometry::Geometry;
 pub use grading::Grading;
 pub use grain::{Grain, LocalGrain};
+pub use harmony::Harmony;
 pub use history::{describe, describe_step};
 pub use lens::{Lens, LensChoice, LensMode};
 pub use lens_blur::LensBlur;
@@ -239,11 +241,13 @@ pub const VERSION: u32 = 10;
 /// that fit no lens correct nothing; and Highlights, Midtones, and
 /// Shadows read a pixel beside an edge as its own side of it, where a
 /// sky glowed along a dark ridge, 2026-12-24; and a mask's Refine edge
-/// leaves out the Exposure of a Light section switched off, 2026-12-26.
+/// leaves out the Exposure of a Light section switched off, 2026-12-26;
+/// and a Heal carries the light around it across along its slope, where
+/// a sky's gradient came out as a step at each side, 2026-12-27.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
 /// whose edit leaves Highlights, Midtones, Shadows, and Whites at zero,
 /// globally and in every mask, and has no refined mask under a Light
-/// section off with an Exposure set, renders as at 17.
+/// section off with an Exposure set, and no Heal, renders as at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a

@@ -276,6 +276,15 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<&'static str> {
             return Err(e);
         }
     }
+    link_noreplace(from, to)
+}
+
+/// [`rename_noreplace`] where the system has no call for it, or the
+/// volume does not support that call: a hard link under the new name,
+/// refused when the name is taken, and the old name removed. A volume
+/// without hard links gets a check and a rename.
+#[cfg(not(windows))]
+fn link_noreplace(from: &Path, to: &Path) -> io::Result<&'static str> {
     match std::fs::hard_link(from, to) {
         Ok(()) => std::fs::remove_file(from).map(|()| "a hard link and an unlink"),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -638,6 +647,37 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"new");
         assert!(!from.exists());
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Without the system's own call, a file goes to a free name by a
+    /// hard link, and its old name is gone.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_link_moves_a_file_to_a_free_name() {
+        let dir = crate::testing::Scratch::new("fs-link");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, b"moved").unwrap();
+        assert_eq!(
+            link_noreplace(&from, &to).unwrap(),
+            "a hard link and an unlink"
+        );
+        assert_eq!(std::fs::read(&to).unwrap(), b"moved");
+        assert!(!from.exists());
+    }
+
+    /// Nor does it replace: a name already taken is an error, and both
+    /// files keep their own bytes.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_link_never_replaces_a_file() {
+        let dir = crate::testing::Scratch::new("fs-link-taken");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let e = link_noreplace(&from, &to).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
     }
 
     /// A refusal reads as a failed read does, for a window shows it, and

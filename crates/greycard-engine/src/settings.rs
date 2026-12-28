@@ -268,7 +268,7 @@ impl Shared {
     /// Every other key in it is the window's and passed over, so a
     /// window setting the file has wrong costs this nothing.
     pub fn load_from(path: &Path) -> Self {
-        let bytes = match std::fs::read(path) {
+        let bytes = match greycard_core::fs::read_regular(path, MOST_FILE) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Self::default(),
             Err(e) => {
@@ -282,6 +282,11 @@ impl Shared {
         })
     }
 }
+
+/// The largest settings file read, here and by the window, and the
+/// largest of the small ones it keeps beside it: theirs are some
+/// kilobytes.
+pub const MOST_FILE: u64 = 64 << 20;
 
 /// `$XDG_CONFIG_HOME/greycard/settings.json` when that is set, else
 /// `greycard/settings.json` under the platform's configuration
@@ -487,5 +492,18 @@ mod tests {
         let path = path().expect("a configuration directory in the test environment");
         assert!(path.ends_with("greycard/settings.json"), "{path:?}");
         assert!(path.is_absolute());
+    }
+
+    /// A pipe in the place of the settings file is refused at once and left
+    /// where it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_no_settings_file_is_refused() {
+        let dir = crate::testing::scratch_dir("settings-refused");
+        let (file, path) = (dir.join("settings.json"), dir.join("settings.json"));
+        let read = move || Shared::load_from(&path);
+        greycard_core::testing::read_of_a_pipe(&file, read);
+        assert!(file.symlink_metadata().is_ok());
+        crate::testing::remove_dir_retry(&dir);
     }
 }

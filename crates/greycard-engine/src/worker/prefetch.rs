@@ -1015,7 +1015,7 @@ pub(super) enum Fetched {
 /// demosaic, a pixel, over [`crate::memory::COST`]'s making: the
 /// network's picture beside the plain one, and a copy of it as its file
 /// is written, three floats each.
-const LEARNED_MAKING: u64 = 24;
+pub(super) const LEARNED_MAKING: u64 = 24;
 
 /// A prefetch's models: the learned denoiser alone, and why it had no
 /// answer, which ends the walk there ([`Hold::give_way_inside`]) rather
@@ -1038,6 +1038,10 @@ impl crate::walk::Models for Asks<'_> {
         prepared: &Prepared,
     ) -> Result<Vec<f32>, NoLearned> {
         self.denoise_until(model, frame, prepared, &|| false)
+    }
+
+    fn denoises_by(&mut self, model: &'static greycard_ai::Model) -> crate::walk::DenoisedBy {
+        self.learned.by(model)
     }
 
     fn denoise_until(
@@ -1201,7 +1205,9 @@ pub(super) fn prefetch_with(
         .and_then(|ends| shelf.decoded(&n.path, &key.stat, ends));
     let (input, metadata) = match decoded {
         Some(kept) => (kept.input, kept.metadata),
-        None => match timed(&mut stages_ran, "decode", || super::decode::open(&n.path)) {
+        None => match timed(&mut stages_ran, "decode", || {
+            super::decode::open_for(&n.path, Opened::Background)
+        }) {
             Ok((input, metadata)) => (input, Arc::new(metadata)),
             Err(e) => return skipped(format!("its decode failed: {e:#}")),
         },

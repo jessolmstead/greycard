@@ -173,6 +173,25 @@ fn the_corners_are_kept_by_picture_and_reach() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Corners short of memory, cut short, and failed by the model are each
+/// said in words of their own.
+#[test]
+fn what_refused_the_corners_is_said() {
+    for (why, words) in [
+        (NoFill::Memory, "not enough memory for the fill"),
+        (
+            NoFill::CutShort("mark".into()),
+            "the fill was stopped before it finished",
+        ),
+        (
+            NoFill::Failed("bad input".into()),
+            "the fill model failed (bad input)",
+        ),
+    ] {
+        assert_eq!(no_edges_words(&why), words);
+    }
+}
+
 /// Short of the system's memory the corners are refused before anything
 /// is made, and made once it can give it; a model that fails is asked
 /// again only when they are; and one nobody wants any more is given up.

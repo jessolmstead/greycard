@@ -132,7 +132,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// [`MIGRATIONS`] holds those, and a library they reach is brought up
 /// in place, its rows marked for the next pass to fill. A newer one
 /// is refused.
-pub const SCHEMA_VERSION: i32 = FUJI_WB_SHIFT_FROM + 1;
+pub const SCHEMA_VERSION: i32 = FUJI_DR_RECIPES_FROM + 1;
 
 /// The version the step that reads keywords again for their paths
 /// steps from: the one number to change when the step is renumbered.
@@ -166,8 +166,13 @@ pub(crate) const RIGHTS_FROM: i32 = 41;
 
 /// The version the step that reads a Fujifilm frame's maker note again
 /// for its white balance shift steps from: the one number to change
-/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+/// when the step is renumbered.
 pub(crate) const FUJI_WB_SHIFT_FROM: i32 = 42;
+
+/// The version the step that reads unfixed Fujifilm `.raf` rows again
+/// for lifted DR200/DR400 recipes steps from: the one number to change
+/// when the step is renumbered, [`SCHEMA_VERSION`] following it.
+pub(crate) const FUJI_DR_RECIPES_FROM: i32 = 43;
 
 /// The step from [`KEYWORD_PATHS_FROM`]. Embedded words are read again
 /// only where they named keywords: a packet that holds paths and no
@@ -418,6 +423,12 @@ macro_rules! taken_at {
 /// the raw, so every `.raf` row has `style_read` zeroed and the next
 /// pass over its folder re-reads its maker note
 /// ([`FUJI_WB_SHIFT_FROM`]).
+///
+/// Schema 44 adds nothing: lifted Fujifilm DR200 and DR400 frames
+/// (Manual or DR Auto) now carry `style_recipe` alongside DR100 frames,
+/// so every unfixed `.raf` row (`style_fixed = 0`) has `style_read`
+/// zeroed and the next pass over its folder re-reads its maker note
+/// ([`FUJI_DR_RECIPES_FROM`]).
 const MIGRATIONS: &[(i32, &str)] = &[
     (
         2,
@@ -659,6 +670,13 @@ const MIGRATIONS: &[(i32, &str)] = &[
     (
         FUJI_WB_SHIFT_FROM,
         "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf';",
+    ),
+    // Lifted Fujifilm DR200 and DR400 frames (Manual or DR Auto) now
+    // carry `style_recipe` alongside DR100 frames; re-read unfixed RAF
+    // rows once without touching already-fixed rows or `lift`.
+    (
+        FUJI_DR_RECIPES_FROM,
+        "UPDATE files SET style_read = 0 WHERE lower(name) LIKE '%.raf' AND style_fixed = 0;",
     ),
 ];
 
@@ -1513,6 +1531,9 @@ impl Exif {
             camera: None,
             lens_make: None,
             lens_model: self.lens.clone(),
+            // The index does not keep it: the develop reads it from the
+            // decode.
+            decoder_lens_model: None,
             focal_length: self.focal.map(|v| v as f32),
             f_number: self.aperture.map(|v| v as f32),
             focus_distance: None,
@@ -1862,6 +1883,9 @@ pub struct StyleFrame {
     pub fixed: bool,
     pub peripheral: Option<bool>,
     pub recipe: Option<String>,
+    /// Whether the frame carries a nonzero exposure lift in the index
+    /// (`lift` column).
+    pub lifted: bool,
 }
 
 /// A file's path as the index keys it — its folder canonical, its
@@ -3212,6 +3236,39 @@ impl Library {
         Ok(n as usize)
     }
 
+    /// [`Library::count_under_canonical`] of each of `roots`, in their
+    /// order, from one query. A count that leaves the companions out
+    /// reads every raw in the index to know them, however small its
+    /// root, so a query a root reads the whole index once a root.
+    pub fn counts_under_canonical(&self, roots: &[PathBuf]) -> Result<Vec<usize>> {
+        let mut counts = vec![0; roots.len()];
+        if roots.is_empty() {
+            return Ok(counts);
+        }
+        // A folder is under a root as `under_roots_as` asks it.
+        let under: Vec<(Vec<u8>, Vec<u8>)> = roots
+            .iter()
+            .map(|r| path_bytes(r))
+            .map(|root| (index::under_prefix(&root), root))
+            .collect();
+        let sql = format!(
+            "SELECT folder, count(*) FROM files WHERE missing_since IS NULL{} GROUP BY folder",
+            self.frames_only()
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let folder: Vec<u8> = row.get(0)?;
+            let n = row.get::<_, i64>(1)? as usize;
+            for (count, (prefix, root)) in counts.iter_mut().zip(&under) {
+                if folder == *root || folder.starts_with(prefix) {
+                    *count += n;
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     /// Each folder under a root (canonical, as [`Roots`] keeps it) that
     /// the index holds files in, the root itself among them, with how
     /// many are directly in it, the missing left out; by folder. What
@@ -3387,7 +3444,7 @@ impl Library {
             return Ok(Vec::new());
         };
         let sql = format!(
-            "SELECT path, taken, lens, style_fixed, peripheral, style_recipe FROM files \
+            "SELECT path, taken, lens, style_fixed, peripheral, style_recipe, lift FROM files \
              WHERE lower(coalesce(make, '')) = lower(?) \
              AND lower(coalesce(model, '')) = lower(?) AND style = ? \
              AND missing_since IS NULL{clause} ORDER BY taken, path"
@@ -3407,6 +3464,7 @@ impl Library {
                 fixed: r.get::<_, i64>(3)? != 0,
                 peripheral: r.get::<_, Option<i64>>(4)?.map(|v| v != 0),
                 recipe: r.get(5)?,
+                lifted: r.get::<_, Option<f64>>(6)?.is_some_and(|v| v != 0.0),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -3872,7 +3930,10 @@ fn under_roots(roots: &[PathBuf]) -> (String, Vec<rusqlite::types::Value>) {
 
 /// [`under_roots`], with the roots made canonical first or taken as
 /// they are.
-fn under_roots_as(roots: &[PathBuf], canonicalize: bool) -> (String, Vec<rusqlite::types::Value>) {
+pub(crate) fn under_roots_as(
+    roots: &[PathBuf],
+    canonicalize: bool,
+) -> (String, Vec<rusqlite::types::Value>) {
     use rusqlite::types::Value;
     let mut clauses = Vec::with_capacity(roots.len());
     let mut params = Vec::with_capacity(roots.len() * 3);

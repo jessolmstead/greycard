@@ -15,15 +15,25 @@ you can start painting straight away.
 
    | Quick Brush | Starting adjustment |
    |---|---|
+   | **Exposure (-)** | **Exposure** -1 EV |
+   | **Exposure (+)** | **Exposure** +1 EV |
+   | **Highlights (-)** | **Highlights** -2 EV |
+   | **Highlights (+)** | **Highlights** +2 EV |
    | **Midtones (-)** | **Midtones** -2 EV |
    | **Midtones (+)** | **Midtones** +2 EV |
+   | **Shadows (-)** | **Shadows** -2 EV |
+   | **Shadows (+)** | **Shadows** +2 EV |
+   | **Saturation (-)** | **Saturation** -50% |
+   | **Saturation (+)** | **Saturation** +50% |
+   | **Clarity (-)** | **Clarity** -50 |
+   | **Clarity (+)** | **Clarity** +50 |
 
    The brushes do not have keyboard shortcuts yet.
 3. Paint over the picture. **Show mask** starts off so you can see
    the adjustment; switch it on, or press **O**, to see the red mask.
 4. Change the brush's **Size**, **Feather**, **Opacity**, or operation
    as needed. These changes apply to later strokes, not ones already
-   painted. Change the mask's **Midtones** or other local sliders to
+   painted. Change the mask's adjustment or other local sliders to
    adjust the whole painted area, including earlier strokes.
 
 Each Quick Brush has at most one associated mask per image. To return

@@ -85,11 +85,11 @@ pub fn decode_path(path: impl AsRef<Path>) -> Result<RawFrame> {
     RawlerDecoder.decode_path(path.as_ref())
 }
 
-/// [`decode_path`] from the file read whole into memory, never mapped:
+/// [`decode_path`] with the file's read waiting its turn at the gate:
 /// for a pass over a folder's files (the thumbnails' quick develop of a
-/// raw with no preview), whose volume can go away under it.
-pub fn decode_path_unmapped(path: impl AsRef<Path>) -> Result<RawFrame> {
-    RawlerDecoder.decode_path_unmapped(path.as_ref())
+/// raw with no preview).
+pub fn decode_path_in_turn(path: impl AsRef<Path>) -> Result<RawFrame> {
+    RawlerDecoder.decode_path_in_turn(path.as_ref())
 }
 
 /// The frame and the metadata rawler read beside it, for an output that
@@ -121,8 +121,8 @@ pub fn probe_path(path: impl AsRef<Path>) -> Result<Probe> {
     rawler_backend::probe_path(path.as_ref())
 }
 
-/// A raw's as-shot white and calibrations without its samples; see
-/// `rawler_backend::white_path`.
+/// A raw's as-shot white and calibrations without its samples, in its
+/// turn at the gate; see `rawler_backend::white_path`.
 pub fn white_path(path: impl AsRef<Path>) -> Result<CameraWhite> {
     rawler_backend::white_path(path.as_ref())
 }
@@ -183,6 +183,7 @@ pub(crate) fn read_rest(r: &mut dyn std::io::Read, buf: &mut Vec<u8>) -> std::io
 pub(crate) fn read_file_counted(path: &Path) -> std::io::Result<(Vec<u8>, buffers::Permit)> {
     let size = std::fs::metadata(path)?.len();
     let permit = buffers::global().permit(size);
+    rawler_backend::note_whole_read(path);
     Ok((read_file(path)?, permit))
 }
 
@@ -1055,18 +1056,25 @@ pub fn stance_without_whole_read(path: impl AsRef<Path>) -> Result<Stance> {
     stance_path(path)
 }
 
-/// Count from now, on every thread, the raws under `dir` memory-mapped:
-/// for a test that a read meant for a volume that can go away
+/// Count from now, on every thread, the raws under `dir` read whole for
+/// the frame the user waits on, ahead of the gate: for a test that a read
+/// made for every file of a folder
 /// ([`probe_and_stance_counted`], [`probe_ends_path`], what the index
-/// and the thumbnails read) never maps one.
-pub fn watch_maps_under(dir: &Path) {
-    rawler_backend::watch_maps_under(dir)
+/// and the thumbnails read) waits its turn.
+pub fn watch_direct_reads_under(dir: &Path) {
+    rawler_backend::watch_direct_reads_under(dir)
 }
 
-/// How many raws under `dir` were memory-mapped since
-/// [`watch_maps_under`].
-pub fn maps_under(dir: &Path) -> u64 {
-    rawler_backend::maps_under(dir)
+/// How many raws under `dir` were read ahead of the gate since
+/// [`watch_direct_reads_under`].
+pub fn direct_reads_under(dir: &Path) -> u64 {
+    rawler_backend::direct_reads_under(dir)
+}
+
+/// How many raws under `dir` were read whole, in turn or not, since
+/// [`watch_direct_reads_under`].
+pub fn whole_reads_under(dir: &Path) -> u64 {
+    rawler_backend::whole_reads_under(dir)
 }
 
 /// The orientation tag a file carries, raw or picture, without
