@@ -127,6 +127,13 @@ export global SectionDrag {
     in-out property <int> cancels: 0;
 }
 
+// A collection dragged in the pane's tree of them, to a set. Esc puts it
+// back with nothing moved.
+export global CollectionDrag {
+    in-out property <bool> active: false;
+    in-out property <int> cancels: 0;
+}
+
 // A frame (or the current selection) dragged from the grid or the
 // filmstrip onto a folder in the left pane. Esc puts it back with
 // nothing moved.

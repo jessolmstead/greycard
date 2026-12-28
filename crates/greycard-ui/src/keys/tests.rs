@@ -2526,6 +2526,11 @@ fn alt_arrows_turn_off_original_and_skip_during_drags() {
     assert!(visits.borrow().is_empty(), "skipped during section drag");
     app.global::<crate::SectionDrag>().set_active(false);
 
+    app.global::<crate::CollectionDrag>().set_active(true);
+    alt(&app, Key::LeftArrow);
+    assert!(visits.borrow().is_empty(), "skipped during a collection's");
+    app.global::<crate::CollectionDrag>().set_active(false);
+
     app.global::<crate::FrameDrag>().set_active(true);
     alt(&app, Key::RightArrow);
     assert!(visits.borrow().is_empty(), "skipped during frame drag");

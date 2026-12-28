@@ -1061,6 +1061,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             st.views.collections =
                 crate::collections::Store::load(crate::collections::Store::dir_beside(path));
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
+            st.views.collections_held.open =
+                remembered.collection_sets_open.iter().cloned().collect();
             crate::panel::collections::show(&st, &app);
             // The stacks, in their folder among the collections.
             st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
@@ -2718,6 +2720,11 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
             // The frame chosen, should the timer not have
             // kept it yet.
             keep_last_file(&mut st, &app);
+            // A set just renamed or deleted: the files in it, waited for
+            // while they move.
+            st.views
+                .collections
+                .finish_writes(crate::sync::QUIT_WRITE_WAIT);
             // The collections' and stacks' copies asked for, a
             // moment's wait: one held up goes at the next launch.
             if let Some(c) = &st.views.collections.carrier {
@@ -2730,10 +2737,15 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
 /// The writes after the loop returns: the choices once more, and
 /// the frame chosen, for a loop whose exit hook did not run (a panic on a
 /// lost device, `gpu_lost::survive`): the start again opens on the
-/// frame last open. Spent by the hook if it ran.
+/// frame last open; and a renamed set's files. Spent by the hook if it
+/// ran.
 pub(crate) fn after_loop(app: &App, state: &Rc<Shared>, choices: &Choices) {
     choices.write(app, &state.borrow(), true);
-    keep_last_file(&mut state.borrow_mut(), app);
+    let mut st = state.borrow_mut();
+    keep_last_file(&mut st, app);
+    st.views
+        .collections
+        .finish_writes(crate::sync::QUIT_WRITE_WAIT);
 }
 
 /// The loop is exiting: the choices are written while the window is
@@ -2814,6 +2826,7 @@ fn merged(
         rawtherapee_answered,
         preset_favorites,
         preset_folds,
+        collection_sets_open,
         thumb_cache_mb,
         preview_cache_mb,
         network_poll_minutes,
@@ -2920,6 +2933,7 @@ fn merged(
     settings.rawtherapee_answered = rawtherapee_answered;
     settings.preset_favorites = preset_favorites;
     settings.preset_folds = preset_folds;
+    settings.collection_sets_open = collection_sets_open;
     settings.thumb_cache_mb = thumb_cache_mb;
     settings.preview_cache_mb = preview_cache_mb;
     settings.network_poll_minutes = network_poll_minutes;
@@ -3368,6 +3382,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as a star or a fold changes; the caller keeps the file's.
         preset_favorites: Vec::new(),
         preset_folds: Vec::new(),
+        // Written as a collection set opens or shuts.
+        collection_sets_open: Vec::new(),
         // Written as each folder opens.
         recent_folders: Vec::new(),
         recent_collections: Vec::new(),

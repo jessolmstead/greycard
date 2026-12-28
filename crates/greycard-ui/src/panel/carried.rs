@@ -243,6 +243,14 @@ pub(crate) fn attach(st: &mut State, library: &Path) {
     st.views.stacks.carrier = Some(carrier);
     st.views.collections.carry_all();
     st.views.stacks.carry_all();
+    st.views.collections.when_written(|| {
+        // No event loop: the window has gone, and the quit took them up.
+        let _ = slint::invoke_from_event_loop(|| {
+            if let Some(state) = crate::STATE.with(|s| s.borrow().clone()) {
+                state.borrow_mut().views.collections.take_landed();
+            }
+        });
+    });
 }
 
 #[cfg(test)]

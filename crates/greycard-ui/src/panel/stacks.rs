@@ -1434,7 +1434,7 @@ mod tests {
         app.invoke_collection_menu_new();
         assert!(matches!(
             &state.borrow().views.collections_held.asked,
-            Some(crate::panel::collections::Asked::New { add }) if add.len() == 1
+            Some(crate::panel::collections::Asked::New { add, .. }) if add.len() == 1
         ));
         state.borrow_mut().views.collections_held.asked = None;
         app.set_collection_sheet_open(false);

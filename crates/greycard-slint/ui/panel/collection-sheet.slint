@@ -41,7 +41,7 @@ export component CollectionSheet inherits Rectangle {
         TouchArea { }
         // As the root sheet's: Escape is taken on the card, since the
         // field has the focus and a key goes up from it.
-        FocusScope {
+        card := FocusScope {
             // No stop of its own: Tab goes round the card's controls.
             focus-on-tab-navigation: false;
             key-pressed(e) => {
@@ -49,13 +49,19 @@ export component CollectionSheet inherits Rectangle {
                     root.open = false;
                     return accept;
                 }
-                if (!root.asks-name && e.text == Key.Return) {
+                // Not a held key's repeat: the Enter that answered the
+                // field must not answer the question it led to as well.
+                if (!root.asks-name && e.text == Key.Return && !e.repeat) {
                     root.done();
                     return accept;
                 }
                 return reject;
             }
             init => { if (!root.asks-name) { self.focus(); } }
+            // A name answered with a question: the field goes, and the
+            // keys come here.
+            property <bool> asks: !root.asks-name;
+            changed asks => { if (self.asks) { self.focus(); } }
             sheet := VerticalLayout {
                 padding: Theme.space-5;
                 spacing: Theme.space-3;

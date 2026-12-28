@@ -669,8 +669,36 @@ it; the grid, the filmstrip and the lightbox then show its frames.
   open. The frames themselves are not touched.
 
 A name with slashes, such as `Clients/2026/Cover`, puts the
-collection in a set: the list sorts by set, and shows the set muted
-before the name.
+collection in a set, here `2026` inside `Clients`. The list shows the
+sets as a tree, as **FOLDERS** does: click a set, or its triangle, to
+open or close it. Sets start closed, and greycard remembers the ones
+you open. A set's row shows how many different frames the collections
+inside it hold; a frame in two of them counts once, and smart
+collections aren't counted.
+
+### Organizing sets
+
+**New set...**, on the **+** menu of the **COLLECTIONS** header, makes
+an empty set. Right-click a set for its menu:
+
+- **New collection...** and **New set...** make one inside the set, so
+  you type only its own name.
+- **Rename...** takes everything in the set along. A slash in the new
+  name moves the set into another one. If there is a set by that name
+  already, greycard asks before it merges the two, since that cannot be
+  undone.
+- **Delete...** takes the set away and moves what was in it up a level.
+  It never deletes a collection. If the set holds anything, greycard
+  asks first.
+
+Drag a collection onto a set to move it there. To take it out of its
+sets, drop it on a collection that is in none, on the **COLLECTIONS**
+header, or just below the last row. Hold a drag near the top or the
+bottom of the list and the list scrolls. **Esc** while dragging puts it
+back.
+
+A set stays when the last collection leaves it, until you delete it.
+Sets go eight deep.
 
 ### Order
 
@@ -745,6 +773,7 @@ library index (see [Settings](settings.md#where-greycard-keeps-its-files)).
 A copy also goes into the shoot folders it touches, which is how it
 reaches another computer through an archive
 ([Working on two computers](archives.md#working-on-two-computers)).
+An empty set stays on this computer: it has no collection to carry it.
 
 ## Where your edits live
 

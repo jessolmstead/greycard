@@ -531,6 +531,22 @@ export struct CollectionChip {
     order: string,
 }
 
+/// A row of the collections pane's tree: a set, by its path, or a
+/// collection in its set, `depth` sets in from the top level.
+export struct CollectionLine {
+    /// A set's row, not a collection's.
+    is-set: bool,
+    /// A set's path, slashed (`Clients/2026`); its own name is
+    /// `chip.name`. A collection's, the path of the set it is in.
+    path: string,
+    depth: int,
+    /// A set open, and whether it holds anything to open.
+    expanded: bool,
+    filled: bool,
+    /// The collection; for a set, only its name and its frame count.
+    chip: CollectionChip,
+}
+
 /// A collection offered by Add to collection: its name, sets and all,
 /// and its id, which a pick hands back.
 export struct CollectionChoice {

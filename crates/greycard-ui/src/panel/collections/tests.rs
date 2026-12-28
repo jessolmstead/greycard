@@ -2473,3 +2473,625 @@ fn a_frame_taken_out_of_another_collection_moves_nothing() {
     assert_eq!(on_screen(&state.borrow()), "y.tif");
     teardown(s);
 }
+
+/// The pane's tree as words: a set `+path`, `-path`, or `.path` with
+/// nothing in it, a collection by its name, indented by its depth.
+fn lines(app: &App) -> Vec<String> {
+    let rows = app.get_collection_lines();
+    (0..rows.row_count())
+        .map(|r| rows.row_data(r).unwrap())
+        .map(|l| {
+            let pad = "  ".repeat(l.depth as usize);
+            if l.is_set {
+                let mark = match (l.filled, l.expanded) {
+                    (false, _) => '.',
+                    (_, true) => '+',
+                    _ => '-',
+                };
+                format!("{pad}{mark}{}", l.path)
+            } else {
+                format!("{pad}{}", l.chip.name)
+            }
+        })
+        .collect()
+}
+
+/// A collection made by name, written, its id.
+fn made_empty(s: &Setup, typed: &str) -> String {
+    let mut st = s.state.borrow_mut();
+    let c = Collection::new(typed);
+    let id = c.id.clone();
+    st.views.collections.list.push(c);
+    st.views.collections.sort();
+    st.views.collections.save(&id);
+    id
+}
+
+/// The middle of a set's row in the pane.
+fn set_middle(app: &App, path: &str) -> (f32, f32) {
+    middle_of(app, &format!("set:{path}"))
+}
+
+#[test]
+fn the_pane_draws_sets_that_open_and_shut_and_keep_their_state() {
+    let s = setup("set-tree");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Clients/2026/Cover");
+    made_empty(&s, "Loose");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A click on the set's row opens it; on its triangle too.
+    let (x, y) = set_middle(app, "Clients");
+    click(app, x, y);
+    assert_eq!(lines(app), ["+Clients", "  -Clients/2026", "Loose"]);
+    app.invoke_collection_set_toggled("Clients/2026".into());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  +Clients/2026", "    Cover", "Loose"]
+    );
+    let open: Vec<String> = state
+        .borrow()
+        .views
+        .collections_held
+        .open
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(open, ["Clients", "Clients/2026"]);
+    // Shut, the set under it stays open for the next time.
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app)[2], "    Cover");
+    // The flat list the strip's menu reads is as it was.
+    assert_eq!(app.get_collections().row_count(), 2);
+    // The triangle alone, by a press on it.
+    let (_, y) = set_middle(app, "Clients");
+    let fold = crate::testing::all_by_id(app, "CollectionRow::fold").remove(0);
+    let (p, size) = (fold.absolute_position(), fold.size());
+    click(app, p.x + size.width / 2.0, y);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A right-click on a set opens its menu, and not the set.
+    crate::testing::click_with(app, slint::platform::PointerEventButton::Right, x, y);
+    assert!(app.get_menu_up());
+    crate::testing::press(app, slint::platform::Key::Escape);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    teardown(s);
+}
+
+/// A collection made in a shut set, or renamed into one, opens the sets
+/// it is in, so it is in sight.
+#[test]
+fn a_collection_made_in_a_shut_set_is_shown() {
+    let s = setup("set-made");
+    let (app, state) = (&s.app, &s.state);
+    let loose = made_empty(&s, "Loose");
+    made_empty(&s, "Clients/2026/Cover");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_new();
+    app.set_collection_sheet_name("Clients/2026/Back".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(
+        lines(app),
+        [
+            "+Clients",
+            "  +Clients/2026",
+            "    Back",
+            "    Cover",
+            "Loose"
+        ]
+    );
+    app.invoke_collection_rename(loose.as_str().into());
+    app.set_collection_sheet_name("Trips/Loose".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(lines(app)[4..], ["+Trips", "  Loose"]);
+    teardown(s);
+}
+
+#[test]
+fn a_set_row_carries_the_frames_of_its_collections_each_once() {
+    let s = setup("set-totals");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    let acme = made_empty(&s, "Clients/Acme");
+    made_empty(&s, "Later/Empty");
+    {
+        let mut st = state.borrow_mut();
+        let store = &mut st.views.collections;
+        let r = |hash: &str| crate::collections::Reference {
+            hash: hash.into(),
+            hint: format!("{hash}.ARW"),
+            version: None,
+        };
+        // `a` in both: once in Clients.
+        for (id, refs) in [(&cover, [r("a"), r("b")]), (&acme, [r("a"), r("c")])] {
+            store.list.iter_mut().find(|c| &c.id == id).unwrap().refs = refs.to_vec();
+        }
+    }
+    show(&state.borrow(), app);
+    let totals = |app: &App| -> Vec<(String, i32)> {
+        let rows = app.get_collection_lines();
+        (0..rows.row_count())
+            .map(|r| rows.row_data(r).unwrap())
+            .filter(|l| l.is_set)
+            .map(|l| (l.path.to_string(), l.chip.count))
+            .collect()
+    };
+    assert_eq!(
+        totals(app),
+        [("Clients".to_string(), 3), ("Later".to_string(), 0)]
+    );
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(
+        totals(app),
+        [
+            ("Clients".to_string(), 3),
+            ("Clients/2026".to_string(), 2),
+            ("Later".to_string(), 0),
+        ]
+    );
+    teardown(s);
+}
+
+fn set_on_disk(s: &Setup, id: &str) -> String {
+    // A set's rename and delete write behind the window.
+    let store = &mut s.state.borrow_mut().views.collections;
+    assert!(store.finish_writes(std::time::Duration::from_secs(10)));
+    file_of(s, id)["set"].as_str().unwrap().to_string()
+}
+
+fn made_id(s: &Setup, name: &str) -> String {
+    let st = s.state.borrow();
+    let mut list = st.views.collections.list.iter();
+    list.find(|c| c.name == name).unwrap().id.clone()
+}
+
+/// The sheet on screen answered with `name`.
+fn answer(app: &App, name: &str) {
+    app.set_collection_sheet_name(name.into());
+    app.invoke_collection_sheet_done();
+}
+
+#[test]
+fn the_set_menu_makes_renames_and_deletes_sets() {
+    let s = setup("set-menu");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    show(&state.borrow(), app);
+    // A set made in Clients: typed inside it, the field empty.
+    app.invoke_collection_set_new("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(app.get_collection_sheet_title(), "New set in Clients");
+    answer(app, "Acme");
+    assert!(!app.get_collection_sheet_open());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  -Clients/2026", "  .Clients/Acme"]
+    );
+    // A collection made in it, which opens it.
+    app.invoke_collection_set_new_collection("Clients/Acme".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(
+        app.get_collection_sheet_title(),
+        "New collection in Clients/Acme"
+    );
+    answer(app, "Prints");
+    let prints = made_id(&s, "Prints");
+    assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
+    assert!(lines(app).contains(&"    Prints".to_string()));
+    // Renamed: everything in it moves, and what was open stays open.
+    app.invoke_collection_set_toggled("Clients/2026".into());
+    app.invoke_collection_set_rename("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients");
+    answer(app, "Work");
+    assert_eq!(set_on_disk(&s, &cover), "Work/2026");
+    assert_eq!(set_on_disk(&s, &prints), "Work/Acme");
+    assert_eq!(
+        lines(app),
+        [
+            "+Work",
+            "  +Work/2026",
+            "    Cover",
+            "  +Work/Acme",
+            "    Prints"
+        ]
+    );
+    // Deleting one that holds something asks first; what it held moves
+    // up a level, and no collection is deleted.
+    app.invoke_collection_set_delete("Work".into());
+    assert!(app.get_collection_sheet_open());
+    assert_eq!(set_on_disk(&s, &cover), "Work/2026");
+    app.invoke_collection_sheet_done();
+    assert_eq!(lines(app), ["+2026", "  Cover", "+Acme", "  Prints"]);
+    assert_eq!(set_on_disk(&s, &cover), "2026");
+    assert_eq!(set_on_disk(&s, &prints), "Acme");
+    // An empty one goes at once.
+    app.invoke_collection_set_new("".into());
+    assert_eq!(app.get_collection_sheet_title(), "New set");
+    answer(app, "Empty");
+    assert!(lines(app).contains(&".Empty".to_string()));
+    app.invoke_collection_set_delete("Empty".into());
+    assert!(!app.get_collection_sheet_open());
+    assert!(!lines(app).contains(&".Empty".to_string()));
+    teardown(s);
+}
+
+/// The row whose menu is up stays lit with the pointer off it, a set's
+/// and a collection's: it alone says whose the menu is.
+#[test]
+fn the_row_whose_menu_is_up_stays_lit() {
+    use crate::testing::{click_with, press, settle};
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    crate::testing::drawing_backend();
+    let s = setup("menu-row-lit");
+    let app = &s.app;
+    let cover = made_empty(&s, "Cover");
+    let prints = made_empty(&s, "Prints");
+    s.state.borrow_mut().views.collections.new_set("Clients");
+    show(&s.state.borrow(), app);
+    let rows = ["set:Clients", &cover, &prints];
+    // Each row's ground, drawn, read near its left end, clear of a menu
+    // opened at its middle.
+    let grounds = || {
+        for _ in 0..3 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+            settle(app);
+        }
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        let scale = app.window().scale_factor();
+        rows.map(|key| {
+            let (at, size) = crate::testing::by_key(app, "CollectionsSection::collection-row", key);
+            let x = ((at.x + 6.0) * scale) as u32;
+            let y = ((at.y + size.height - 3.0) * scale) as u32;
+            shot.as_slice()[(y * shot.width() + x) as usize]
+        })
+    };
+    let away = || {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(900.0, 600.0),
+        });
+    };
+    away();
+    let plain = grounds();
+    assert!(plain.iter().all(|p| *p == plain[0]), "{plain:?}");
+    for (i, key) in rows.iter().enumerate() {
+        let (x, y) = middle_of(app, key);
+        click_with(app, PointerEventButton::Right, x, y);
+        settle(app);
+        away();
+        assert_eq!(crate::panel::side_buttons::popups(app), 1);
+        let now = grounds();
+        for (j, (was, is)) in plain.iter().zip(&now).enumerate() {
+            assert_eq!(was != is, i == j, "row {j} with row {i}'s menu up");
+        }
+        if i == 0 {
+            // Nothing in the menu names the set.
+            let titles: Vec<String> = crate::testing::menu_entries(app)
+                .iter()
+                .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+                .collect();
+            assert!(!titles.iter().any(|t| t == "Clients"), "{titles:?}");
+        }
+        press(app, Key::Escape);
+        settle(app);
+        away();
+        assert_eq!(crate::panel::side_buttons::popups(app), 0);
+        assert_eq!(grounds(), plain, "none lit once it is shut");
+    }
+    teardown(s);
+}
+
+/// A name typed in a set's sheet is inside that set, slashes and all.
+#[test]
+fn a_path_typed_in_a_set_s_sheet_nests_inside_it() {
+    let s = setup("set-typed-path");
+    let app = &s.app;
+    made_empty(&s, "Projects/Old");
+    show(&s.state.borrow(), app);
+    app.invoke_collection_set_new_collection("Projects".into());
+    answer(app, "2027/Japan");
+    assert_eq!(set_on_disk(&s, &made_id(&s, "Japan")), "Projects/2027");
+    app.invoke_collection_set_new("Projects".into());
+    answer(app, "Clients/Acme");
+    let sets = s.state.borrow().views.collections.sets();
+    assert!(sets.contains("Projects/Clients/Acme"));
+    teardown(s);
+}
+
+/// A set's name that will not do is said on the sheet, which stays.
+#[test]
+fn a_set_s_name_that_will_not_do_keeps_the_sheet_up() {
+    let s = setup("set-refused");
+    let app = &s.app;
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    show(&s.state.borrow(), app);
+    let refused = |name: &str, why: &str| {
+        answer(app, name);
+        assert!(app.get_collection_sheet_open(), "{name}");
+        assert_eq!(app.get_collection_sheet_error(), why, "{name}");
+    };
+    app.invoke_collection_set_new("".into());
+    refused("Clients", "There is a set called \"Clients\" already.");
+    refused("1/2/3/4/5/6/7/8/9", "Sets go 8 deep at most.");
+    // One that will do, from the same sheet.
+    answer(app, "Later");
+    assert!(!app.get_collection_sheet_open());
+    app.invoke_collection_set_rename("Clients".into());
+    refused("Clients/2026/In", "A set cannot go inside itself.");
+    refused("1/2/3/4/5/6/7/8/9", "Sets go 8 deep at most.");
+    assert_eq!(set_on_disk(&s, &cover), "Clients/2026");
+    // The same name again: nothing to do.
+    answer(app, "Clients");
+    assert!(!app.get_collection_sheet_open());
+    teardown(s);
+}
+
+/// Two sets becoming one cannot be taken back, so it is asked first: a
+/// rename onto a set there already, and a delete that moves a set up
+/// onto one of its name.
+#[test]
+fn two_sets_becoming_one_is_asked_first() {
+    use slint::platform::{Key, WindowEvent};
+    let s = setup("set-merge");
+    let app = &s.app;
+    let cover = made_empty(&s, "Clients/Cover");
+    let trip = made_empty(&s, "Work/Trip");
+    let old = made_empty(&s, "Past/Work/Old");
+    show(&s.state.borrow(), app);
+    let asks = || {
+        app.invoke_collection_set_rename("Clients".into());
+        answer(app, "Work");
+        assert!(app.get_collection_sheet_open());
+        assert!(!app.get_collection_sheet_asks_name());
+        assert_eq!(app.get_collection_sheet_title(), "Merge Clients into Work?");
+        assert!(app.get_collection_sheet_note().contains("cannot be undone"));
+        assert_eq!(app.get_collection_sheet_verb(), "Merge");
+        assert_eq!(set_on_disk(&s, &cover), "Clients");
+    };
+    // Escape: nothing moved, and a done after it does nothing.
+    asks();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+    crate::testing::press(app, Key::Escape);
+    assert!(!app.get_collection_sheet_open());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &cover), "Clients");
+    // The Enter that answered the field, still held, answers nothing;
+    // one pressed anew does.
+    asks();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+    let text: slint::SharedString = Key::Return.into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressRepeated { text: text.clone() });
+    assert!(app.get_collection_sheet_open());
+    assert_eq!(set_on_disk(&s, &cover), "Clients");
+    crate::testing::press(app, Key::Return);
+    assert!(!app.get_collection_sheet_open());
+    assert_eq!(set_on_disk(&s, &cover), "Work");
+    assert_eq!(set_on_disk(&s, &trip), "Work");
+    // Past deleted would move Past/Work onto Work: its sheet says so.
+    app.invoke_collection_set_delete("Past".into());
+    let note = app.get_collection_sheet_note();
+    assert!(
+        note.contains("a set called \"Work\" there already"),
+        "{note}"
+    );
+    assert!(note.contains("cannot be undone"), "{note}");
+    assert_eq!(set_on_disk(&s, &old), "Past/Work");
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &old), "Work");
+    // One that joins nothing does not.
+    app.invoke_collection_set_delete("Work".into());
+    assert!(!app.get_collection_sheet_note().contains("undone"));
+    teardown(s);
+}
+
+/// The last collection in a set renamed out of it, or deleted, leaves the
+/// set, empty.
+#[test]
+fn a_set_outlasts_the_last_collection_in_it() {
+    let s = setup("set-outlasts");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/Cover");
+    let trip = made_empty(&s, "Trips/Trip");
+    show(&state.borrow(), app);
+    app.invoke_collection_rename(cover.as_str().into());
+    answer(app, "Cover");
+    app.invoke_collection_delete(trip.as_str().into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(lines(app), [".Clients", ".Trips", "Cover"]);
+    // Read again from the disk, too.
+    let dir = state.borrow().views.collections.dir.clone().unwrap();
+    let sets = crate::collections::Store::load(dir).sets();
+    assert_eq!(sets.into_iter().collect::<Vec<_>>(), ["Clients", "Trips"]);
+    teardown(s);
+}
+
+#[test]
+fn a_collection_dragged_onto_a_set_goes_into_it() {
+    let s = setup("set-drag");
+    let (app, state) = (&s.app, &s.state);
+    let acme = made_empty(&s, "Acme");
+    let zed = made_empty(&s, "Zed");
+    state.borrow_mut().views.collections.new_set("Clients");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), [".Clients", "Acme", "Zed"]);
+    let drag_to = |to: (f32, f32)| {
+        let (x, y) = middle_of(app, &acme);
+        crate::testing::drag(app, &[(x, y), (x, y + 10.0), to]);
+    };
+    drag_to(set_middle(app, "Clients"));
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    // The set opened to show it.
+    assert_eq!(lines(app), ["+Clients", "  Acme", "Zed"]);
+    // Let go off the pane, beside a row or over the bar above: nothing.
+    let (_, zed_y) = middle_of(app, &zed);
+    drag_to((900.0, zed_y));
+    drag_to((middle_of(app, &zed).0, 5.0));
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    // Out again onto a row at the top level; the set stays, empty.
+    drag_to(middle_of(app, &zed));
+    assert_eq!(set_on_disk(&s, &acme), "");
+    assert_eq!(lines(app), [".Clients", "Acme", "Zed"]);
+    // In, and out again just past the last row.
+    drag_to(set_middle(app, "Clients"));
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    let (zed_x, zed_y) = middle_of(app, &zed);
+    drag_to((zed_x, zed_y + 20.0));
+    assert_eq!(set_on_disk(&s, &acme), "");
+    // A press that hardly moves is a click: it opens the collection.
+    let (x, y) = middle_of(app, &acme);
+    crate::testing::drag(app, &[(x, y), (x, y + 2.0)]);
+    land_sent(state, app, &s.worker);
+    assert_eq!(state.borrow().views.view.collection(), Some(acme.as_str()));
+    // Open, its name follows it into a set, and through a rename.
+    drag_to(set_middle(app, "Clients"));
+    assert_eq!(app.get_open_folder_name(), "Clients/Acme");
+    app.invoke_collection_set_rename("Clients".into());
+    answer(app, "Work");
+    assert_eq!(app.get_open_folder_name(), "Work/Acme");
+    // The header is the top level, too.
+    let (set_x, set_y) = set_middle(app, "Work");
+    drag_to((set_x, set_y - 32.0));
+    assert_eq!(set_on_disk(&s, &acme), "");
+    teardown(s);
+}
+
+/// A drag held at the head of the rows in sight scrolls them, and let go
+/// there the collection goes into the set now under the pointer.
+#[test]
+fn a_drag_held_at_the_pane_s_edge_scrolls_to_a_set_out_of_sight() {
+    use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = setup("drag-scroll");
+    let (app, state) = (&s.app, &s.state);
+    let last = numbered_collections(&s, 60);
+    state.borrow_mut().views.collections.save(&last);
+    state.borrow_mut().views.collections.new_set("Clients");
+    show(&state.borrow(), app);
+    let (top, size) = {
+        let mut panes = ElementHandle::find_by_element_id(app, "CollectionsSection::pane");
+        let pane = panes.next().expect("the collections' pane");
+        (pane.absolute_position(), pane.size())
+    };
+    let row_y = |key: &str| {
+        crate::testing::all_by_id(app, "CollectionsSection::collection-row")
+            .into_iter()
+            .find(|e| crate::testing::key_of(e).as_deref() == Some(key))
+            .map(|e| e.absolute_position().y + e.size().height / 2.0)
+    };
+    let in_sight = |key: &str| row_y(key).is_some_and(|y| y > top.y && y < top.y + size.height);
+    let x = top.x + size.width / 2.0;
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let at = |y: f32| slint::LogicalPosition::new(x, y);
+    // Down to the last one, by the wheel.
+    for _ in 0..60 {
+        send(WindowEvent::PointerScrolled {
+            position: at(top.y + size.height / 2.0),
+            delta_x: 0.0,
+            delta_y: -60.0,
+        });
+        mock_elapsed_time(std::time::Duration::from_millis(200));
+    }
+    assert!(in_sight(&last) && !in_sight("set:Clients"));
+    let from = row_y(&last).unwrap();
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    let head = top.y + 4.0;
+    for y in [from - 12.0, head] {
+        send(WindowEvent::PointerMoved { position: at(y) });
+    }
+    // Three seconds: 60 rows take under two.
+    for _ in 0..200 {
+        mock_elapsed_time(std::time::Duration::from_millis(16));
+    }
+    assert!(in_sight("set:Clients"), "scrolled back to the set");
+    send(WindowEvent::PointerReleased {
+        position: at(head),
+        button: PointerEventButton::Left,
+    });
+    assert_eq!(set_on_disk(&s, &last), "Clients");
+    teardown(s);
+}
+
+/// Esc puts a drag back: the row is itself again at once, the release
+/// after it neither drops nor clicks, and the next drag goes.
+#[test]
+fn esc_puts_a_dragged_collection_back() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let s = setup("drag-esc");
+    let (app, state) = (&s.app, &s.state);
+    let acme = made_empty(&s, "Acme");
+    state.borrow_mut().views.collections.new_set("Clients");
+    show(&state.borrow(), app);
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let settle =
+        || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+    let from = middle_of(app, &acme);
+    let set = set_middle(app, "Clients");
+    let active = || app.global::<crate::CollectionDrag>().get_active();
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    send(WindowEvent::PointerMoved { position: at(set) });
+    assert!(active());
+    crate::testing::press(app, Key::Escape);
+    settle();
+    assert!(!active());
+    // Moved on, still held: no drag begins again.
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerMoved { position: at(set) });
+    assert!(!active());
+    // Let go on its own row, too, where a click would open it.
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerReleased {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    settle();
+    assert_eq!(set_on_disk(&s, &acme), "");
+    assert_eq!(state.borrow().views.view.collection(), None);
+    crate::testing::drag(app, &[from, (from.0, from.1 + 10.0), set]);
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    assert!(!active());
+    teardown(s);
+}
+
+/// Rows come or gone under a drag: it is off, and nothing moves.
+#[test]
+fn a_drag_ends_when_the_rows_change_under_it() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = setup("drag-rows");
+    let (app, state) = (&s.app, &s.state);
+    let acme = made_empty(&s, "Acme");
+    let zed = made_empty(&s, "Zed");
+    state.borrow_mut().views.collections.new_set("Clients");
+    show(&state.borrow(), app);
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let from = middle_of(app, &acme);
+    let set = set_middle(app, "Clients");
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    send(WindowEvent::PointerMoved { position: at(set) });
+    made_empty(&s, "Bell");
+    show(&state.borrow(), app);
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(50));
+    send(WindowEvent::PointerReleased {
+        position: at(set),
+        button: PointerEventButton::Left,
+    });
+    for id in [&acme, &zed, &made_id(&s, "Bell")] {
+        assert_eq!(set_on_disk(&s, id), "");
+    }
+    teardown(s);
+}

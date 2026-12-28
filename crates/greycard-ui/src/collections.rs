@@ -42,7 +42,7 @@
 //! Nothing here touches the window: the window's side is
 //! `panel::collections`.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use greycard_library::carry::Item;
@@ -86,6 +86,13 @@ pub struct Store {
     /// The collections added to last, by id, the latest first: the
     /// folder's `recent.txt` (`greycard_library::collections::RECENT_FILE`).
     pub recent: Vec<String>,
+    /// The sets that hold nothing, from the folder's `sets.txt`
+    /// (`greycard_library::collection_sets::KEPT_FILE`): what keeps an
+    /// empty set there. One that holds a collection has no entry.
+    kept: BTreeSet<String>,
+    /// [`Store::kept`] as the file last had it: what another window
+    /// changed there since is told from this.
+    kept_base: BTreeSet<String>,
     /// The index's rows whose hash is a member of any collection, each
     /// with the versions of it that are: a cell is marked when its own
     /// version is among its row's, so a version in a collection marks
@@ -108,6 +115,8 @@ pub struct Store {
     /// The writer of the copies carried beside the frames; none for a
     /// session that carries nothing.
     pub carrier: Option<std::rc::Rc<crate::carried::Carrier>>,
+    /// The files of a set renamed or deleted, written behind the window.
+    writer: writer::Writer,
 }
 
 impl Store {
@@ -127,8 +136,14 @@ impl Store {
     /// what an older build does with a newer file, for the tests.
     fn load_reading(dir: PathBuf, up_to: u32) -> Store {
         let folder = greycard_library::collections::read_folder(&dir, up_to);
+        let kept = greycard_library::collection_sets::read_kept(&dir).unwrap_or_else(|e| {
+            tracing::warn!("collections: the empty sets not read: {e}");
+            Default::default()
+        });
         let mut store = Store {
             dir: Some(dir.clone()),
+            kept: kept.clone(),
+            kept_base: kept,
             bases: folder
                 .list
                 .iter()
@@ -256,6 +271,7 @@ impl Store {
     /// before ours goes over it. A smart collection is ours, and the
     /// other is said in the log.
     pub fn save(&mut self, id: &str) {
+        self.take_back(id);
         let smart = self.smart(id).is_some();
         if let Some(file) = self.file_of(id, smart)
             && let Some(now) = stamp_of(&file)
@@ -351,6 +367,88 @@ impl Store {
         }
     }
 
+    /// Each of `ids` stamped as changed now and written on the writer's
+    /// thread, as [`Store::save`] writes one.
+    fn save_behind(&mut self, ids: &[String]) {
+        let Some(dir) = self.dir.clone() else {
+            return;
+        };
+        let (at, host) = (crate::carried::now(), crate::carried::host());
+        for id in ids {
+            self.writer.take_back(id);
+        }
+        self.take_landed();
+        let moved: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut jobs = Vec::with_capacity(ids.len());
+        let mut job = |item: Item| {
+            jobs.push(writer::Job {
+                known: self.stamps.get(item.id()).copied(),
+                item,
+                dir: dir.clone(),
+            });
+        };
+        for c in &mut self.list {
+            if moved.contains(c.id.as_str()) {
+                c.stamp(at, host);
+                job(Item::Collection(c.clone()));
+            }
+        }
+        for s in &mut self.smart {
+            if moved.contains(s.id.as_str()) {
+                s.stamp(at, host);
+                job(Item::Smart(s.clone()));
+            }
+        }
+        self.writer.send(jobs);
+    }
+
+    /// Collection `id` the window's again, with nothing of it left to
+    /// the writer.
+    fn take_back(&mut self, id: &str) {
+        self.writer.take_back(id);
+        self.take_landed();
+    }
+
+    /// What the writer has done, taken up: each file's stamp and the
+    /// frames it holds now, and its copies carried. One that another
+    /// changed on disk is joined and written here.
+    pub fn take_landed(&mut self) {
+        for landed in self.writer.landed() {
+            match landed {
+                writer::Landed::Written(item, stamp) => {
+                    let id = item.id().to_string();
+                    if let Item::Collection(c) = &*item {
+                        let base = c.refs.iter().map(Reference::owned_pair).collect();
+                        self.bases.insert(id.clone(), base);
+                    }
+                    self.stamps.insert(id, stamp);
+                    if let Some(carrier) = &self.carrier {
+                        carrier.put(*item);
+                    }
+                }
+                writer::Landed::Changed(id) => self.save(&id),
+            }
+        }
+    }
+
+    /// `told` called on the writer's thread each time it has nothing left
+    /// to write, for the window to ask [`Store::take_landed`].
+    pub fn when_written(&mut self, told: impl Fn() + Send + Sync + 'static) {
+        self.writer.told = Some(std::sync::Arc::new(told));
+    }
+
+    /// Back once every file is written, for a quit: false when `stall`
+    /// went by with none finished, a share gone quiet, which leaves the
+    /// rest in the set they were in.
+    pub fn finish_writes(&mut self, stall: std::time::Duration) -> bool {
+        let done = self.writer.finish(stall);
+        self.take_landed();
+        if !done {
+            tracing::warn!("collections: files still not written after {stall:?}; left");
+        }
+        done
+    }
+
     /// `id` as it is carried; none when it is not here.
     pub fn item(&self, id: &str) -> Option<Item> {
         self.collection(id)
@@ -409,6 +507,7 @@ impl Store {
 
     /// The collection or smart collection `id` gone, with its file.
     pub fn delete(&mut self, id: &str) -> bool {
+        self.take_back(id);
         if let (Some(carrier), Some(item)) = (&self.carrier, self.item(id)) {
             carrier.bury(greycard_library::carry::Gone::of(&item));
         }
@@ -938,6 +1037,10 @@ pub fn resolve(
         .collect();
     Ok(shown)
 }
+
+pub mod sets;
+mod writer;
+pub use sets::Node;
 
 #[cfg(test)]
 mod tests;

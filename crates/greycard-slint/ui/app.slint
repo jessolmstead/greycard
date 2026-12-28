@@ -10,12 +10,12 @@ import { Palette } from "std-widgets.slint";
 import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
-export { SectionDrag, FrameDrag } from "kit/globals.slint";
+export { SectionDrag, CollectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
+import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, CollectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionLine, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { ViewSection } from "panel/view-section.slint";
@@ -1121,7 +1121,7 @@ export component App inherits Window {
         return !root.sheet-open() && !root.menu-shown()
             && !Typing.editing && Typing.boxes == 0
             && SliderKeys.holder == 0
-            && !SectionDrag.active && !FrameDrag.active;
+            && !SectionDrag.active && !CollectionDrag.active && !FrameDrag.active;
     }
     /// The left, middle, or right button is down over the window, as
     /// its own events tell it (`panel::side_buttons`), whatever
@@ -1133,7 +1133,7 @@ export component App inherits Window {
     pure function can-mouse-step() -> bool {
         return !root.sheet-open() && !root.menu-shown()
             && !Typing.editing && Typing.boxes == 0
-            && !SectionDrag.active && !FrameDrag.active;
+            && !SectionDrag.active && !CollectionDrag.active && !FrameDrag.active;
     }
     changed screen => { root.screen-changed(); }
     changed screen-tick => { root.screen-changed(); }
@@ -1498,6 +1498,21 @@ export component App inherits Window {
     /// renames it, sorts it by capture time, forgets its missing frames
     /// or deletes it.
     in property <[CollectionChip]> collections: [];
+    /// The pane's tree of them: the sets the collections' paths name,
+    /// and the collections in the open ones. A set's triangle or row
+    /// opens and shuts it.
+    in property <[CollectionLine]> collection-lines: [];
+    callback collection-set-toggled(string);
+    /// A set's menu, by its path: a collection or a set made in it, a new
+    /// name for it, and deleting it. `collection-set-new` with "" makes
+    /// one at the top level.
+    callback collection-set-new-collection(string);
+    callback collection-set-new(string);
+    callback collection-set-rename(string);
+    callback collection-set-delete(string);
+    /// A collection, by its id, dragged into a set, by its path ("" the
+    /// top level).
+    callback collection-moved-to(string, string);
     in-out property <bool> collapsed-collections: false;
     callback collection-picked(string);
     callback collection-rename(string);
@@ -2010,14 +2025,20 @@ export component App inherits Window {
             SectionDrag.active = false;
             SectionDrag.cancels += 1;
         }
+        if (CollectionDrag.active) {
+            CollectionDrag.active = false;
+            CollectionDrag.cancels += 1;
+        }
     }
     // A left release the window saw (`panel::side_buttons`), before the
     // window hands it on: whatever else took the header in hand away
     // under its drag (a mask deleted from under MASK, say), the drag is
     // over, and Esc is the window's again. A header still in hand hears
     // the release next and drops as ever: its drop does not ask this.
+    // A collection's row the same.
     public function section-release-seen() {
         SectionDrag.active = false;
+        CollectionDrag.active = false;
     }
     property <bool> mask-name-wanted: false;
     // One section open at a time is a tab's, over its folds, and a
@@ -6020,6 +6041,12 @@ export component App inherits Window {
                 SectionDrag.cancels += 1;
                 return EventResult.accept;
             }
+            // A collection's, the same.
+            if (chord == "Esc" && CollectionDrag.active) {
+                CollectionDrag.active = false;
+                CollectionDrag.cancels += 1;
+                return EventResult.accept;
+            }
             // A frame drag in hand put back with nothing moved.
             if (chord == "Esc" && FrameDrag.active) {
                 FrameDrag.active = false;
@@ -9291,9 +9318,15 @@ export component App inherits Window {
                                 reorder-started => { left-stack.start(i); }
                                 reorder-moved(x, y) => { left-stack.move(x, y); }
                                 reorder-ended(commit) => { return left-stack.end(commit); }
-                                collections: root.collections;
+                                lines: root.collection-lines;
                                 ctrl-click-menu: root.ctrl-click-menu;
                                 collapsed-collections <=> root.collapsed-collections;
+                                set-toggled(path) => { root.collection-set-toggled(path); }
+                                set-new-collection(path) => { root.collection-set-new-collection(path); }
+                                set-new(path) => { root.collection-set-new(path); }
+                                set-rename(path) => { root.collection-set-rename(path); }
+                                set-delete(path) => { root.collection-set-delete(path); }
+                                moved-to(id, path) => { root.collection-moved-to(id, path); }
                                 picked(id) => { root.commit-texts(); root.collection-picked(id); }
                                 rename(id) => { root.collection-rename(id); }
                                 delete(id) => { root.collection-delete(id); }
