@@ -1140,3 +1140,4 @@ in its section; the roadmap and the changelog only point at it.
 - [§1126. Undoing a stack action](notes/1126-undoing-a-stack-action.md) (2026-12-29)
 - [§1127. The look table and the profile off the window's thread](notes/1127-the-look-table-off-the-windows-thread.md) (2026-12-29)
 - [§1128. Every model counts shared memory](notes/1128-every-model-counts-shared-memory.md) (2026-12-29)
+- [§1129. An HDR merge asks for its memory](notes/1129-an-hdr-merge-asks-for-its-memory.md) (2026-12-29)

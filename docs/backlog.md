@@ -2628,6 +2628,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       hand within about 2 s a frame is still stacked; a run has no
       cancel; the bracket fields are read from frame heads at each run,
       and keeping them needs a library schema step
+- [ ] Merge memory leftovers (§1129): a merge too large even with the
+      editor's memory let go still empties the shelf before it is
+      refused; a batch of merges short of memory waits up to 30 s for a
+      busy worker at each merge; a merge that panics leaves the window's
+      merge queue marked as running, and later merges never start (read,
+      older than §1129); the refusal is a plain text error a batch
+      cannot tell from other failures; nothing was run on a Mac, on
+      Windows, or on real raws over 10 MP
 
 ### Export and interop with other apps
 

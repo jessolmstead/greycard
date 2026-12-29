@@ -33,6 +33,7 @@ use std::rc::Rc;
 use crate::tr;
 use greycard_edit::{Edit, Learned, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::Fresh;
+use greycard_engine::merge::give::Editor;
 use greycard_engine::merge::{self, Options, Step, focus, pano};
 use greycard_library::collections::Reference;
 use slint::ComponentHandle;
@@ -93,11 +94,12 @@ impl Job {
     }
 
     /// The merge, on whatever thread runs it; `said` takes each
-    /// progress line.
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    /// progress line, and `editor` lets go of its memory for one short of
+    /// it.
+    fn run(self, editor: Editor, said: &dyn Fn(String)) -> Done {
         match self {
-            Job::Merge(m) => m.run(said),
-            Job::Again(a) => a.run(said),
+            Job::Merge(m) => m.run(Some(editor), said),
+            Job::Again(a) => a.run(Some(editor), said),
         }
     }
 }
@@ -516,7 +518,7 @@ impl Merge {
         self.waiting = order.iter().map(|&k| self.waiting[k]).collect();
     }
 
-    fn run(mut self, said: &dyn Fn(String)) -> Done {
+    fn run(mut self, editor: Option<Editor>, said: &dyn Fn(String)) -> Done {
         let frames = self.files.len();
         // The file is named for the first frame the grid shows, a
         // stack's top, as it was before the frames were ordered.
@@ -539,6 +541,7 @@ impl Merge {
                         // stack finds is the window's only by asking.
                         let options = focus::Options {
                             out: Some(focus::default_output(&named)),
+                            editor: editor.clone(),
                             ..focus::Options::default()
                         };
                         let known = focus::reference_of(self.files.len(), options.reference);
@@ -584,7 +587,10 @@ impl Merge {
                         let r = merge::hdr(
                             &self.files,
                             &edit.edit,
-                            &Options::default(),
+                            &Options {
+                                editor: editor.clone(),
+                                ..Options::default()
+                            },
                             &mut greycard_engine::walk::NoModels,
                             &progress,
                         )?;
@@ -616,6 +622,7 @@ impl Merge {
                             let options = pano::Options {
                                 denoiser,
                                 reference: from,
+                                editor: editor.clone(),
                                 ..pano::Options::default()
                             };
                             match denoiser {
@@ -734,7 +741,7 @@ impl Merge {
 }
 
 impl Remerge {
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    fn run(self, editor: Option<Editor>, said: &dyn Fn(String)) -> Done {
         // Read before the file is replaced, since it cannot be after.
         let old = crate::worker::thumb_key(&self.file);
         let mut frames = self.frames;
@@ -746,6 +753,7 @@ impl Remerge {
             let overrides = merge::Overrides {
                 denoise: Some(self.tier.clone()),
                 out: None,
+                editor: editor.clone(),
             };
             let progress = |step: Step| said(step_line(step));
             let again = match self.tier {
@@ -823,7 +831,7 @@ fn denoise_models() -> greycard_engine::testing::PlainDenoiser {
 /// The merges on a thread of their own, each landed on the window's as
 /// it is done, the next asked run after it.
 #[cfg(not(test))]
-fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
+fn send_off(st: &mut State, app: &App, worker: &Worker, job: Job) {
     app.set_status(
         tr!(
             "merging frame {index} of {of}",
@@ -833,6 +841,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
         .into(),
     );
     let app_weak = app.as_weak();
+    let lend = worker.merge_lender();
     let spawned = std::thread::Builder::new()
         .name("greycard merge".into())
         .spawn(move || {
@@ -848,7 +857,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
                         }
                     });
                 };
-                let done = j.run(&said);
+                let done = j.run(lend(), &said);
                 let weak = app_weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let (Some(app), Some(state), Some(worker)) = (
@@ -895,7 +904,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
 /// In a test the merge runs where it is asked, and any waiting after
 /// it: there is no event loop to land it on.
 #[cfg(test)]
-fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
+fn send_off(st: &mut State, app: &App, worker: &Worker, job: Job) {
     app.set_status(
         tr!(
             "merging frame {index} of {of}",
@@ -904,7 +913,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
         )
         .into(),
     );
-    let done = job.run(&|line| {
+    let done = job.run(worker.merge_lender()(), &|line| {
         HEARD.with(|h| {
             if let Some(heard) = h.borrow_mut().as_mut() {
                 heard(&line);

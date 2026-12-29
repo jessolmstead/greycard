@@ -1427,7 +1427,7 @@ fn a_focus_stack_chains_its_frames_in_the_order_they_were_taken() {
         write_sidecars: false,
         fresh: Fresh::default(),
     }
-    .run(&|_| {});
+    .run(None, &|_| {});
     let made = done.made.expect("merged");
     assert_eq!(made.out, dir.join("IMG_2-stack.dng"));
     assert_eq!(
@@ -1466,7 +1466,7 @@ fn an_old_focus_stack_is_made_again_in_its_recorded_order() {
         tier: None,
         fresh: Fresh::default(),
     }
-    .run(&|_| {});
+    .run(None, &|_| {});
     let made = done.made.expect("made again");
     assert_eq!(made.out, first.out);
     assert_eq!(recipe_frames(&made.out), recorded);
@@ -1506,7 +1506,7 @@ fn a_merge_of_unedited_frames_is_unedited() {
             write_sidecars,
             fresh: fresh.clone(),
         }
-        .run(&|_| {});
+        .run(None, &|_| {});
         done.made.unwrap()
     };
     let edited = |s: &Sidecar, f: &Path| greycard_library::develop_marks(s, f, None).0;

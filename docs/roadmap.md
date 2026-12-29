@@ -694,9 +694,9 @@ What we mean to build, in no order within a theme.
       to the CPU; tiles at full size, with the CPU as the fallback and
       the reference (an outside review, 2026-11-02)
 - [ ] One memory policy: the shelf budget, the focus stack, the
-      denoiser's tiles, and the remove each size themselves, HDR and
-      panorama check no room, and unified memory is told from
-      discrete two ways (an outside review, 2026-11-28)
+      denoiser's tiles, the remove, and each merge (§1108, §1129) size
+      themselves, and unified memory is told from discrete two ways
+      (an outside review, 2026-11-28)
 - [ ] A new frame read off the card once at import: its probe maps
       and reads the whole ORF or NEF, then the copy reads it again; a
       TIFF-directory head for the probe, or the probe taken from the
