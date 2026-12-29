@@ -865,7 +865,7 @@ section lists only the methods made for it:
   a wall keeps fine, even grain instead of short colored streaks along
   the rows and columns. Edges are as sharp as markesteijn-3's.
 - **markesteijn-3** makes three passes and keeps more detail than
-  markesteijn-1. It keeps the streaks in flat noise too.
+  markesteijn-1, but leaves the streaks in flat noise.
 - **markesteijn-1** makes one pass and takes about half the time.
 - **mimizan** separates brightness and color as signals instead of
   filling in missing colors, using a model it fits to each frame. It

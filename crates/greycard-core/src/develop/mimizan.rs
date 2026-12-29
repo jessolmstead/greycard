@@ -27,13 +27,18 @@
 //! - One straightforward CPU path, the reference (greycard-gpu's is held
 //!   to it, and shares [`Taken`] and [`Bank`]): no lanes, no
 //!   staged sets, and the weights of the bank by logarithms and
-//!   exponentials over whole-frame planes (Mimizan's `bank_by_planes`
-//!   and its `Weigher::Logs`), its running sums held as `select` has
-//!   them. Each window's spectrum is taken once for the whole bank and
-//!   two windows' `G⁻¹m` go back in one transform, as Mimizan's do.
+//!   exponentials (Mimizan's `Weigher::Logs`), its running sums held as
+//!   `select` has them. Each window's spectrum is taken once for the
+//!   whole bank and two windows' `G⁻¹m` go back in one transform, as
+//!   Mimizan's do.
 //!   Each set's covariance is filled in its lower triangle only,
 //!   in a plain order; Mimizan's lists give the same sums in another
-//!   order, so results agree to rounding, not to the bit.
+//!   order, so the covariances agree to rounding, not to the bit.
+//! - The evidence that weighs the bank is smoothed over the whole
+//!   separated frame. Mimizan smooths it in each window, margin and all
+//!   (its `bank_by_columns` and `bank_by_planes`). So the weights
+//!   differ within 18 pixels, the smoothing's reach, of a window's seam
+//!   and of the frame's edge.
 //! - A set's covariance and factor are real. That they can be is from
 //!   darktable's port of Mimizan, by piratenpanda
 //!   (<https://github.com/darktable-org/darktable/pull/23454>,
