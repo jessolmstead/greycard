@@ -772,13 +772,20 @@ mod tests {
 
     /// One of the mouse's main buttons, down or up at `at`: heard by the
     /// window's hook and then by Slint, as winit's events go.
-    fn main_button(b: &mut SideButtons, app: &App, at: (f32, f32), down: bool, middle: bool) {
+    fn main_button(
+        b: &mut SideButtons,
+        app: &App,
+        at: (f32, f32),
+        down: bool,
+        button: MouseButton,
+    ) {
         use slint::platform::WindowEvent as E;
         let position = slint::LogicalPosition::new(at.0, at.1);
-        let (winit, slint) = if middle {
-            (MouseButton::Middle, PointerEventButton::Middle)
-        } else {
-            (MouseButton::Left, PointerEventButton::Left)
+        let slint_button = match button {
+            MouseButton::Left => PointerEventButton::Left,
+            MouseButton::Middle => PointerEventButton::Middle,
+            MouseButton::Right => PointerEventButton::Right,
+            _ => panic!("test helper only sends the left, middle, or right button"),
         };
         let event = WindowEvent::MouseInput {
             device_id: DeviceId::dummy(),
@@ -787,18 +794,18 @@ mod tests {
             } else {
                 ElementState::Released
             },
-            button: winit,
+            button,
         };
         assert!(matches!(b.event(app, &event), EventResult::Propagate));
         app.window().dispatch_event(if down {
             E::PointerPressed {
                 position,
-                button: slint,
+                button: slint_button,
             }
         } else {
             E::PointerReleased {
                 position,
-                button: slint,
+                button: slint_button,
             }
         });
         slint::platform::update_timers_and_animations();
@@ -838,7 +845,7 @@ mod tests {
                     let what = format!("{how}, dragged {dragged}, at {over:?}");
                     steps.borrow_mut().clear();
                     moved(&app, slider);
-                    main_button(&mut b, &app, slider, true, false);
+                    main_button(&mut b, &app, slider, true, MouseButton::Left);
                     if dragged {
                         moved(&app, along);
                         assert!(app.get_exposure() > 0.0, "the drag moved it");
@@ -853,7 +860,7 @@ mod tests {
                         &app,
                         if dragged { along } else { slider },
                         false,
-                        false,
+                        MouseButton::Left,
                     );
                     moved(&app, over);
                     assert_ne!(holder(), 0, "the slider kept the keys: {what}");
@@ -898,28 +905,29 @@ mod tests {
         let (at, size) = crate::testing::by_id(&app, "CurveEditor::ta");
         let curve = (at.x + size.width / 2.0, at.y + size.height / 2.0);
         let mut b = SideButtons::default();
-        for (what, at, middle, tool) in [
-            ("the picture", view, false, ""),
-            ("the middle", view, true, ""),
-            ("a stroke", view, false, "Brush"),
-            ("a curve's point", curve, false, ""),
+        for (what, at, button, tool) in [
+            ("the picture", view, MouseButton::Left, ""),
+            ("the middle", view, MouseButton::Middle, ""),
+            ("a stroke", view, MouseButton::Left, "Brush"),
+            ("a right-button stroke", view, MouseButton::Right, "Brush"),
+            ("a curve's point", curve, MouseButton::Left, ""),
         ] {
             steps.borrow_mut().clear();
             app.set_placing(tool.into());
             moved(&app, at);
-            main_button(&mut b, &app, at, true, middle);
+            main_button(&mut b, &app, at, true, button);
             alt(&mut b, &app, ModifiersState::ALT);
             assert_eq!(side(&mut b, &app, false), (true, true), "{what}");
             assert_eq!(side(&mut b, &app, true), (true, true), "{what}");
             assert!(steps.borrow().is_empty(), "{what}");
-            main_button(&mut b, &app, at, false, middle);
+            main_button(&mut b, &app, at, false, button);
             assert_eq!(side(&mut b, &app, false), (true, true), "{what}");
             assert_eq!(*steps.borrow(), [(1, false)], "{what} let go");
             alt(&mut b, &app, ModifiersState::empty());
         }
         app.set_placing("".into());
         steps.borrow_mut().clear();
-        main_button(&mut b, &app, view, true, false);
+        main_button(&mut b, &app, view, true, MouseButton::Left);
         b.event(&app, &WindowEvent::Focused(false));
         alt(&mut b, &app, ModifiersState::ALT);
         side(&mut b, &app, false);

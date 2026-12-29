@@ -1128,10 +1128,7 @@ export component App inherits Window {
     /// Shared guard for every back/forward entry point (top bar, keys,
     /// mouse side buttons, and grid pointer handler).
     pure function can-visit() -> bool {
-        return !root.sheet-open() && !root.menu-shown()
-            && !Typing.editing && Typing.boxes == 0
-            && SliderKeys.holder == 0
-            && !SectionDrag.active && !FrameDrag.active;
+        return root.can-mouse-step() && SliderKeys.holder == 0;
     }
     /// The left, middle, or right button is down over the window, as
     /// its own events tell it (`panel::side_buttons`), whatever
