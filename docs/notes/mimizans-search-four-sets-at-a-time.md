@@ -13,12 +13,13 @@ is done on the four together (`set_matrix`, `cholesky_blocks`,
 repeats its last set to fill the last group, and the repeats are left
 out of the sums. The search's starts, steps, and rounds are as they were.
 
-**The bits.** Each set has the operations and the order it had alone, and
-nothing is fused into a multiply-add, so the output is the same to the
-bit. The tests keep the code of one set at a time as the reference and
-compare bits: the search's rows in the base copy and in the AVX2 copy,
-on one to nine sets, and the factors with their powers and log
-determinant. With one subtraction changed to `mul_add`, both tests fail.
+**The bits.** Each set has the operations and the order it had alone,
+and nothing is fused into a multiply-add, so the output is the same to
+the bit. The tests keep the code of one set at a time as the reference
+and compare bits: the search's rows in the base copy and in the AVX2
+copy, on one to nine sets, and the factors with their powers and log
+determinant. With the subtraction in `cholesky_blocks` changed to
+`mul_add`, both tests fail.
 
 **The AVX2 copy.** The base target's registers hold two doubles, AVX2's
 four. The search's row runs through `CpuCopy` ([the
@@ -28,8 +29,10 @@ prototype on six cores, the GPU path without the AVX2 copy took 2.9% and
 3.6% longer on the two raws below.
 
 **Four, not eight.** Eight sets, also compiled for AVX2, made the search
-4 to 8% faster on one core and 2 to 4% on four. On six cores the rounds
-went both ways, and on twelve one raw's search was about 15% slower.
+4 to 8% faster on one core and 2 to 4% on four. On six cores eight was
+not faster: the X-T5's search alone was slower in every round, and the
+other rounds went both ways. On twelve cores one raw's search was about
+15% slower.
 
 **One version of the arithmetic.** The factors could have stayed at one
 set, `[f64; 1]`, in the same generic code. That made them 5 to 7% slower

@@ -25,7 +25,8 @@
 //!   take the engine's bilinear demosaic. Highlights are kept (the
 //!   prior is searched on the cut mosaic, as Mimizan does either way).
 //! - One straightforward CPU path, the reference (greycard-gpu's is held
-//!   to it, and shares [`Taken`] and [`Bank`]): no lanes, no
+//!   to it, and shares [`Taken`] and [`Bank`]): lanes only in the
+//!   search and the factors, which take four sets side by side, no
 //!   staged sets, and the weights of the bank by logarithms and
 //!   exponentials over whole-frame planes (Mimizan's `bank_by_planes`
 //!   and its `Weigher::Logs`), its running sums held as `select` has
@@ -683,6 +684,7 @@ impl Blocks {
     }
 
     /// The bins of `i`'s block that come before it.
+    #[inline(always)]
     fn before(&self, i: usize) -> &[usize] {
         let (block, place) = self.at[i];
         &self.bins[block][..place]
