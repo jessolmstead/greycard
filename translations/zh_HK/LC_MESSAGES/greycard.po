@@ -252,6 +252,13 @@ msgstr "比較堆疊"
 msgid "Stack bursts"
 msgstr "堆疊連拍"
 
+# draft
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "堆疊連拍"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -1753,12 +1760,12 @@ msgid "None: directly to output folder"
 msgstr "無：直接放入輸出資料夾"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
-msgid "Saved in {} beside each original."
-msgstr "儲存在每張原始相片旁的 {} 中。"
-
-#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Saved in {} in the Output folder."
 msgstr "儲存在輸出資料夾的 {} 中。"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Saved in {} beside each original."
+msgstr "儲存在每張原始相片旁的 {} 中。"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "If it exists"
@@ -1783,6 +1790,14 @@ msgstr "有變更時覆寫"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "跳過"
+
+# draft
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "在檔案總管中顯示"
 
 #. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -1862,10 +1877,7 @@ msgstr "加在影像之外。"
 msgid "Output folder"
 msgstr "輸出資料夾"
 
-#. Export menu: destination next to each original
 #: crates/greycard-slint/ui/panel/deliver.slint
-#: crates/greycard-ui/src/export_menu.rs
-#: crates/greycard-ui/src/export_queue.rs
 msgid "Beside each original"
 msgstr "位於每張原始相片旁"
 
@@ -2181,6 +2193,30 @@ msgid "Pick focus"
 msgstr "取樣對焦點"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
 msgstr "菲林"
 
@@ -2193,6 +2229,15 @@ msgstr "菲林型號"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "相紙"
+
+# draft
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "格式"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Halation"
@@ -3311,8 +3356,8 @@ msgid ""
 "Fits a look per camera and picture style to its JPEGs. Groups under 20 "
 "frames borrow or are skipped."
 msgstr ""
-"依相機和相片風格，根據其 JPEG 擬合風格。不足 20 張的群組會借用其他群組的風格"
-"，或被略過。"
+"依相機和相片風格，根據其 JPEG 擬合風格。不足 20 張的群組會借用其他群組的風"
+"格，或被略過。"
 
 #: crates/greycard-slint/ui/panel/match-sheet.slint
 msgid "Fit {}"
@@ -4793,8 +4838,8 @@ msgid ""
 "no file chooser: no desktop portal answered; install xdg-desktop-portal-gtk "
 "or zenity"
 msgstr ""
-"無法開啟檔案選擇器：沒有桌面入口程式回應；請安裝 xdg-desktop-portal-gtk 或 ze"
-"nity"
+"無法開啟檔案選擇器：沒有桌面入口程式回應；請安裝 xdg-desktop-portal-gtk 或 "
+"zenity"
 
 #: crates/greycard-ui/src/chooser.rs
 msgid "the file chooser failed: {e}"
@@ -4917,15 +4962,15 @@ msgstr "{n} px"
 msgid "{}, next to each original"
 msgstr "{}，位於每張原始相片旁"
 
-#. Export menu: subfolder destination inside the folder chosen
-#: crates/greycard-ui/src/export_menu.rs
-msgid "{}, in the Output folder"
-msgstr "{}，在輸出資料夾中"
-
 #. Export menu: original/unresized output
 #: crates/greycard-ui/src/export_menu.rs
 msgid "Full size"
 msgstr "全尺寸"
+
+#. Export menu: subfolder destination inside the folder chosen
+#: crates/greycard-ui/src/export_menu.rs
+msgid "{}, in the Output folder"
+msgstr "{}，在輸出資料夾中"
 
 #: crates/greycard-ui/src/export_queue.rs
 msgid "{n} batch"
@@ -7169,13 +7214,13 @@ msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} 張 RAW 沒有固定的相片風格，未分入群組。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
+msgid "Another group is already named \"{new}\"."
+msgstr "已有另一個群組名為「{new}」。"
+
+#: crates/greycard-ui/src/panel/camera_match.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "There is a look called \"{new}\" already."
 msgstr "已有名為「{new}」的風格。"
-
-#: crates/greycard-ui/src/panel/camera_match.rs
-msgid "Another group is already named \"{new}\"."
-msgstr "已有另一個群組名為「{new}」。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -7922,15 +7967,13 @@ msgid "export canceled"
 msgstr "已取消匯出"
 
 #: crates/greycard-ui/src/panel/deliver.rs
-msgid " beside each original"
-msgstr "，位於每張原始相片旁"
-
-#: crates/greycard-ui/src/panel/deliver.rs
 msgid "Export to a folder"
 msgstr "匯出到資料夾"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder} 不存在"
 
@@ -8162,6 +8205,12 @@ msgstr "隊列正在執行；請先停止"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "已清空匯出隊列（{sets}）"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "無法顯示 {}：{e}"
 
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
@@ -9139,6 +9188,7 @@ msgid "stopped: the previews' cache is full"
 msgstr "已停止：預覽快取已滿"
 
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "已停止"
 
@@ -9444,10 +9494,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "風格資料夾中現在沒有 {old} 的檔案；未重新命名任何內容"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} 已經是它的名稱"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} 未重新命名：{why}"
 
@@ -9464,6 +9510,10 @@ msgid "renaming {old} to {new}..."
 msgstr "正在將 {old} 重新命名為 {new}..."
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "正在重新命名：正在讀取和寫入編輯..."
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
 msgstr "未重新命名：截圖、匯出或計時執行時一律不重新命名"
 
@@ -9472,8 +9522,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "未重新命名：仍在讀取資料夾的編輯"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "正在重新命名：正在讀取和寫入編輯..."
+msgid "{old} is its name already"
+msgstr "{old} 已經是它的名稱"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -9552,10 +9602,6 @@ msgstr[0] "最多 {n} 個調整"
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "nothing placed"
 msgstr "未放置任何內容"
-
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "無法顯示 {}：{e}"
 
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"
@@ -9756,8 +9802,8 @@ msgid ""
 "Licenses: {}; each full text sits beside its model in the store. Asked once; "
 "Download all is also in Settings, Models."
 msgstr ""
-"授權：{}；每個模型的完整授權文字位於模型庫中的模型旁。只詢問一次；「全部下載"
-"」也可在「設定 > 模型」中找到。"
+"授權：{}；每個模型的完整授權文字位於模型庫中的模型旁。只詢問一次；「全部下"
+"載」也可在「設定 > 模型」中找到。"
 
 #: crates/greycard-ui/src/panel/models.rs
 msgid "each model comes the first time it is used"
@@ -10845,8 +10891,8 @@ msgstr "取樣時菲林已關閉；點擊中性色的部分；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid ""
-"defringe and Film are off while picking; zoom to 1:1 and click a fringe; "
-"Esc to finish"
+"defringe and Film are off while picking; zoom to 1:1 and click a fringe; Esc "
+"to finish"
 msgstr "取樣時去色邊和菲林已關閉；縮放到 1:1 並點擊色邊；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
@@ -11848,3 +11894,6 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid " beside each original"
+#~ msgstr "，位於每張原始相片旁"

@@ -268,6 +268,12 @@ msgstr "スタックを比較"
 msgid "Stack bursts"
 msgstr "連写をスタック"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "連写をスタック"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -1781,6 +1787,13 @@ msgstr "長辺"
 msgid "Full"
 msgstr "フルサイズ"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "{}を拡大"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "ピクセル"
@@ -1897,6 +1910,13 @@ msgstr "変更があれば上書き"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "スキップ"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "ファイルマネージャーで表示"
 
 # draft
 #. Export sheet: a heading over a group of rows
@@ -2310,6 +2330,30 @@ msgstr "ピントを表示"
 msgid "Pick focus"
 msgstr "ピント位置を選択"
 
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
@@ -2326,6 +2370,14 @@ msgstr "フィルム銘柄"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "印画紙"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "形式"
 
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
@@ -5299,6 +5351,13 @@ msgstr[0] ""
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{format}, quality {quality}"
 msgstr "{format}、画質{quality}"
+
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "{}を拡大"
 
 # draft
 #: crates/greycard-ui/src/export_menu.rs
@@ -8608,6 +8667,8 @@ msgstr "フォルダーに書き出し"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder}がありません"
 
@@ -8852,6 +8913,12 @@ msgstr "キューを実行中です。先に停止してください"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "書き出しキューをクリアしました（{sets}）"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "{}を表示できませんでした：{e}"
 
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
@@ -10455,10 +10522,6 @@ msgstr[0] "補正は最大{n}個まで"
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "nothing placed"
 msgstr "何も配置されていません"
-
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "{}を表示できませんでした：{e}"
 
 # draft
 #: crates/greycard-ui/src/panel/merge.rs

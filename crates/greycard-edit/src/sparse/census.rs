@@ -65,8 +65,8 @@ use crate::{
     grain::Grain,
     harmony::{Harmony, Rule},
     levels::{
-        CURVATURE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL,
-        PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        CURVATURE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL, HARMONY_LEVEL,
+        NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -162,6 +162,12 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensFilter::Red", 32, "variant"),
     ("enum LensFilter::Green", 32, "variant"),
     ("enum LensFilter::Blue", 32, "variant"),
+    ("enum FilmFormat::Mm35", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixSix", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixSeven", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixNine", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::FourFive", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::EightTen", FILM_FORMAT_LEVEL, "variant"),
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
@@ -925,8 +931,21 @@ fn film_tree(f: &crate::Film) -> Value {
             halation_amount,
             grain_amount,
             filter => en_of(lens_filter_enum),
+            format => en_of(film_format_enum),
         }
     )
+}
+
+fn film_format_enum() -> Enum<crate::FilmFormat> {
+    use crate::FilmFormat;
+    variants!("FilmFormat", FilmFormat {
+        FilmFormat::Mm35 => "Mm35",
+        FilmFormat::SixSix => "SixSix",
+        FilmFormat::SixSeven => "SixSeven",
+        FilmFormat::SixNine => "SixNine",
+        FilmFormat::FourFive => "FourFive",
+        FilmFormat::EightTen => "EightTen",
+    })
 }
 
 fn lens_filter_enum() -> Enum<crate::LensFilter> {
@@ -1291,6 +1310,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         halation_amount: 0.5,
         grain_amount: 1.5,
         filter: crate::LensFilter::Red,
+        format: crate::FilmFormat::SixSeven,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
@@ -2030,6 +2050,17 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Red", "`red`"),
                 ("Green", "`green`"),
                 ("Blue", "`blue`"),
+            ],
+        ),
+        "FilmFormat" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Mm35", "`35mm`"),
+                ("SixSix", "`6x6`"),
+                ("SixSeven", "`6x7`"),
+                ("SixNine", "`6x9`"),
+                ("FourFive", "`4x5`"),
+                ("EightTen", "`8x10`"),
             ],
         ),
         "lens_blur::Shape" => (

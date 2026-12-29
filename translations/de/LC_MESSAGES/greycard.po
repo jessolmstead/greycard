@@ -256,6 +256,12 @@ msgstr "Stapel vergleichen"
 msgid "Stack bursts"
 msgstr "Serien stapeln"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "Serien stapeln"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -1679,6 +1685,13 @@ msgstr "Lange Kante"
 msgid "Full"
 msgstr "Voll"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "{} vergrößern"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "Pixel"
@@ -1790,6 +1803,13 @@ msgstr "Überschreiben, wenn geändert"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "Überspringen"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "Im Dateimanager zeigen"
 
 #. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -2188,6 +2208,30 @@ msgid "Pick focus"
 msgstr "Fokus aufnehmen"
 
 #: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
 msgstr "FILM"
 
@@ -2200,6 +2244,14 @@ msgstr "Filmmaterial"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "Papier"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "Format"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Halation"
@@ -4983,6 +5035,13 @@ msgstr[1] ""
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{format}, quality {quality}"
 msgstr "{format}, Qualität {quality}"
+
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "{} vergrößern"
 
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{n} px"
@@ -8231,6 +8290,8 @@ msgstr "In einen Ordner exportieren"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder} ist nicht da"
 
@@ -8471,6 +8532,12 @@ msgstr "die Warteschlange läuft; halten Sie sie zuerst an"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "Exportwarteschlange geleert ({sets})"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "{} ließ sich nicht zeigen: {e}"
 
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
@@ -9959,10 +10026,6 @@ msgstr[1] "höchstens {n} Anpassungen"
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "nothing placed"
 msgstr "nichts platziert"
-
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "{} ließ sich nicht zeigen: {e}"
 
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"

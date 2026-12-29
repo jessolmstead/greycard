@@ -1195,6 +1195,10 @@ struct Queue {
     /// ran at, for a test.
     #[cfg(test)]
     ran_at_by_test: Vec<(String, usize)>,
+    /// Each room lent for a develop or a mask of the open frame, for a
+    /// test.
+    #[cfg(test)]
+    rooms_lent_by_test: Vec<crate::memory::Beside>,
     /// The room each of the open frame's removals was fitted to, for a
     /// test.
     #[cfg(test)]

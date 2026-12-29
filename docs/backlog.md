@@ -106,6 +106,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A color chart found in the photo by itself, outlined with corners
       to drag, and the correction carried to other photos of the same
       light; after the profile from a chart shot (issue 1141)
+- [ ] One white balance menu in place of the As shot switch, showing the
+      white in force (As shot, a preset, Film reference, or Custom);
+      cyberspeck offers to build it, Alan's to look at first (issue
+      1078)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -170,8 +174,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A Lightroom preset's Color noise reduction brought across, onto a
       color strength of the profiled denoise once it has one (issue 420)
 - [ ] A raw that records no as-shot white balance, such as a Canon G3's
-      CRW shot on Auto, opened at a daylight balance and not refused;
-      the Auto levels read upstream in rawler (issue 937)
+      CRW shot on Auto, opened at 5500 K when the flash fired and at a
+      grey-world average otherwise, not refused (PR 1158); the flash
+      flag read upstream in rawler's CRW decoder, then our pin bumped
+      (issue 937)
 - [ ] The infrared channel of a four-channel film scan kept, not dropped
       at the read, and used to find dust on dye films (research,
       2026-12-23)
@@ -315,6 +321,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Find AI masks for the selected photos when asked, a mark on photos
       whose masks are missing or out of date, and later a setting to
       find them only then and a choice at export (issue 1152)
+- [ ] A brush that stops at the picture's edges, an option on the mask
+      brush: a stroke covers only what is like the spot under its
+      center, so a branch or a beak is painted without spilling over
+      (issue 1165)
 
 ### Develop tools and film
 
@@ -340,10 +350,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       a camera's picture: exposure, filtration, and paper
 - [ ] Push and pull: development changes contrast and grain together;
       ours to model if the data has no curves for it
-- [ ] A film format (35mm, 120, 4x5): grain and halation keep their
-      size on the film, so they scale against the frame; the format is
-      fixed at 35 mm today. One of the grain's blurs is sized in
-      pixels, and should stay so (research, 2026-12-23)
 - [ ] More filters on the lens (§955): the green and blue filters'
       far-red leak; warming, cooling, and conversion filters act as
       white balance does, since the white is adapted to the film's
@@ -1176,8 +1182,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       denoiser's kept results (linear DNGs, up to 8 GB), saved masks,
       and fills, each with what it holds and a Clear; a tester asked
       for the denoiser's to go after an export (pixls)
-- [ ] The pick, reject, and unflag keys rebindable in Settings >
-      Keys, their Shift forms following (discussion 59, 2026-11-28)
 - [ ] A key that opens the next section in Develop, and one that jumps
       to a section by name, such as Light or Curves (issue 535)
 - [ ] The grid's subfolder tiles sized to their labels, not half a
@@ -1426,6 +1430,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Fit this camera's look, for a folder with no JPEGs beside its
       raws: the index path counts subfolders' frames when it splits
       recipes (PR 1102's review)
+- [ ] A mask's white controls used while the Original shows read through
+      the edit's profile by the code, with no test of their own; and the
+      Original under a real DCP has not been seen by eye (issue 843, a
+      review, 2026-12-29)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -1652,6 +1660,10 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       only the file's lens name, which for some Tamron lenses finds an
       older model's profile where the raw finds the right one (PR 1065's
       review; worked out from the lens database, no real file tried)
+- [ ] A lone +inf or huge finite photosite on a linear float frame or a
+      merge stays a white dot, since only NaN is repaired; on a mosaic
+      it is left to the hot pixel pass. No fuzz target feeds float DNG
+      samples, and no real float DNG holding NaN was tried (§1119)
 
 ### Masks, fill, and models
 
@@ -2068,9 +2080,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Dehaze at +100 turns the sky bright cyan on a second Adreno X1-85,
       under DX12 as under Vulkan: the same photo under --cpu-ops tells
       our math from the chip's (issue 951)
-- [ ] The backslash's Original paler than History's Original row on a
-      GFX 100S raw, in 0.14.1 and 0.15.0, with no preset or XMP:
-      reproduce on the reporter's raw (issue 843)
 - [ ] The Film tab on a JPEG or TIFF shows NEGATIVE alone and does not
       say that FILM needs a raw; it wants words (issue 1093)
 - [ ] Four lines (§1088): levels drawn on two facades of a corner are
@@ -2092,6 +2101,12 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       stops, which caps a slide's Shadows near +0.58, and Whites reaches
       its true aim only if the press knows the print's real colors,
       which needs the film's model (2026-12-27)
+- [ ] Film's Format (§1122): its words are provisional; whether the
+      history step names the format, as "Film filter red" does; whether
+      6 × 9 stays beside 6 × 7; and whether Film picks a larger format
+      by itself when first switched on for a picture over 10000 px. The
+      CPU print takes 1.1 to 1.4 times 35 mm at a panorama's pitch; no
+      real stock, real card, or 244 MP picture was tried
 
 ### Library, sidecars, culling, and search
 
@@ -2514,6 +2529,26 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       window and the index do not (PR 1116's review)
 - [ ] Rename version in the Loupe opens its sheet and refuses only after
       the answer, where New version is dimmed (a review, 2026-12-28)
+- [ ] Lenses that still list twice after §1121: Tamron code names
+      against full names, Leica "1:1.4/35" against "35mm f/1.4", a
+      maker's name before a Fuji lens, Olympus and Panasonic
+      abbreviations, and a bare "24-70mm f/2.8"; missing camera aliases
+      belong in rawler
+- [ ] The export name's {camera}, `make:` and `model:`, and camera match
+      groups keep the file's own spelling, so a Canon JPEG may still
+      group apart from its raw; `camera:R6m2` finds only files that say
+      so; a camera or lens pick takes about 0.16 s at 300,000 rows on
+      the window's thread, against 0.06 s for ISO (debug build, §1121)
+- [ ] Stack undo leftovers (§1126): a Mac's Quit that comes inside a
+      turn holding the state does not wait for the stacks' queued files;
+      Stack on frames not yet indexed hashes the files on the window's
+      thread; the undo history is bounded by 1,000 steps, not by size (a
+      step over 5,000 stacks is about 4 MB); an undo also changes stacks
+      in a folder not on screen, where a rating's undo skips frames not
+      listed
+- [ ] A sync, paste, or preset still waiting on its reads when the
+      window closes is only logged; for a moment after a `.dcp` is
+      replaced in place, a pick can still read the old one (§1127)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -2581,9 +2616,18 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       full disk is reported without the path (§1108)
 - [ ] A focus stack takes a failed reading of free memory for the whole
       memory (a review, 2026-12-28)
-- [ ] A panorama's memory is reckoned low on a Mac: three 102 MP frames
-      to 223 MP peaked at 17.1 GB against about 9.3 GB reckoned; being
-      investigated (§1108, the owner's M5, 2026-12-28)
+- [ ] A panorama's memory on a Mac: the give-back between steps and
+      its try have not run there (the log's GivenBack or Kept wanted);
+      if Kept, a 24 GB Mac refuses the 223 MP merge under 16.6 GB
+      free, and large buffers mapped directly would be the next step;
+      the try's three goes have no test (§1108, 2026-12-29)
+- [ ] Stack brackets (§1124): only Canon is checked on real brackets;
+      Sony, Nikon, Fuji, Panasonic, and Olympus/OM rest on EXIF's word
+      or the guess; falling brackets of several seconds are missed where
+      the camera stamps the start; an even, middle-first set dialed by
+      hand within about 2 s a frame is still stacked; a run has no
+      cancel; the bracket fields are read from frame heads at each run,
+      and keeping them needs a library schema step
 
 ### Export and interop with other apps
 
@@ -2684,8 +2728,6 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] A lossless JPEG XL too big for memory is begun anyway (13
       times the pixels, 7 GB at 102 MP): refuse it, which needs
       words, or encode in strips (§1053)
-- [ ] A grey profile on a PNG, TIFF, or JPEG XL is read as sRGB's
-      curve (§1053)
 - [ ] A JPEG XL's Format row is two rows of three in the export menu
       and Settings, not yet seen on a screen (§1053)
 - [ ] A cjxl effort 9 lossless file that names no level can be
@@ -2708,6 +2750,20 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       written beside under a new name because we cannot prove the one
       there is ours: the notice saying so goes after 5 s; hold it for
       that one case (issue 1009's review)
+- [ ] A failed export's reason on the jobs list can show a full path or
+      the worker's panic text, as the status line did; `Set::record`
+      copies the whole failure list for every frame, and a failed row
+      holds its whole set until its × (§1118, read 2026-12-28)
+- [ ] A failed export's row stays after the same frames are exported
+      again and go through; the export card still says "(see the log)"
+      where the jobs list now holds the reasons (§1118)
+- [ ] Revealing an export (§1123): an export queue's run opens one
+      folder, the first set's, at its end; an export begun in the moment
+      the queue looks for its next set's files is counted with the
+      queue's, so the wrong folder could open (read, not reproduced);
+      Tab does not reach the export card's buttons; the frame menu's
+      Reveal on Linux does not select the file; no real file manager was
+      tried on any platform
 
 ### Speed and memory
 
@@ -2955,10 +3011,29 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       a roots view is read is 60 to 280 ms on the window's thread.
       Nothing was timed on a real slow disk, and the compare's fallback
       when no thread can be had has no test (2026-12-28)
-- [ ] A Best fill with the learned denoiser on, on a 102 MP raw, ran
-      4.62 GiB short of memory after letting 3.29 GiB go: 19 GB held and
-      7.8 GB of swap on a 24 GB Mac; the fill should wait for room or
-      refuse (the owner's M5, 2026-12-28)
+- [ ] A fill short of shared memory: a session's first fill may load the
+      UNet twice; an export on a Mac gets no room figure; 16 GB machines
+      do not yet run one session at a time (24 MP is 1.7 GiB short
+      there); none of it run on a Mac, the log's loads figure wanted
+      (§1111)
+- [ ] Delete look held while a rename is still removing the old files,
+      so the old name does not stay in the list; a delete has no Stop,
+      and a look of several files can be left with some if one is
+      refused (§1125)
+- [ ] A sync that moves the white balance reads each target's raw and
+      `.dcp` on the window's thread; a look's rename rewrites the
+      presets and the open sidecar there, and needs one ordered writer
+      for those saves; requests queued behind a sync that waits on a
+      hung profile folder wait too, up to 60 s (§1127)
+- [ ] Shared memory leftovers (§1128): an export, a develop made aside,
+      and a merge do not count the open frame or their own pictures in a
+      model's room; off Apple's hardware the shelf is not counted in
+      what the system could give, so a busy machine steps the denoiser
+      down a tile before letting bases go; a denoise kept at a smaller
+      tile is not looked for before the model is loaded; the next
+      frame's denoise ahead of time does not run on shared memory; the
+      models' peaks are one RTX 5070 Ti's, with no margin for Core ML or
+      integrated GPUs, and want measuring on a Mac
 
 ### Platforms, packaging, and code health
 
@@ -3047,8 +3122,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Slint enums where the window passes strings and ints (an
       outside review, 2026-11-28)
 - [ ] The engine's test-only seams (`by_test`, 246 of them) counted
-      down, and the viewport's 112 `Params` lanes given a layout
-      check (an outside review, 2026-11-28)
+      down (an outside review, 2026-11-28)
 - [ ] dxil.dll's own terms in the notices: ours is 1.8.2502.11,
       signed by Windows and in no DXC release on GitHub, so likely the
       Windows SDK's; the notices say whose it is and no more (§660)
@@ -3177,8 +3251,7 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] `architecture.md` lacks six develop stages and says Defringe
       and Film have no GPU version (an outside review, 2026-12-21)
 - [ ] Ten GPU layout tests compare against typed-in numbers and never
-      read the shader, and the viewport's 84-field `Params` has no
-      layout test (an outside review, 2026-12-21)
+      read the shader (an outside review, 2026-12-21)
 - [ ] The GPU read-back loop is copied six times and the copies have
       begun to differ: shared before the next GPU op (an outside
       review, 2026-12-21)
@@ -3393,7 +3466,14 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       may keep the old list's scroll: `drop_files` lacks the new-list
       guard the stacks' hold has (§592, read 2026-12-28, not tried)
 - [ ] On a Mac, Cmd+Q and the menu bar's Quit close as the red button
-      does and only the Dock's Quit takes the quit path; a quit under
-      the learned denoiser waits its full 5 s every time, where the job
-      could be asked to stop (the owner's M5, 17 quits clean,
-      2026-12-28)
+      does and only the Dock's Quit takes the quit path (the owner's
+      M5, 17 quits clean, 2026-12-28); a quit under the learned
+      denoiser now waits about one tile, not timed on a Mac at 102 MP
+- [ ] Feature level 45 is Film's format, with 43 and 44 promised to open
+      pull requests (679 and 1146 both hold 43, so one must move; 1088
+      holds 44): before a release those land or give up their numbers,
+      since this build would accept a 43 or 44 file from their test
+      builds and drop its field on a save (§1122)
+- [ ] `a_share_back_with_a_pass_stuck_for_good_…` times out under load:
+      1 in 30 at load 20, on master before the stack undo too (the
+      indexer's timeout)

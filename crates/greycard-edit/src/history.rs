@@ -362,6 +362,7 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
                 x.filter != y.filter,
                 format!("Film filter {}", y.filter.name()),
             ),
+            (x.format != y.format, "Film format".to_string()),
         ],
     )
 }
@@ -1656,6 +1657,9 @@ mod tests {
         let mut filter = on.clone();
         filter.film.filter = LensFilter::Red;
         assert_eq!(describe(&on, &filter, &[]), "Film filter red");
+        let mut format = on.clone();
+        format.film.format = crate::FilmFormat::FourFive;
+        assert_eq!(describe(&on, &format, &[]), "Film format");
         // The switch names the step whatever moved with it.
         assert_eq!(describe(&base, &stock, &[]), "Film on");
         // Two controls at once: the section.

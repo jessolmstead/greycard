@@ -71,6 +71,7 @@ fn moved() -> Edit {
     e.film.base = Some(-0.3);
     e.film.set_halation(0.0);
     e.film.set_grain(1.5);
+    e.film.format = greycard_edit::FilmFormat::FourFive;
     e.demosaic = Demosaic::Rcd;
     e.highlight_fill = Some("hl-1".into());
     e.geometry.crop = Some(Crop {

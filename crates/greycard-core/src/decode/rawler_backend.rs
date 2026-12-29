@@ -281,16 +281,16 @@ fn camera_names() -> &'static [(String, String)] {
 /// A body's names in the decoder's table of cameras: the make as the
 /// EXIF spells it and cleaned, and each model the same way, its own
 /// first and then the names it is sold under elsewhere.
-struct Names {
-    make: String,
-    clean_make: String,
-    models: Vec<(String, String)>,
+pub(crate) struct Names {
+    pub(crate) make: String,
+    pub(crate) clean_make: String,
+    pub(crate) models: Vec<(String, String)>,
 }
 
 /// Every body in the decoder's table. rawler's `Camera` keeps no
 /// aliases (its loader makes each alias a camera of its own), so we
 /// read them from the table it is built from, which it publishes.
-fn bodies() -> &'static [Names] {
+pub(crate) fn bodies() -> &'static [Names] {
     static BODIES: std::sync::OnceLock<Vec<Names>> = std::sync::OnceLock::new();
     BODIES.get_or_init(|| {
         let table = match ::rawler::decoders::CAMERAS_TOML.parse::<toml::Table>() {
@@ -326,6 +326,27 @@ fn bodies() -> &'static [Names] {
                 }
             })
             .collect()
+    })
+}
+
+/// A lens's names in the decoder's table: its maker, its model, the two
+/// as one, and the name a file's EXIF has for it where the table is
+/// keyed by one (empty where it is keyed by an id).
+pub(crate) struct LensNames {
+    pub(crate) make: String,
+    pub(crate) model: String,
+    pub(crate) name: String,
+    pub(crate) exif: String,
+}
+
+/// Every lens in the decoder's table, a lens once for each mount and id
+/// it is listed under.
+pub(crate) fn lens_names() -> impl Iterator<Item = LensNames> {
+    ::rawler::lens::get_lenses().iter().map(|l| LensNames {
+        make: l.lens_make.clone(),
+        model: l.lens_model.clone(),
+        name: l.lens_name.clone(),
+        exif: l.identifiers.name.clone().unwrap_or_default(),
     })
 }
 
@@ -6740,6 +6761,7 @@ pub(super) mod tests {
             long_exposure_nr: Some(0),
             dual_pixel_raw: Some(0),
             hdr: Some(0),
+            bracket: Some(0),
             aspect: Some((0, frame.0, frame.1)),
         }
     }
@@ -9631,6 +9653,11 @@ pub struct Probe {
     pub fnumber: Option<f64>,
     /// How the camera was set to take it, beyond the exposure.
     pub taking: crate::raw::Taking,
+    /// EXIF `ExposureMode`, the tag's own number: 0 auto, 1 manual,
+    /// 2 auto bracket. A bracket shot in manual may say 1 (Canon's does).
+    pub exposure_mode: Option<u16>,
+    /// EXIF `BodySerialNumber`, trimmed; none where it is blank.
+    pub body_serial: Option<String>,
     /// When the frame was taken, as the file spells it:
     /// `DateTimeOriginal`, or `CreateDate` when only that is there,
     /// in EXIF's `YYYY:MM:DD HH:MM:SS`. Not parsed here; a consumer
@@ -9722,6 +9749,8 @@ impl Probe {
                 white_balance: exif.white_balance,
                 light_source: exif.light_source,
             },
+            exposure_mode: exif.exposure_mode,
+            body_serial: text(&exif.serial_number),
             taken,
             milliseconds,
             orientation: exif

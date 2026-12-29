@@ -67,6 +67,17 @@ pub(crate) struct Left {
     tiles: Vec<(usize, crate::versions::Key)>,
 }
 
+impl Left {
+    /// Its stack by the id it was put back under.
+    pub(crate) fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if let Some(id) = &mut self.stack_of
+            && let Some(new) = ids.get(id)
+        {
+            *id = new.clone();
+        }
+    }
+}
+
 /// Shift as it was when a zoom's glide began (`Cull::glide_shift`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlideShift {

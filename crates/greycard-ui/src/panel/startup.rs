@@ -513,6 +513,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // moment the user sees. What it lists is held, and an open shows
     // that without walking the directory again.
     let warming = !cfg!(test) && crate::panel::assets::warm_profiles(&app);
+    // And the look directory, on a thread of its own, so a profile
+    // folder on a share that hangs holds back no look.
+    let walking = !cfg!(test) && crate::panel::assets::look_at_looks(&app);
     // The film data read, on a thread nothing waits for: its section
     // shows once it is.
     if !cfg!(test) {
@@ -589,6 +592,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_show_sharpen_mask(cli.sharpen_mask);
     app.set_show_output_sharpen_mask(cli.output_sharpen_mask);
     show_overlays(&app, cli.clipping, &remembered);
+    app.set_export_reveal_done(remembered.export_reveal_done);
     show_head(&app, &remembered);
     app.set_sync_shift_temperature(remembered.sync_shift.temperature);
     app.set_sync_shift_tint(remembered.sync_shift.tint);
@@ -1070,9 +1074,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
             crate::panel::collections::show(&st, &app);
             // The stacks, in their folder among the collections.
-            st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
-                &crate::collections::Store::dir_beside(path),
-            ));
+            let stacks =
+                greycard_library::stacks::dir_in(&crate::collections::Store::dir_beside(path));
+            st.views.stacks = crate::panel::stacks::load(&app, stacks);
             // Both carried beside their frames, for another machine.
             if !cli.no_sidecars {
                 crate::panel::carried::attach(&mut st, path);
@@ -1177,6 +1181,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // The start's profile listing is awaited: no profile is said
     // missing before it is shown.
     state.borrow_mut().develop.profiles_kept.awaiting = warming;
+    state.borrow_mut().develop.looks_kept.awaiting = walking;
     install_callbacks(&app, state.clone(), worker.clone());
     // What this machine runs, for the models' list and their offer,
     // asked on a thread now rather than when either is wanted.
@@ -2222,15 +2227,18 @@ fn must_end_at_once(worker: &Worker) -> bool {
 }
 
 /// The process ended with `code` by `headless::leave`, once what a
-/// return's drops would have waited for is: the carried sets' writes,
-/// and the library's log folded in.
+/// return's drops would have waited for is: the stacks' files, the
+/// carried sets' writes, and the library's log folded in.
 fn end_at_once(state: &Shared, code: u8) -> ! {
     // Held only where a Mac's Quit came inside a turn with the state.
     let (carrier, index) = match state.try_borrow() {
-        Ok(st) => (
-            st.views.collections.carrier.clone(),
-            st.views.index_path.clone(),
-        ),
+        Ok(st) => {
+            st.views.stacks.wait();
+            (
+                st.views.collections.carrier.clone(),
+                st.views.index_path.clone(),
+            )
+        }
         Err(_) => (None, None),
     };
     if let Some(carrier) = carrier {
@@ -2325,8 +2333,9 @@ fn said(claimed: instance::Claimed) -> Option<instance::Instance> {
 }
 
 /// The camera profile's tone curve `edit` renders with in the display
-/// curve's place, if any (`ProfileTone::of`), resolved once for its
-/// profile and switch and kept, so a frame drawn reads no store.
+/// curve's place, if any (`ProfileTone::of`), made once for its profile
+/// and switch and kept; while the profile is being read off this thread,
+/// the last one of this frame.
 pub(crate) fn profile_tone(
     st: &mut State,
     edit: &Edit,
@@ -2343,10 +2352,23 @@ pub(crate) fn profile_tone(
             .frame
             .as_ref()
             .and_then(|(f, _)| f.own_curve().or_else(|| f.own_tone_curve()));
+        let profile = if edit.camera.wants_tone_curve() {
+            crate::panel::by_name::profile(
+                st,
+                |st| &mut st.develop.by_name.tone,
+                &edit.camera.profile,
+            )
+        } else {
+            st.develop.by_name.tone.clear();
+            Some(None)
+        };
+        let Some(profile) = profile else {
+            return st.develop.profile_tone.clone();
+        };
         st.develop.profile_tone = greycard_render::profile_tone::ProfileTone::of(
             edit,
             &greycard_edit::ForFrame {
-                stores: &greycard_edit_io::Stores::user(),
+                stores: &crate::panel::by_name::InHand(profile),
                 own_curve,
             },
         );
@@ -2773,6 +2795,8 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
             // The frame chosen, should the timer not have
             // kept it yet.
             keep_last_file(&mut st, &app);
+            // The stacks' files, then the copies asked for with them.
+            st.views.stacks.wait();
             // The collections' and stacks' copies asked for, a
             // moment's wait: one held up goes at the next launch.
             if let Some(c) = &st.views.collections.carrier {
@@ -2799,6 +2823,11 @@ pub(crate) fn exiting(for_good: bool) {
     // First: a launch from here on starts an editor of its own rather
     // than hand its path to this one, now closing.
     crate::panel::handed::leave();
+    if let Some(state) = STATE.with(|s| s.borrow().clone())
+        && let Ok(st) = state.try_borrow()
+    {
+        crate::rows::log_unlaid(&st);
+    }
     if let Some(hook) = AT_EXIT.with(|h| h.borrow_mut().take()) {
         hook();
     }
@@ -2917,6 +2946,7 @@ fn merged(
         tab_kept_grid_strip,
         export_last_folder: _,
         export_profiles: _,
+        export_reveal_done: _,
         scope: _,
         curve_mode: _,
         warn_shadows: _,
@@ -3133,9 +3163,9 @@ pub(crate) fn show_overlays(app: &App, clipping: bool, remembered: &settings::Se
     app.set_peaking(remembered.peaking);
 }
 
-/// Whether the picture on screen waits for nothing the worker was asked
-/// for besides its develop: a mask, a part, a landscape, or the corners
-/// past the edge. A shape the worker answered by failing, for the file
+/// Whether the picture on screen waits for nothing asked for besides its
+/// develop: a mask, a part, a landscape, the corners past the edge, or
+/// the look and profile it names. A shape the worker answered by failing, for the file
 /// open now, is answered.
 pub(crate) fn nothing_to_come(st: &State) -> bool {
     st.develop.asked.iter().all(|(key, shape)| {
@@ -3146,6 +3176,7 @@ pub(crate) fn nothing_to_come(st: &State) -> bool {
     }) && st.develop.part_pending.is_none()
         && st.develop.landscape_pending.is_none()
         && !crate::panel::corners::coming(st)
+        && !st.develop.by_name.out()
 }
 
 /// What the frame loop hands [`develop_view`] beside the window and
@@ -3349,6 +3380,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         export_profiles: Vec::new(),
         // Written as the first export starts; the caller keeps the file's.
         exported: false,
+        export_reveal_done: app.get_export_reveal_done(),
         // Updated immediately when a preset export starts; preserved from disk on save.
         export_recent_presets: Vec::new(),
         // Written as an app is added or taken off; the caller keeps the

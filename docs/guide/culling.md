@@ -350,13 +350,13 @@ greycard has indexed the folder.
   and **Turn right** on the frame menu do. They work in the grid and
   in Develop too, unless a brush or a repair tool is in hand, when
   they size it. In culling nothing is developed.
-- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your rating, flag, and
-  label changes from this session. They don't touch any edit. In
+- **Ctrl+Z** and **Ctrl+Shift+Z** undo and redo your rating, flag,
+  label, and [stack](#stacks) changes from this session. They don't touch any edit. In
   the grid the same keys take back a rating, flag, or label too
   when it was the last thing you did, and bring back a frame the
   filter hid. In Develop they reach only the open frame's rating,
-  flag, and label changes, plus the one that hid a frame and moved
-  you here, as long as you have not moved since; undoing it brings
+  flag, and label changes, the stacking it was part of, and the change
+  that hid a frame and moved you here, as long as you have not moved since; undoing it brings
   that frame back. A change over several frames is undone whole, or
   for the open frame alone when another of them changed since.
 - **Enter** or **D** goes to Develop on the frame you are on. **Esc**
@@ -543,12 +543,25 @@ top, until you open it.
   reads each frame's embedded preview, which takes about a minute for
   a card of raws, longer for Fuji's large previews; the index keeps
   what it learned, so the next time is quick.
+- **Stack brackets** on the frame menu finds the exposure brackets
+  among the selected frames, or with fewer than two selected in the
+  folders you are looking at, and stacks each one, closed, with its
+  middle exposure on top. A bracket is two to nine frames shot one
+  after another at evenly stepped exposures. Frames the camera marks as
+  bracketed are found by its mark; others only when nothing else
+  explains the steps, so a bracket dialed by hand may be left out.
+  Frames already in a stack are left as they are. To merge a bracket, open the stack, select its frames, and choose **Merge to HDR**.
 - **Set as top of stack** on the frame menu, or **Shift+S** in the
   grid, puts a frame on top. **Shift+[** and **Shift+]** in the grid
   move the frame you are on up or down in its stack; moved to the first
   place, it is the top. **Remove from stack** takes the selected
   frames out; a stack left with one frame is no stack. **Unstack**, or
-  **Ctrl+Shift+G**, undoes it.
+  **Ctrl+Shift+G**, takes the stack apart; with every frame selected,
+  it takes apart every stack in the list, those you made yourself too.
+- **Ctrl+Z** takes back the last Stack, Unstack, Stack bursts, or Stack
+  brackets in one step, however many stacks it made or took apart, and
+  **Ctrl+Shift+Z** does it again. A frame you have deleted, moved to
+  another folder, or stacked elsewhere since stays as it is.
 - **Compare stack** on the frame menu opens culling on the stack's
   frames side by side, two, three or four up.
 - What you do to a closed stack, a rating, a flag, an export, a

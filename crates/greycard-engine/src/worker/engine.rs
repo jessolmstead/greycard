@@ -443,8 +443,16 @@ pub(super) fn run(
                     available_by_test = Some(available);
                 }
                 #[cfg(test)]
+                q.rooms_lent_by_test.append(&mut ai.rooms_lent_by_test);
+                #[cfg(test)]
                 if let Some(here) = q.here_by_test.take() {
                     here_by_test = Some(here);
+                    // The models' guards count the same machine.
+                    ai.machine_by_test = here.fitted_ram().map(|ram| crate::ai::SharedMachine {
+                        ram,
+                        available: None,
+                        apple: true,
+                    });
                     // Offered WebGPU, as the remove wants.
                     ai.set_providers_by_test(vec![
                         greycard_ai::Provider::WebGpu,
@@ -2146,6 +2154,19 @@ pub(super) fn run(
                             lenses.as_deref(),
                             gpu.is_some(),
                         );
+                        // On unified memory a learned denoiser short of
+                        // room lets the shelf's oldest bases go, as a
+                        // removal does.
+                        let facts = opened.walked().facts(turn);
+                        let beside = unified::beside_model(
+                            unified::Here::of(here_by_test),
+                            opened_path.as_deref(),
+                            Some((&facts, &edit)),
+                            shelf.as_ref(),
+                            gpu.as_ref(),
+                        );
+                        lent_shelf =
+                            unified::lend_room(&mut ai, &mut shelf, opened_path.clone(), beside);
                         ai.lend_others(unified::lend_others([
                             &mut masks_ai,
                             &mut people_ai,
@@ -2169,6 +2190,7 @@ pub(super) fn run(
                             [&mut masks_ai, &mut people_ai, &mut set_ai],
                         );
                         ai.set_card_release(None);
+                        unified::take_room(&mut ai, &mut lent_shelf, &mut shelf);
                         // Nothing of it is delivered: the window shows
                         // the newer frame, and that open says its own.
                         if round.gave_way {
@@ -2305,6 +2327,17 @@ pub(super) fn run(
                         gpu.is_some(),
                     )
                     .under_slider(under_slider);
+                    // As the open's (above).
+                    let facts = f.walked().facts(turn);
+                    let beside = unified::beside_model(
+                        unified::Here::of(here_by_test),
+                        opened_path.as_deref(),
+                        Some((&facts, &edit)),
+                        shelf.as_ref(),
+                        gpu.as_ref(),
+                    );
+                    lent_shelf =
+                        unified::lend_room(&mut ai, &mut shelf, opened_path.clone(), beside);
                     ai.lend_others(unified::lend_others([
                         &mut masks_ai,
                         &mut people_ai,
@@ -2328,6 +2361,7 @@ pub(super) fn run(
                         [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
                     ai.set_card_release(None);
+                    unified::take_room(&mut ai, &mut lent_shelf, &mut shelf);
                     // Nothing of it is delivered, and the newer request
                     // goes on from what it kept.
                     if round.gave_way {
@@ -2586,12 +2620,15 @@ pub(super) fn run(
                         (cache.as_ref(), lenses.as_deref()),
                         &mut gpu,
                         &deliver,
+                        &Newer(lock),
                     );
                     unified::take_others(
                         ai.take_others(),
                         [&mut masks_ai, &mut people_ai, &mut set_ai],
                     );
-                    deliver(outcome);
+                    if let Some(outcome) = outcome {
+                        deliver(outcome);
+                    }
                 }
             }
             // The next of the open frame's fills: a develop of the same
@@ -2620,13 +2657,24 @@ pub(super) fn run(
                     // still short, on unified memory: the remove reads
                     // the machine once it is loaded, so the first fill's
                     // is fitted too.
-                    ai.set_fill_room(unified::beside_of(
-                        unified::Here::of(here_by_test).fill_ram(),
+                    let here = unified::Here::of(here_by_test);
+                    let beside = unified::beside_of(
+                        here.fill_ram(),
                         opened_path.as_deref(),
                         unified::kept_frame(base.as_ref()),
                         shelf.as_ref(),
                         gpu.as_ref(),
-                    ));
+                    );
+                    // The learned pair of a frame with its denoiser on goes
+                    // too, before any of the shelf's bases, where the room
+                    // is short of it and the removal.
+                    unified::let_go_pair(
+                        base.as_mut(),
+                        &due.edit,
+                        here.or_by(gpu.as_ref()),
+                        beside,
+                    );
+                    ai.set_fill_room(beside);
                     ai.set_fill_available(unified::available_now(available_by_test));
                     let lent = Arc::new(Mutex::new(shelf.take()));
                     ai.set_shelf_let_go(Some(unified::shelf_let_go(&lent, opened_path.clone())));
@@ -2831,6 +2879,22 @@ pub(super) fn run(
                     opened_path.clone(),
                     status,
                 );
+                lent_shelf = unified::lend_mask_room(
+                    &mut ai,
+                    &mut shelf,
+                    base.as_mut(),
+                    shape.is_learned() || shape.is_depth(),
+                    (unified::Here::of(here_by_test), gpu.as_ref()),
+                    opened_path.clone(),
+                );
+                if lent_shelf.is_some() {
+                    // Their sessions count, and go where it is short.
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
+                }
                 let outcome = match &base {
                     // The frame's depth map, under its made fills.
                     Some(b) if shape.is_depth() => {
@@ -2914,6 +2978,11 @@ pub(super) fn run(
                     },
                 };
                 open_frame_masks_done(&mut ai);
+                unified::take_others(
+                    ai.take_others(),
+                    [&mut masks_ai, &mut people_ai, &mut set_ai],
+                );
+                unified::take_mask_room(&mut ai, &mut lent_shelf, &mut shelf, base.as_mut());
                 deliver(outcome);
                 // A mask the card was short of, made on the CPU: given
                 // back across the worker's models, so the next run
@@ -2931,9 +3000,12 @@ pub(super) fn run(
                 let ai = masks_ai.get_or_insert_with(|| fresh_ai(&test_store));
                 // Given way between two shapes to a develop, a save or a
                 // frame opened: the rest is made after, from the front.
-                let waiting = || {
+                // The editor stopping has it give way before the first.
+                let waiting = |begun: bool| {
                     let q = lock.lock().expect("worker queue");
-                    q.develop.is_some() || !q.keeps.is_empty() || edited.any_open()
+                    q.stopping
+                        || begun
+                            && (q.develop.is_some() || !q.keeps.is_empty() || edited.any_open())
                 };
                 // The depth model is held from frame to frame while the
                 // queue drains (a paste onto many frames), let go once
@@ -3016,6 +3088,22 @@ pub(super) fn run(
                     opened_path.clone(),
                     crate::ai::part_on_cpu(&greycard_edit::mask::Route::Whole),
                 );
+                lent_shelf = unified::lend_mask_room(
+                    &mut ai,
+                    &mut shelf,
+                    base.as_mut(),
+                    true,
+                    (unified::Here::of(here_by_test), gpu.as_ref()),
+                    opened_path.clone(),
+                );
+                if lent_shelf.is_some() {
+                    // Their sessions count, and go where it is short.
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
+                }
                 let people = match &base {
                     Some(b) => ai
                         .people(b.stamp, &b.image, b.meta.source, b.turn)
@@ -3023,6 +3111,11 @@ pub(super) fn run(
                     None => Err("nothing developed yet".into()),
                 };
                 open_frame_masks_done(&mut ai);
+                unified::take_others(
+                    ai.take_others(),
+                    [&mut masks_ai, &mut people_ai, &mut set_ai],
+                );
+                unified::take_mask_room(&mut ai, &mut lent_shelf, &mut shelf, base.as_mut());
                 deliver(Outcome::People {
                     file: opened_path.clone(),
                     people,
@@ -3046,6 +3139,22 @@ pub(super) fn run(
                     opened_path.clone(),
                     crate::ai::part_on_cpu(&greycard_edit::mask::Route::Whole),
                 );
+                lent_shelf = unified::lend_mask_room(
+                    &mut ai,
+                    &mut shelf,
+                    base.as_mut(),
+                    true,
+                    (unified::Here::of(here_by_test), gpu.as_ref()),
+                    opened_path.clone(),
+                );
+                if lent_shelf.is_some() {
+                    // Their sessions count, and go where it is short.
+                    ai.lend_others(unified::lend_others([
+                        &mut masks_ai,
+                        &mut people_ai,
+                        &mut set_ai,
+                    ]));
+                }
                 let offers = match &base {
                     Some(b) => {
                         ai.frame_curve(b.meta.own_curve.clone());
@@ -3055,6 +3164,11 @@ pub(super) fn run(
                     None => Err("nothing developed yet".into()),
                 };
                 open_frame_masks_done(&mut ai);
+                unified::take_others(
+                    ai.take_others(),
+                    [&mut masks_ai, &mut people_ai, &mut set_ai],
+                );
+                unified::take_mask_room(&mut ai, &mut lent_shelf, &mut shelf, base.as_mut());
                 deliver(Outcome::Landscape {
                     file: opened_path.clone(),
                     offers,
@@ -3170,6 +3284,9 @@ pub(super) fn run(
         if held.is_ok() {
             fill_redo = None;
         }
+        // A mask that panicked with the frame's pair lent: it goes with
+        // the base, below.
+        drop(ai.take_pair());
         // A round that panicked with the shelf lent has it back.
         if let Some(lent) = lent_shelf.take() {
             ai.set_shelf_let_go(None);
@@ -3350,8 +3467,9 @@ fn not_held(of: Option<&super::DevelopOf>, opened: Option<&std::path::Path>) {
 
 /// A newer open or develop of the window's, which a round making the
 /// highlight fill gives way to. A develop aside does not: it leaves the
-/// fills due as they are.
-struct Newer<'a>(&'a Mutex<Queue>);
+/// fills due as they are. A round making other fills, and an aside, give
+/// way to the editor stopping alone ([`crate::walk::Leaving`]).
+pub(super) struct Newer<'a>(pub &'a Mutex<Queue>);
 
 /// Whether `patch`'s fill, being made, is still in the edit the window
 /// last asked for: no develop waits, or the one that does has it too.
@@ -3397,6 +3515,10 @@ impl crate::walk::Hold for Newer<'_> {
 
     fn give_way_inside(&self, _stage: &crate::stages::Stage) -> bool {
         self.asked()
+    }
+
+    fn leaving(&self) -> bool {
+        self.0.lock().expect("worker queue").stopping
     }
 }
 

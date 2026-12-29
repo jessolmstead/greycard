@@ -3187,6 +3187,20 @@ mod tests {
         laid.film = from.film.clone();
         laid.film.filter = crate::LensFilter::None;
         assert!(!back.is_applied(&laid), "the filter is the preset's");
+        // Its format too: one from before it lays 35 mm.
+        assert!(!whole.to_json().contains("35mm"));
+        from.film.format = crate::FilmFormat::SixNine;
+        let sized = Preset::from_edit("Gold", &from, &[Section::Film]);
+        let sized = Preset::from_json(&sized.to_json()).unwrap();
+        let mut laid = sized.applied(&onto);
+        assert_eq!(laid.film, from.film);
+        assert!(!whole.is_applied(&laid));
+        assert_eq!(
+            whole.applied(&laid).film.format,
+            crate::FilmFormat::default()
+        );
+        laid.film.format = crate::FilmFormat::FourFive;
+        assert!(!sized.is_applied(&laid), "the format is the preset's");
         // Its amounts too, and over a frame's own: a preset with none,
         // as one from before them, lays the film's own.
         from.film.set_halation(0.4);

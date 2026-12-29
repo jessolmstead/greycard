@@ -1320,6 +1320,7 @@ pub fn again(
                 kernel: laid.kernel,
                 geometry: Some(laid),
                 memory: None,
+                freed: None,
             },
             models,
             progress,
@@ -1773,7 +1774,7 @@ mod tests {
     use super::*;
     use greycard_core::image::WorkingImage;
     use greycard_core::merge::testing::{
-        checker, mosaic_of, scene, two_patches, write_dng, write_dng_at,
+        checker, mosaic_of, scene, two_patches, write_dng, write_dng_at, write_float_dng,
     };
 
     const W: usize = 256;
@@ -2206,6 +2207,57 @@ mod tests {
             panic!("float samples");
         };
         (samples, back.dng.merged.expect("our tag"))
+    }
+
+    /// A float frame's NaN photosites leave no hole in the merge: they
+    /// are repaired as the frame is read, in the reference and in
+    /// another frame alike. An infinite one is clipped, and the merge
+    /// takes the others' there.
+    #[test]
+    fn a_float_brackets_non_finite_photosites_leave_no_hole() {
+        let (dir, files) = bracket("non-finite", [0; 3]);
+        let floats: Vec<Vec<f32>> = files
+            .iter()
+            .map(|f| {
+                greycard_core::decode::decode_path(f)
+                    .unwrap()
+                    .samples
+                    .to_f32()
+            })
+            .collect();
+        let shutters = [(1, 400), (1, 100), (1, 25)];
+        let merge_of = |defects: &[(usize, usize, f32)]| {
+            for (k, f) in files.iter().enumerate() {
+                let mut v = floats[k].clone();
+                for &(_, at, bad) in defects.iter().filter(|d| d.0 == k) {
+                    v[at] = bad;
+                }
+                write_float_dng(f, v, (W, H), shutters[k], "Bracket");
+            }
+            let options = Options {
+                on_exists: OnExists::Overwrite,
+                ..Default::default()
+            };
+            samples_and_tag(&merged(&files, &options).out).0
+        };
+        let clean = merge_of(&[]);
+        let at = |x: usize, y: usize| y * W + x;
+        let defects = [
+            (1, at(W / 4, H / 2), f32::NAN),
+            (1, at(W / 4 + 1, H / 2), f32::NAN),
+            (0, at(W / 2, H / 4), f32::NAN),
+            (2, at(W / 3, H / 3), f32::INFINITY),
+        ];
+        let got = merge_of(&defects);
+        // In shares of the sample itself, off the deep shadows.
+        let worst = got
+            .iter()
+            .zip(&clean)
+            .map(|(a, b)| (a - b).abs() / b.max(0.01))
+            .fold(0f32, f32::max);
+        println!("the merge of the broken bracket: {worst:.3} off the clean one at worst");
+        assert!(worst < 0.5, "{worst}");
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// The file keeps its recipe: the options, each frame's hash, and

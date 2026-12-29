@@ -897,6 +897,24 @@ pub(crate) fn sync_now(
     crate::panel::plate::say(&mut st, app, said);
 }
 
+/// Whether laying `sections` of `edit` carries a named camera profile,
+/// whose fit the profile directory's listing says.
+fn names_profile(sections: &[Section], edit: &Edit) -> bool {
+    sections.contains(&Section::Camera) && matches!(edit.camera.profile, ProfileChoice::Named(_))
+}
+
+/// The frames at `cells`, for a request made of them again.
+fn keys_of(
+    st: &State,
+    cells: impl IntoIterator<Item = Option<usize>>,
+) -> Vec<crate::versions::Key> {
+    cells
+        .into_iter()
+        .flatten()
+        .filter_map(|c| st.key_of(c))
+        .collect()
+}
+
 /// A middle click's sync from a frame, held while it waits on its
 /// reads ([`Sheets::frame_sync_waiting`]); let go however its action
 /// ends, run or dropped unrun.
@@ -1066,15 +1084,46 @@ fn run_sync(
                 crate::rows::Scope::Line,
                 crate::rows::Request::Sync,
                 Box::new(move |state, app, worker, at| {
-                    let _held = held;
-                    let Some(from) = at.first().copied().flatten() else {
-                        app.set_status(
-                            tr!("the frame to sync from is gone; nothing synced").into(),
-                        );
-                        return;
+                    let named = {
+                        let mut st = state.borrow_mut();
+                        at.first()
+                            .copied()
+                            .flatten()
+                            .filter(|_| choice.sections.contains(&Section::Camera))
+                            .and_then(|from| source_edit(&mut st, app, from))
+                            .is_some_and(|edit| names_profile(&choice.sections, &edit))
                     };
-                    let targets: Vec<usize> = at.into_iter().skip(1).flatten().collect();
-                    sync_now(state, app, worker, from, &targets, &choice, modes);
+                    let frames = {
+                        let st = state.borrow();
+                        let Some(from) = at.first().copied().flatten() else {
+                            app.set_status(
+                                tr!("the frame to sync from is gone; nothing synced").into(),
+                            );
+                            return;
+                        };
+                        let targets = at.into_iter().skip(1);
+                        keys_of(&st, std::iter::once(Some(from)).chain(targets))
+                    };
+                    crate::rows::after_profiles(
+                        state,
+                        app,
+                        worker,
+                        named,
+                        frames,
+                        crate::rows::Scope::Line,
+                        crate::rows::Request::Sync,
+                        Box::new(move |state, app, worker, at| {
+                            let _held = held;
+                            let Some(from) = at.first().copied().flatten() else {
+                                app.set_status(
+                                    tr!("the frame to sync from is gone; nothing synced").into(),
+                                );
+                                return;
+                            };
+                            let targets: Vec<usize> = at.into_iter().skip(1).flatten().collect();
+                            sync_now(state, app, worker, from, &targets, &choice, modes);
+                        }),
+                    );
                 }),
             );
         }),
@@ -1404,16 +1453,29 @@ pub(crate) fn preset_pressed(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>,
         crate::rows::Scope::Line,
         crate::rows::Request::Preset,
         Box::new(move |state, app, worker, at| {
-            let frames: Vec<usize> = at.into_iter().flatten().collect();
-            let profiles = crate::panel::assets::profiles_for_sync(app);
-            apply_preset_to(
-                &mut state.borrow_mut(),
+            let named = names_profile(&preset.sections, &preset.edit);
+            let frames = keys_of(&state.borrow(), at);
+            crate::rows::after_profiles(
+                state,
                 app,
                 worker,
-                &preset,
-                &frames,
-                &profiles,
-                probe,
+                named,
+                frames,
+                crate::rows::Scope::Line,
+                crate::rows::Request::Preset,
+                Box::new(move |state, app, worker, at| {
+                    let frames: Vec<usize> = at.into_iter().flatten().collect();
+                    let profiles = crate::panel::assets::profiles_for_sync(app);
+                    apply_preset_to(
+                        &mut state.borrow_mut(),
+                        app,
+                        worker,
+                        &preset,
+                        &frames,
+                        &profiles,
+                        probe,
+                    );
+                }),
             );
         }),
     );
@@ -2089,6 +2151,35 @@ pub(crate) fn paste_mask_onto(
     synced
 }
 
+/// [`paste_clip_onto`] as the window's Paste runs it, and its time in the
+/// log.
+fn paste_now(
+    state: &Rc<Shared>,
+    app: &App,
+    worker: &Worker,
+    clip: &Clipboard,
+    chosen: &[usize],
+    choice: &Choice,
+) {
+    let profiles = crate::panel::assets::profiles_for_sync(app);
+    let start = std::time::Instant::now();
+    let synced = paste_clip_onto(
+        &mut state.borrow_mut(),
+        app,
+        worker,
+        clip,
+        chosen,
+        choice,
+        &profiles,
+        probe,
+    );
+    tracing::info!(
+        "pasted onto {} frames in {:.1} ms",
+        synced.moved.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+}
+
 /// What a paste lays over the frames it reaches: the preset, the edit
 /// its Noise brings the learned denoiser from, each step's words, and
 /// what the status line says went ("1 section from IMG_0001.CR3").
@@ -2514,23 +2605,20 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                             crate::rows::Scope::Line,
                             crate::rows::Request::Paste,
                             Box::new(move |state, app, worker, at| {
-                                let chosen: Vec<usize> = at.into_iter().flatten().collect();
-                                let profiles = crate::panel::assets::profiles_for_sync(app);
-                                let start = std::time::Instant::now();
-                                let synced = paste_clip_onto(
-                                    &mut state.borrow_mut(),
+                                let named = names_profile(&choice.sections, &clip.edit);
+                                let frames = keys_of(&state.borrow(), at);
+                                crate::rows::after_profiles(
+                                    state,
                                     app,
                                     worker,
-                                    &clip,
-                                    &chosen,
-                                    &choice,
-                                    &profiles,
-                                    probe,
-                                );
-                                tracing::info!(
-                                    "pasted onto {} frames in {:.1} ms",
-                                    synced.moved.len(),
-                                    start.elapsed().as_secs_f64() * 1e3
+                                    named,
+                                    frames,
+                                    crate::rows::Scope::Line,
+                                    crate::rows::Request::Paste,
+                                    Box::new(move |state, app, worker, at| {
+                                        let chosen: Vec<usize> = at.into_iter().flatten().collect();
+                                        paste_now(state, app, worker, &clip, &chosen, &choice);
+                                    }),
                                 );
                             }),
                         );

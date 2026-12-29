@@ -6409,7 +6409,7 @@ fn the_shot_lines_follow_the_focus_in_culling() {
     enter_cull(&mut state.borrow_mut(), &app, 2);
     assert_eq!(
         app.get_shot_camera(),
-        "Canon EOS R5 \u{b7} RF35mm F1.4 L VCM"
+        "Canon EOS R5 \u{b7} RF 35mm F1.4L VCM"
     );
     assert_eq!(
         app.get_shot_exposure(),
