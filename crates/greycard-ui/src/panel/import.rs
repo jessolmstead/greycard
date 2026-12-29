@@ -386,7 +386,7 @@ pub(crate) fn chose(st: &mut State, app: &App) {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let fields = Fields {
-                folder: import::folder_under(&source, &file),
+                folder: crate::naming::folder_under(&source, &file),
                 ..import::fields_of(&file, 1)
             };
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -675,7 +675,7 @@ fn read_source(st: &mut State, app: &App, source: PathBuf) {
             let first = taken.items.first().map(|item| {
                 let read = import::read_frame(&item.file);
                 let fields = Fields {
-                    folder: import::folder_under(&source, &item.file),
+                    folder: crate::naming::folder_under(&source, &item.file),
                     ..read.0.clone()
                 };
                 (item.file.clone(), fields, read)
