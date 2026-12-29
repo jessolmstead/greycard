@@ -2777,6 +2777,46 @@ mod tests {
         }
     }
 
+    /// A prior with a direction has the powers of the one without along
+    /// it, and a thousandth of their detail across it.
+    #[test]
+    fn a_direction_keeps_its_own_frequencies_and_takes_those_across() {
+        let plain = Prior::default();
+        let along = Prior {
+            oriented: Some((0.0, 8.0)),
+            ..plain
+        };
+        let f = 0.3;
+        let (l, c) = plain.power(f, 0.0, 0.7);
+        assert_eq!(along.power(f, 0.0, 0.7), (l, c));
+        let detail = f * f / (f * f + ORIENTED_FROM * ORIENTED_FROM);
+        let left = detail * 1e-3 + (1.0 - detail);
+        let across = along.power(0.0, f, 0.7);
+        for (found, law) in [(across.0, l * left), (across.1, c * left)] {
+            assert!((found / law - 1.0).abs() < 1e-13, "{found} for {law}");
+        }
+    }
+
+    /// What red and blue have beyond green's noise, from numbers worked
+    /// out by hand: red's variance four times green's, blue's the same.
+    /// Four ninths of the photosites are red or blue.
+    #[test]
+    fn the_noise_of_red_and_blue_is_taken_by_their_share() {
+        let nz = carriers(&xtrans_tile().pattern());
+        let share = 4.0 / 9.0;
+        assert!((Terms::of(&nz).red_blue - share).abs() < 1e-12);
+        let prior = Prior {
+            noise: 0.01,
+            noise_rb: [4.0, 1.0],
+            ..Prior::default()
+        };
+        // (4 − √4)·0.01 on red and nothing on blue.
+        let found = own_noise(&prior, &nz);
+        for (found, want) in found.into_iter().zip([0.01, 0.01, 0.01 * share]) {
+            assert!((found - want).abs() < 1e-12, "{found} for {want}");
+        }
+    }
+
     #[test]
     fn the_blocks_solve_as_the_whole_does() {
         let tile = xtrans_tile();
@@ -2940,7 +2980,13 @@ mod tests {
         assert_eq!(priors.len(), 21);
         assert_eq!(priors[0], found);
         assert_eq!(priors[4].chroma, [0.02 * 16.0, 0.1 * 16.0]);
-        assert!(priors[5..13].iter().all(|p| p.oriented.is_some()));
+        for (prior, times) in priors[1..5].iter().zip([0.0625, 0.25, 4.0, 16.0]) {
+            assert_eq!(prior.chroma, [0.02 * times, 0.1 * times]);
+        }
+        for (j, prior) in priors[5..13].iter().enumerate() {
+            assert_eq!(prior.chroma, [0.02 * 4.0, 0.1 * 4.0]);
+            assert_eq!(prior.oriented, Some((PI * j as f64 / 8.0, 8.0)));
+        }
         let line = priors[20];
         assert_eq!(line.alpha, 1.0);
         assert_eq!(line.alpha_c, 0.0);
@@ -3092,8 +3138,42 @@ mod tests {
         }
     }
 
+    /// The rows of sets the search reads stand for every row the stride
+    /// takes, a row left out counted at its mirror.
     #[test]
-    fn the_search_finds_a_prior_at_least_as_probable_as_its_start() {
+    fn a_row_the_search_leaves_out_is_counted_at_its_mirror() {
+        let nz = carriers(&xtrans_tile().pattern());
+        for (side, stride) in [(1056, STRIDE), (144, STRIDE), (144, 5)] {
+            let samples = Samples::of(&[], (side, side), nz.clone(), stride, 0.01);
+            let counted: f64 = samples.rows.iter().map(|(_, times)| times).sum();
+            assert_eq!(counted, (side / 6).div_ceil(stride) as f64, "{side}");
+        }
+    }
+
+    /// The gains reach the search as they are given: red's photosites,
+    /// with the larger gain, are taken to have the more noise.
+    #[test]
+    fn the_color_with_the_larger_gain_is_found_the_noisier() {
+        let (w, h) = (96, 96);
+        let pattern = CfaPattern::xtrans();
+        let gains = [2.0f32, 1.0, 1.2];
+        let mut seed = 7u64;
+        // One light for all, whose noise the gains multiply.
+        let mosaic: Vec<f32> = (0..w * h)
+            .map(|i| {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let noise = ((seed >> 33) as f32 / (1u64 << 31) as f32 - 0.5) * 0.05;
+                let c = pattern.color_at(i / w, i % w).rgb_index().expect("rgb");
+                0.3 + noise * gains[c].sqrt()
+            })
+            .collect();
+        let taken = Taken::new(&mosaic, w, h, &pattern, Some(gains)).expect("X-Trans");
+        let [red, blue] = taken.search().expect("a frame").priors[0].noise_rb;
+        assert!(red > blue && blue > 1.0, "red {red}, blue {blue}");
+    }
+
+    #[test]
+    fn the_search_finds_a_prior_more_probable_than_its_start() {
         let tile = xtrans_tile();
         let (w, h) = (48, 48);
         let mut m = Plane::zeros(w, h);
@@ -3122,7 +3202,9 @@ mod tests {
                 .pattern(),
         );
         let samples = Samples::of(&[spec], (tw, th), nz, STRIDE, Prior::default().f0);
-        assert!(evidence(&samples, &found) >= evidence(&samples, &start) - 1e-9);
+        // Far more than the holds the search minimizes with it weigh.
+        let gained = evidence(&samples, &found) - evidence(&samples, &start);
+        assert!(gained > 0.1, "{gained}");
         assert_eq!(found.noise_rb, [1.0, 1.0]);
     }
 
@@ -3189,6 +3271,28 @@ mod tests {
         );
     }
 
+    /// A frame of two windows one under the other: the rows each window
+    /// gives are held to the same rows of the picture.
+    #[test]
+    fn the_lower_window_is_its_own_part_of_the_picture() {
+        let (w, h) = (42, TILE + 60);
+        let pattern = CfaPattern::xtrans();
+        let (truth, mosaic) = scene(w, h, &pattern);
+        let out = demosaic_mimizan(&mosaic, w, h, &pattern, None).expect("mimizan");
+        let bilinear = super::super::demosaic_bilinear(&mosaic, w, h, &pattern);
+        for rows in [0..TILE, TILE..h] {
+            let part = |rgb: &[f32]| {
+                let rgb = &rgb[rows.start * w * 3..rows.end * w * 3];
+                error(rgb, &truth[rows.start * w..], w, rows.len(), 8)
+            };
+            let (ours, theirs) = (part(&out), part(&bilinear));
+            assert!(
+                ours < 0.5 * theirs,
+                "{rows:?}: mimizan {ours:e} against bilinear {theirs:e}"
+            );
+        }
+    }
+
     #[test]
     fn a_flat_grey_stays_flat() {
         let (w, h) = (40, 40);
@@ -3209,9 +3313,11 @@ mod tests {
     fn samples_that_are_not_numbers_are_taken_as_dark_or_bright() {
         let (w, h) = (48, 42);
         let pattern = CfaPattern::xtrans();
-        let (_, mosaic) = scene(w, h, &pattern);
+        let (_, mut mosaic) = scene(w, h, &pattern);
+        // Past white, so the brightest is not white itself.
+        mosaic[8 * w + 9] = 1.3;
         let gains = Some([1.9, 1.0, 1.5]);
-        let brightest = mosaic.iter().copied().fold(1.0f32, f32::max);
+        let brightest = mosaic[8 * w + 9];
         let (mut bad, mut cleaned) = (mosaic.clone(), mosaic);
         for (at, v, as_) in [
             (20 * w + 20, f32::NAN, 0.0),
@@ -3386,6 +3492,65 @@ mod tests {
             out,
             super::super::demosaic_bilinear(&samples, 18, 18, &pattern)
         );
+    }
+
+    /// Nothing under black and nothing over the brightest sample.
+    #[test]
+    fn the_result_is_held_between_black_and_the_brightest_sample() {
+        let (w, h) = (48, 42);
+        let mut samples = vec![0.5f32; w * h];
+        samples[7] = 1.3;
+        let pattern = CfaPattern::xtrans();
+        let taken = Taken::new(&samples, w, h, &pattern, None).expect("X-Trans");
+        let mut out = [-0.1, 0.0, 0.7, 1.2, 1.4];
+        taken.clamp(&mut out);
+        assert_eq!(out, [0.0, 0.0, 0.7, 1.2, 1.3]);
+    }
+
+    /// A color made darker between its photosites by a share of the gain
+    /// is lifted back by that share, and its photosites stay.
+    #[test]
+    fn the_means_in_light_are_lifted_by_what_they_lack() {
+        let tile = xtrans_tile();
+        let (w, h) = (4 * BLOCK, 2 * BLOCK);
+        let own = |c: usize, i: usize| tile.at((i % w) as isize, (i / w) as isize) == c;
+        // The first block is the brightest, so it counts as burnt. In the
+        // others the tiles are 0.01 above and below 0.2 in turn, as many
+        // of each in a block.
+        let light = |i: usize| {
+            if i % w < BLOCK && i / w < BLOCK {
+                0.5
+            } else {
+                0.2
+            }
+        };
+        let site = |i: usize| match light(i) {
+            v if v > 0.2 => v,
+            v if (i % w / 6 + i / w / 6) % 2 == 0 => v + 0.01,
+            v => v - 0.01,
+        };
+        let plane = |at: &dyn Fn(usize) -> f64| Plane {
+            width: w,
+            height: h,
+            data: (0..w * h).map(at).collect(),
+        };
+        let m = plane(&site);
+        // Under the scatter the photosites have, 0.01²/0.2.
+        let lacks = 0.4 * 0.01 * 0.01 / 0.2;
+        let mut rgb = Rgb([R, G, B].map(|c| {
+            plane(&|i| match own(c, i) {
+                true => site(i),
+                false => light(i) - lacks * gain(light(i)),
+            })
+        }));
+        let found = hold_means(&mut rgb, &m, &tile);
+        for (c, plane) in rgb.0.iter().enumerate() {
+            assert!((found[c] / lacks - 1.0).abs() < 0.01, "{c}: {}", found[c]);
+            for (i, v) in plane.data.iter().enumerate() {
+                let want = if own(c, i) { site(i) } else { light(i) };
+                assert!((v - want).abs() < 1e-6, "{c} at {i}: {v} for {want}");
+            }
+        }
     }
 
     #[test]
