@@ -17,6 +17,11 @@ pub(crate) struct Window {
     /// `--xmp-sidecars`. Reading one is not a choice, so nothing
     /// here guards it.
     pub(crate) xmp_sidecars: bool,
+    /// The name a new XMP sidecar takes: the short `IMG_0001.xmp`,
+    /// the long `IMG_0001.CR3.xmp`, or the automatic choice between
+    /// them: `settings.xmp_naming`. A sidecar already on disk keeps
+    /// its name whatever this says.
+    pub(crate) xmp_naming: greycard_edit::XmpNaming,
     /// Where a sidecar written goes, beside the frame or under the
     /// hidden folder: `settings.sidecars_in_folder`, or
     /// `--sidecar-folder`. Reading looks in both places either way.

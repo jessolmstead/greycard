@@ -862,6 +862,7 @@ impl State {
             window: owners::Window {
                 write_sidecars: false,
                 xmp_sidecars: false,
+                xmp_naming: greycard_edit::XmpNaming::Auto,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
                 default_preset: String::new(),

@@ -2829,6 +2829,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 settings_file: _,
                 write_sidecars: _,
                 xmp_sidecars: _,
+                xmp_naming: _,
                 placement: _,
                 lens_on_new: _,
                 default_preset: _,

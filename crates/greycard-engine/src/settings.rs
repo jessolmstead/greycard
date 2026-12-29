@@ -38,6 +38,14 @@ pub struct Shared {
     /// shared with another tool and is asked for. Reading an XMP
     /// that is there is not a choice and happens either way.
     pub xmp_sidecars: bool,
+    /// The name a new XMP sidecar takes: the short `IMG_0001.xmp`
+    /// (Lightroom, Bridge), the long `IMG_0001.CR3.xmp` (darktable,
+    /// digiKam), or the automatic choice between them. `Auto` (the
+    /// default) picks the short name when no other picture shares the
+    /// stem and the long name when one does. A sidecar already on disk
+    /// keeps its name whatever this says; only a new sidecar's name
+    /// changes. Written as the choice is made.
+    pub xmp_naming: greycard_edit::XmpNaming,
     /// Whether a frame's `.gcd` is written under a hidden `.greycard`
     /// folder in the frame's folder rather than beside the frame.
     /// Off by default. Reading looks in both places either way, so
@@ -110,6 +118,7 @@ impl Default for Shared {
             export_presets: Vec::new(),
             export_preset: String::new(),
             xmp_sidecars: false,
+            xmp_naming: greycard_edit::XmpNaming::Auto,
             sidecars_in_folder: false,
             jpegs_apart: false,
             lens_on_new: true,

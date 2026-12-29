@@ -97,7 +97,27 @@ pub fn load_sidecar_said(
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
-    load_sidecar_stars(f, sidecars, fresh, shape, lift, CameraStars::Read)
+    load_sidecar_said_with_naming(
+        f,
+        sidecars,
+        fresh,
+        shape,
+        lift,
+        greycard_edit::XmpNaming::Auto,
+    )
+}
+
+/// [`load_sidecar_said`] with the naming choice: under ForceShort a
+/// raw reads its short `IMG.xmp` as its own even beside a JPEG.
+pub fn load_sidecar_said_with_naming(
+    f: &Path,
+    sidecars: Option<Placement>,
+    fresh: &Fresh,
+    shape: FrameShape,
+    lift: Lift,
+    naming: greycard_edit::XmpNaming,
+) -> (Sidecar, Option<Trouble>) {
+    load_sidecar_stars_with_naming(f, sidecars, fresh, shape, lift, CameraStars::Read, naming)
 }
 
 /// Where a read of a frame with no `.gcd` takes what its file says
@@ -137,8 +157,40 @@ pub fn load_sidecar_stars(
     lift: Lift,
     stars: CameraStars,
 ) -> (Sidecar, Option<Trouble>) {
+    load_sidecar_stars_with_naming(
+        f,
+        sidecars,
+        fresh,
+        shape,
+        lift,
+        stars,
+        greycard_edit::XmpNaming::Auto,
+    )
+}
+
+/// [`load_sidecar_stars`] with the naming choice; see
+/// [`load_sidecar_said_with_naming`].
+pub fn load_sidecar_stars_with_naming(
+    f: &Path,
+    sidecars: Option<Placement>,
+    fresh: &Fresh,
+    shape: FrameShape,
+    lift: Lift,
+    stars: CameraStars,
+    naming: greycard_edit::XmpNaming,
+) -> (Sidecar, Option<Trouble>) {
     match sidecars {
-        Some(placement) => load(f, Some(placement), fresh, true, shape, lift, stars, true),
+        Some(placement) => load(
+            f,
+            Some(placement),
+            fresh,
+            true,
+            shape,
+            lift,
+            stars,
+            true,
+            naming,
+        ),
         None => {
             let mut sidecar = fresh_sidecar(f, fresh);
             lift_unrecorded(f, &mut sidecar, lift);
@@ -520,7 +572,17 @@ pub fn read_sidecar_fresh(
     shape: FrameShape,
     lift: Lift,
 ) -> (Sidecar, Option<Trouble>) {
-    load(f, None, fresh, true, shape, lift, CameraStars::Read, true)
+    load(
+        f,
+        None,
+        fresh,
+        true,
+        shape,
+        lift,
+        CameraStars::Read,
+        true,
+        greycard_edit::XmpNaming::Auto,
+    )
 }
 
 /// [`read_sidecar_fresh`] for a reader that takes only the edit (a
@@ -540,6 +602,7 @@ pub fn read_edit_fresh(
         lift,
         CameraStars::stars(None),
         true,
+        greycard_edit::XmpNaming::Auto,
     )
 }
 
@@ -561,6 +624,7 @@ pub fn peek_sidecar(f: &Path, fresh: &Fresh, lift: Lift) -> (Sidecar, Option<Tro
         lift,
         CameraStars::stars(None),
         true,
+        greycard_edit::XmpNaming::Auto,
     )
 }
 
@@ -585,6 +649,7 @@ pub fn read_words(f: &Path, fresh: &Fresh, inside: xmp::Inside) -> Sidecar {
         Lift::Left,
         CameraStars::Given(Box::new(inside)),
         false,
+        greycard_edit::XmpNaming::Auto,
     );
     sidecar
 }
@@ -610,6 +675,7 @@ fn load(
     lift: Lift,
     stars: CameraStars,
     opens: bool,
+    naming: greycard_edit::XmpNaming,
 ) -> (Sidecar, Option<Trouble>) {
     let mut trouble = None;
     // A picture that is not a raw starts from its own default.
@@ -683,7 +749,7 @@ fn load(
     // a packet that carries `tiff:Orientation` at all, so a
     // folder whose XMPs are silent about it opens without
     // reading a byte of any raw.
-    let took = xmp::adopt_said(
+    let took = xmp::adopt_said_with_naming(
         f,
         &mut sidecar,
         || {
@@ -703,6 +769,7 @@ fn load(
         },
         |turn| shape(f, turn),
         say,
+        naming,
     );
     // What the file says inside it, for a frame with no `.gcd`: its
     // camera's rating, and the words in its packet where no XMP is

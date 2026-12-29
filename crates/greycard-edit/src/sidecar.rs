@@ -678,6 +678,30 @@ impl Placement {
     }
 }
 
+/// The name a new XMP sidecar takes: the short `IMG_0001.xmp` that
+/// Lightroom and Bridge write, the long `IMG_0001.CR3.xmp` that
+/// darktable and digiKam write, or the automatic choice between them
+/// that greycard has always made — the short name when no other
+/// picture in the folder shares the stem, the long one when one does,
+/// so a raw and its JPEG never write over each other. The setting
+/// overrides the automatic choice for new sidecars only; a sidecar
+/// already on disk keeps its name whatever this says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum XmpNaming {
+    /// The short name when the stem is not shared, the long name when
+    /// it is: today's behavior, and the default.
+    #[default]
+    Auto,
+    /// Always the short `IMG_0001.xmp`, even when another picture
+    /// shares the stem. For a tool that reads only the short name and
+    /// a folder where no two pictures of one stem are both kept.
+    ForceShort,
+    /// Always the long `IMG_0001.CR3.xmp`, even when the stem is not
+    /// shared. For a tool such as digiKam or darktable that reads only
+    /// the long name.
+    ForceLong,
+}
+
 /// Whether a sidecar's path is under the hidden folder.
 fn under_folder(sidecar: &Path) -> bool {
     sidecar.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new(SIDECAR_FOLDER))

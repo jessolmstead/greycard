@@ -785,6 +785,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     let state = Rc::new(Shared::new({
         let write_sidecars = !cli.no_sidecars;
         let xmp_sidecars = cli.xmp_sidecars || remembered.shared.xmp_sidecars;
+        let xmp_naming = remembered.shared.xmp_naming;
         let cull_move_on = remembered.cull_move_on;
         let (loupe_cull, show_developed) = (remembered.loupe_cull, remembered.cull_developed);
         let jpegs_apart = remembered.shared.jpegs_apart;
@@ -889,6 +890,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.launch.facets_wanted = facets_wanted;
         st.window.write_sidecars = write_sidecars;
         st.window.xmp_sidecars = xmp_sidecars;
+        st.window.xmp_naming = xmp_naming;
         st.window.placement = placement;
         st.window.lens_on_new = remembered.shared.lens_on_new;
         st.window.default_preset = remembered.shared.default_preset.clone();
@@ -2866,6 +2868,7 @@ fn merged(
             settings::Shared {
                 last_file,
                 xmp_sidecars,
+                xmp_naming,
                 sidecars_in_folder,
                 jpegs_apart,
                 lens_on_new,
@@ -2995,6 +2998,7 @@ fn merged(
     settings.made_folders = made_folders;
     settings.profiles_all_cameras = profiles_all_cameras;
     settings.shared.xmp_sidecars = xmp_sidecars;
+    settings.shared.xmp_naming = xmp_naming;
     settings.shared.sidecars_in_folder = sidecars_in_folder;
     settings.shared.jpegs_apart = jpegs_apart;
     settings.shared.lens_on_new = lens_on_new;
@@ -3359,6 +3363,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
             // settles), the sidecars' two as the Settings sheet
             // changes them. The caller fills them in from disk.
             xmp_sidecars: false,
+            xmp_naming: greycard_edit::XmpNaming::Auto,
             sidecars_in_folder: false,
             jpegs_apart: false,
             // As the Settings sheet's switch is flipped.

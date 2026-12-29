@@ -34,6 +34,29 @@ pub(crate) fn placement_named(name: &str) -> greycard_edit::Placement {
     }
 }
 
+/// The sheet's words for the three XMP naming choices, in the order
+/// its row shows them.
+pub(crate) const XMP_NAMING_AUTO: &str = "Automatic";
+pub(crate) const XMP_NAMING_SHORT: &str = "Short";
+pub(crate) const XMP_NAMING_LONG: &str = "Long";
+
+pub(crate) fn xmp_naming_name(naming: greycard_edit::XmpNaming) -> &'static str {
+    match naming {
+        greycard_edit::XmpNaming::Auto => XMP_NAMING_AUTO,
+        greycard_edit::XmpNaming::ForceShort => XMP_NAMING_SHORT,
+        greycard_edit::XmpNaming::ForceLong => XMP_NAMING_LONG,
+    }
+}
+
+/// The naming the row names; automatic for anything else, the default.
+pub(crate) fn xmp_naming_named(name: &str) -> greycard_edit::XmpNaming {
+    match name {
+        XMP_NAMING_SHORT => greycard_edit::XmpNaming::ForceShort,
+        XMP_NAMING_LONG => greycard_edit::XmpNaming::ForceLong,
+        _ => greycard_edit::XmpNaming::Auto,
+    }
+}
+
 /// How many of `files` have a sidecar in the place `placement` does
 /// not name: what the sheet's move would settle.
 pub(crate) fn sidecars_elsewhere(files: &[PathBuf], placement: greycard_edit::Placement) -> usize {
@@ -1218,6 +1241,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_grid_cell(&app);
             app.set_sidecar_placement(placement_name(st.window.placement).into());
             app.set_xmp_sidecars(st.window.xmp_sidecars);
+            app.set_xmp_naming(xmp_naming_name(st.window.xmp_naming).into());
             app.set_jpegs_apart(st.views.jpegs_apart);
             app.set_crop_start(st.develop.crop_start.name().into());
             app.set_lens_on_new(st.window.lens_on_new);
@@ -1269,6 +1293,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             st.window.xmp_sidecars = app.get_xmp_sidecars();
             let on = st.window.xmp_sidecars;
             keep(&st, |s| s.shared.xmp_sidecars = on);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_xmp_naming_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            st.window.xmp_naming = xmp_naming_named(&app.get_xmp_naming());
+            let naming = st.window.xmp_naming;
+            keep(&st, |s| s.shared.xmp_naming = naming);
         });
     }
     // A JPEG beside its raw a frame of its own, or the raw's companion:

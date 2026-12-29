@@ -249,6 +249,15 @@ Picks and rejects have no standard XMP field. greycard writes them
 in a field of its own, which other programs do not read, and a reject
 with no stars also as a rating of -1.
 
+#### XMP name
+
+**Automatic** (default): `IMG_0001.xmp` when the raw is alone, `IMG_0001.CR3.xmp`
+when a JPEG of the same name is beside it. **Short**: always `IMG_0001.xmp`,
+even beside a JPEG — the raw and the JPEG then share one sidecar, so rate
+them as one frame. **Long**: always `IMG_0001.CR3.xmp`, for digiKam and
+darktable. The short name goes to the raw only; a JPEG beside it keeps
+`IMG_0001.JPG.xmp`.
+
 ### RAW+JPEG
 
 #### JPEG beside a raw

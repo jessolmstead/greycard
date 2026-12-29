@@ -210,6 +210,9 @@ export component SettingsSheet inherits Rectangle {
     /// "Beside the raw" or "Hidden folder", as the row spells it.
     in-out property <string> sidecar-placement;
     in-out property <bool> xmp-sidecars;
+    /// The name a new XMP sidecar takes: "Automatic", "Short", or
+    /// "Long", as the row spells it.
+    in-out property <string> xmp-naming;
     /// How many frames are open (a folder's, or one file opened on its
     /// own), and how many of them have a sidecar in the place the
     /// setting does not name. The move runs over the same list.
@@ -222,6 +225,7 @@ export component SettingsSheet inherits Rectangle {
     in property <string> settings-note;
     callback placement-changed();
     callback xmp-changed();
+    callback xmp-naming-changed();
     callback sidecars-move();
     /// Whether a JPEG beside a raw of its name is a frame of its own;
     /// off, it is the raw's companion. Flipping it lists the open
@@ -1114,6 +1118,31 @@ export component SettingsSheet inherits Rectangle {
                                     }
                                     Text {
                                         text: @tr("Rating, label, and keywords, for Lightroom and darktable.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                if root.xmp-sidecars: VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        xmp-naming-words := Text { accessible-role: none; text: @tr("XMP name"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        xmp-naming-row := Segmented {
+                                            height: Theme.input-height;
+                                            name: xmp-naming-words.text;
+                                            options: ["Automatic", "Short", "Long"];
+                                            labels: [@tr("Automatic"), @tr("Short"), @tr("Long")];
+                                            current <=> root.xmp-naming;
+                                            selected => { root.xmp-naming-changed(); }
+                                        }
+                                    }
+                                    Text {
+                                        text: root.xmp-naming == "Short"
+                                            ? @tr("IMG_0001.xmp, even beside a JPEG of the same name.")
+                                            : root.xmp-naming == "Long"
+                                            ? @tr("IMG_0001.CR3.xmp, for digiKam and darktable.")
+                                            : @tr("IMG_0001.xmp alone, IMG_0001.CR3.xmp beside a JPEG.");
                                         font-size: Theme.font-xs;
                                         color: Theme.text-muted;
                                         wrap: word-wrap;

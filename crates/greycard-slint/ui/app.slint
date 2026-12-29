@@ -4089,6 +4089,7 @@ export component App inherits Window {
     }
     in-out property <string> sidecar-placement: "Beside the raw";
     in-out property <bool> xmp-sidecars: false;
+    in-out property <string> xmp-naming: "Automatic";
     in-out property <bool> jpegs-apart: false;
     callback jpegs-apart-changed();
     // The Settings sheet's crop row: the aspect an uncropped frame's
@@ -4139,6 +4140,7 @@ export component App inherits Window {
     callback settings-asked();
     callback placement-changed();
     callback xmp-changed();
+    callback xmp-naming-changed();
     callback sidecars-move();
     /// The thumbnail cache: whether there is one this run, how many
     /// entries it holds and what that is in words, the cap in
@@ -10447,6 +10449,8 @@ export component App inherits Window {
         link-clicked(url) => { root.about-link-clicked(url); }
         sidecar-placement <=> root.sidecar-placement;
         xmp-sidecars <=> root.xmp-sidecars;
+        xmp-naming <=> root.xmp-naming;
+        xmp-naming-changed => { root.xmp-naming-changed(); }
         jpegs-apart <=> root.jpegs-apart;
         jpegs-apart-changed => { root.jpegs-apart-changed(); }
         crop-start <=> root.crop-start;

@@ -131,6 +131,8 @@ pub struct Plan {
     /// window's every sidecar write does (`--xmp-sidecars`, or the
     /// Settings sheet's choice).
     pub xmp: bool,
+    /// The name a new XMP sidecar takes, from the Settings sheet.
+    pub xmp_naming: greycard_edit::XmpNaming,
     /// The user's library index, when the run may note in it the
     /// archive copies its sidecar writes leave waiting (§233): the
     /// editor's own, never one named on the command line, and None
@@ -676,6 +678,7 @@ pub fn plan(
         preset: preset_name,
         placement: write_sidecars.then_some(placement),
         xmp: req.xmp_sidecars || remembered.xmp_sidecars,
+        xmp_naming: remembered.xmp_naming,
         index,
         unready,
         no_version,
@@ -809,6 +812,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
         preset,
         placement,
         xmp,
+        xmp_naming,
         index,
         unready,
         no_version,
@@ -928,6 +932,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
                                 exported,
                                 placement,
                                 xmp,
+                                xmp_naming,
                                 greycard_edit_io::on_disk::frame_shape,
                                 std::slice::from_ref(&fresh),
                             ) && let Some((index, roots)) = archive_roots.as_ref()

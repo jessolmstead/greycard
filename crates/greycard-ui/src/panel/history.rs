@@ -283,6 +283,7 @@ fn record(
             record,
             st.window.placement,
             st.window.xmp_sidecars,
+            st.window.xmp_naming,
             // On the window's thread: the header through a memory map,
             // never a raw read whole (§724).
             crate::panel::browser::header_shape,

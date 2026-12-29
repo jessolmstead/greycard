@@ -104,11 +104,20 @@ fn write_xmp(st: &mut State, file: usize) -> bool {
         let (path, meta) = (st.files[file].clone(), st.sidecars[file].meta.clone());
         let had = st.sidecars[file].xmp.clone();
         let base = st.sidecars[file].xmp_base();
+        let xmp_naming = st.window.xmp_naming;
         let taken = || crate::panel::time_shift::camera_time(st, file);
         // Said in the log only, whatever the failure: the edit is in
         // the `.gcd`, which says for itself when it is not saved
         // ([`Unsaved`]), and the XMP goes again at the next save.
-        match xmp::save_merged(&path, &meta, turn, taken, had.as_ref(), base.as_ref()) {
+        match xmp::save_merged_with_naming(
+            &path,
+            &meta,
+            turn,
+            taken,
+            had.as_ref(),
+            base.as_ref(),
+            xmp_naming,
+        ) {
             Ok(Some((mark, took))) => {
                 let theirs = took.is_some();
                 st.sidecars[file].xmp_written(mark, took);

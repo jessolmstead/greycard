@@ -140,6 +140,8 @@ pub(crate) struct Write {
     pub(crate) placement: Placement,
     /// Whether the XMP beside the copy is written too.
     pub(crate) xmp: bool,
+    /// The name a new XMP sidecar takes, from the Settings sheet.
+    pub(crate) xmp_naming: greycard_edit::XmpNaming,
     /// The copies: each archive root and this frame's copy under it,
     /// one per archive ([`pair`]).
     pub(crate) copies: Vec<Copy>,
@@ -302,6 +304,7 @@ pub(crate) fn after_save(st: &mut State, c: usize) {
             source: Source::Memory(Box::new(st.sidecars[c].clone())),
             placement: st.window.placement,
             xmp: st.window.xmp_sidecars,
+            xmp_naming: st.window.xmp_naming,
             copies: vec![Copy {
                 archive: followed.archive,
                 copy: frame.clone(),
@@ -536,6 +539,7 @@ fn write_followed_with(
             source: Source::Memory(Box::new(st.sidecars[c].clone())),
             placement: st.window.placement,
             xmp: st.window.xmp_sidecars,
+            xmp_naming: st.window.xmp_naming,
             copies: vec![Copy { archive, copy }],
         });
     }
@@ -753,6 +757,7 @@ fn queue_for(st: &mut State, frame: &Path, source: Source) {
         source,
         placement: st.window.placement,
         xmp: st.window.xmp_sidecars,
+        xmp_naming: st.window.xmp_naming,
         copies: paired.copies,
     };
     if !paired.ambiguous.is_empty() {
@@ -1084,7 +1089,14 @@ fn write_copy(write: &Write, target: &Copy, index: &Path, beat: &Beat, again: bo
             .ok()
             .map(|s| xmp::Turn::new(s.orientation, sidecar.xmp_turn()));
         let taken = || greycard_library::export_record::camera_time_of(copy);
-        if let Err(e) = xmp::save_dated(copy, &sidecar.meta, turn, taken, sidecar.xmp.as_ref()) {
+        if let Err(e) = xmp::save_dated_with_naming(
+            copy,
+            &sidecar.meta,
+            turn,
+            taken,
+            sidecar.xmp.as_ref(),
+            write.xmp_naming,
+        ) {
             tracing::warn!("sync: {}: xmp not written: {e}", file_name(copy));
         }
     }
@@ -1303,6 +1315,7 @@ pub(crate) fn bring_home_followed(st: &mut State, offline: &HashSet<PathBuf>) {
             },
             placement: st.window.placement,
             xmp: false,
+            xmp_naming: st.window.xmp_naming,
             copies: vec![Copy {
                 archive: followed.archive.clone(),
                 copy: copy.clone(),
@@ -1335,7 +1348,11 @@ pub(crate) fn catch_up(st: &mut State, app: &App, archive: &Path) {
     if pending.is_empty() {
         return;
     }
-    let (placement, xmp) = (st.window.placement, st.window.xmp_sidecars);
+    let (placement, xmp, xmp_naming) = (
+        st.window.placement,
+        st.window.xmp_sidecars,
+        st.window.xmp_naming,
+    );
     let mut by_frame: HashMap<PathBuf, Write> = HashMap::new();
     for p in pending {
         let entry = by_frame.entry(p.frame.clone()).or_insert_with(|| Write {
@@ -1344,6 +1361,7 @@ pub(crate) fn catch_up(st: &mut State, app: &App, archive: &Path) {
             source: Source::Disk,
             placement,
             xmp,
+            xmp_naming,
             copies: Vec::new(),
         });
         let copy = if p.copy.as_os_str().is_empty() {
@@ -1722,6 +1740,7 @@ fn settle_on_disk(st: &mut State, frame: &Path, archive: &Path, copy: &Path, the
         source: Source::Settle(Box::new(theirs)),
         placement: Placement::of(frame),
         xmp: st.window.xmp_sidecars,
+        xmp_naming: st.window.xmp_naming,
         copies: vec![Copy {
             archive: archive.to_path_buf(),
             copy: copy.to_path_buf(),
@@ -1822,6 +1841,7 @@ pub(crate) fn follow_offline(st: &mut State, app: &App) {
     let hash = paired.hash;
     let sidecar = st.sidecar(c).clone();
     let placement = st.window.placement;
+    let xmp_naming = st.window.xmp_naming;
     let job_frame = frame.clone();
     let job_target = target.clone();
     let land_target = target;
@@ -1836,6 +1856,7 @@ pub(crate) fn follow_offline(st: &mut State, app: &App) {
                 &hash,
                 &sidecar,
                 placement,
+                xmp_naming,
                 &job_target,
                 &index,
                 beat,
@@ -1867,11 +1888,13 @@ pub(crate) enum Followable {
 /// The follow's check, off the window's thread: the copy's sidecar
 /// against what we last wrote there, read and compared when it is not
 /// ours, and written when it is behind.
+#[allow(clippy::too_many_arguments)]
 fn follow_check(
     frame: &Path,
     hash: &str,
     sidecar: &Sidecar,
     placement: Placement,
+    xmp_naming: greycard_edit::XmpNaming,
     target: &Copy,
     index: &Path,
     beat: &Beat,
@@ -1905,6 +1928,7 @@ fn follow_check(
                         source: Source::Memory(Box::new(sidecar.clone())),
                         placement,
                         xmp: false,
+                        xmp_naming,
                         copies: vec![target.clone()],
                     };
                     match write_one(&write, target, index, beat) {

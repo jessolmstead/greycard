@@ -225,6 +225,7 @@ fn a_write_goes_to_the_copy_checks_what_stands_there_and_waits_when_it_cannot() 
         source: Source::Memory(Box::new(s.clone())),
         placement: Placement::Beside,
         xmp: false,
+        xmp_naming: greycard_edit::XmpNaming::Auto,
         copies: vec![Copy {
             archive: nas.clone(),
             copy: copy.clone(),
@@ -1737,6 +1738,7 @@ fn a_window_save_after_a_settle_job_joins_rather_than_writes_over() {
         source,
         placement: Placement::Beside,
         xmp: false,
+        xmp_naming: greycard_edit::XmpNaming::Auto,
         copies: vec![target.clone()],
     };
     assert!(matches!(

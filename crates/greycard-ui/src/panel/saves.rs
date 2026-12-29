@@ -528,6 +528,8 @@ struct XmpAsk {
     /// What the XMP and the window last agreed on
     /// ([`Sidecar::xmp_base`]).
     base: Option<xmp::Base>,
+    /// The name a new XMP sidecar takes, from the Settings sheet.
+    xmp_naming: greycard_edit::XmpNaming,
     quarters: u8,
     /// The camera's orientation tag when the window has it; read from
     /// the file on the batch's thread when not.
@@ -968,6 +970,7 @@ fn xmp_ask(st: &State, file: usize, late: bool) -> XmpAsk {
         quarters: st.sidecars[file].xmp_turn(),
         meta: st.sidecars[file].meta.clone(),
         base: st.sidecars[file].xmp_base(),
+        xmp_naming: st.window.xmp_naming,
         taken: crate::panel::time_shift::camera_time_kept(st, file),
         late,
     }
@@ -1324,7 +1327,15 @@ fn stage(item: &mut Item, placement: greycard_edit::Placement) -> Staged {
         };
         item.xmp_had = item.sidecar.xmp.clone();
         let (had, base) = (item.xmp_had.as_ref(), ask.base.as_ref());
-        match xmp::stage_merged(&item.raw, &ask.meta, turn, taken, had, base) {
+        match xmp::stage_merged_with_naming(
+            &item.raw,
+            &ask.meta,
+            turn,
+            taken,
+            had,
+            base,
+            ask.xmp_naming,
+        ) {
             Ok(Some(staged)) => {
                 let mark = staged.mark().clone();
                 item.took = staged.took().map(|written| Took {

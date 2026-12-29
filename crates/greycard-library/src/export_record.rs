@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use greycard_edit::{Edit, Exported, HandedOver, Line, Placement, Sidecar};
+use greycard_edit::{Edit, Exported, HandedOver, Line, Placement, Sidecar, XmpNaming};
 use greycard_edit_io::on_disk::{
     FrameShape, Fresh, Trouble, file_name, line_never_developed, migrate_from_file,
     read_sidecar_fresh,
@@ -67,11 +67,14 @@ pub fn record_export_on_disk(
     exported: Exported,
     placement: Placement,
     xmp: bool,
+    xmp_naming: XmpNaming,
     shape: FrameShape,
     starts: &[Fresh],
 ) -> bool {
     let record = Record::Export(exported);
-    record_on_disk(source, edit, version, record, placement, xmp, shape, starts)
+    record_on_disk(
+        source, edit, version, record, placement, xmp, xmp_naming, shape, starts,
+    )
 }
 
 /// The window's `record_export` for a frame no window holds: its sidecar read
@@ -93,6 +96,7 @@ pub fn record_on_disk(
     record: Record,
     placement: Placement,
     xmp: bool,
+    xmp_naming: XmpNaming,
     shape: FrameShape,
     starts: &[Fresh],
 ) -> bool {
@@ -169,7 +173,15 @@ pub fn record_on_disk(
         let taken = || camera_time_of(source);
         let base = sidecar.xmp_base();
         let had = sidecar.xmp.as_ref();
-        match xmp::save_merged(source, &sidecar.meta, turn, taken, had, base.as_ref()) {
+        match xmp::save_merged_with_naming(
+            source,
+            &sidecar.meta,
+            turn,
+            taken,
+            had,
+            base.as_ref(),
+            xmp_naming,
+        ) {
             Ok(Some((mark, took))) => {
                 sidecar.xmp_written(mark, took);
                 sidecar.make_owed_turn(|_| None);
@@ -432,6 +444,7 @@ mod tests {
             exported,
             Placement::Beside,
             true,
+            XmpNaming::Auto,
             |_, _| None,
             &[],
         ));
@@ -471,6 +484,7 @@ mod tests {
             exported,
             Placement::Beside,
             false,
+            XmpNaming::Auto,
             |_, _| None,
             &[],
         );
@@ -515,6 +529,7 @@ mod tests {
             exported.clone(),
             Placement::Beside,
             false,
+            XmpNaming::Auto,
             |_, _| None,
             &[],
         ));
@@ -560,6 +575,7 @@ mod tests {
             exported.clone(),
             Placement::Beside,
             false,
+            XmpNaming::Auto,
             |_, _| None,
             &[],
         ));
@@ -616,6 +632,7 @@ mod tests {
                 export(file, at),
                 Placement::Beside,
                 false,
+                XmpNaming::Auto,
                 |_, _| None,
                 &[],
             ));
@@ -685,6 +702,7 @@ mod tests {
             exported,
             Placement::Beside,
             false,
+            XmpNaming::Auto,
             counted,
             &[],
         ));

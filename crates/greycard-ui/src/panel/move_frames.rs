@@ -37,6 +37,7 @@ pub(crate) struct PendingSave {
     sidecar: Sidecar,
     placement: Placement,
     xmp_sidecars: bool,
+    xmp_naming: greycard_edit::XmpNaming,
     turn: Option<xmp::Turn>,
     taken: Option<String>,
 }
@@ -132,6 +133,7 @@ pub(crate) fn snapshot(st: &mut State, file: usize) -> Option<PendingSave> {
         sidecar,
         placement: st.window.placement,
         xmp_sidecars: st.window.xmp_sidecars,
+        xmp_naming: st.window.xmp_naming,
         turn,
         taken,
     })
@@ -708,7 +710,15 @@ pub(crate) fn flush_detached_save(st: &mut State, target: &Path, mut pending: Pe
         let sidecar = &mut pending.sidecar;
         let base = sidecar.xmp_base();
         let (meta, had) = (&sidecar.meta, sidecar.xmp.as_ref());
-        match xmp::save_merged(target, meta, pending.turn, || taken, had, base.as_ref()) {
+        match xmp::save_merged_with_naming(
+            target,
+            meta,
+            pending.turn,
+            || taken,
+            had,
+            base.as_ref(),
+            pending.xmp_naming,
+        ) {
             Ok(Some((mark, took))) => {
                 sidecar.xmp_written(mark, took);
                 sidecar.make_owed_turn(|_| None);
