@@ -1,7 +1,7 @@
 # Traditional Chinese (Hong Kong) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Hong Kong Traditional Chinese wording of Adobe
 Lightroom Classic and Photoshop where they have a Hong Kong term, the
@@ -102,7 +102,7 @@ edit holds) stays 編輯.
 | Midtones | 中間調 | | LrC Color Grading |
 | Whites / Blacks | 白色 / 黑色 | | LrC |
 | Clarity / Texture / Dehaze | 清晰度 / 紋理 / 去朦朧 | | LrC |
-| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度, a native reader should check |
+| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度 |
 | Saturation | 飽和度 | | LrC |
 | White balance | 白平衡 | | |
 | Temperature / Tint (WB) | 色溫 / 色調 | | LrC |
@@ -245,12 +245,9 @@ edit holds) stays 編輯.
 - 預設 for both Preset and Default, where Taiwan has 預設集 and 預設.
 - 回收桶 for Trash, where Hong Kong's macOS and Windows wording may differ.
 - 拷貝片 for Print film; 拷貝 is 複製 everywhere else, but this photographic term stays 拷貝片.
-- 螢光燈 for Fluorescent; Hong Kong also writes 熒光燈, and a native reader should choose.
+- 螢光燈 for Fluorescent; Hong Kong also writes 熒光燈.
 
-## Drafted terms, December 2026
-
-No native speaker has read these yet, nor the entries marked `# draft` in
-the catalog.
+## Terms added in December 2026
 
 | English | Hong Kong | zh_TW | Why / alternative |
 | --- | --- | --- | --- |

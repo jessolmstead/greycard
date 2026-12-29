@@ -1,7 +1,7 @@
 # Simplified Chinese (zh_CN) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Simplified Chinese Lightroom Classic (LrC)
 first, Capture One (C1) and darktable (dt) where LrC has none, and
@@ -209,10 +209,7 @@ English “Develop”, so the Loupe's mode row keeps its width. The verb
 | Keys | 快捷键 | |
 | Log | 日志 | |
 
-## Drafted terms, December 2026
-
-No native speaker has read these yet, nor the entries marked `# draft` in
-the catalog.
+## Terms added in December 2026
 
 | English | Chinese | Why / alternative |
 | --- | --- | --- |

@@ -664,6 +664,40 @@ fn an_import_report_takes_the_status_line_only_when_it_fits() {
     }
 }
 
+/// The shipped presets show in the window's language; a preset of
+/// the user's own keeps the name it was saved with, and every shipped
+/// preset has a translated name.
+#[test]
+fn shipped_presets_show_in_the_window_language() {
+    struct Hold;
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            crate::i18n::select_on_this_thread(None);
+        }
+    }
+    let _hold = Hold;
+    for (tag, names) in [
+        ("zh_CN", ["柔和反转片", "红滤镜黑白", "暖调负片"]),
+        ("zh_TW", ["柔和正片", "紅濾鏡黑白", "暖調負片"]),
+        ("zh_HK", ["柔和正片", "紅濾鏡黑白", "暖調負片"]),
+    ] {
+        crate::i18n::select_on_this_thread(Some(tag));
+        assert_eq!(preset_shown("Muted Slide"), names[0], "{tag}");
+        assert_eq!(preset_shown("Red-Filter Mono"), names[1], "{tag}");
+        assert_eq!(preset_shown("Warm Negative"), names[2], "{tag}");
+        assert_eq!(preset_shown("My Preset"), "My Preset", "{tag}");
+        for (stem, text) in greycard_edit::preset::SHIPPED {
+            let preset = greycard_edit::preset::Preset::from_json(text)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_ne!(
+                preset_shown(&preset.name),
+                preset.name,
+                "{tag}: {stem} has no translated name"
+            );
+        }
+    }
+}
+
 /// A bin asks and removes nothing; the Remove that names the
 /// preset removes it. A shipped one removed is then missing in the
 /// settings, and their Restore puts it back.

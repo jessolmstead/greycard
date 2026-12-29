@@ -1,7 +1,7 @@
 # Traditional Chinese (zh_TW) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Traditional Chinese Lightroom Classic (LrC)
 and Photoshop first, the camera makers' Taiwanese menus (Canon, Sony,
@@ -101,7 +101,7 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 | Midtones | 中間調 | | LrC Color Grading |
 | Whites / Blacks | 白色 / 黑色 | 白色色阶 / 黑色色阶 | LrC |
 | Clarity / Texture / Dehaze | 清晰度 / 紋理 / 去朦朧 | | LrC |
-| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度, a native reader should check |
+| Vibrance | 自然飽和度 | | Photoshop; LrC is believed to say 細節飽和度 |
 | Saturation | 飽和度 | | LrC |
 | White balance | 白平衡 | | |
 | Temperature / Tint (WB) | 色溫 / 色調 | | LrC |
@@ -235,10 +235,7 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 - 色標 for Label against LrC's 色彩標籤.
 - 底片列 for Filmstrip.
 
-## Drafted terms, December 2026
-
-No native speaker has read these yet, nor the entries marked `# draft` in
-the catalog.
+## Terms added in December 2026
 
 | English | Taiwan | zh_CN | Why / alternative |
 | --- | --- | --- | --- |

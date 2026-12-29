@@ -18,7 +18,7 @@ use greycard_edit::Error;
 use greycard_edit::preset::{self, Entry, Store};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use crate::panel::assets::refresh_presets;
+use crate::panel::assets::{preset_shown, refresh_presets};
 use crate::{App, PresetRow, Shared, State, settings, tr};
 
 /// The Favorites section's fold key.
@@ -58,7 +58,7 @@ pub(crate) fn rows(
     let folded = |key: &str| folds.iter().any(|f| f == key);
     let preset = |i: usize, e: &Entry, under: bool| PresetRow {
         header: false,
-        text: e.preset.name.as_str().into(),
+        text: preset_shown(&e.preset.name).into(),
         index: i as i32,
         group: group_of(e).unwrap_or_default().into(),
         favorite: favorite(e),
