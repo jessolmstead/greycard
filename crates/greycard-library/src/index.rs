@@ -18313,7 +18313,7 @@ pub(crate) mod tests {
     }
 
     /// A copy whose reading falls back to the whole file (a raw whose
-    /// pieces will not read, a TIFF, which is always read whole) reads
+    /// pieces will not read, a TIFF whose directory will not) reads
     /// it a quarter megabyte at a time under a beat, so a job indexing
     /// a copy it landed on a slow share says it is moving; the plain
     /// index_file is as it was.
@@ -18321,7 +18321,7 @@ pub(crate) mod tests {
     fn a_whole_read_under_a_beat_beats_as_it_reads() {
         let dir = scratch("beating-index");
         let n = 3 << 20;
-        let mut tiff = b"II*\0".to_vec();
+        let mut tiff = b"II*\0\x08\0\0\0".to_vec();
         tiff.resize(n, 0x5a);
         for (name, bytes) in [("IMG_0001.CR3", vec![0x5a; n]), ("scan.tif", tiff)] {
             let junk = dir.join(name);

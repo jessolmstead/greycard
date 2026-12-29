@@ -465,12 +465,13 @@ impl Walked {
 /// decoder reads none of them for its preview, its thumbnail, or its
 /// metadata, only for its raw image or its own writer. A value of any
 /// other tag the walk leaves out makes the walk incomplete.
-const UNREAD_BULK: [u16; 18] = [
+const UNREAD_BULK: [u16; 19] = [
     0x02bc, // XMP
     0x83bb, // IPTC
     0x8649, // ImageResources (Photoshop)
     0x8773, // ICC profile
     0x927c, // MakerNote
+    0x935c, // ImageSourceData (Photoshop's layers)
     0xc634, // DNGPrivateData
     0xc68c, // OriginalRawFileData
     0xc68f, // AsShotICCProfile
