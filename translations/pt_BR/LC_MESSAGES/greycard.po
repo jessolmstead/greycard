@@ -7500,6 +7500,27 @@ msgstr ""
 "isso, a máscara é feita com uma mais grosseira. {note}"
 
 # draft
+#. Preset name: a slide film look with muted color
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Slide"
+msgid "Muted Slide"
+msgstr "Slide"
+
+#. Preset name: black and white through a red filter
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Red-Filter Mono"
+msgstr ""
+
+# draft
+#. Preset name: a warm color negative
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Negative"
+msgid "Warm Negative"
+msgstr "Negativo"
+
+# draft
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "No configuration folder to keep presets in."
 msgstr "Sem pasta de configuração para guardar predefinições."
@@ -7946,15 +7967,15 @@ msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} raw não tem estilo de imagem fixo e não está agrupado."
 msgstr[1] "{n} raws não têm estilo de imagem fixo e não estão agrupados."
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "Já existe um visual chamado \"{new}\"."
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "Outro grupo já se chama \"{new}\"."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "Já existe um visual chamado \"{new}\"."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -9712,6 +9733,20 @@ msgstr[1] "; {n} mantiveram as posições que tinham"
 msgid "Sent to {app}"
 msgstr "Enviado para {app}"
 
+#. History: a preset laid over the frame on its own
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+#| msgid "restored {names}"
+msgid "Preset: {name}"
+msgstr "restaurado: {names}"
+
+#. History: a preset laid over a selected set of frames
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+#| msgid "restored {names}"
+msgid "Preset ×{frames}: {name}"
+msgstr "restaurado: {names}"
+
 #. History: the first step kept once earlier ones were dropped
 #: crates/greycard-ui/src/panel/history.rs
 msgid "Earliest kept"
@@ -10271,6 +10306,7 @@ msgstr "parado: o cache de prévias está cheio"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "parado"
 
@@ -10637,10 +10673,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "{old} não tem mais arquivo na pasta de visuais; nada foi renomeado"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} já é o nome dele"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} não foi renomeado: {why}"
 
@@ -10656,6 +10688,10 @@ msgstr "{old} não foi renomeado: {why}; nada mudou"
 msgid "renaming {old} to {new}..."
 msgstr "renomeando {old} para {new}..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "Renomeando: lendo e gravando as edições..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10668,8 +10704,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "não renomeado: as edições da pasta ainda estavam sendo lidas"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "Renomeando: lendo e gravando as edições..."
+msgid "{old} is its name already"
+msgstr "{old} já é o nome dele"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"

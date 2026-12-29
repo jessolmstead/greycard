@@ -7363,6 +7363,27 @@ msgstr ""
 "그동안에는 더 거친 가장자리로 마스크를 만듭니다. {note}"
 
 # draft
+#. Preset name: a slide film look with muted color
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Slide"
+msgid "Muted Slide"
+msgstr "슬라이드"
+
+#. Preset name: black and white through a red filter
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Red-Filter Mono"
+msgstr ""
+
+# draft
+#. Preset name: a warm color negative
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Negative"
+msgid "Warm Negative"
+msgstr "네거티브"
+
+# draft
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "No configuration folder to keep presets in."
 msgstr "프리셋을 보관할 구성 폴더가 없습니다."
@@ -7797,15 +7818,15 @@ msgid "{n} raw has no fixed picture style and is not grouped."
 msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "RAW {n}장은 고정된 픽처 스타일이 없어 그룹에 넣지 않았습니다."
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "'{new}' 룩이 이미 있습니다."
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "다른 그룹의 이름이 이미 '{new}'입니다."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "'{new}' 룩이 이미 있습니다."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -9500,6 +9521,20 @@ msgstr[0] "; {n}장은 기존 위치를 유지했습니다"
 msgid "Sent to {app}"
 msgstr "{app}(으)로 보냄"
 
+#. History: a preset laid over the frame on its own
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+#| msgid "restored {names}"
+msgid "Preset: {name}"
+msgstr "{names}을(를) 복원했습니다"
+
+#. History: a preset laid over a selected set of frames
+#: crates/greycard-ui/src/panel/history.rs
+#, fuzzy
+#| msgid "restored {names}"
+msgid "Preset ×{frames}: {name}"
+msgstr "{names}을(를) 복원했습니다"
+
 #. History: the first step kept once earlier ones were dropped
 #: crates/greycard-ui/src/panel/history.rs
 msgid "Earliest kept"
@@ -10035,6 +10070,7 @@ msgstr "중지됨: 미리 보기 캐시가 가득 찼습니다"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "중지됨"
 
@@ -10382,10 +10418,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "이제 룩 폴더에 {old} 파일이 없습니다. 이름을 바꾸지 않았습니다"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "이미 이름이 {old}입니다"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old}의 이름을 바꾸지 않았습니다: {why}"
 
@@ -10401,6 +10433,10 @@ msgstr "{old}의 이름을 바꾸지 않았습니다: {why}; 아무것도 바뀌
 msgid "renaming {old} to {new}..."
 msgstr "{old}의 이름을 {new}(으)로 바꾸는 중..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "이름 바꾸는 중: 편집을 읽고 쓰는 중..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10413,8 +10449,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "이름을 바꾸지 않았습니다: 폴더의 편집을 아직 읽는 중이었습니다"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "이름 바꾸는 중: 편집을 읽고 쓰는 중..."
+msgid "{old} is its name already"
+msgstr "이미 이름이 {old}입니다"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"

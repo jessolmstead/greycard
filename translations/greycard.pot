@@ -6827,6 +6827,21 @@ msgid ""
 "meanwhile with a coarser one. {note}"
 msgstr ""
 
+#. Preset name: a slide film look with muted color
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Muted Slide"
+msgstr ""
+
+#. Preset name: black and white through a red filter
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Red-Filter Mono"
+msgstr ""
+
+#. Preset name: a warm color negative
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Warm Negative"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "No configuration folder to keep presets in."
 msgstr ""
@@ -7257,12 +7272,12 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
+msgid "Another group is already named \"{new}\"."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
-msgid "Another group is already named \"{new}\"."
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/camera_match.rs
@@ -8799,6 +8814,16 @@ msgstr[1] ""
 msgid "Sent to {app}"
 msgstr ""
 
+#. History: a preset laid over the frame on its own
+#: crates/greycard-ui/src/panel/history.rs
+msgid "Preset: {name}"
+msgstr ""
+
+#. History: a preset laid over a selected set of frames
+#: crates/greycard-ui/src/panel/history.rs
+msgid "Preset ×{frames}: {name}"
+msgstr ""
+
 #. History: the first step kept once earlier ones were dropped
 #: crates/greycard-ui/src/panel/history.rs
 msgid "Earliest kept"
@@ -9286,6 +9311,7 @@ msgid "stopped: the previews' cache is full"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr ""
 
@@ -9595,10 +9621,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr ""
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr ""
 
@@ -9615,6 +9637,10 @@ msgid "renaming {old} to {new}..."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
 msgstr ""
 
@@ -9623,7 +9649,7 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
+msgid "{old} is its name already"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/mask.rs
