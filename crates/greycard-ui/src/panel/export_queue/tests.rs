@@ -1954,7 +1954,7 @@ fn clicking_a_group_then_an_unchecked_name_queues_only_the_group() {
             app.invoke_export_tree_toggle(name.into(), false);
         }
     }
-    app.invoke_export_tree_group("Website".into());
+    app.invoke_export_tree_group("Clients".into());
     app.invoke_export_tree_clear();
     app.invoke_export_preset_chosen("Large".into());
     app.set_export_open(true);
@@ -1966,7 +1966,7 @@ fn clicking_a_group_then_an_unchecked_name_queues_only_the_group() {
         element.mock_single_click(PointerEventButton::Left);
         crate::testing::settle(&app);
     };
-    click("Website", AccessibleRole::Checkbox);
+    click("Clients", AccessibleRole::Checkbox);
     assert_eq!(app.get_export_tree_count(), 2);
     click("Poster", AccessibleRole::Button);
     assert_eq!(app.get_export_preset(), "Poster");
@@ -2144,11 +2144,11 @@ fn space_toggles_the_checkbox_then_folds_and_reopens_the_focused_group() {
         app.invoke_export_preset_saved(name.into());
         app.invoke_export_tree_toggle(name.into(), false);
     }
-    app.invoke_export_tree_group("Website".into());
+    app.invoke_export_tree_group("Clients".into());
     app.invoke_export_preset_saved("Print".into());
     app.set_export_open(true);
     settle(&app);
-    ElementHandle::find_by_accessible_label(&app, "Website")
+    ElementHandle::find_by_accessible_label(&app, "Clients")
         .find(|e| e.accessible_role() == Some(AccessibleRole::Checkbox))
         .unwrap()
         .mock_single_click(PointerEventButton::Left);
@@ -2163,14 +2163,14 @@ fn space_toggles_the_checkbox_then_folds_and_reopens_the_focused_group() {
             .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
             .unwrap()
     };
-    assert_eq!(button("Website").accessible_expandable(), Some(true));
-    assert_eq!(button("Website").accessible_expanded(), Some(true));
+    assert_eq!(button("Clients").accessible_expandable(), Some(true));
+    assert_eq!(button("Clients").accessible_expanded(), Some(true));
     assert_eq!(button("Large").accessible_expandable(), Some(false));
     for expected in [2, 4, 2, 4] {
         press(&app, " ");
         settle(&app);
         assert_eq!(app.get_export_tree_rows().row_count(), expected);
-        assert_eq!(button("Website").accessible_expanded(), Some(expected == 4));
+        assert_eq!(button("Clients").accessible_expanded(), Some(expected == 4));
         assert_eq!(app.get_export_tree_count(), 2);
         assert!(app.get_export_open());
     }
