@@ -269,6 +269,133 @@ pub fn monochrome_white_balance() -> Result<WhiteBalance> {
     )?)
 }
 
+/// The illuminant assumed when a raw records no as-shot white balance
+/// and the flash fired (standard xenon flash).
+pub const FALLBACK_FLASH_CCT: f64 = 5500.0;
+
+/// Camera-space gains (RGB, green 1) for a frame that records no
+/// as-shot white balance: [`FALLBACK_FLASH_CCT`] through the frame's
+/// profile when `flash_fired`, or a gray-world mean of the unclipped
+/// active samples otherwise. `None` when the frame has no usable
+/// samples (or, for flash, no usable profile).
+pub fn fallback_as_shot(frame: &RawFrame, flash_fired: bool) -> Option<[f64; 3]> {
+    if frame.layout == SensorLayout::Monochrome {
+        return Some([1.0; 3]);
+    }
+    if flash_fired {
+        return fallback_flash_gains(&frame.calibrations);
+    }
+    gray_world_gains(frame)
+}
+
+/// Camera-space gains (RGB, green 1) for [`FALLBACK_FLASH_CCT`]
+/// through `calibrations`, used when a file records no as-shot white
+/// balance and its flash fired.
+pub(crate) fn fallback_flash_gains(calibrations: &[Calibration]) -> Option<[f64; 3]> {
+    let profile = profile_from_calibrations(calibrations).ok()?;
+    let wb = white_balance_at(
+        &profile,
+        TempTint {
+            cct: FALLBACK_FLASH_CCT,
+            duv: 0.0,
+        },
+    )
+    .ok()?;
+    let g = wb.coefficients.0;
+    (g.iter().all(|v| v.is_finite() && *v > 0.0)).then_some(g)
+}
+
+fn gray_world_gains(frame: &RawFrame) -> Option<[f64; 3]> {
+    use crate::raw::Samples;
+
+    let (x0, y0, w, h) = match frame.crop {
+        Some(r) => {
+            let x = r.x.min(frame.width);
+            let y = r.y.min(frame.height);
+            (
+                x,
+                y,
+                r.width.min(frame.width - x),
+                r.height.min(frame.height - y),
+            )
+        }
+        None => (0, 0, frame.width, frame.height),
+    };
+    let deltas = frame.levels.black_deltas.as_ref();
+    let sample_at = |idx: usize| match &frame.samples {
+        Samples::U16(v) => v.get(idx).map(|&s| s as f32),
+        Samples::F32(v) => v.get(idx).copied(),
+    };
+
+    let mut sum = [0.0f64; 3];
+    let mut count = [0u64; 3];
+
+    match &frame.layout {
+        SensorLayout::Cfa(pattern) => {
+            for row in y0..y0 + h {
+                let row_delta = deltas.map_or(0.0, |d| d.row(row));
+                let row_base = row * frame.width;
+                for col in x0..x0 + w {
+                    let Some(c) = pattern.color_at(row, col).rgb_index() else {
+                        continue;
+                    };
+                    let raw = sample_at(row_base + col)?;
+                    let white = frame.levels.white.at(row, col, 0);
+                    if !raw.is_finite() || raw >= white {
+                        continue;
+                    }
+                    let black = frame.levels.black.at(row, col, 0)
+                        + row_delta
+                        + deltas.map_or(0.0, |d| d.column(col));
+                    sum[c] += (raw - black) as f64;
+                    count[c] += 1;
+                }
+            }
+        }
+        SensorLayout::Linear => {
+            if frame.channels < 3 {
+                return None;
+            }
+            for row in y0..y0 + h {
+                let row_delta = deltas.map_or(0.0, |d| d.row(row));
+                let row_base = row * frame.width;
+                for col in x0..x0 + w {
+                    let col_delta = deltas.map_or(0.0, |d| d.column(col));
+                    let pix_base = (row_base + col) * frame.channels;
+                    let mut rgb = [0.0f64; 3];
+                    let mut clipped = false;
+                    for (c, slot) in rgb.iter_mut().enumerate() {
+                        let raw = sample_at(pix_base + c)?;
+                        let white = frame.levels.white.at(row, col, c);
+                        if !raw.is_finite() || raw >= white {
+                            clipped = true;
+                            break;
+                        }
+                        let black = frame.levels.black.at(row, col, c) + row_delta + col_delta;
+                        *slot = (raw - black) as f64;
+                    }
+                    if !clipped {
+                        for c in 0..3 {
+                            sum[c] += rgb[c];
+                            count[c] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        SensorLayout::Monochrome => return Some([1.0; 3]),
+    }
+
+    if count.contains(&0) {
+        return None;
+    }
+    let mean: [f64; 3] = std::array::from_fn(|c| sum[c] / count[c] as f64);
+    if mean.iter().any(|&v| !v.is_finite() || v <= 0.0) {
+        return None;
+    }
+    Some([mean[1] / mean[0], 1.0, mean[1] / mean[2]])
+}
+
 /// Resolve a white point against a frame and its profile. A
 /// monochrome frame has no color to balance: whatever the white point
 /// and the profile, it takes [`monochrome_white_balance`], so no white
@@ -1330,5 +1457,87 @@ pub(crate) mod tests {
                 assert!((back[k] - c[k]).abs() < 1e-5, "{c:?} came back {back:?}");
             }
         }
+    }
+
+    #[test]
+    fn fallback_as_shot_computes_gray_world_from_unclipped_crop() {
+        use crate::raw::{CfaPattern, LevelPattern, Levels, Rect, Samples};
+        // 4x4 RGGB frame, black 100, white 1000.
+        // Outer border is saturated white (4095) and excluded by crop (1..3? use 0..4 with one clipped pixel).
+        let mut frame = frame_with(vec![Calibration {
+            illuminant: D65,
+            color_matrix: rec2020_camera_matrix(),
+            forward_matrix: None,
+        }]);
+        frame.width = 4;
+        frame.height = 4;
+        frame.layout = SensorLayout::Cfa(CfaPattern::rggb());
+        frame.levels = Levels {
+            black: LevelPattern::uniform(100.0, 1),
+            white: LevelPattern::uniform(1000.0, 1),
+            black_deltas: None,
+            saturation: None,
+        };
+        // Fill crop region (rows 0..2, cols 0..4) with R=300 (200), G=500 (400), B=200 (100).
+        // Put one clipped R=1000 inside crop (must be skipped) and bogus values in rows 2..4 (outside crop).
+        let mut samples = vec![900u16; 16];
+        // Row 0: R G R G
+        samples[0] = 300;
+        samples[1] = 500;
+        samples[2] = 1000; // clipped, excluded
+        samples[3] = 500;
+        // Row 1: G B G B
+        samples[4] = 500;
+        samples[5] = 200;
+        samples[6] = 500;
+        samples[7] = 200;
+        frame.samples = Samples::U16(samples);
+        frame.crop = Some(Rect {
+            x: 0,
+            y: 0,
+            width: 4,
+            height: 2,
+        });
+        let gains = fallback_as_shot(&frame, false).expect("gray-world gains");
+        assert!((gains[0] - 2.0).abs() < 1e-6, "r gain {}", gains[0]);
+        assert!((gains[1] - 1.0).abs() < 1e-6, "g gain {}", gains[1]);
+        assert!((gains[2] - 4.0).abs() < 1e-6, "b gain {}", gains[2]);
+
+        // All-clipped frame yields None.
+        frame.samples = Samples::U16(vec![1000u16; 16]);
+        assert_eq!(fallback_as_shot(&frame, false), None);
+    }
+
+    #[test]
+    fn fallback_as_shot_handles_linear_rgb_and_flash() {
+        use crate::raw::{LevelPattern, Levels, Samples};
+        let mut frame = frame_with(vec![Calibration {
+            illuminant: D65,
+            color_matrix: rec2020_camera_matrix(),
+            forward_matrix: None,
+        }]);
+        frame.width = 2;
+        frame.height = 1;
+        frame.channels = 3;
+        frame.layout = SensorLayout::Linear;
+        frame.levels = Levels {
+            black: LevelPattern::uniform(0.0, 3),
+            white: LevelPattern::uniform(1.0, 3),
+            black_deltas: None,
+            saturation: None,
+        };
+        // First pixel neutral-ish (0.2, 0.4, 0.1), second clipped in R (1.0) and skipped.
+        frame.samples = Samples::F32(vec![0.2, 0.4, 0.1, 1.0, 0.4, 0.4]);
+        let gw = fallback_as_shot(&frame, false).expect("linear gray-world");
+        assert!((gw[0] - 2.0).abs() < 1e-6, "r {}", gw[0]);
+        assert!((gw[1] - 1.0).abs() < 1e-6, "g {}", gw[1]);
+        assert!((gw[2] - 4.0).abs() < 1e-6, "b {}", gw[2]);
+
+        // Flash fired uses FALLBACK_FLASH_CCT (5500 K) through the frame's profile.
+        let flash = fallback_as_shot(&frame, true).expect("flash gains");
+        let profile = profile_from_frame(&frame).unwrap();
+        let tt = temp_tint_of_gains(&profile, flash).unwrap();
+        assert!((tt.cct - FALLBACK_FLASH_CCT).abs() < 5.0, "cct {}", tt.cct);
+        assert!(tt.duv.abs() < 1e-3, "duv {}", tt.duv);
     }
 }

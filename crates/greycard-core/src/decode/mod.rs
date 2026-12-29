@@ -12,6 +12,7 @@ use crate::error::Result;
 use crate::raw::{Orientation, RawFrame};
 
 mod buffers;
+mod ciff;
 mod focus;
 mod pef;
 pub(crate) mod rating;

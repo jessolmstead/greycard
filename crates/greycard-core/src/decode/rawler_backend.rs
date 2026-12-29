@@ -1885,6 +1885,26 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     if let Some(gains) = white_xy_gains(decoder.as_ref(), source, &frame.calibrations) {
         frame.as_shot_coefficients = Some(gains);
     }
+    if frame.as_shot_coefficients.is_none() {
+        let flash_fired = metadata.exif.flash.is_some_and(|f| f & 1 != 0)
+            || (decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
+                && super::ciff::flash_fired(source.buf()));
+        if let Some(gains) = crate::color::fallback_as_shot(&frame, flash_fired) {
+            log::info!(
+                "{} {}: no as-shot white balance in the file; using {} ({:.4}, 1.0000, {:.4})",
+                frame.make,
+                frame.model,
+                if flash_fired {
+                    "5500 K (flash fired)"
+                } else {
+                    "gray-world"
+                },
+                gains[0],
+                gains[2]
+            );
+            frame.as_shot_coefficients = Some(gains);
+        }
+    }
     if let Some(stops) = frame.dng.baseline_exposure {
         log::info!("BaselineExposure {stops:.2} EV carried");
     }
@@ -9889,12 +9909,21 @@ fn white_source(source: &RawSource) -> Result<(CameraWhite, bool)> {
         &mut calibrations,
         &forward_matrices(decoder.as_ref(), source),
     );
+    let as_shot_coefficients = if is_monochrome(&image) {
+        as_shot_of(&image)
+    } else {
+        white_xy_gains(decoder.as_ref(), source, &calibrations)
+            .or(as_shot(image.wb_coeffs))
+            .or_else(|| {
+                let flash_fired = decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
+                    && super::ciff::flash_fired(source.buf());
+                flash_fired
+                    .then(|| crate::color::fallback_flash_gains(&calibrations))
+                    .flatten()
+            })
+    };
     let white = CameraWhite {
-        as_shot_coefficients: if is_monochrome(&image) {
-            as_shot_of(&image)
-        } else {
-            white_xy_gains(decoder.as_ref(), source, &calibrations).or(as_shot(image.wb_coeffs))
-        },
+        as_shot_coefficients,
         calibrations,
         monochrome: is_monochrome(&image),
     };
