@@ -235,7 +235,7 @@ Editing:
 - [The Edit, Effects, and Film tabs](guide/develop.md): every section
   of the panel, from the look to film stocks and scanned negatives
 - [Crop and retouch](guide/crop-and-retouch.md)
-- [Masks](guide/masks.md)
+- [Masks](guide/masks.md), including Quick Brushes
 - [Scopes and color](guide/scopes-and-color.md)
 - [Presets, history and several frames](guide/presets-and-history.md):
   presets, snapshots, the history, versions of a frame, sync and paste
@@ -394,6 +394,7 @@ with a drag moves the picture; a tap of **Space** still zooms.
 | Shift+Y | Side by side or split |
 | ↑ ↓ ← →, + − | Nudge the focused slider, or its typed value with ↑ ↓; Shift on an arrow for more, Ctrl on the slider for less, and Shift on a drag for finer |
 | Wheel | Nudge the focused slider, any slider with Shift; Ctrl for finer steps |
+| Alt+drag | On a tone slider, Dehaze, or the histogram, show what clips |
 | , . | The previous or the next slider |
 | Tab, Shift+Tab | In a slider's typed value, the next or the previous one |
 

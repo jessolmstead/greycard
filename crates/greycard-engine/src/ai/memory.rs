@@ -3,6 +3,7 @@
 //! for a short, and what this machine can never run (`Here`).
 
 use super::*;
+use greycard_ai::peaks;
 
 /// What this machine can run, as the refusals above read it: whether
 /// ONNX Runtime can be had (why not, and the CPU-only runtime that
@@ -185,8 +186,7 @@ impl Here {
     }
 }
 
-/// Bytes in a tenth of a GiB, the precision the peaks below were read to.
-pub(super) const TENTH_GIB: u64 = (1 << 30) / 10;
+pub(super) use greycard_ai::peaks::TENTH_GIB;
 
 /// What a removal asks of the card at its peak, at 512 and at 1024,
 /// and the same with its UNet held open for a queue: measured with
@@ -194,7 +194,7 @@ pub(super) const TENTH_GIB: u64 = (1 << 30) / 10;
 /// peak over the desktop, 5.8 and 6.6 GiB one at a time, 6.6 and 9.9
 /// with the UNet held between them.
 const REMOVE_PEAK_512: u64 = 58 * TENTH_GIB;
-const REMOVE_PEAK_1024: u64 = 66 * TENTH_GIB;
+const REMOVE_PEAK_1024: u64 = peaks::REMOVE;
 const REMOVE_HELD_PEAK_512: u64 = 66 * TENTH_GIB;
 const REMOVE_HELD_PEAK_1024: u64 = 99 * TENTH_GIB;
 
@@ -210,7 +210,15 @@ const DENOISE_PEAK_1024: u64 = 39 * TENTH_GIB;
 const DENOISE_PEAK_512: u64 = 15 * TENTH_GIB;
 const DENOISE_PEAK_384: u64 = 6 * TENTH_GIB;
 const DENOISE_PEAK_256: u64 = 5 * TENTH_GIB;
-const DENOISE_WEIGHTS: u64 = TENTH_GIB / 2;
+pub(super) const DENOISE_WEIGHTS: u64 = TENTH_GIB / 2;
+
+/// What loading the learned denoiser asks of the card, its warm-up on a
+/// small input in it: 0.07 GiB for the best tier, 0.05 and 0.04 for the
+/// others, measured on an RTX 5070 Ti under ONNX Runtime's WebGPU
+/// provider with `mask_peak` (greycard-ai's example), a process a tier,
+/// and rounded up a tenth. The X-Trans tiers' weights are of the same
+/// size; their loads are unmeasured.
+const DENOISE_LOAD: u64 = TENTH_GIB;
 
 /// The smaller tiles the learned denoiser falls to, in order, on a card
 /// short of its own tile, those under it: at 384 and 256 its answer was
@@ -238,21 +246,17 @@ pub enum MaskModel {
 /// 0.8. One figure for all four would refuse the Sky on a card with
 /// room for it, so each asks for its own.
 ///
-/// The Depth model (DA3 Metric Large, fp32) is not measured on a card:
-/// its figure is the CPU's resident peak, `mask_peak` with
-/// `GREYCARD_PEAK_ON=cpu`, the process's resident memory over what it
-/// held before the load: 2.23 GiB at a 3:2 input (504 by 336, 864
-/// tokens) and 2.27 at a square one (504 by 504, about 1.5 times the
-/// tokens), the larger rounded up. A card's run is unmeasured.
+/// The Depth model (DA3 Metric Large, fp32) took 1.90 GiB at a square
+/// input (504 by 504), its largest, and 1.89 at a 3:2 one, its load and
+/// warm-up all of it; what a run adds after is [`depth_adds`]'s.
 const fn mask_peak(model: MaskModel) -> u64 {
-    let tenths = match model {
-        MaskModel::Sky => 9,
-        MaskModel::Subject => 60,
-        MaskModel::Sam => 25,
-        MaskModel::People => 45,
-        MaskModel::Depth => 23,
-    };
-    tenths * TENTH_GIB
+    match model {
+        MaskModel::Sky => peaks::SKY,
+        MaskModel::Subject => peaks::SUBJECT,
+        MaskModel::Sam => peaks::SAM,
+        MaskModel::People => peaks::PEOPLE,
+        MaskModel::Depth => peaks::DEPTH,
+    }
 }
 
 /// What one fill of LaMa's asks of the card, its session loaded for
@@ -262,7 +266,7 @@ const fn mask_peak(model: MaskModel) -> u64 {
 /// GiB, the most of thirteen sizes; a window's tiles are all one size,
 /// and its later tiles took no more. A queue of mixed sizes reached
 /// 2.77, but each of its fills is asked for by itself.
-const LAMA_PEAK: u64 = 22 * TENTH_GIB;
+const LAMA_PEAK: u64 = peaks::LAMA;
 
 /// What a fill adds to a session held: at most 1.33 GiB where its tile
 /// is larger than the last one run (1024 square straight after the
@@ -354,13 +358,26 @@ const XTRANS_PEAKS: [(&str, [u64; 4]); 3] = [
     ("best", [51, 19, 6, 5]),
 ];
 
+/// What the smaller Bayer tiers' runs ask of the card over the loaded
+/// tier, as [`XTRANS_PEAKS`] has the X-Trans tiers': measured with
+/// `denoise_tiles` on the same card, a 24 MP and a 42 MP frame, one tile
+/// a process, the larger figure rounded up. At 1024, 512, 384, and 256:
+/// 1.81, 0.51, 0.31, and 0.16 GiB for fast, 2.80, 0.74, 0.49, and 0.27
+/// for balanced. The best tier's are [`denoise_needs`]'s.
+const BAYER_PEAKS: [(&str, [u64; 4]); 2] = [("fast", [19, 6, 4, 2]), ("balanced", [29, 8, 5, 3])];
+
 /// The card's free memory the learned denoiser `model`'s run at `tile`
-/// needs, loaded: an X-Trans tier's own ([`XTRANS_PEAKS`]), any other
-/// the Bayer tiers' table ([`denoise_needs`]).
+/// needs, loaded: its tier's own, by the mosaic it takes
+/// ([`XTRANS_PEAKS`], [`BAYER_PEAKS`]), else the Bayer best's
+/// ([`denoise_needs`]).
 pub fn denoise_needs_of(model: &Model, tile: usize) -> u64 {
+    let tiers: &[(&str, [u64; 4])] = if greycard_ai::takes_xtrans(model) {
+        &XTRANS_PEAKS
+    } else {
+        &BAYER_PEAKS
+    };
     let peaks = greycard_ai::tier_of(model)
-        .filter(|_| greycard_ai::takes_xtrans(model))
-        .and_then(|t| XTRANS_PEAKS.iter().find(|(n, _)| *n == t))
+        .and_then(|t| tiers.iter().find(|(n, _)| *n == t))
         .map(|(_, p)| p);
     let Some(peaks) = peaks else {
         return denoise_needs(tile);
@@ -379,7 +396,7 @@ pub fn denoise_needs_of(model: &Model, tile: usize) -> u64 {
 }
 
 /// The card's free memory the learned denoiser's run at `tile` needs,
-/// loaded: the Bayer tiers', by the best's peaks.
+/// loaded: the Bayer best's, which is past the other Bayer tiers'.
 pub fn denoise_needs(tile: usize) -> u64 {
     let peak = if tile <= 256 {
         DENOISE_PEAK_256
@@ -395,9 +412,35 @@ pub fn denoise_needs(tile: usize) -> u64 {
     peak - DENOISE_WEIGHTS + CARD_MARGIN
 }
 
+/// The card's free memory the learned denoiser `model` needs to be
+/// loaded, `whole` the tile it warms up on whole
+/// ([`greycard_ai::denoise::card_warm_up`]), a run's room then.
+pub(super) fn denoise_load_needs(model: &Model, whole: Option<usize>) -> u64 {
+    match whole {
+        Some(tile) => denoise_needs_of(model, tile) + DENOISE_WEIGHTS,
+        None => DENOISE_LOAD + CARD_MARGIN,
+    }
+}
+
 /// The card's free memory a learned mask's model needs.
 pub fn mask_needs(model: MaskModel) -> u64 {
     mask_peak(model) + CARD_MARGIN
+}
+
+/// What a run of the Depth model adds to a session held whose largest
+/// input was smaller: at most 0.57 GiB (504 square after 504 by 14).
+/// Measured as [`mask_peak`]'s figures are, on one card, so asked with
+/// 0.2 over: short of it a frame takes a second on the CPU.
+const DEPTH_GROWS: u64 = 8 * TENTH_GIB;
+
+/// The card's free memory a run of the Depth model on an input of
+/// `input` pixels adds to its session held there, `largest` the pixels
+/// of the largest it has run. One no larger adds nothing, in any order,
+/// the provider keeping the largest input's buffers, and ran with 51 MiB
+/// free. Asked without the whole [`CARD_MARGIN`], as a removal running
+/// asks ([`load_asks`]): the load asked for that.
+pub(super) fn depth_adds(largest: usize, input: usize) -> u64 {
+    if input > largest { DEPTH_GROWS } else { 0 }
 }
 
 /// Who holds the memory a run is short of, as its refusal says it

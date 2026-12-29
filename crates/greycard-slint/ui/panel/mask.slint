@@ -43,7 +43,9 @@ component Finding inherits Rectangle {
         stroke: Theme.accent;
         stroke-width: 1.5px;
         stroke-line-cap: round;
-        commands: "M " + root.start-x + " " + root.start-y + " A 8 8 0 0 1 " + root.end-x + " " + root.end-y;
+        // Elements, as the jobs' ring: no number goes through a string.
+        MoveTo { x: root.start-x; y: root.start-y; }
+        ArcTo { x: root.end-x; y: root.end-y; radius-x: 8; radius-y: 8; large-arc: false; sweep: true; }
     }
 }
 
@@ -73,6 +75,8 @@ export component AdjustmentsList inherits Section {
     callback lit-changed();
     changed adjustment-names => { root.mask-lit = -1; root.lit-changed(); }
     callback new-mask();
+    in property <bool> has-frame;
+    callback quick-brush(string);
     callback delete-adjustment();
     in property <bool> ctrl-click-menu;
     // Whether the mask clipboard holds a mask, which the menu then
@@ -373,11 +377,70 @@ export component AdjustmentsList inherits Section {
     }
     // A little air between the masks and the button that adds one.
     Rectangle { height: Theme.space-1; }
-    new-mask-button := PanelButton {
-        // Masks list: the button that adds a mask, after its plus
-        text: @tr("Mask");
-        icon: @image-url("../icons/plus.svg");
-        clicked => { root.new-mask(); }
+    HorizontalLayout {
+        spacing: Theme.space-2;
+        new-mask-button := PanelButton {
+            // Masks list: the button that adds a mask, after its plus
+            text: @tr("Mask");
+            icon: @image-url("../icons/plus.svg");
+            clicked => { root.new-mask(); }
+        }
+        quick-brush-button := PanelButton {
+            text: @tr("Quick Brush");
+            icon: @image-url("../icons/plus.svg");
+            enabled: root.has-frame;
+            clicked => { quick-brush-menu.open(0, self.height); }
+            quick-brush-menu := PopMenu {
+                PopItem {
+                    text: @tr("Exposure (-)");
+                    activated => { root.quick-brush("exposure-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Exposure (+)");
+                    activated => { root.quick-brush("exposure-plus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Highlights (-)");
+                    activated => { root.quick-brush("highlights-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Highlights (+)");
+                    activated => { root.quick-brush("highlights-plus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Midtones (-)");
+                    activated => { root.quick-brush("midtones-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Midtones (+)");
+                    activated => { root.quick-brush("midtones-plus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Shadows (-)");
+                    activated => { root.quick-brush("shadows-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Shadows (+)");
+                    activated => { root.quick-brush("shadows-plus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Saturation (-)");
+                    activated => { root.quick-brush("saturation-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Saturation (+)");
+                    activated => { root.quick-brush("saturation-plus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Clarity (-)");
+                    activated => { root.quick-brush("clarity-minus"); root.menu-done(); }
+                }
+                PopItem {
+                    text: @tr("Clarity (+)");
+                    activated => { root.quick-brush("clarity-plus"); root.menu-done(); }
+                }
+            }
+        }
     }
 }
 
@@ -1345,6 +1408,14 @@ export component AdjustmentsSection inherits Section {
                             icon: @image-url("../icons/layers.svg");
                             clicked => { root.add-shape("Depth", root.shape-mode); }
                         }
+                    }
+                    // The picture edge to edge, to take the other shapes
+                    // from or to work on as it is.
+                    shape-fill-frame := PanelButton {
+                        // Add a shape: a mask over all of the picture
+                        text: @tr("Fill frame");
+                        icon: @image-url("../icons/mask-fill-frame.svg");
+                        clicked => { root.add-shape("Fill frame", root.shape-mode); }
                     }
                 }
             }

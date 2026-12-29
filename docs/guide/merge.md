@@ -67,8 +67,9 @@ stitched into one wide frame.
   moved, or something close to the lens, comes from one frame rather
   than twice. Turning the camera about the lens itself, on a tripod's
   panorama head, leaves the least to hide.
-- The result is cropped to the largest rectangle the frames cover, and
-  is held to 100 megapixels for now.
+- The result is cropped to the largest rectangle the frames cover. Its
+  size is limited by the memory free at the merge: 250 megapixels from a
+  100 megapixel camera take about 11 GB. The most is 500 megapixels.
 - The merge is a float DNG beside the first frame, named after it:
   `IMG_0001-pano.dng`, numbered when the name is taken, and on top of a
   stack with its frames, as a merge to HDR is. It is seen from the frame

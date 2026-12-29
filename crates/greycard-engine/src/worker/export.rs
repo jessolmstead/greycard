@@ -112,6 +112,8 @@ pub(super) struct Written {
     pub settings: greycard_render::export::Settings,
     pub source: Option<PathBuf>,
     pub metadata: Option<Arc<greycard_core::decode::RawMetadata>>,
+    /// The body as the camera wrote it (`Shot::camera`).
+    pub camera: Option<greycard_core::raw::CameraTags>,
     pub time_shift: i64,
     pub said: greycard_render::export::Rights,
 }
@@ -153,27 +155,32 @@ impl Unwritten {
             greycard_render::export::Pixels::Eight(p) => p.len() as u64,
             greycard_render::export::Pixels::Sixteen(p) => 2 * p.len() as u64,
         };
-        let settings = &self.written.settings;
-        let packet = settings.metadata != greycard_render::export::Metadata::None;
-        pixels.saturating_add(encoded_reckoning(settings.format, pixels, packet))
+        pixels.saturating_add(encoded_reckoning(&self.written.settings, pixels))
     }
 }
 
 /// What an encode of `pixels` bytes holds in memory beside them, at
-/// most, in `format`, `packet` when the file carries metadata
-/// ([`greycard_render::export::write`]): a TIFF and a WebP (lossless
-/// here) as large as the pixels; a PNG as large, compressed or not, and
-/// a JPEG half as large at the most, each twice over when its XMP packet
-/// is put in, which copies the file.
-pub(super) fn encoded_reckoning(
-    format: greycard_render::export::Format,
-    pixels: u64,
-    packet: bool,
-) -> u64 {
-    use greycard_render::export::Format;
-    let copies = if packet { 2 } else { 1 };
-    match format {
+/// most, under `settings` ([`greycard_render::export::write`]): a TIFF
+/// and a WebP (lossless here) as large as the pixels; a PNG as large,
+/// compressed or not, and a JPEG half as large at the most, each twice
+/// over when its XMP packet is put in, which copies the file. A JPEG XL
+/// is its encoder's own working, measured over 24, 45, and 102 MP with
+/// jixel 0.5.17: 12.1 times the pixels at most when lossless. When lossy,
+/// 4.2 in a space it can name and 6.3 under a profile, and 14.6 in a grey
+/// space, whose one channel it codes as three.
+pub(super) fn encoded_reckoning(settings: &greycard_render::export::Settings, pixels: u64) -> u64 {
+    use greycard_render::export::{Format, Metadata, jxl};
+    let copies = if settings.metadata != Metadata::None {
+        2
+    } else {
+        1
+    };
+    match settings.format {
         Format::Tiff | Format::Tiff8 | Format::WebP => pixels,
+        Format::JpegXl if settings.quality >= jxl::LOSSLESS_QUALITY => pixels.saturating_mul(13),
+        Format::JpegXl if settings.space.is_grey() => pixels.saturating_mul(15),
+        Format::JpegXl if jxl::is_named(&settings.space) => pixels.saturating_mul(5),
+        Format::JpegXl => pixels.saturating_mul(7),
         Format::Png => pixels.saturating_mul(copies),
         Format::Jpeg => (pixels / 2).saturating_mul(copies),
     }
@@ -235,6 +242,7 @@ pub(super) fn export_other(
     ai.forget(Some(frame.source.clone()));
     let lens_words = lens_left_out(&input, &edit, lenses);
     let lens = lens_named(&input, &edit, lenses);
+    let camera = input.identity().2.camera.clone();
     let developed = crate::memory::pixels(&input.walked().facts(frame.turn % 4));
     // A set frame is no develop of the window's: its fills are said
     // under the generation no develop has.
@@ -260,6 +268,7 @@ pub(super) fn export_other(
             settings: settings.clone(),
             source: Some(frame.source.clone()),
             metadata: Some(Arc::new(metadata)),
+            camera,
             time_shift: frame.time_shift,
             said: (*frame.said).clone(),
         },
@@ -467,12 +476,48 @@ pub(super) fn walk_for_export(
             started.elapsed().as_secs_f64()
         )
     );
+    fill_edges(&image, edit, &mut finish, models, &mut left_out)?;
     Ok((image, finish, left_out))
+}
+
+/// What `edit`'s crop leaves empty past the edge of the developed
+/// `image` filled, where it asks for that, for the finish to read:
+/// refused, it is written black, as it is with the fill off, and said
+/// among what was left out.
+pub(super) fn fill_edges(
+    image: &WorkingImage,
+    edit: &Edit,
+    finish: &mut crate::finish::FinishInput,
+    models: &mut WorkerModels<'_>,
+    left_out: &mut Vec<String>,
+) -> Result<(), String> {
+    use greycard_render::edges::Reach;
+    let why = match Reach::of(&edit.geometry, image.width, image.height, finish.camera) {
+        Ok(None) => return Ok(()),
+        Err(e) => e.to_string(),
+        Ok(Some(reach)) => {
+            let stop = models.stop.clone();
+            let wanted = Arc::new(move || !stop.is_stopped());
+            match models.ai.edges(image, reach, wanted) {
+                Ok(edges) => {
+                    finish.edges = Some(Arc::new(edges));
+                    return Ok(());
+                }
+                Err(crate::ai::NoFill::GivenUp) => {
+                    unless_stopped(&models.stop)?;
+                    crate::ai::no_edges_words(&crate::ai::NoFill::GivenUp)
+                }
+                Err(why) => crate::ai::no_edges_words(&why),
+            }
+        }
+    };
+    left_out.push(format!("the corners: {why}; written black"));
+    Ok(())
 }
 
 /// The file of `rendered`, finished under `edit`, as `written` says:
 /// the source's EXIF with its capture times moved by the frame's time
-/// shift and `lens` named where the source names none (and, still
+/// shift, the body named as the camera wrote it, and `lens` named where the source names none (and, still
 /// none, named from its lens specification), and its name
 /// and edit as where it came from.
 fn encode_rendered(
@@ -483,6 +528,7 @@ fn encode_rendered(
 ) -> Result<Vec<u8>, String> {
     let shifted = written.metadata.as_deref().map(|m| {
         let mut m = greycard_core::exif::with_capture_shifted(m, written.time_shift);
+        greycard_core::exif::name_camera(&mut m, written.camera.as_ref());
         if let Some(lens) = &lens {
             greycard_core::exif::name_lens(&mut m, lens);
         }
@@ -499,7 +545,9 @@ fn encode_rendered(
             .as_deref()
             .and_then(|s| s.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
-        edit: Some(edit.to_json()),
+        // As the fingerprint takes it: which Quick Brush made a mask,
+        // and what its next stroke is set to, made none of the picture.
+        edit: Some(edit.without_quick_brushes().to_json()),
         said: written.said.clone(),
         focal_length_35mm,
     };
@@ -542,6 +590,7 @@ mod tests {
                 },
                 source: None,
                 metadata: None,
+                camera: None,
                 time_shift: 0,
                 said: Default::default(),
             },
@@ -576,6 +625,40 @@ mod tests {
             unwritten(Format::WebP, Metadata::All, eight()).held(),
             2 * 15_000
         );
+        // A JPEG XL by its encoder's working, far more when lossless.
+        let mut jxl = unwritten(
+            Format::JpegXl,
+            Metadata::All,
+            Pixels::Sixteen(vec![0; 15_000]),
+        );
+        assert_eq!(jxl.held(), 6 * 30_000);
+        jxl.written.settings.quality = 100;
+        assert_eq!(jxl.held(), 14 * 30_000);
+    }
+
+    /// A lossy JPEG XL is reckoned by its space: more under a profile
+    /// than in a space the encoder can name, and most for its pixels in
+    /// a grey one.
+    #[test]
+    fn a_lossy_jpeg_xl_is_reckoned_by_its_space() {
+        use greycard_render::export::{Format, Settings, Space};
+        let reckoned = |space: Space| {
+            let settings = Settings {
+                format: Format::JpegXl,
+                space: space.into(),
+                ..Settings::default()
+            };
+            encoded_reckoning(&settings, 1000)
+        };
+        for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+            assert_eq!(reckoned(space), 5000, "{space:?}");
+        }
+        for space in [Space::AdobeRgb, Space::ProPhotoRgb] {
+            assert_eq!(reckoned(space), 7000, "{space:?}");
+        }
+        for space in Space::GREY {
+            assert_eq!(reckoned(space), 15_000, "{space:?}");
+        }
     }
 
     /// An export of a source naming no lens carries the lens picked;
@@ -609,6 +692,7 @@ mod tests {
                     settings: settings.clone(),
                     source: None,
                     metadata: Some(Arc::new(metadata)),
+                    camera: None,
                     time_shift: 0,
                     said: Default::default(),
                 },
@@ -630,6 +714,94 @@ mod tests {
             written(Some("Own 50mm"), "own.jpg"),
             (None, Some("Own 50mm".into()))
         );
+        crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// An export names the body as the camera wrote it, in every format
+    /// that carries EXIF, where the metadata has the decoder's tidied
+    /// names; a source with no names of its own beside the metadata's,
+    /// a picture, exports the metadata's as they are.
+    #[test]
+    fn an_export_names_the_body_as_the_camera_wrote_it() {
+        use greycard_core::raw::CameraTags;
+        use greycard_render::export::{Format, Pixels, Rendered, Settings};
+        let dir = std::env::temp_dir().join(format!("greycard-body-named-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let encoded = |format: Format, tidied: (&str, &str), camera: Option<CameraTags>| {
+            let pixels = if matches!(format, Format::Tiff | Format::JpegXl) {
+                Pixels::Sixteen(vec![128; 192])
+            } else {
+                Pixels::Eight(vec![128; 192])
+            };
+            encode_rendered(
+                &Rendered {
+                    width: 8,
+                    height: 8,
+                    pixels,
+                    picture: None,
+                },
+                &Edit::default(),
+                &Written {
+                    settings: Settings {
+                        format,
+                        ..Settings::default()
+                    },
+                    source: None,
+                    metadata: Some(Arc::new(greycard_core::decode::RawMetadata {
+                        make: tidied.0.into(),
+                        model: tidied.1.into(),
+                        ..Default::default()
+                    })),
+                    camera,
+                    time_shift: 0,
+                    said: Default::default(),
+                },
+                None,
+            )
+            .unwrap()
+        };
+        let exported = |format: Format, tidied: (&str, &str), camera: Option<CameraTags>| {
+            let bytes = encoded(format, tidied, camera);
+            let path = dir.join(format!("body.{}", format.extension()));
+            std::fs::write(&path, bytes).unwrap();
+            let back = greycard_core::picture::decode_picture_path(&path).unwrap();
+            assert_eq!(back.shot.camera, None, "a picture's names are its own");
+            (back.make, back.model)
+        };
+        for format in [
+            Format::Jpeg,
+            Format::Tiff,
+            Format::Tiff8,
+            Format::Png,
+            Format::JpegXl,
+        ] {
+            for (tidied, own) in [
+                (
+                    ("Pentax", "KP"),
+                    ("RICOH IMAGING COMPANY, LTD.", "PENTAX KP"),
+                ),
+                (("Nikon", "Z 8"), ("NIKON CORPORATION", "NIKON Z 8")),
+                (("Canon", "EOS R6 Mark II"), ("Canon", "Canon EOS R6m2")),
+            ] {
+                let got = exported(format, tidied, CameraTags::new(own.0, own.1));
+                assert_eq!(got, (own.0.into(), own.1.into()), "{format:?}");
+            }
+            let picture = ("Apple", "iPhone 15 Pro");
+            assert_eq!(
+                exported(format, picture, None),
+                (picture.0.into(), picture.1.into()),
+                "{format:?}"
+            );
+        }
+        // We read no WebP: its EXIF chunk's text, as TIFF ends one.
+        let webp = encoded(
+            Format::WebP,
+            ("Nikon", "Z 8"),
+            CameraTags::new("NIKON CORPORATION", "NIKON Z 8"),
+        );
+        let holds = |text: &[u8]| webp.windows(text.len()).any(|w| w == text);
+        assert!(holds(b"NIKON CORPORATION\0") && holds(b"NIKON Z 8\0"));
+        assert!(!holds(b"Nikon\0"));
         crate::testing::remove_dir_retry(&dir);
     }
 }

@@ -1306,6 +1306,7 @@ fn an_import_under_a_root_with_no_watcher_has_its_frames_indexed() {
         subfolder: "{folder}".into(),
         name: "{name}".into(),
         preset: None,
+        fresh: Default::default(),
         backup: None,
         library: None,
         verify: false,
@@ -1378,7 +1379,7 @@ fn a_folder_added_under_a_root_is_walked_again() {
     add(&state, &app, &worker, &day);
     land_sent(&state, &app, &worker);
     settle(&state, &app, &worker, &rx);
-    recount(&mut state.borrow_mut());
+    recount(&mut state.borrow_mut(), &app);
     assert_eq!(state.borrow().views.library.counts, [2], "offline");
     state.borrow_mut().views.library.offline.clear();
     add(&state, &app, &worker, &day);
@@ -1389,7 +1390,7 @@ fn a_folder_added_under_a_root_is_walked_again() {
     );
     land_sent(&state, &app, &worker);
     settle(&state, &app, &worker, &rx);
-    recount(&mut state.borrow_mut());
+    recount(&mut state.borrow_mut(), &app);
     assert_eq!(state.borrow().views.library.counts, [3]);
     assert_eq!(
         state.borrow().views.library.roots.list(),
@@ -1518,6 +1519,7 @@ fn an_imports_folder_left_mid_pass_has_its_frames_indexed() {
         subfolder: "{folder}".into(),
         name: "{name}".into(),
         preset: None,
+        fresh: Default::default(),
         backup: None,
         library: None,
         verify: false,

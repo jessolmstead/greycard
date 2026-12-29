@@ -221,6 +221,10 @@ pub struct Load {
 /// the removal there, [`Error::Short`], with the graph not loaded.
 pub type Ask<'a> = dyn FnMut(Load) -> std::result::Result<(), String> + 'a;
 
+/// Asked between the UNet calls of a removal: a yes ends it in
+/// [`Error::Stopped`] ([`Remove::stop_when`]).
+pub type StopWhen = Box<dyn Fn() -> bool + Send>;
+
 /// How the three sessions share the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Memory {
@@ -1784,6 +1788,19 @@ fn unet_slot() -> &'static held::Slot<Loaded> {
     &UNET
 }
 
+/// `run` while a UNet is being opened ([`prepare`]), in a slot of this
+/// thread's own; none is opened: for a test of what is let go beside it.
+#[cfg(any(test, feature = "testing"))]
+pub fn while_unet_opens_by_test(run: impl FnOnce()) {
+    let slot: &'static held::Slot<Loaded> = Box::leak(Box::new(held::Slot::new()));
+    let before = UNET_BY_TEST.replace(Some(slot));
+    let _ = slot.prepare(std::path::Path::new("unet"), || {
+        run();
+        Err::<Loaded, ()>(())
+    });
+    UNET_BY_TEST.set(before);
+}
+
 /// The side the UNet is opened at ahead of a removal ([`prepare`]),
 /// before its window is known: the larger, which every window past it
 /// is also taken down to.
@@ -1858,6 +1875,10 @@ fn ahead_in<T, E>(
     })
 }
 
+/// How long [`prepare`] waits for a denoise run ahead to stop: a tile or
+/// two on a slow card.
+const AHEAD_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The UNet a removal by `steps` will run, opened now on a thread of
 /// its own and held for it, so its load, tens of seconds on a Mac's
 /// WebGPU, overlaps the drawing of the hole: for the moment a Fill
@@ -1890,6 +1911,11 @@ pub fn prepare(store: &Store, steps: Steps) {
                     policy.why
                 );
                 return;
+            }
+            // The next frame's denoise, which nobody asked for, off the
+            // card first.
+            if !runtime::HELD.ahead_gives_way(AHEAD_WAIT) {
+                log::info!("remove: a denoise ahead still runs as the UNet is opened");
             }
             // Not opened on a card without the room for its weights:
             // the removal itself is checked again before it begins.
@@ -1977,6 +2003,8 @@ pub struct Remove {
     /// The sampler, side, and way the last removal ran by, none before
     /// the first ([`Remove::left_for_other`]).
     ran: Option<(Steps, usize, Way)>,
+    /// What ends a removal part way ([`Remove::stop_when`]).
+    stop: Option<StopWhen>,
     /// What loads the graphs in a test ([`Remove::loading_by_test`]).
     #[cfg(any(test, feature = "testing"))]
     load_by_test: Option<LoadByTest>,
@@ -2063,6 +2091,7 @@ impl Remove {
             ran: None,
             #[cfg(any(test, feature = "testing"))]
             load_by_test: None,
+            stop: None,
         })
     }
 
@@ -2210,6 +2239,7 @@ impl Remove {
             size: MAX,
             ran: None,
             load_by_test: None,
+            stop: None,
         }
     }
 
@@ -2227,6 +2257,13 @@ impl Remove {
     #[cfg(any(test, feature = "testing"))]
     pub fn loads_by_test(&self) -> bool {
         self.load_by_test.is_some()
+    }
+
+    /// The removals from here end part way in [`Error::Stopped`] once
+    /// `stop`, asked before each UNet call and after the last, says so; none
+    /// for removals that run through.
+    pub fn stop_when(&mut self, stop: Option<StopWhen>) {
+        self.stop = stop;
     }
 
     /// The way the next removal runs.
@@ -2798,22 +2835,48 @@ impl Remove {
         };
         let latents: Vec<f32> = image_lat.iter().map(|z| z * SCALE).collect();
         let steps = self.steps;
+        // Out of `self`, which the UNet's run borrows.
+        let stop = self.stop.take();
+        let asked = || stop.as_ref().is_some_and(|s| s());
         let mut calls = 0;
+        // Each call's seconds, and the card's memory after the first,
+        // for the log: a card that reads its weights from the system's
+        // memory is many times slower, and nothing else says so.
+        let mut took: Vec<f64> = Vec::new();
+        let mut card = None;
         let of = steps.calls();
         told(0, of);
         let t = Instant::now();
-        let (x, load) = self.with(Part::Unet, size, ask, |s| {
+        let sampled = self.with(Part::Unet, size, ask, |s| {
             sample(steps, &latents, noise, |input, timestep| {
+                if asked() {
+                    return Err(Error::Stopped);
+                }
                 calls += 1;
                 let mut sample: Vec<f16> = Vec::with_capacity(9 * l * l);
                 sample.extend(input.iter().map(|&v| f16::from_f32(v)));
                 sample.extend_from_slice(&mask16);
                 sample.extend_from_slice(&masked16);
+                let call = Instant::now();
                 let eps = s.unet(l, sample, timestep, &with)?;
+                took.push(call.elapsed().as_secs_f64());
+                if took.len() == 1 {
+                    card = runtime::webgpu_memory_said();
+                }
                 told(calls, of);
                 Ok(eps)
             })
-        })?;
+        });
+        let stopped = asked();
+        self.stop = stop;
+        // Said of a removal stopped or failed part way as well.
+        if !took.is_empty() {
+            log::info!("remove: {}", calls_said(size, of, &took, card.as_deref()));
+        }
+        let (x, load) = sampled?;
+        if stopped {
+            return Err(Error::Stopped);
+        }
         times.loads += load;
         times.steps = t.elapsed().as_secs_f64() - load;
         times.unet_calls = calls;
@@ -2830,6 +2893,19 @@ impl Remove {
     }
 }
 
+/// What the log says of a removal's UNet calls at `size`: how many of
+/// `of` were made, the seconds each `took`, and the `card`'s memory
+/// after the first.
+fn calls_said(size: usize, of: usize, took: &[f64], card: Option<&str>) -> String {
+    let each: Vec<String> = took.iter().map(|s| format!("{s:.2}")).collect();
+    format!(
+        "{} of {of} UNet calls at {size}, seconds each: {}; after the first, {}",
+        took.len(),
+        each.join(" "),
+        card.unwrap_or("the card's memory not known")
+    )
+}
+
 /// The registry's file of that name.
 fn file(name: &str) -> &'static File {
     REMOVE
@@ -2842,6 +2918,20 @@ fn file(name: &str) -> &'static File {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The log's line of a removal's calls has each one's time, the
+    /// first's slower load of its shaders with them.
+    #[test]
+    fn the_log_says_each_unet_calls_time() {
+        assert_eq!(
+            calls_said(1024, 24, &[5.5, 0.414], Some("a card: 1.00 GiB free")),
+            "2 of 24 UNet calls at 1024, seconds each: 5.50 0.41; after the first, a card: 1.00 GiB free"
+        );
+        assert_eq!(
+            calls_said(512, 3, &[0.1], None),
+            "1 of 3 UNet calls at 512, seconds each: 0.10; after the first, the card's memory not known"
+        );
+    }
 
     /// A window is taken down to the side it runs at when past it: at
     /// [`MAX`] however far, at 512 by [`FACTOR`] at most; a side past
@@ -4258,6 +4348,37 @@ mod tests {
         }
         assert_eq!(Steps::Euler25.calls(), 24);
         assert_eq!(Steps::Lcm4.calls(), 3);
+    }
+
+    /// A removal nobody asks for any more ends between its UNet calls,
+    /// in [`Error::Stopped`], its decoder never loaded; one after it,
+    /// told of no stop, runs through.
+    #[test]
+    fn a_removal_told_to_stop_ends_at_the_next_unet_call() {
+        use std::sync::{Arc, Mutex};
+        let image = Rgbf::new(600, 520, vec![0.461; 600 * 520 * 3]);
+        let mut hole = vec![0.0; 600 * 520];
+        hole[260 * 600 + 300] = 1.0;
+        let loads = Arc::new(Mutex::new(Vec::new()));
+        let seen = loads.clone();
+        let mut remove =
+            Remove::for_test(None, true).loading_by_test(Arc::new(move |load: Load| {
+                seen.lock().unwrap().push(load.part);
+                Box::new(())
+            }));
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let made = calls.clone();
+        remove.stop_when(Some(Box::new(move || {
+            made.load(std::sync::atomic::Ordering::SeqCst) >= 3
+        })));
+        let out = remove.remove_window_told(&image, &hole, 1, &mut |n, _| {
+            calls.store(n, std::sync::atomic::Ordering::SeqCst)
+        });
+        assert!(matches!(out, Err(Error::Stopped)), "{:?}", out.map(|_| ()));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert_eq!(*loads.lock().unwrap(), [Part::Encoder, Part::Unet]);
+        remove.stop_when(None);
+        remove.remove_window(&image, &hole, 1).expect("made");
     }
 
     /// Every graph is asked for right before it is loaded, by its part

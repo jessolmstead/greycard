@@ -327,19 +327,14 @@ struct Plan {
 }
 
 impl Plan {
-    fn new(
-        st: &State,
-        raw: &Path,
-        sheet: crate::sheet::Sheet,
-        preset: Option<String>,
-    ) -> Result<Self, String> {
+    fn new(st: &State, sheet: crate::sheet::Sheet, preset: Option<String>) -> Result<Self, String> {
         let settings = sheet.settings();
         if let Some(mark) = &settings.watermark {
             mark.check().map_err(|e| format!("{e:#}"))?;
         }
         settings.space.check().map_err(|e| format!("{e:#}"))?;
         let sub = sheet.subfolder()?;
-        let folder = sub.is_none().then(|| deliver::sheet_folder(st, raw));
+        let folder = deliver::output_folder(st, &sheet);
         Ok(Self {
             sheet,
             preset,
@@ -405,8 +400,9 @@ impl PendingBatch {
                 &stems,
                 plan.folder.as_deref(),
                 plan.sub.as_deref(),
-                plan.sheet.settings().format,
+                &plan.sheet.settings(),
                 policy,
+                &|i| deliver::known(st, &self.frames[i].0, self.frames[i].4.as_ref()),
                 |p| taken.contains_key(&key(p)),
             );
             let name = plan.preset.as_deref().unwrap_or_default();
@@ -524,7 +520,7 @@ fn queue_pressed(
     if state.borrow().work.export_choosing {
         return;
     }
-    let Some((raw, _, frames, _)) = pressed_frames(state, app, pressed, frames) else {
+    let Some((_, _, frames, _)) = pressed_frames(state, app, pressed, frames) else {
         return;
     };
     if frames.is_empty() {
@@ -548,7 +544,7 @@ fn queue_pressed(
     }
     let mut plans = Vec::with_capacity(choices.len());
     for (sheet, preset) in choices {
-        match Plan::new(&st, &raw, sheet, preset.clone()) {
+        match Plan::new(&st, sheet, preset.clone()) {
             Ok(plan) => plans.push(plan),
             Err(why) => {
                 if let Some(name) = preset.filter(|_| checked) {
@@ -561,8 +557,8 @@ fn queue_pressed(
         }
     }
     // Until the user accepts the destination, there must be nothing
-    // in the queue for a retry to duplicate. All non-relative presets
-    // share the current output folder.
+    // in the queue for a retry to duplicate. All presets that go
+    // to a folder share the current output folder.
     if immediate && let Some(folder) = plans.iter().find_map(|plan| plan.folder.clone()) {
         drop(st);
         deliver::with_export_folder(

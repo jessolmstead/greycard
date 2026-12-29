@@ -182,15 +182,42 @@ pub fn same_bytes(a: &Path, b: &Path) -> io::Result<bool> {
 /// 1.8 s in all; any other error, or the hold lasting past the last
 /// try, is returned as the rename gave it.
 pub fn rename_into_place(from: &Path, to: &Path) -> io::Result<()> {
-    #[cfg(windows)]
-    let renamed = retry_held(|| std::fs::rename(from, to), &WAITS, to);
-    #[cfg(not(windows))]
-    let renamed = std::fs::rename(from, to);
+    rename_into_place_while(from, to, || true).map(drop)
+}
+
+/// [`rename_into_place`] while `still` holds, asked before each try: the
+/// process that held `to` may have written it before it let go. False,
+/// and nothing renamed, once it does not.
+pub fn rename_into_place_while(
+    from: &Path,
+    to: &Path,
+    still: impl FnMut() -> bool,
+) -> io::Result<bool> {
+    let renamed = while_still(
+        still,
+        || std::fs::rename(from, to),
+        |op| when_let_go(op, to),
+    );
     // What a look kept of either file, or of their folders' names, is
     // read again after it ([`crate::kept`]).
     crate::kept::forget(from);
     crate::kept::forget(to);
     renamed
+}
+
+/// `op` as `tries` makes it, `still` asked before each try; false once
+/// that says no.
+fn while_still(
+    mut still: impl FnMut() -> bool,
+    mut op: impl FnMut() -> io::Result<()>,
+    tries: impl FnOnce(&mut dyn FnMut() -> io::Result<()>) -> io::Result<()>,
+) -> io::Result<bool> {
+    let mut holds = true;
+    tries(&mut || {
+        holds = still();
+        if holds { op() } else { Ok(()) }
+    })?;
+    Ok(holds)
 }
 
 /// `op`, a rename onto `to`, tried again on Windows while another
@@ -249,6 +276,15 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<&'static str> {
             return Err(e);
         }
     }
+    link_noreplace(from, to)
+}
+
+/// [`rename_noreplace`] where the system has no call for it, or the
+/// volume does not support that call: a hard link under the new name,
+/// refused when the name is taken, and the old name removed. A volume
+/// without hard links gets a check and a rename.
+#[cfg(not(windows))]
+fn link_noreplace(from: &Path, to: &Path) -> io::Result<&'static str> {
     match std::fs::hard_link(from, to) {
         Ok(()) => std::fs::remove_file(from).map(|()| "a hard link and an unlink"),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
@@ -531,6 +567,28 @@ mod tests {
         assert_eq!(tries, 3);
     }
 
+    /// A file held open is asked after again before each try: written by
+    /// its holder and then let go, it is not renamed over.
+    #[test]
+    fn a_file_written_while_it_was_held_is_not_renamed_over() {
+        for written in [true, false] {
+            let (mut asked, mut tries) = (0, 0);
+            let renamed = while_still(
+                || {
+                    asked += 1;
+                    !(written && asked == 3)
+                },
+                || {
+                    tries += 1;
+                    if tries <= 2 { Err(held()) } else { Ok(()) }
+                },
+                |op| retry_held(op, &QUICK, Path::new("x")),
+            );
+            assert_eq!(renamed.unwrap(), !written);
+            assert_eq!((asked, tries), (3, if written { 2 } else { 3 }));
+        }
+    }
+
     #[test]
     fn a_hold_kept_gives_the_last_error_after_the_bound() {
         let mut tries = 0;
@@ -589,6 +647,37 @@ mod tests {
         assert_eq!(std::fs::read(&to).unwrap(), b"new");
         assert!(!from.exists());
         crate::testing::remove_dir_retry(&dir);
+    }
+
+    /// Without the system's own call, a file goes to a free name by a
+    /// hard link, and its old name is gone.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_link_moves_a_file_to_a_free_name() {
+        let dir = crate::testing::Scratch::new("fs-link");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, b"moved").unwrap();
+        assert_eq!(
+            link_noreplace(&from, &to).unwrap(),
+            "a hard link and an unlink"
+        );
+        assert_eq!(std::fs::read(&to).unwrap(), b"moved");
+        assert!(!from.exists());
+    }
+
+    /// Nor does it replace: a name already taken is an error, and both
+    /// files keep their own bytes.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_link_never_replaces_a_file() {
+        let dir = crate::testing::Scratch::new("fs-link-taken");
+        let (from, to) = (dir.join("from"), dir.join("to"));
+        std::fs::write(&from, b"new").unwrap();
+        std::fs::write(&to, b"old").unwrap();
+        let e = link_noreplace(&from, &to).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&from).unwrap(), b"new");
+        assert_eq!(std::fs::read(&to).unwrap(), b"old");
     }
 
     /// A refusal reads as a failed read does, for a window shows it, and

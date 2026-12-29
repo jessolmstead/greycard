@@ -292,6 +292,9 @@ pub struct Adjustment {
     pub enabled: bool,
     pub mask: Mask,
     pub look: Look,
+    /// The named brush associated with this mask, if any.
+    #[serde(rename = "masking_brush", skip_serializing_if = "Option::is_none")]
+    pub quick_brush: Option<crate::brush::QuickBrush>,
     /// Opacity, 0 to 1: how much of the look the mask puts on, the
     /// mask's weight scaled by it after the invert, the feather, and
     /// Refine edge, so half is the look at half strength over the same
@@ -314,6 +317,7 @@ impl Default for Adjustment {
             enabled: true,
             mask: Mask::default(),
             look: Look::default(),
+            quick_brush: None,
             opacity: 1.0,
         }
     }
@@ -421,6 +425,27 @@ impl Edit {
             then,
             lens_then,
         ]
+    }
+
+    /// Whether this is what this build starts a frame at with no default
+    /// preset, but for the learned blend its ISO seeds: a raw's default,
+    /// its lens section on or off, or a picture's.
+    pub(crate) fn is_plain_start(&self) -> bool {
+        [
+            Self::default(),
+            Self::raw_without_lens(),
+            Self::for_picture(),
+        ]
+        .iter()
+        .any(|d| self.develops_but_blend(d))
+    }
+
+    /// [`Edit::develops_as`], the learned denoiser's blend left out: what
+    /// an open seeds from a frame's ISO is no develop.
+    pub fn develops_but_blend(&self, other: &Edit) -> bool {
+        let mut same = self.clone();
+        same.noise.learned_strength = other.noise.learned_strength;
+        same.develops_as(other)
     }
 
     /// `self` as each build started a new edit: at this build's start;
@@ -683,6 +708,7 @@ impl Edit {
         let copy = Adjustment {
             id,
             name: Adjustment::new_name(&source.mask, id),
+            quick_brush: None,
             ..source.clone()
         };
         self.adjustments.insert(i + 1, copy);
@@ -1352,6 +1378,7 @@ mod tests {
             enabled: true,
             mask: mask::Mask::default(),
             look: Look::default(),
+            quick_brush: None,
             opacity: 1.0,
         });
         // One slider moved: the shadows.
@@ -1538,6 +1565,7 @@ mod tests {
                     ..Default::default()
                 },
                 look,
+                quick_brush: None,
                 opacity: 1.0,
             });
         }
@@ -1640,6 +1668,25 @@ mod tests {
         assert_eq!(Edit::from_json(&json).unwrap(), filtered);
         assert_ne!(
             filtered.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
+        // So are its amounts, which at none and at the film's own are
+        // the switches as a file from before them wrote them, key and
+        // all.
+        let mut glowing = filmed.clone();
+        glowing.film.set_halation(1.5);
+        glowing.film.set_grain(0.5);
+        let json = glowing.to_json();
+        assert_eq!(Edit::from_json(&json).unwrap(), glowing);
+        assert_ne!(
+            glowing.develop_key_with(&[], None),
+            filmed.develop_key_with(&[], None)
+        );
+        glowing.film.set_halation(1.0);
+        glowing.film.set_grain(1.0);
+        assert_eq!(glowing.to_json(), filmed.to_json());
+        assert_eq!(
+            glowing.develop_key_with(&[], None),
             filmed.develop_key_with(&[], None)
         );
         // An empty document is the default edit, made under the first
