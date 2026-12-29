@@ -495,6 +495,8 @@ export component Viewport inherits Rectangle {
     in property <string> picture-pill;
     /// Status plate busy meter, excluding develops covered by the Developing pill.
     in property <bool> plate-busy: root.busy;
+    /// The plate's bar slides by the jobs' clock.
+    in property <bool> plate-stepped;
     property <string> plate-words: root.placeholder && root.placeholder-status != "" ? root.placeholder-status : root.status;
     property <bool> plate-up: !root.plate-hidden
         && (root.plate-words != "" || root.plate-busy || root.filling || root.sync-note != "");
@@ -2114,7 +2116,7 @@ export component Viewport inherits Rectangle {
     }
     // The perspective guide: two strokes along lines that
     // should stand up, or lie flat, or four, two of each in
-    // that order. The ones before the last are kept in
+    // any order. The ones before the last are kept in
     // source pixels by Rust and drawn back through the view
     // each frame, so a zoom or a pan between the strokes
     // moves the lines with the picture rather than under it;
@@ -2203,12 +2205,14 @@ export component Viewport inherits Rectangle {
             border-radius: Theme.radius-md;
             background: root.plate-ground;
             hint := Text {
-                // Two points a kept line; four lines are the
-                // uprights, then the levels.
-                text: root.guide-kept.length == 2 || root.guide-kept.length == 6
+                // Two of each for Four lines, in any order.
+                text: root.guide-mode == "Four"
+                    ? (root.guide-kept.length == 0
+                        ? @tr("Drag along two lines that should stand upright and two that should lie flat")
+                        : @tr("Now the next line"))
+                    : root.guide-kept.length != 0
                     ? @tr("Now the second line")
                     : root.guide-mode == "Vertical"
-                            || (root.guide-mode == "Four" && root.guide-kept.length == 0)
                         ? @tr("Drag along two lines that should stand upright")
                         : @tr("Drag along two lines that should lie flat");
                 color: #ffffff;
@@ -2271,6 +2275,7 @@ export component Viewport inherits Rectangle {
             height: 3px;
             ground: Theme.over-track;
             sliding: true;
+            stepped: root.plate-stepped;
             slide-share: 0.4;
         }
         // The fill's bar, the camera match's: filled to the steps made.

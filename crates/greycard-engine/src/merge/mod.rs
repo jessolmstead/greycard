@@ -1017,7 +1017,7 @@ pub fn hdr_of(
         write_merged_dng(
             &mut writer,
             &ref_frame,
-            &image,
+            image,
             r.gains,
             &dng,
             &Merged {
@@ -1319,6 +1319,7 @@ pub fn again(
                 lenses: None,
                 kernel: laid.kernel,
                 geometry: Some(laid),
+                memory: None,
             },
             models,
             progress,
@@ -1711,6 +1712,27 @@ impl Models for DenoiseModels {
         Ok(rgb)
     }
 
+    /// Loaded to be asked: what is offered is not always what a load
+    /// settles on, and the first frame's walk is about to load it. One
+    /// that will not load runs nowhere.
+    fn denoiser_memory(
+        &mut self,
+        model: &'static greycard_ai::Model,
+    ) -> crate::walk::DenoiserMemory {
+        use crate::walk::DenoiserMemory::{Card, Process, Shared};
+        let Ok(denoiser) = self.ai.denoiser(model) else {
+            return Card;
+        };
+        let (provider, tile) = (denoiser.provider(), denoiser.tiling().tile);
+        if provider == greycard_ai::Provider::Cpu {
+            Process
+        } else if crate::ai::has_its_own_memory(provider) {
+            Card
+        } else {
+            Shared(crate::ai::denoise_needs_of(model, tile))
+        }
+    }
+
     fn fill(
         &mut self,
         _: &greycard_edit::retouch::Patch,
@@ -1756,6 +1778,54 @@ mod tests {
 
     const W: usize = 256;
     const H: usize = 160;
+
+    /// A merge's models say where their denoiser settled once loaded, not
+    /// where it was offered, and nowhere for one that is not there.
+    #[test]
+    fn a_merges_denoiser_says_whose_memory_it_works_in() {
+        if let Err(why) = greycard_ai::runtime::status() {
+            return greycard_ai::runtime::absent_in_test(why);
+        }
+        use crate::walk::DenoiserMemory::{Card, Process, Shared};
+        use greycard_ai::Provider::{CoreMl, Cpu, Npu, WebGpu};
+        let on = |provider, unified| {
+            crate::ai::set_test_unified(Some(unified));
+            let mut models = DenoiseModels::new();
+            models.ai.denoiser_by_test = Some(Arc::new(move || {
+                let path = concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../greycard-ai/tests/fixtures/replicate.onnx"
+                );
+                let cpu = [greycard_ai::Provider::Cpu];
+                let mut d = greycard_ai::Denoiser::load(path.as_ref(), &cpu).unwrap();
+                d.say_on(provider);
+                d
+            }));
+            let tile = models.ai.denoiser(&greycard_ai::DENOISE_FAST).unwrap();
+            let needs = crate::ai::denoise_needs_of(&greycard_ai::DENOISE_FAST, tile.tiling().tile);
+            (
+                models.denoiser_memory(&greycard_ai::DENOISE_FAST),
+                Shared(needs),
+            )
+        };
+        assert_eq!(on(Cpu, false).0, Process);
+        assert_eq!(on(Cpu, true).0, Process);
+        if !cfg!(target_os = "macos") {
+            assert_eq!(on(WebGpu, false).0, Card);
+        }
+        for (provider, unified) in [(WebGpu, true), (CoreMl, false), (Npu, false)] {
+            let (said, shared) = on(provider, unified);
+            assert_eq!(said, shared, "{provider:?}");
+        }
+        crate::ai::set_test_unified(None);
+        let mut none = DenoiseModels::new();
+        let dir = crate::testing::scratch_dir("merge-no-denoiser");
+        none.ai = crate::ai::Ai::for_test(
+            greycard_ai::Store::at(dir.join("models")),
+            vec![greycard_ai::Provider::Cpu],
+        );
+        assert_eq!(none.denoiser_memory(&greycard_ai::DENOISE_FAST), Card);
+    }
 
     /// A merge's file starts with the reference's edit less what a file
     /// with no mosaic cannot run: the learned denoiser and the
@@ -2707,7 +2777,7 @@ mod tests {
         write_merged_dng(
             std::io::BufWriter::new(std::fs::File::create(&out).unwrap()),
             &raw,
-            &image,
+            image,
             [2.0, 1.0, 1.5],
             &LinearDngOptions {
                 headroom: Some(2.0),

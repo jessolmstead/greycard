@@ -975,6 +975,11 @@ msgstr "Dodaj, importuj lub zapisz"
 msgid "Reset"
 msgstr "Resetuj"
 
+#. Spoken by a screen reader: a thumbnail's badge
+#: crates/greycard-slint/ui/kit/segmented.slint
+msgid "Edited"
+msgstr "Edytowane"
+
 #. Spoken by a screen reader: the typed value of the slider named {}
 #: crates/greycard-slint/ui/kit/slider.slint
 msgid "{} value"
@@ -1463,9 +1468,13 @@ msgstr "Poza krawędź"
 # draft
 #. Crop section: the Past the edge switch's hover text
 #: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid ""
+#| "Lets the crop reach past the picture after a rotation or a perspective. "
+#| "What the picture does not cover is exported black."
 msgid ""
 "Lets the crop reach past the picture after a rotation or a perspective. What "
-"the picture does not cover is exported black."
+"the picture does not cover is exported black, unless Fill the corners is on."
 msgstr ""
 "Pozwala kadrowi wyjść poza obraz po obrocie lub korekcie perspektywy. To, "
 "czego obraz nie pokrywa, jest eksportowane na czarno."
@@ -1626,6 +1635,16 @@ msgstr "Punktowa"
 msgid "Channel"
 msgstr "Kanał"
 
+#. Parametric curve: the slider for the dark tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Darks"
+msgstr "Ciemne tony"
+
+#. Parametric curve: the slider for the light tones
+#: crates/greycard-slint/ui/panel/curve.slint
+msgid "Lights"
+msgstr "Jasne tony"
+
 #. Curves: the input axis of the point under the pointer
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "In"
@@ -1643,16 +1662,6 @@ msgstr "Wyjście"
 #: crates/greycard-slint/ui/panel/curve.slint
 msgid "Point out"
 msgstr "Wyjście punktu"
-
-#. Parametric curve: the slider for the light tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Lights"
-msgstr "Jasne tony"
-
-#. Parametric curve: the slider for the dark tones
-#: crates/greycard-slint/ui/panel/curve.slint
-msgid "Darks"
-msgstr "Ciemne tony"
 
 #: crates/greycard-slint/ui/panel/delete-sheet.slint
 msgid "Delete permanently"
@@ -1874,6 +1883,10 @@ msgid "None: directly to output folder"
 msgstr "Brak: prosto do folderu wyjściowego"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Saved in {} in the Output folder."
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Saved in {} beside each original."
 msgstr "Zapisywane w folderze {} obok każdego oryginału."
 
@@ -1984,6 +1997,12 @@ msgstr "Dodawana poza obrazem."
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Output folder"
 msgstr "Folder wyjściowy"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid " beside each original"
+msgid "Beside each original"
+msgstr " obok każdego oryginału"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -3284,6 +3303,30 @@ msgstr "Pędzel"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 #, fuzzy
+#| msgid "Exposure"
+msgid "Exposure (-)"
+msgstr "Ekspozycja"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Exposure"
+msgid "Exposure (+)"
+msgstr "Ekspozycja"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Highlights"
+msgid "Highlights (-)"
+msgstr "Światła"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Highlights"
+msgid "Highlights (+)"
+msgstr "Światła"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
 #| msgid "Midtones"
 msgid "Midtones (-)"
 msgstr "Półcienie"
@@ -3293,6 +3336,42 @@ msgstr "Półcienie"
 #| msgid "Midtones"
 msgid "Midtones (+)"
 msgstr "Półcienie"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Shadows"
+msgid "Shadows (-)"
+msgstr "Cienie"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Shadows"
+msgid "Shadows (+)"
+msgstr "Cienie"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Saturation"
+msgid "Saturation (-)"
+msgstr "Nasycenie"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Saturation"
+msgid "Saturation (+)"
+msgstr "Nasycenie"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Clarity"
+msgid "Clarity (-)"
+msgstr "Klarowność"
+
+#: crates/greycard-slint/ui/panel/mask.slint
+#, fuzzy
+#| msgid "Clarity"
+msgid "Clarity (+)"
+msgstr "Klarowność"
 
 #: crates/greycard-slint/ui/panel/mask.slint
 msgid "MASK"
@@ -3578,9 +3657,41 @@ msgstr "Słowo kluczowe {}"
 msgid "Mixed"
 msgstr "Różne"
 
+# draft
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+#| msgid "Use default"
+msgctxt "metadata fields"
+msgid "Default"
+msgstr "Użyj domyślnego"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgctxt "copyright status"
+msgid "Unknown"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+#| msgid "Copyright"
+msgid "Copyrighted"
+msgstr "Prawa autorskie"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Public domain"
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "METADATA"
 msgstr "METADANE"
+
+#. METADATA section: the menu of which fields the section shows
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Fields"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "No EXIF for this selection."
+msgstr ""
 
 #. and a field there beside its name would run past its edge.
 #: crates/greycard-slint/ui/panel/meta.slint
@@ -3625,13 +3736,6 @@ msgstr "Województwo/stan"
 msgid "Country"
 msgstr "Kraj"
 
-# draft
-#. METADATA section: the read-only line of the frames' GPS position
-#: crates/greycard-slint/ui/panel/meta.slint
-msgctxt "metadata"
-msgid "Position"
-msgstr "Pozycja"
-
 #. METADATA section: the read-only line of the camera's author name
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Author"
@@ -3641,6 +3745,38 @@ msgstr "Autor"
 #: crates/greycard-slint/ui/panel/meta.slint
 msgid "Copyright"
 msgstr "Prawa autorskie"
+
+#. METADATA section: whether the frame is under copyright
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+#| msgid "Copyright"
+msgid "Copyright status"
+msgstr "Prawa autorskie"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Usage terms"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+#, fuzzy
+#| msgid "Copyright"
+msgid "Copyright web page"
+msgstr "Prawa autorskie"
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "E-mail"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/meta.slint
+msgid "Website"
+msgstr ""
+
+# draft
+#. METADATA section: the read-only line of the frames' GPS position
+#: crates/greycard-slint/ui/panel/meta.slint
+msgctxt "metadata"
+msgid "Position"
+msgstr "Pozycja"
 
 # draft
 #: crates/greycard-slint/ui/panel/meta.slint
@@ -4788,6 +4924,19 @@ msgid "All people"
 msgstr "Wszystkie osoby"
 
 #: crates/greycard-slint/ui/panel/viewport.slint
+#, fuzzy
+#| msgid "Drag along two lines that should stand upright"
+msgid ""
+"Drag along two lines that should stand upright and two that should lie flat"
+msgstr "Przeciągnij wzdłuż dwóch linii, które powinny być pionowe"
+
+#: crates/greycard-slint/ui/panel/viewport.slint
+#, fuzzy
+#| msgid "Now the second line"
+msgid "Now the next line"
+msgstr "Teraz druga linia"
+
+#: crates/greycard-slint/ui/panel/viewport.slint
 msgid "Now the second line"
 msgstr "Teraz druga linia"
 
@@ -4886,11 +5035,6 @@ msgstr "Pokazuje podgląd z aparatu"
 #: crates/greycard-slint/ui/widgets/thumb-chrome.slint
 msgid "Updating to show the edit..."
 msgstr "Aktualizowanie, aby pokazać edycję..."
-
-#. Spoken by a screen reader: a thumbnail's badge
-#: crates/greycard-slint/ui/widgets/thumb-chrome.slint
-msgid "Edited"
-msgstr "Edytowane"
 
 # draft
 #. Spoken by a screen reader: a thumbnail's badge
@@ -5020,7 +5164,7 @@ msgstr "Maska {}"
 msgid "Light"
 msgstr "Światło"
 
-#: crates/greycard-ui/src/carry.rs
+#: crates/greycard-ui/src/carry.rs crates/greycard-ui/src/panel/fields.rs
 msgid "White balance"
 msgstr "Balans bieli"
 
@@ -5269,6 +5413,14 @@ msgstr "{}, obok każdego oryginału"
 #: crates/greycard-ui/src/export_menu.rs
 msgid "Full size"
 msgstr "Pełny rozmiar"
+
+# draft
+#. Export menu: subfolder destination inside the folder chosen
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Output folder"
+msgid "{}, in the Output folder"
+msgstr "Folder wyjściowy"
 
 # draft
 #: crates/greycard-ui/src/export_queue.rs
@@ -8161,9 +8313,13 @@ msgstr "prowadnica wymaga dwóch różnych linii"
 # draft
 #. The Four lines guide, past what Angle or Shear can do.
 #: crates/greycard-ui/src/panel/crop.rs
+#, fuzzy
+#| msgid ""
+#| "these lines need more rotation or shear than there is; draw the two "
+#| "upright ones first"
 msgid ""
-"these lines need more rotation or shear than there is; draw the two upright "
-"ones first"
+"these lines need more rotation or shear than there is; draw two upright ones "
+"and two level"
 msgstr ""
 "te linie wymagają większego obrotu lub pochylenia, niż to możliwe; najpierw "
 "narysuj dwie pionowe"
@@ -8174,33 +8330,33 @@ msgstr ""
 msgid "Manual exposure"
 msgstr "Ekspozycja"
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Program"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Aperture priority"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Shutter priority"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Creative program"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 msgid "Action program"
 msgstr ""
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 #, fuzzy
 #| msgid "Portrait"
 msgid "Portrait mode"
 msgstr "Pionowo"
 
-#: crates/greycard-ui/src/panel/cull.rs
+#: crates/greycard-ui/src/panel/cull.rs crates/greycard-ui/src/panel/fields.rs
 #, fuzzy
 #| msgid "Landscape: {e}"
 msgid "Landscape mode"
@@ -8690,6 +8846,22 @@ msgid "Lens blur needs the Depth model"
 msgstr "Rozmycie obiektywu wymaga modelu Głębia"
 
 # draft
+#. Status line: a Fill refused for the system's memory
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+#| msgid "{name} left as it was: the fill model failed"
+msgid "{name} left as it was: not enough memory for the fill"
+msgstr "{name}: bez zmian, model wypełnienia zawiódł"
+
+# draft
+#. Status line: a Fill greycard ended in the making of
+#: crates/greycard-ui/src/panel/deliver.rs
+#, fuzzy
+#| msgid "{name} left as it was: the fill model failed"
+msgid "{name} left as it was: the fill was stopped before it finished"
+msgstr "{name}: bez zmian, model wypełnienia zawiódł"
+
+# draft
 #. Why is the log's.
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "{name} left as it was: the fill model failed"
@@ -8804,10 +8976,6 @@ msgstr "{title}: nadpisać?"
 #: crates/greycard-ui/src/panel/export_menu.rs
 msgid "export canceled"
 msgstr "eksport anulowany"
-
-#: crates/greycard-ui/src/panel/deliver.rs
-msgid " beside each original"
-msgstr " obok każdego oryginału"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 msgid "Export to a folder"
@@ -9073,6 +9241,141 @@ msgstr "kolejka działa; najpierw ją zatrzymaj"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "wyczyszczono kolejkę eksportu ({sets})"
+
+#. METADATA section, EXIF: the flash went off
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Flash"
+msgctxt "flash"
+msgid "Fired"
+msgstr "Lampa błyskowa"
+
+#. METADATA section, EXIF: the flash stayed off
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "{} is not a file"
+msgctxt "flash"
+msgid "Did not fire"
+msgstr "{} nie jest plikiem"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Temperature"
+msgid "Aperture"
+msgstr "Temperatura"
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgid "Shutter speed"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Exposure"
+msgid "Exposure mode"
+msgstr "Ekspozycja"
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgid "Exposure compensation"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Defringe"
+msgid "Metering"
+msgstr "Usuwanie obwódek"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Manual"
+msgctxt "exposure mode"
+msgid "Manual"
+msgstr "Ręczne"
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Average"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Center-weighted"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Spot"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Multi-spot"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Pattern"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+msgctxt "metering"
+msgid "Partial"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Auto"
+msgctxt "white balance"
+msgid "Auto"
+msgstr "Auto"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Daylight"
+msgctxt "white balance"
+msgid "Daylight"
+msgstr "Światło dzienne"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Fluorescent"
+msgctxt "white balance"
+msgid "Fluorescent"
+msgstr "Świetlówka"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Tungsten"
+msgctxt "white balance"
+msgid "Tungsten"
+msgstr "Żarówka"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Flash"
+msgctxt "white balance"
+msgid "Flash"
+msgstr "Lampa błyskowa"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Cloudy"
+msgctxt "white balance"
+msgid "Cloudy"
+msgstr "Pochmurno"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Shade"
+msgctxt "white balance"
+msgid "Shade"
+msgstr "Cień"
+
+#: crates/greycard-ui/src/panel/fields.rs
+#, fuzzy
+#| msgid "Manual"
+msgctxt "white balance"
+msgid "Manual"
+msgstr "Ręczne"
 
 # draft
 #. Film tab: a heading in the film stock menu over the color negative films
@@ -9832,6 +10135,16 @@ msgstr "Brak biblioteki do importu: ta instalacja nie ma folderu danych."
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "reading the catalog..."
 msgstr "odczyt katalogu..."
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is damaged"
+msgstr ""
+
+#. Lightroom import: why the catalog was not read
+#: crates/greycard-ui/src/panel/lightroom.rs
+msgid "this catalog is too large to read"
+msgstr ""
 
 #: crates/greycard-ui/src/panel/lightroom.rs
 msgid "the import failed: {}"
@@ -12164,6 +12477,24 @@ msgid "color mixer"
 msgstr "mikser kolorów"
 
 #: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click something neutral; Esc to finish"
+msgid "Film is off while picking; click something neutral; Esc to finish"
+msgstr "kliknij coś neutralnego; Esc kończy"
+
+#: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid ""
+#| "defringe is off while picking; zoom to 1:1 and click a fringe; Esc to "
+#| "finish"
+msgid ""
+"defringe and Film are off while picking; zoom to 1:1 and click a fringe; Esc "
+"to finish"
+msgstr ""
+"usuwanie obwódek jest wyłączone podczas wybierania; powiększ do 1:1 i "
+"kliknij obwódkę; Esc kończy"
+
+#: crates/greycard-ui/src/panel/viewport.rs
 msgid "click something neutral; Esc to finish"
 msgstr "kliknij coś neutralnego; Esc kończy"
 
@@ -12358,6 +12689,13 @@ msgstr "nic w folderach biblioteki"
 msgid "Nothing indexed under the roots yet; the pass is running"
 msgstr "W folderach głównych nic jeszcze nie zindeksowano; trwa przebieg"
 
+#: crates/greycard-ui/src/roots/listed.rs crates/greycard-ui/src/rows.rs
+msgid "reading {n} frame..."
+msgid_plural "reading {n} frames..."
+msgstr[0] "odczyt {n} zdjęcia..."
+msgstr[1] "odczyt {n} zdjęć..."
+msgstr[2] "odczyt {n} zdjęć..."
+
 #: crates/greycard-ui/src/roots/look.rs crates/greycard-ui/src/roots/view.rs
 msgid "the library index could not be read: {e}"
 msgstr "nie można odczytać indeksu biblioteki: {e}"
@@ -12463,13 +12801,6 @@ msgstr "otwieranie indeksu biblioteki..."
 #: crates/greycard-ui/src/roots/view.rs
 msgid "that collection is gone"
 msgstr "tej kolekcji już nie ma"
-
-#: crates/greycard-ui/src/roots/view.rs crates/greycard-ui/src/rows.rs
-msgid "reading {n} frame..."
-msgid_plural "reading {n} frames..."
-msgstr[0] "odczyt {n} zdjęcia..."
-msgstr[1] "odczyt {n} zdjęć..."
-msgstr[2] "odczyt {n} zdjęć..."
 
 #: crates/greycard-ui/src/roots/view.rs
 msgid "opening {what}..."
@@ -13090,6 +13421,10 @@ msgid "No keyword {word}"
 msgstr "Bez słowa kluczowego {word}"
 
 #: crates/greycard-ui/src/tags.rs
+msgid "No copyright status"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
 msgid "Capture time {}"
 msgstr "Czas wykonania {}"
 
@@ -13126,6 +13461,67 @@ msgstr "Bez podpisu"
 #: crates/greycard-ui/src/tags.rs
 msgid "Captioned"
 msgstr "Z podpisem"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "Author"
+msgid "No author"
+msgstr "Autor"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "Author"
+msgid "Author set"
+msgstr "Autor"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "Copyright"
+msgid "No copyright"
+msgstr "Prawa autorskie"
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "Copyright"
+msgid "Copyright set"
+msgstr "Prawa autorskie"
+
+#: crates/greycard-ui/src/tags.rs
+msgid "No usage terms"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
+msgid "Usage terms set"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
+msgid "No copyright web page"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
+msgid "Copyright web page set"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "No edit"
+msgid "No e-mail"
+msgstr "Bez edycji"
+
+#: crates/greycard-ui/src/tags.rs
+msgid "E-mail set"
+msgstr ""
+
+#: crates/greycard-ui/src/tags.rs
+msgid "No website"
+msgstr ""
+
+# draft
+#: crates/greycard-ui/src/tags.rs
+#, fuzzy
+#| msgid "Position set"
+msgid "Website set"
+msgstr "Ustawiono pozycję"
 
 # draft
 #. Any of the location's four, set or cleared.

@@ -114,7 +114,7 @@ fn read_beside(raw: &Path) -> Option<Beside> {
                 continue;
             }
         };
-        let Ok(settings) = super::settings_in(&String::from_utf8_lossy(&bytes)) else {
+        let Ok(settings) = super::settings_in(&crate::encoding::text_of(&bytes)) else {
             continue;
         };
         let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
@@ -314,7 +314,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         &Scales::DEFAULT,
         offset,
     );
-    let packet = xmp::read(&String::from_utf8_lossy(&bytes)).ok();
+    let packet = xmp::read(&crate::encoding::text_of(&bytes)).ok();
     let lightroom = packet.as_ref().and_then(xmp::Packet::orientation);
     let mut edit = imported.preset.applied(&starting);
     let stance = stance.as_ref();
@@ -329,7 +329,7 @@ fn take_over(raw: &Path, sidecar: &mut Sidecar, disk: &Meta) -> Option<Taken> {
         None,
         lightroom,
         // A raw's, as its packet says it.
-        transform::focal_for(&String::from_utf8_lossy(&bytes), true),
+        transform::focal_for(&crate::encoding::text_of(&bytes), true),
         sidecar.turn,
     );
     // Settings moved from Lightroom's start that carry nothing here (an
@@ -869,7 +869,7 @@ pub(crate) mod tests {
     fn a_newer_build_s_sidecar_is_not_taken_over() {
         let dir = folder("newer");
         let raw = raw_in(&dir, "IMG_0001.CR3");
-        let newer = r#"{"floors": {"read": 10, "write": 42}, "meta": {"rating": 2}}"#;
+        let newer = r#"{"floors": {"read": 10, "write": 43}, "meta": {"rating": 2}}"#;
         std::fs::write(Sidecar::path_for(&raw), newer).unwrap();
         std::fs::write(xmp::long_path(&raw), PACKET).unwrap();
         let (sidecar, _) = load_sidecar_said(&raw, BESIDE);

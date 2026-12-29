@@ -1246,6 +1246,11 @@ fn the_defringe_dropper_takes_the_pass_off_the_picture() {
     );
     assert!(edit.lens.defringe, "the edit itself is untouched");
 
+    // Nor is a film's print its input: Film is off with it.
+    let mut printed = edit.clone();
+    printed.film.enabled = true;
+    assert!(!edit_to_develop(&app, &printed).film.enabled);
+
     // Another dropper changes nothing about the develop.
     app.set_picking("White".into());
     assert!(edit_to_develop(&app, &edit).lens.defringe);

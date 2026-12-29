@@ -978,7 +978,7 @@ pub mod testing {
         crate::dng::write_merged_dng(
             file,
             &raw,
-            &image,
+            image,
             [2.0, 1.0, 1.5],
             &crate::dng::LinearDngOptions {
                 headroom: Some(2.0),

@@ -115,6 +115,18 @@ the line under it counts the frames read ("Reading picture styles:
 themselves, which on a network share takes a few seconds for a few
 hundred frames. macOS's `._` files beside the raws are passed over.
 
+In **This folder** scope, greycard also picks up Fujifilm JPEGs
+(`.jpg` or `.jpeg`) saved beside `.RAF` files, such as exports from
+Fujifilm X RAW Studio, when their filename matches the raw's stem
+(`DSCH2175.jpg`) or starts with the stem followed by `_`, `-`, a
+space, or `(` (`DSCH2175_CN.jpg`, `DSCH2175(1).jpg`). Each JPEG is
+checked against its raw's embedded JPEG for the same camera,
+timestamp, uncropped aspect ratio, sRGB color space, and base white
+balance; third-party editor exports are skipped. One raw contributes
+at most once to each style or recipe group, so you can export several
+different film simulations or recipes from the same set of raws into
+one folder and fit each of them in a single run.
+
 Each group's result appears as a line when it is done. When the run
 ends, the new looks are in the LOOK section's list. **Fit** then
 stays off and **Close** is highlighted, since fitting the same groups

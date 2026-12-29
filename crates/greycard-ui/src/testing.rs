@@ -114,6 +114,118 @@ pub(crate) fn drawing_backend() {
     });
 }
 
+/// A screen the window is drawn on as winit draws it: at a refresh, when
+/// something shown has changed or what was drawn last is animated. For a
+/// test that counts the drawings; its clock is its own. First on its
+/// thread, ahead of [`window`], which then opens on it.
+pub(crate) struct Screen {
+    window: Rc<Drawn>,
+    now: Rc<std::cell::Cell<std::time::Duration>>,
+    picture: Vec<u8>,
+}
+
+/// The window of a [`Screen`]: it keeps that it was asked to draw, and
+/// draws with the testing backend's software renderer.
+struct Drawn {
+    window: slint::Window,
+    /// The testing backend's own window, for its renderer.
+    with: Rc<dyn slint::platform::WindowAdapter>,
+    asked: std::cell::Cell<bool>,
+}
+
+impl slint::platform::WindowAdapter for Drawn {
+    fn window(&self) -> &slint::Window {
+        &self.window
+    }
+    fn size(&self) -> slint::PhysicalSize {
+        Screen::SIZE
+    }
+    fn renderer(&self) -> &dyn slint::platform::Renderer {
+        self.with.renderer()
+    }
+    fn request_redraw(&self) {
+        self.asked.set(true);
+    }
+}
+
+impl Screen {
+    const SIZE: slint::PhysicalSize = slint::PhysicalSize {
+        width: 1280,
+        height: 800,
+    };
+
+    pub(crate) fn new() -> Screen {
+        struct Backend(Rc<Drawn>, Rc<std::cell::Cell<std::time::Duration>>);
+        impl slint::platform::Platform for Backend {
+            fn create_window_adapter(
+                &self,
+            ) -> Result<Rc<dyn slint::platform::WindowAdapter>, slint::PlatformError> {
+                Ok(self.0.clone())
+            }
+            fn duration_since_start(&self) -> std::time::Duration {
+                self.1.get()
+            }
+        }
+        BACKEND.with(|set| {
+            assert!(
+                !set.replace(true),
+                "a backend is already set on this thread"
+            );
+        });
+        let with = slint::platform::Platform::create_window_adapter(
+            &i_slint_backend_testing::TestingBackend::new(
+                i_slint_backend_testing::TestingBackendOptions {
+                    mock_time: true,
+                    threading: false,
+                    renderer_name: Some("software".into()),
+                },
+            ),
+        )
+        .expect("the software renderer");
+        let window = Rc::new_cyclic(|w: &std::rc::Weak<Drawn>| Drawn {
+            window: slint::Window::new(w.clone()),
+            with,
+            asked: Default::default(),
+        });
+        let now = Rc::new(std::cell::Cell::default());
+        slint::platform::set_platform(Box::new(Backend(window.clone(), now.clone())))
+            .expect("no platform yet on this thread");
+        window.window.dispatch_event(WindowEvent::Resized {
+            size: Self::SIZE.to_logical(1.0),
+        });
+        Screen {
+            window,
+            now,
+            picture: Vec::new(),
+        }
+    }
+
+    /// The screen on by `ms`, refreshed a hundred times a second: how
+    /// many of the refreshes drew the window.
+    pub(crate) fn drawn_over(&mut self, ms: u64) -> usize {
+        let mut drawn = 0;
+        for _ in 0..ms / 10 {
+            self.now
+                .set(self.now.get() + std::time::Duration::from_millis(10));
+            slint::platform::update_timers_and_animations();
+            if self.window.asked.replace(false) {
+                drawn += 1;
+                let shot = self.window.window.take_snapshot().expect("drawn");
+                self.picture = shot.as_bytes().to_vec();
+            }
+            if self.window.window.has_active_animations() {
+                self.window.window.request_redraw();
+            }
+        }
+        drawn
+    }
+
+    /// The window as last drawn.
+    pub(crate) fn picture(&self) -> &[u8] {
+        &self.picture
+    }
+}
+
 /// Enter Cull, or leave it to Develop when already active. From the grid,
 /// switches to Library's Cull loupe just as `cull-asked` does.
 pub(crate) fn cull_toggled(app: &App) {
@@ -954,6 +1066,41 @@ pub(crate) type Bounds = (slint::LogicalPosition, slint::LogicalSize);
 /// The bounds of `element`.
 pub(crate) fn bounds_of(element: &i_slint_backend_testing::ElementHandle) -> Bounds {
     (element.absolute_position(), element.size())
+}
+
+/// The lines of each `Path` whose middle is inside `within`, in the
+/// window's order: where each of its curves starts, in its own pixels,
+/// and last where it ends. Empty for a path Slint can make nothing of,
+/// such as a command string it cannot read.
+pub(crate) fn paths_in(app: &App, within: Bounds) -> Vec<Vec<(f32, f32)>> {
+    use i_slint_core::item_tree::ItemRc;
+    use slint::private_unstable_api::re_exports::{Path, WindowInner};
+    fn walk(item: ItemRc, within: &Bounds, out: &mut Vec<Vec<(f32, f32)>>) {
+        if let Some(path) = item.downcast::<Path>() {
+            let at = item.map_to_window(item.geometry().center());
+            let (from, size) = within;
+            if (from.x..from.x + size.width).contains(&at.x)
+                && (from.y..from.y + size.height).contains(&at.y)
+            {
+                let line = path.as_pin_ref().fitted_path_events(&item);
+                out.push(line.map_or_else(Vec::new, |(_, events)| {
+                    events
+                        .iter()
+                        .map(|e| (e.from().x, e.from().y))
+                        .collect::<Vec<_>>()
+                }));
+            }
+        }
+        let mut child = item.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            walk(c, within, out);
+        }
+    }
+    let mut out = Vec::new();
+    let root = WindowInner::from_pub(app.window()).component();
+    walk(ItemRc::new_root(root), &within, &mut out);
+    out
 }
 
 /// The name drawn under each frame's cell named `name`, in the strip

@@ -532,7 +532,8 @@ pub(crate) fn enter_cull(st: &mut State, app: &App, compare: usize) {
     }
     // Out of Cull drawn developed first: its tab is the one to keep.
     leave_developed(st, app);
-    put_tools_down(st, app);
+    // The frame opens again on the way out: nothing to develop now.
+    let _ = put_tools_down(st, app);
     // Cull draws no develop: the Original's kept pictures go.
     crate::panel::original::forget(st);
     // The view goes off with it, and lets its renderer go.
@@ -779,8 +780,10 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
 
 /// Whatever is in hand put down, as a mode with no tools of its own
 /// is entered: a placing, a retouch, a pick, a guide, the level, the
-/// crop and any drag.
-fn put_tools_down(st: &mut State, app: &App) {
+/// crop and any drag. Whether a develop is due, for a frame that stays
+/// on screen ([`crate::panel::viewport::dropper_down`]).
+#[must_use]
+fn put_tools_down(st: &mut State, app: &App) -> bool {
     st.develop.turn_pressed = None;
     crate::panel::look_preview::end(st, app);
     st.develop.placing = None;
@@ -790,8 +793,7 @@ fn put_tools_down(st: &mut State, app: &App) {
     // What the Fill painted waits, unseen, for its return; the sliders
     // go back to what they now edit.
     crate::panel::retouch::show_patches(st, &st.develop.edit, app);
-    st.develop.picking = None;
-    app.set_picking("".into());
+    let develop = crate::panel::viewport::dropper_down(st, app);
     // The dropper's ask-at-once flag means nothing with no dropper
     // in hand: clear it, so a later develop goes on the timer.
     st.develop.send_now = false;
@@ -806,6 +808,7 @@ fn put_tools_down(st: &mut State, app: &App) {
     crate::panel::crop::turn_dropped(st, app);
     st.develop.mask_drag = None;
     st.develop.patch_drag = None;
+    develop
 }
 
 /// Whether the Loupe is in Cull now, from the camera's JPEG or
@@ -867,7 +870,7 @@ pub(crate) fn enter_developed(st: &mut State, app: &App) {
         return;
     }
     let cropping = app.get_crop_mode();
-    put_tools_down(st, app);
+    let develop = put_tools_down(st, app);
     if cropping {
         // The frame is shown cropped again, fitted.
         st.develop.zoom = 0.0;
@@ -885,6 +888,10 @@ pub(crate) fn enter_developed(st: &mut State, app: &App) {
     app.set_panel_tab(CULL_TAB.into());
     app.set_cull_developed(true);
     set_loupe_cull(st, true);
+    // What a dropper had off comes back on the frame that stays up.
+    if develop {
+        crate::panel::edit::develop_again(st, app);
+    }
     tracing::info!("culling: on, developed");
     app.window().request_redraw();
 }
@@ -4547,7 +4554,7 @@ pub(crate) fn scope_landed(
 /// `thumb_turns` without the state, for a frame with the state's
 /// fields borrowed apart.
 pub(crate) fn thumb_turns_of(
-    sidecars: &[Sidecar],
+    sidecars: &crate::sidecar_list::Sidecars,
     from_row: &[crate::rows::FromRow],
     cells: &[crate::versions::Cell],
     c: usize,
@@ -4594,7 +4601,7 @@ pub(crate) struct Named {
 /// The name of the version cell `c` is, none for the file's own, with
 /// the state's fields borrowed apart.
 pub(crate) fn version_name_of(
-    sidecars: &[Sidecar],
+    sidecars: &crate::sidecar_list::Sidecars,
     cells: &[crate::versions::Cell],
     c: usize,
 ) -> Option<String> {

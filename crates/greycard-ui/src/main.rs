@@ -56,6 +56,7 @@ mod scope;
 mod settings;
 mod shared;
 mod sidebars;
+mod sidecar_list;
 mod sidecars;
 mod software_start;
 #[cfg(test)]
@@ -751,7 +752,7 @@ pub(crate) struct State {
     /// Every file's sidecar: its current edit and history. A frame the
     /// index listed holds a stand-in from its row until something needs
     /// the whole sidecar; see `rows`.
-    pub(crate) sidecars: Vec<Sidecar>,
+    pub(crate) sidecars: sidecar_list::Sidecars,
     /// Whether each file's sidecar was read from disk, and what its
     /// row stands in for while it was not (`rows::FromRow`).
     pub(crate) from_row: Vec<rows::FromRow>,
@@ -810,7 +811,7 @@ impl State {
                 .collect(),
             files,
             current: None,
-            sidecars: vec![Sidecar::default(); count],
+            sidecars: vec![Sidecar::default(); count].into(),
             from_row: vec![rows::FromRow::read(); count],
             camera_match: Default::default(),
             import: panel::import::Sheet::default(),
@@ -1010,6 +1011,7 @@ impl State {
                 index: None,
                 index_reader: None,
                 index_ids: vec![None; count],
+                titles: Vec::new(),
                 index_passed: vec![true; count],
                 index_generation: 0,
                 index_of: String::new(),
@@ -1110,6 +1112,7 @@ impl State {
                 bins: None,
                 scope: scope::Scope::default(),
                 curve_drag: None,
+                para_drag: None,
                 hover: None,
                 hover_shown: None,
                 readouts: Vec::new(),
@@ -1296,6 +1299,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::fields::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);

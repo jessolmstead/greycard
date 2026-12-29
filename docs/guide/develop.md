@@ -246,6 +246,11 @@ mask's white balance, have no presets.
 
 Press Escape to put the **Neutral** dropper down.
 
+With **Film** on, **Auto** reads the picture from before the film, and
+so does **Neutral**: Film is off in the picture while the dropper is in
+hand, and comes back when you put it down. A mask's **Neutral** reads
+the picture with the film on it.
+
 ## Camera profile
 
 You do not need one. The default, **Embedded**, uses the color matrix
@@ -253,10 +258,9 @@ the camera maker put in every raw file. That is what most people
 develop with.
 
 A DNG can carry more, and greycard applies some of it: the forward
-matrix made for the camera, and a phone's correction for its lens's
-dark corners. Not yet applied: a DNG's correction for lens
-distortion, and a phone's own color tables (a Pixel's look table),
-so the color is greycard's rather than the phone's. A phone's DNG
+matrix made for the camera, and a phone's corrections for its lens's
+dark corners and distortion. Not yet applied: a phone's own color
+tables (a Pixel's look table), so the color is greycard's rather than the phone's. A phone's DNG
 that carries its own tone rendering (its local tone mapping and tone
 curve, at its own exposure; a default curve where it brings none, as a
 Galaxy's does) opens with it on, under the switch
@@ -340,6 +344,9 @@ Shadows, Whites, and Blacks from the picture's own histogram, as one
 step in the history. It leaves Contrast and Midtones as they are. It
 never clips more than the default develop does, and it keeps a night
 frame's lights under white. Press it again and nothing changes.
+With **Film** on, Auto reads the picture before the film and sets the
+sliders for the film's print. It leaves Blacks at zero there, since the
+paper has a black of its own.
 
 **Highlights**, **Midtones**, and **Shadows** work on areas, not
 single pixels, so the texture inside a sky or a shadow keeps its
@@ -395,7 +402,9 @@ fitted look is made for one display curve; see [LOOK](#look).
 
 ## Curves
 
-Choose **Parametric** or **Point** at the top. **Reset** puts back
+Choose **Parametric** or **Point** at the top. A dot beside either
+name, or by a channel's name under **Point**, means that curve has
+edits. **Reset** puts back
 the curve you are looking at. The histogram behind the curve is the
 picture as that curve takes it in, so it holds still while you drag.
 
@@ -403,13 +412,25 @@ picture as that curve takes it in, so it holds still while you drag.
 
 Four sliders, each −100 to +100: **Highlights**, **Lights**,
 **Darks** and **Shadows**. Each raises or lowers its part of the
-tonal range. You can drag the three dividers between the parts on the
-graph. Double-click a divider to put it back.
+tonal range.
+
+You can also work on the graph. Point at a part of the curve, or at
+its slider, and the graph shows a band for how far that part can
+move, with its name and value at the bottom of the graph. Drag up or
+down on the graph to change that part. Hold **Shift** while dragging
+and it moves a tenth as far. Double-click it to put it back to 0.
+
+The three dividers between the parts have handles along the bottom of
+the graph. Drag a handle to move its divider. Double-click the handle
+to put the divider back.
 
 ### Point
 
 Pick a channel: **RGB**, **Red**, **Green**, **Blue**, **R/G** or
-**B/Y**.
+**B/Y**. The **Red**, **Green**, and **Blue** graphs are tinted with
+the color you add by raising the curve and the color you add by
+lowering it, stronger toward the corners. Each shows its channel's
+histogram as a lighter shade of the ground.
 
 - Click the curve to add a point, and drag it to move it.
 - Double-click a point to remove it.
@@ -720,7 +741,8 @@ you click it:
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to
-  center the nearer of the two on its hue.
+  center the nearer of the two on its hue. While you pick, the defringe
+  is off in the picture, and so is **Film**.
 
 ## Detail
 
@@ -771,7 +793,7 @@ do not fringe.
 | Slider | Range | What it does |
 |---|---|---|
 | **Amount** | 0 to 200% | How strongly edges are sharpened. |
-| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller is sharpened at the same radius as the full frame. |
+| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller or enlarged is sharpened at the same radius as the full frame. |
 | **Threshold** | 0 to 10% | Differences below it are mostly left alone, so smooth skin, sky, and noise stay smooth. Raise it if grain sharpens. |
 
 **Show mask** paints in red where the sharpening acts, as SHARPEN's
@@ -787,8 +809,8 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the Export menu's **Sharpen**
-for a frame with an Output sharpen, the picture's or a mask's, so the
+at zero. An export made smaller or enlarged skips the Export menu's
+**Sharpen** for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
 ## Soft proof and monitor

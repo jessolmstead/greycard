@@ -1508,6 +1508,7 @@ fn a_texture_read_through_a_turn_is_the_turned_texture() {
             hold: data.iter().map(|v| 0.1 + 0.5 * v.abs()).collect(),
             data,
             picture: None,
+            before_film: None,
         }
     };
     let plain = |x: usize, y: usize| ((x * 7 + y * 3) % 11) as f32 * 0.3 - 1.5;
@@ -8430,6 +8431,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
             cells,
             hold,
             picture: None,
+            before_film: None,
         }
     };
     let guides = [native, coarse].map(|mut g| {

@@ -154,6 +154,14 @@ fn current(app: &App) -> Film {
     }
 }
 
+/// Whether `film` stands as `start` has it: nothing for the section's
+/// reset to do, and no dot for its tool. Both off is that, whatever
+/// each keeps: switched on once, an edit keeps the stocks and the base
+/// recorded then for the next switch-on, and off they render nothing.
+pub(crate) fn stands_as(film: &Film, start: &Film) -> bool {
+    film == start || !(film.enabled || start.enabled)
+}
+
 /// `film` on the panel.
 pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_enabled(film.enabled);

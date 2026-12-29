@@ -15,9 +15,12 @@ design note behind it.
 - Photos still developing are labeled, the preview on screen says what it is, and Compare zooms to the focus point or a click. Thanks to @alanqchen (PR 864, [§1068](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1068-library-says-developing.md))!
 - On a Mac, the top bar sits in the window's title bar, leaving more height for the picture. Thanks to @nordqvist (PR 969, [§1078](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1078-the-top-bar-in-the-title-bar.md))!
 - A History row names the control it moved, such as "Vignette feather 75%" or "Film paper", not only its section. Thanks to @iblazhko (PR 1089, [§1087](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1087-a-history-row-names-its-control.md))!
+- Studio and Studio Light, two new themes in Settings: cooler greys under a deeper blue. Thanks to @ohheyitsdave (PR 870)!
 
 ### Develop
 
+- A Best or Fast fill of a large hole borrows fine detail from round it, so it looks less soft on large raws ([§1109](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1109-a-best-fills-borrowed-detail.md)).
+- On 12 cores, the move into the working space with a camera profile takes a tenth less time. Thanks to @Ragua1 (PR 1134, [§1102](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1102-one-pass-into-the-working-space.md))!
 - On Windows with an Intel NPU, the learned denoiser runs on the NPU where that is quicker, once Intel's OpenVINO provider is downloaded from the offer. Thanks to @MarkoG21 (PR 791, [§1011](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1011-the-learned-denoiser-on-an-intel-npu.md))!
 - The defringe on the GPU runs faster at wide radii and low thresholds, with the same result as before. Thanks to @jeffreycjohnson (PR 850, [§1010](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1010-the-defringe-apply-shares-its-window.md))!
 - The hot pixel scan runs about a quarter faster on Bayer frames, with the same result. Thanks to @Ragua1 (PR 886)!
@@ -35,15 +38,19 @@ design note behind it.
 - Fill frame, a new mask shape, covers the whole picture in one press. Thanks to @jakepfaffenroth (PR 950, [§1074](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1074-a-fill-frame-shape.md))!
 - Stepping to a frame that uses AI Denoise is quicker: the next frame's denoise runs ahead while the card is idle ([§1076](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1076-the-next-frame-is-denoised-ahead.md)).
 - A raw with no blown highlights no longer has its whole frame copied while its highlights are rebuilt. Thanks to @BliksemNr1 (PR 1053)!
+- Quick Brushes now cover Exposure, Highlights, Midtones, Shadows, Saturation, and Clarity, with a decrease and an increase for each. Thanks to @edbaak (PR 678)!
 - Choose a Quick Brush to paint a named local adjustment, and return to its settings on each picture. Thanks to @edbaak (PR 677, [§1079](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1079-quick-brushes.md))!
 - On Linux, Remove's Best and Fast fills run several times quicker on an AMD graphics card without Resizable BAR ([§1080](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1080-the-models-weights-off-system-memory.md)).
 - Dragging Sharpen, Clarity, or Texture keeps the window moving on slower graphics cards ([§1081](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1081-short-pieces-while-a-detail-slider-is-held.md)).
 - Switching Denoise off and on, or undoing and redoing it, is several times quicker, and a section's switch acts at once ([§1084](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1084-a-denoise-switch-from-the-kept-pair.md)).
 - Camera match puts a Fujifilm recipe's DR200 and DR400 frames, DR Auto's too, in one group with its DR100 ones. Thanks to @fmontagut and @farewell-ladmin (PR 1057, [§1085](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1085-fujifilm-dr-recipe-groups.md))!
 - COLOR GRADING has a Harmony menu that links the three wheels' hues by a rule, such as Complementary or Triad. Thanks to @haecksenwerk (PR 842, [§1086](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1086-color-harmony.md))!
+- Drag a region on the parametric curve's graph to move it; a dot marks each curve with edits, and Red, Green, and Blue are tinted. Thanks to @alanqchen (PR 1058, [§1097](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1097-working-the-parametric-curve-on-its-graph.md))!
 
 ### Library
 
+- Selected frames in the Grid and the filmstrip stand on a grey ground with a full ring, so a selection is easier to see. Thanks to @alanqchen (PR 1120, [§1110](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1110-the-selection-in-the-grid-and-the-filmstrip.md))!
+- METADATA has a Fields menu: Default, EXIF, IPTC, or both, and IPTC takes the author, copyright, usage terms, and contact. Thanks to @Bokehlicious (PR 1117, [§1101](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1101-the-fields-menu-in-metadata.md))!
 - Opening several photos from the desktop is faster when camera JPEGs and raws share a folder. Thanks to @tahabakhit (PR 872, [§1036](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1036-finding-the-raws-of-a-selection.md))!
 - Importing a large Lightroom catalog from the window takes about a third of the time on a local disk ([§1040](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1040-a-catalogs-sidecars-sixteen-at-once.md)).
 - The Info card shows exposure compensation, mode, metering, white balance, a fired flash, and a Fujifilm raw's settings. Thanks to @aviyn (PR 918, [§1048](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1048-how-the-camera-was-set.md))!
@@ -51,9 +58,11 @@ design note behind it.
 - Open JPEG XL files as pictures, with their color, orientation, and metadata, and filter for them with `kind:jxl` ([§1053](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1053-jpeg-xl-opened-and-exported.md)).
 - Settings can forget missing frames: it says how many and since when, and keeps those on offline drives. Thanks to @Bokehlicious (PR 888, [§1067](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1067-forget-missing-frames-from-settings.md))!
 - A right-click on a folder in FOLDERS offers New folder..., which makes a folder inside it. Thanks to @chaminaud (PR 931, [§1077](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1077-a-folder-made-from-the-tree.md))!
+- A frame keeps its creator, copyright, usage terms, and contact from its XMP, and writes them into its exports. Thanks to @Bokehlicious (PR 1066, [§1096](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1096-creator-and-rights.md))!
 
 ### Export
 
+- Exports of pictures with strong colors finish faster: six raws with Saturation up take 14% less time. Thanks to @Ragua1 (PR 1138, [§1105](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1105-the-gamut-edge-by-a-secant.md))!
 - An export cut short by a quit, a crash, or a full disk no longer leaves a damaged file under its final name. Thanks to @Bokehlicious (PR 868, [§1021](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1021-an-export-lands-whole.md))!
 - `{title}` in an export's Name writes the frame's title, or the original file name for a frame without one. Thanks to @julianajuliano (PR 922, [§1045](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1045-a-title-naming-token.md))!
 - An export into the photo's own folder is named like the photo, without `.greycard`; the camera's JPEG and anything retouched since are never replaced ([§1052](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1052-an-export-beside-its-raw-named-as-the-raw.md)).
@@ -62,6 +71,7 @@ design note behind it.
 
 ### Merge
 
+- A panorama may now be as large as free memory allows, up to 500 MP, where 100 MP was the most ([§1108](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1108-a-panorama-as-large-as-memory-allows.md)).
 - A focus stack of 45 MP frames takes 3.5–9% less time, with the same merged result. Thanks to @Ragua1 (PR 879, [§1023](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1023-the-phase-refinements-score-on-the-fits-planes.md))!
 - A focus stack of 45 MP frames takes about 4% less time again, with the same merged result. Thanks to @Ragua1 (PR 880, [§1037](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1037-the-stacks-expansion-onto-its-level.md))!
 
@@ -69,6 +79,12 @@ design note behind it.
 
 ### Interface
 
+- Film's reset arrow no longer stays lit after Film is turned on and off again with nothing else changed.
+- Quitting from the menu on a Mac stops the work in hand first, so it should no longer risk a crash there.
+- With a decimal comma, a slider's value field opens on the whole value, where it dropped the decimals.
+- The jobs ring in the top bar draws its progress in German and other languages with a decimal comma.
+- Folding or unfolding a stack by its badge no longer scrolls the grid or the filmstrip away to the selected frame ([§592](https://github.com/jessolmstead/greycard/blob/master/docs/notes/592-the-strip-holds-still-under-a-delete.md)).
+- The window no longer redraws at the screen's full rate for as long as a folder is being indexed or a card imported ([§1099](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1099-a-ring-that-steps.md)).
 - Every translation now covers the whole window; text no native speaker has read yet is marked as a draft in its catalog for review.
 - On Windows, moving the window between monitors at different scales no longer makes it grow until the editor ends ([§1030](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1030-a-window-moved-between-two-scales.md)).
 - Under Last used, a crop turned to Portrait against the frame now opens that way on the next frames. Thanks to @christianheussy (PR 900, [§1033](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1033-last-used-keeps-portrait.md))!
@@ -78,9 +94,15 @@ design note behind it.
 - At a UI scale under 100%, an icon's name comes up clear of the pointer instead of partly under it. Thanks to @julianajuliano (PR 991, [§1071](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1071-an-icons-tip-at-any-ui-scale.md))!
 - A failed job's reason is shown whole in the jobs list, on up to six lines, where it was cut off after one.
 - The log file can now be read only by its own user.
+- A fill refused for lack of memory, a fill cut short, and a damaged or oversized Lightroom catalog now each say so plainly.
+- Long hover texts now wrap onto two or three lines instead of being cut off at the window's edge.
+- In the Flatpak, the file chooser no longer shows a missing-folder error when the open folder came through the portal. Thanks to @ToSMaverick (PR 1099)!
 
 ### Develop
 
+- With Film on, Auto white balance, the Neutral dropper, and Defringe's Pick hue read the picture from before the film. Thanks to @Bokehlicious (PR 1112, [§1106](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1106-white-balance-under-a-film.md))!
+- Undo and Redo keep the mask you had chosen, where the panel could move to the one beside it. Thanks to @Bokehlicious (PR 1113)!
+- Files left in the denoiser's cache when greycard closes or crashes mid-write are now removed after a day. Thanks to @voida6 (PR 1071)!
 - A sidecar or preset holding a brush or repair point far off the picture no longer freezes the window or an export ([§1025](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1025-bounds-on-a-stroke-from-a-file.md)).
 - Holding **Space** and dragging pans the picture in Crop, as it does with the other tools, and a held key no longer repeats a button.
 - **Show mask** stays off once it is turned off: a slider crossing neutral, a reset, or a learned mask finishing no longer brings the red back ([§1026](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1026-show-mask-stays-off.md)).
@@ -114,9 +136,15 @@ design note behind it.
 - Two greycard windows saving the same depth map no longer write into one temporary file. Thanks to @BliksemNr1 (PR 1055)!
 - The Subject and Background masks should now load on Windows and Linux ARM64 machines, where they failed; not yet tried on one ([§1083](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1083-subject-on-an-arm-cpu.md)).
 - A picture, DNG, or RW2 too large for the machine's memory is now refused with a plain message instead of being opened.
+- A camera profile named by the camera's EXIF model, such as Panasonic DC-G9M2, is no longer flagged as another camera's.
+- Four lines corrects the perspective whichever order you draw them in, such as round a window's frame (issue 630, [§1088](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1088-four-lines-in-any-order.md)).
+- A Heal over a sky or a plain wall now follows its gradient, with no visible step at the sides (issue 1091, [§1089](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1089-heal-over-a-gradient.md), [§1094](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1094-heal-slope-held.md)).
+- **Auto** in Light now works with Film on: it reads the picture before the film and sets the sliders for the print. Thanks to @Bokehlicious (PR 1097, [§1093](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1093-auto-under-a-film.md))!
+- A Sony raw shows the lens name the camera wrote, and uses it to find the lens profile and in exports. Thanks to @RyanBreaker (PR 1065)!
 
 ### Library
 
+- **New version**, **Rename version**, and **Swap with the original** are offered in the Grid after the Loupe, and at launch.
 - A folder whose drive was not connected at launch comes back within seconds of the drive being connected, without a click (issue 877).
 - On Windows, opening a folder whose collections name a network path outside the library no longer contacts that server ([§1028](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1028-a-path-in-an-opened-folder.md)).
 - A rating whose XMP could not be written is written to it at the photo's next save, not left stale.
@@ -148,9 +176,15 @@ design note behind it.
 - Stop now ends the reading of a Lightroom catalog, and a damaged catalog, XMP, or preset is refused sooner.
 - Two greycard windows saving their filters at once no longer write into one temporary file. Thanks to @BliksemNr1 (PR 1077)!
 - Making the thumbnail of a float TIFF no longer copies the whole picture first. Thanks to @BliksemNr1 (PR 1075)!
+- Accented letters in an XMP written in UTF-16, Latin-1, or Windows-1252 are read as they are. Thanks to @Bokehlicious (PR 1069, [§1090](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1090-xmp-in-other-encodings.md))!
+- The window no longer freezes after each index pass on a large library with many folders added to it ([§1091](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1091-root-counts-off-the-window.md)).
+- A folder's row in the jobs list now fills its bar while the library checks it again ([§1092](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1092-index-pass-progress-and-place.md)).
+- A library check cut short by a quit now begins at the folder it had reached, then covers the rest ([§1092](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1092-index-pass-progress-and-place.md)).
+- Opening a library of hundreds of thousands of photos on a slow disk no longer freezes the window for a minute or more ([§1098](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1098-a-long-list-in-pieces.md)).
 
 ### Export
 
+- The Export menu's Output folder reads "Beside each original" until a folder is chosen, with Reset to go back, and Subfolder is made inside it. Thanks to @Bokehlicious (PR 1094, [§1107](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1107-a-subfolder-in-the-output-folder.md))!
 - Exports from the queue and the command line no longer write over a file greycard did not make, and **Keep both** always adds a new file ([§1024](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1024-an-export-writes-over-only-what-it-made.md)).
 - An export no longer writes through a link found at its name: the link counts as a file greycard did not make, and **Overwrite** replaces the link itself ([§1028](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1028-a-path-in-an-opened-folder.md)).
 - A command-line export now reports a frame whose sidecar can't be read as failed, instead of exporting it undeveloped.
@@ -161,6 +195,7 @@ design note behind it.
 - A version with a long name no longer fails to export when its file's name is long too. Thanks to @Bokehlicious (PR 999, [§1072](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1072-a-long-version-name-still-exports.md))!
 - `greycard develop` refuses to write over a hard link to the file it develops, on Linux and macOS. Thanks to @Bokehlicious (PR 1036, [§1075](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1075-a-develop-refuses-a-hard-link-to-its-source.md))!
 - Exports and the DNGs greycard writes carry the camera's Make and Model as the camera wrote them, so other programs see one camera ([§1082](https://github.com/jessolmstead/greycard/blob/master/docs/notes/1082-an-exports-make-and-model-as-the-camera-wrote-them.md)).
+- The export's notice now goes away by itself when the file took a new name or replaced an earlier one.
 
 ## 0.15.0, 2026-12-22
 

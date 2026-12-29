@@ -192,6 +192,70 @@ fn the_index_passes_are_rows_on_the_list() {
     assert_eq!(app.get_jobs().row_count(), 2);
 }
 
+/// A root walked again fills its row's bar as the walk says how far it
+/// has got, with no words; a first walk's row, told nothing, turns. A
+/// walk with no row (a timer's) makes none.
+#[test]
+fn a_root_walked_again_fills_its_bar() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let (root, other) = (PathBuf::from("/frames/2026"), PathBuf::from("/frames/old"));
+    index_root_begun(&mut state.borrow_mut(), &app, &root);
+    let row = || app.get_jobs().row_data(0).expect("a row");
+    assert_eq!(row().progress, -1.0);
+    let tell = |root: &PathBuf, done| {
+        crate::library::told(
+            &app,
+            crate::library::Told::RootProgress {
+                root: root.clone(),
+                done,
+                total: 8,
+            },
+        )
+    };
+    tell(&root, 2);
+    assert_eq!((row().progress, row().line.as_str()), (0.25, ""));
+    assert_eq!(app.get_jobs_share(), 0.25);
+    tell(&other, 4);
+    assert_eq!(app.get_jobs().row_count(), 1);
+    assert_eq!(row().progress, 0.25);
+    index_root_done(&mut state.borrow_mut(), &app, &root, None);
+    assert_eq!(row().progress, 1.0);
+}
+
+/// The ring is an export's own while one runs beside a root's walk, and
+/// the walk's again after it.
+#[test]
+fn a_roots_walk_is_left_out_of_the_ring_beside_other_work() {
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let mut st = state.borrow_mut();
+    let root = PathBuf::from("/frames/2026");
+    index_root_begun(&mut st, &app, &root);
+    index_root_progress(&mut st, &app, &root, 1, 10);
+    assert_eq!(app.get_jobs_share(), 0.1);
+    // One that cannot say how far it is does not take the ring.
+    let merge = st
+        .work
+        .jobs
+        .start_work("Merge".into(), 0, Kind::Merge, false);
+    st.work.jobs.show(&app);
+    assert_eq!(app.get_jobs_share(), 0.1);
+    st.work.jobs.take_off(merge);
+    let (_, of) = export_of(4);
+    let export = st.work.jobs.start("Export 4 frames".into(), 4, of);
+    st.work.jobs.progress(export, 3, String::new());
+    st.work.jobs.show(&app);
+    assert_eq!(app.get_jobs_share(), 0.75);
+    // The open folder's pass is short, and counts.
+    index_folder_progress(&mut st, &app, 1, 4);
+    assert_eq!(app.get_jobs_share(), 0.5);
+    index_folder_done(&mut st, &app, None);
+    st.work.jobs.finish(export, false, String::new());
+    st.work.jobs.show(&app);
+    assert_eq!(app.get_jobs_share(), 0.1);
+}
+
 /// The open folder's pass is named by the folder it is over, once the
 /// window has said which.
 #[test]
@@ -644,4 +708,211 @@ fn a_held_masks_row_ends_with_its_last_frame() {
     let row = app.get_jobs().row_data(0).expect("a row");
     assert!(!row.waiting, "ended, not waiting");
     assert_eq!(app.get_jobs_running(), 0);
+}
+
+/// A root's first pass cannot say how far it is, and runs for hours on a
+/// large library: its ring, its row on the open list, and the bar that
+/// stands for the ring with the top bar put away move by one clock, ten
+/// steps a second, not at every refresh of the screen. A pass that says
+/// how far it is, or one that is over, draws nothing between its words.
+#[test]
+fn an_index_pass_draws_the_window_ten_times_a_second() {
+    let mut screen = crate::testing::Screen::new();
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let root = PathBuf::from("/frames/2026");
+    screen.drawn_over(3000);
+    assert_eq!(screen.drawn_over(1000), 0, "nothing runs");
+    let moves = |screen: &mut crate::testing::Screen, what: &str| {
+        // The list's opening and the like drawn first.
+        screen.drawn_over(2000);
+        let before = screen.picture().to_vec();
+        let drawn = screen.drawn_over(1000);
+        assert!((9..=10).contains(&drawn), "{what}: drawn {drawn} times");
+        assert!(before != screen.picture(), "{what}: it moves");
+    };
+    index_root_begun(&mut state.borrow_mut(), &app, &root);
+    moves(&mut screen, "the ring");
+    app.set_top_hidden(true);
+    moves(&mut screen, "the bar in the ring's place");
+    app.set_top_hidden(false);
+    app.set_jobs_shown(true);
+    moves(&mut screen, "the ring and the open list");
+    index_root_progress(&mut state.borrow_mut(), &app, &root, 1, 10);
+    screen.drawn_over(1000);
+    assert_eq!(screen.drawn_over(1000), 0, "it says how far it is");
+    assert!(!app.get_jobs_turning(), "and its clock is stopped");
+    index_root_done(&mut state.borrow_mut(), &app, &root, None);
+    screen.drawn_over(1000);
+    assert_eq!(screen.drawn_over(1000), 0, "it is over");
+}
+
+/// What the window draws moving for the jobs, by its own bindings
+/// (`top-bar.slint`, `app.slint`, `jobs.slint`).
+fn moves_on_screen(app: &App) -> bool {
+    let ring = app.get_jobs_running() > 0 && app.get_jobs_share() < 0.0;
+    let bar = app
+        .get_jobs()
+        .iter()
+        .any(|r| r.progress < 0.0 && r.phase == "running" && !r.waiting);
+    ring || bar
+}
+
+/// Random sequences of what the producers do: the clock runs when, and
+/// only when, the ring turns or a row's bar slides.
+#[test]
+fn the_clock_runs_when_and_only_when_something_turns() {
+    let app = crate::testing::window(0);
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut rand = |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    let kinds = [
+        Kind::Import,
+        Kind::Index,
+        Kind::Lightroom,
+        Kind::Merge,
+        Kind::Match,
+        Kind::Archive,
+        Kind::Models,
+        Kind::Film,
+        Kind::Previews,
+        Kind::Masks,
+    ];
+    let (mut frozen, mut idle) = (0, 0);
+    let mut first = None;
+    for _ in 0..400 {
+        let mut jobs = Jobs::default();
+        let mut ids: Vec<i32> = Vec::new();
+        for _ in 0..60 {
+            let pick = |ids: &[i32], r: u64| ids.get(r as usize % ids.len().max(1)).copied();
+            let (op, r) = (rand(11), rand(1 << 30));
+            let id = pick(&ids, r);
+            let what = format!("{op}");
+            match (op, id) {
+                (0 | 1, _) | (_, None) => {
+                    let kind = kinds[rand(10) as usize];
+                    let total = [0, 0, 5][rand(3) as usize];
+                    let id = if kind == Kind::Index {
+                        let key = ["a", "b", "c", FOLDER_KEY][rand(4) as usize];
+                        jobs.start_keyed(kind, key, "x".into(), total)
+                    } else {
+                        jobs.start_work("x".into(), total, kind, rand(2) == 0)
+                    };
+                    if rand(5) == 0 {
+                        jobs.get_mut(id).unwrap().beside = true;
+                    }
+                    ids.push(id);
+                }
+                (2 | 3, Some(id)) => {
+                    let total = [0, 7, 100][rand(3) as usize];
+                    jobs.progress_of(id, rand(120) as usize, total, String::new());
+                }
+                (4, Some(id)) => jobs.progress(id, rand(9) as usize, String::new()),
+                (5, Some(id)) => jobs.stopping(id),
+                (6, Some(id)) => jobs.finish(id, rand(2) == 0, String::new()),
+                (7, Some(id)) => {
+                    jobs.mark_failed(id);
+                    jobs.finish(id, false, "no".into());
+                }
+                (8, Some(id)) => jobs.take_off(id),
+                (9, Some(id)) => jobs.hold(id, rand(2) == 0),
+                (_, Some(id)) => jobs.dismiss(id),
+            }
+            jobs.show(&app);
+            let (turns, moves) = (app.get_jobs_turning(), moves_on_screen(&app));
+            if turns != moves {
+                if moves {
+                    frozen += 1
+                } else {
+                    idle += 1
+                }
+                first.get_or_insert_with(|| {
+                    format!(
+                        "op {what}: turning {turns}: {:?}",
+                        jobs.list
+                            .iter()
+                            .map(|j| (j.id, j.phase, j.done, j.total, j.held))
+                            .collect::<Vec<_>>()
+                    )
+                });
+            }
+        }
+        // Everything ended, in any order.
+        while let Some(id) = ids.pop() {
+            jobs.finish(id, rand(2) == 0, String::new());
+        }
+        jobs.show(&app);
+        assert!(!app.get_jobs_turning(), "all over");
+        assert!(!moves_on_screen(&app));
+    }
+    assert_eq!((frozen, idle), (0, 0), "{first:?}");
+}
+
+/// With the ring out of sight nothing is drawn for it, and a card's
+/// import, whose bar on the picture slides for as long as the card
+/// takes, draws ten times a second as the jobs' do.
+#[test]
+fn a_hidden_ring_draws_nothing_and_an_import_ten_times_a_second() {
+    let mut screen = crate::testing::Screen::new();
+    let app = crate::testing::window(0);
+    let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let root = PathBuf::from("/frames/2026");
+    index_root_begun(&mut state.borrow_mut(), &app, &root);
+    let mut drawn = || {
+        screen.drawn_over(3000);
+        screen.drawn_over(1000)
+    };
+    assert!((9..=10).contains(&drawn()), "the ring in the top bar");
+    app.set_lightbox(true);
+    assert_eq!(drawn(), 0, "the lightbox has no ring");
+    app.set_lightbox(false);
+    index_root_done(&mut state.borrow_mut(), &app, &root, None);
+    assert_eq!(drawn(), 0, "over");
+    app.set_import_running(true);
+    assert!((9..=10).contains(&drawn()), "a card's import");
+}
+
+/// The button's ring draws its arc in a language that writes a decimal
+/// comma as it does in English: part of the way, and going round for a
+/// job that cannot say how far it is.
+#[test]
+fn the_ring_draws_its_arc_in_a_language_with_a_decimal_comma() {
+    let app = crate::testing::window(0);
+    app.set_jobs_any(true);
+    app.set_jobs_running(1);
+    let arc = |share: f32| {
+        app.set_jobs_share(share);
+        crate::testing::settle(&app);
+        let ring = crate::testing::all_by_id(&app, "JobsButton::ring");
+        let paths = crate::testing::paths_in(&app, crate::testing::bounds_of(&ring[0]));
+        assert_eq!(paths.len(), 2, "the track and the arc");
+        paths[1].clone()
+    };
+    // Where the arc is `share` of the way round: the 20 px box, less
+    // the stroke.
+    let at = |share: f32| {
+        let (sin, cos) = (share * std::f32::consts::TAU).sin_cos();
+        (9.0 + 8.1 * sin, 9.0 - 8.1 * cos)
+    };
+    let near = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1) < 0.02;
+    for tag in ["", "de"] {
+        let _language = crate::testing::in_language(tag);
+        for share in [0.0, 0.03, 0.3, 0.5, 0.8, 0.99, 0.999, 1.0] {
+            let arc = arc(share);
+            let (Some(&from), Some(&to)) = (arc.first(), arc.last()) else {
+                panic!("{tag:?}, {share}: no arc");
+            };
+            assert!(near(from, at(0.0)), "{tag:?}, {share}: from {from:?}");
+            let end = at(share.max(0.001));
+            assert!(near(to, end), "{tag:?}, {share}: to {to:?}, not {end:?}");
+            // The way it goes: onto the left half only past half way.
+            let left = arc.iter().any(|p| p.0 < 8.0);
+            assert_eq!(left, share > 0.5, "{tag:?}, {share}: {arc:?}");
+        }
+        assert!(arc(-1.0).len() > 1, "{tag:?}: going round");
+    }
 }

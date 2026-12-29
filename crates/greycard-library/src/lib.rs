@@ -1531,6 +1531,9 @@ impl Exif {
             camera: None,
             lens_make: None,
             lens_model: self.lens.clone(),
+            // The index does not keep it: the develop reads it from the
+            // decode.
+            decoder_lens_model: None,
             focal_length: self.focal.map(|v| v as f32),
             f_number: self.aperture.map(|v| v as f32),
             focus_distance: None,
@@ -3233,6 +3236,39 @@ impl Library {
         Ok(n as usize)
     }
 
+    /// [`Library::count_under_canonical`] of each of `roots`, in their
+    /// order, from one query. A count that leaves the companions out
+    /// reads every raw in the index to know them, however small its
+    /// root, so a query a root reads the whole index once a root.
+    pub fn counts_under_canonical(&self, roots: &[PathBuf]) -> Result<Vec<usize>> {
+        let mut counts = vec![0; roots.len()];
+        if roots.is_empty() {
+            return Ok(counts);
+        }
+        // A folder is under a root as `under_roots_as` asks it.
+        let under: Vec<(Vec<u8>, Vec<u8>)> = roots
+            .iter()
+            .map(|r| path_bytes(r))
+            .map(|root| (index::under_prefix(&root), root))
+            .collect();
+        let sql = format!(
+            "SELECT folder, count(*) FROM files WHERE missing_since IS NULL{} GROUP BY folder",
+            self.frames_only()
+        );
+        let mut stmt = self.conn.prepare_cached(&sql)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let folder: Vec<u8> = row.get(0)?;
+            let n = row.get::<_, i64>(1)? as usize;
+            for (count, (prefix, root)) in counts.iter_mut().zip(&under) {
+                if folder == *root || folder.starts_with(prefix) {
+                    *count += n;
+                }
+            }
+        }
+        Ok(counts)
+    }
+
     /// Each folder under a root (canonical, as [`Roots`] keeps it) that
     /// the index holds files in, the root itself among them, with how
     /// many are directly in it, the missing left out; by folder. What
@@ -3894,7 +3930,10 @@ fn under_roots(roots: &[PathBuf]) -> (String, Vec<rusqlite::types::Value>) {
 
 /// [`under_roots`], with the roots made canonical first or taken as
 /// they are.
-fn under_roots_as(roots: &[PathBuf], canonicalize: bool) -> (String, Vec<rusqlite::types::Value>) {
+pub(crate) fn under_roots_as(
+    roots: &[PathBuf],
+    canonicalize: bool,
+) -> (String, Vec<rusqlite::types::Value>) {
     use rusqlite::types::Value;
     let mut clauses = Vec::with_capacity(roots.len());
     let mut params = Vec::with_capacity(roots.len() * 3);

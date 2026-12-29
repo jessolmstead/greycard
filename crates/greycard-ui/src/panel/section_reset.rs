@@ -177,8 +177,8 @@ pub(crate) fn reset_section(
 }
 
 /// Whether section `name` of `edit` stands where [`reset_section`]
-/// would put it: nothing for its reset to do. True for a section with
-/// no reset there.
+/// would put it, or, for the film, where it renders as there: nothing
+/// for its reset to do. True for a section with no reset there.
 pub(crate) fn section_at_reset(
     edit: &Edit,
     original: &Edit,
@@ -209,7 +209,7 @@ pub(crate) fn section_at_reset(
         "white-balance" => edit.white_balance == original.white_balance,
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
-        "film" => edit.film == original.film,
+        "film" => crate::panel::film::stands_as(&edit.film, &original.film),
         "color" => edit.color == original.color,
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,

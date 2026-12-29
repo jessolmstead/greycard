@@ -397,13 +397,18 @@ impl Jobs {
 
     /// Average progress across active jobs with a known total, for the
     /// button's ring; none when no running job reports a total.
+    /// A root's walk takes hours and an export minutes, so walks count only
+    /// where nothing else has a total.
     pub(crate) fn share_done(&self) -> Option<f32> {
+        let known = |j: &&Job| !j.phase.finished() && j.total > 0;
+        let others = self.list.iter().filter(known).any(|j| !j.queued_pass());
         let mut sum = 0.0f32;
         let mut count = 0usize;
         for j in self
             .list
             .iter()
-            .filter(|j| !j.phase.finished() && j.total > 0)
+            .filter(known)
+            .filter(|j| !others || !j.queued_pass())
         {
             sum += j.done as f32 / j.total as f32;
             count += 1;
@@ -429,6 +434,8 @@ impl Jobs {
         // is doing, then how many more run and how many are pending.
         let mut lead: Option<String> = None;
         let (mut running, mut pending, mut failed) = (0usize, 0usize, 0usize);
+        // A row's bar slides: work under way with no total.
+        let mut slides = false;
         let rows: Vec<JobRow> = self
             .list
             .iter()
@@ -446,6 +453,7 @@ impl Jobs {
                     _ if waiting => pending += 1,
                     _ => {
                         running += 1;
+                        slides |= row.progress < 0.0 && j.phase == Phase::Running;
                         lead.get_or_insert_with(|| j.verb());
                     }
                 }
@@ -459,7 +467,10 @@ impl Jobs {
         keep_rows(app, rows);
         app.set_jobs_running(self.running() as i32);
         app.set_jobs_failed(self.any_failed());
-        app.set_jobs_share(self.share_done().unwrap_or(-1.0));
+        let share = self.share_done();
+        app.set_jobs_share(share.unwrap_or(-1.0));
+        // The ring turns when no work can say how far it is.
+        app.set_jobs_turning(slides || (self.running() > 0 && share.is_none()));
     }
 }
 
@@ -550,7 +561,11 @@ fn let_go_after(weak: slint::Weak<App>, wait: std::time::Duration) {
 /// here a whole sentence each, for the catalog.
 pub(crate) fn export_name(set: &queue::Set) -> String {
     let n = set.total;
-    match (&set.folder, &set.sub) {
+    let folder = set.folder.as_ref().map(|folder| match &set.sub {
+        Some(sub) => folder.join(sub),
+        None => folder.clone(),
+    });
+    match (&folder, &set.sub) {
         // Jobs list: an export into one folder
         (Some(folder), _) => tr!(
             "Export {n} frame to {folder}" | "Export {n} frames to {folder}" % n,
@@ -589,6 +604,22 @@ pub(crate) fn index_root_queued(st: &mut crate::State, root: &std::path::Path) -
         tr!("Index {name}", name = name),
         0,
     )
+}
+
+/// A root's walk is `done` files into the `total` the index held under
+/// it: its row's bar, if it has a row (a timer's walk has none).
+pub(crate) fn index_root_progress(
+    st: &mut crate::State,
+    app: &App,
+    root: &std::path::Path,
+    done: usize,
+    total: usize,
+) {
+    let jobs = &mut st.work.jobs;
+    if let Some(id) = jobs.running_key(Kind::Index, &root.display().to_string()) {
+        jobs.progress_of(id, done, total, String::new());
+        jobs.show(app);
+    }
 }
 
 /// A root's pass set aside reads again: its row, dropped when it was set

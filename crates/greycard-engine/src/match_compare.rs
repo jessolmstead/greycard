@@ -2541,6 +2541,8 @@ mod tests {
                     taken: None,
                     lens: None,
                     fixed: true,
+                    jpeg: None,
+                    lift: None,
                 })
                 .collect(),
             look: None,
@@ -2609,6 +2611,8 @@ mod trial {
                 taken: None,
                 lens: None,
                 fixed: true,
+                jpeg: None,
+                lift: None,
             };
             let (record, _) = measure(&frame, None, "trial");
             eprintln!(

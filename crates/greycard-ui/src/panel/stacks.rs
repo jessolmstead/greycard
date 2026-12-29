@@ -22,7 +22,8 @@ use std::rc::Rc;
 use greycard_library::collections::Reference;
 use slint::ComponentHandle;
 
-use crate::panel::browser::{chosen_frames, open_row, row_of};
+use crate::cells::View as Cells;
+use crate::panel::browser::{chosen_frames, hold_views, open_row, row_of, views_stood};
 use crate::panel::collections::frames_of;
 use crate::stacks::{Listed, listed, stack_of};
 use crate::worker::Worker;
@@ -61,7 +62,9 @@ fn chosen_stacks(st: &State) -> Vec<Listed> {
 /// The list made again after a change to the stacks, and the browser's
 /// rows with it. The same list with frames folded or unfolded: the
 /// strip and the grid hold their scroll, as they do under a delete
-/// (issue 84's second report).
+/// (issue 84's second report), but for the least move that shows the
+/// frame on screen. A badge, which chooses none, has its own rule
+/// ([`toggle`]).
 pub(crate) fn settle(st: &mut State, app: &App, worker: &Worker) {
     if !crate::versions::settle(st, app, worker) {
         crate::panel::browser::rebuild_browser(st, app);
@@ -222,13 +225,19 @@ pub(crate) fn unmake(st: &mut State, app: &App, worker: &Worker) {
     crate::panel::plate::say_done(st, app, said);
 }
 
-/// A stack opened, or closed: the stack of browser row `row` (its
-/// badge), or, for none, those of the frames chosen (S), opened all when
-/// any is closed and closed all otherwise. A stack closed with the frame
-/// on screen behind its top opens its top in its place.
-pub(crate) fn toggle(st: &mut State, app: &App, worker: &Worker, row: Option<usize>) {
-    let stacks = match row {
-        Some(r) => st
+/// A stack opened, or closed: the stack of a badge, by its browser row
+/// and the view it was clicked in, or, for none, those of the frames
+/// chosen (S), opened all when any is closed and closed all otherwise. A
+/// stack closed with the frame on screen behind its top opens its top in
+/// its place.
+///
+/// The view a badge is clicked in stays where it is, the badge under the
+/// pointer, but closed from a member it shows the top left of it. The
+/// other view keeps the frame on screen in sight if it was.
+pub(crate) fn toggle(st: &mut State, app: &App, worker: &Worker, badge: Option<(usize, Cells)>) {
+    let stood = views_stood(st, app);
+    let stacks = match badge {
+        Some((r, _)) => st
             .views
             .shown
             .get(r)
@@ -242,6 +251,9 @@ pub(crate) fn toggle(st: &mut State, app: &App, worker: &Worker, row: Option<usi
         return;
     }
     let open = stacks.iter().any(|l| !l.open);
+    let from_member = badge
+        .and_then(|(r, _)| st.cell(*st.views.shown.get(r)?))
+        .is_some_and(|cell| *cell != stacks[0].members[0]);
     if !open
         && let Some(c) = st.current
         && let Some(cell) = st.cell(c).cloned()
@@ -255,6 +267,15 @@ pub(crate) fn toggle(st: &mut State, app: &App, worker: &Worker, row: Option<usi
         st.views.stacks.set_open(&l.id, open);
     }
     settle(st, app, worker);
+    if let Some((_, view)) = badge {
+        let top = stacks[0]
+            .members
+            .first()
+            .filter(|_| from_member && !open)
+            .and_then(|m| st.cell_of(m.file, m.version.as_deref()))
+            .and_then(|c| row_of(st, c));
+        hold_views(st, app, stood, Some((view, top)));
+    }
 }
 
 /// Set as top (Shift+S): the frame right-clicked, or the one on
@@ -479,7 +500,10 @@ pub(crate) fn healed(state: &Rc<Shared>, app: &App, found: crate::stacks::Found<
         return;
     }
     if let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) {
+        // Nobody at the window asked for it: the views stay.
+        let stood = views_stood(&st, app);
         settle(&mut st, app, &worker);
+        hold_views(&st, app, stood, None);
     }
 }
 
@@ -512,13 +536,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-        app.on_stack_badge(move |row| {
+        app.on_stack_badge(move |row, in_grid| {
             if let Some(app) = app_weak.upgrade() {
                 toggle(
                     &mut state.borrow_mut(),
                     &app,
                     &worker,
-                    usize::try_from(row).ok(),
+                    usize::try_from(row)
+                        .ok()
+                        .map(|row| (row, if in_grid { Cells::Grid } else { Cells::Strip })),
                 );
             }
         });
@@ -598,13 +624,20 @@ mod tests {
     /// grid up over every root, its collections and stacks kept in the
     /// test's own folder.
     fn setup(what: &str) -> Setup {
+        setup_of(what, 5)
+    }
+
+    /// [`setup`] with `count` frames, at most a hundred, their names in
+    /// the list's order.
+    fn setup_of(what: &str, count: usize) -> Setup {
         let dir = crate::testing::scratch_dir(&format!("stack-{what}"));
         let root = dir.join("photos");
         let shoot = root.join("shoot");
         std::fs::create_dir_all(&shoot).unwrap();
-        let files: Vec<PathBuf> = (0..5)
+        let digits = if count > 10 { 2 } else { 1 };
+        let files: Vec<PathBuf> = (0..count)
             .map(|i| {
-                let p = shoot.join(format!("x{i}.tif"));
+                let p = shoot.join(format!("x{i:0digits$}.tif"));
                 write_frame(&p, [&R5, &R6, &A7][i % 3], i as u16 + 1);
                 p
             })
@@ -1037,6 +1070,278 @@ mod tests {
         teardown(s);
     }
 
+    /// A stack's badge folds and unfolds it with the grid where it was
+    /// scrolled, wherever the frame on screen stands: far above, far
+    /// below, in the stack, or its top. Above, at, and below what the
+    /// grid shows alike. The frame chosen is not brought into view: the
+    /// badge did not choose it. A key that moves it still does.
+    #[test]
+    fn a_badge_leaves_the_grid_where_it_was_scrolled() {
+        let s = setup_of("scrolled", 96);
+        let app = &s.app;
+        choose(&s, 48, &[49, 50, 51]);
+        app.invoke_stack_make();
+        crate::testing::settle(app);
+        let badge = |to: &str| {
+            app.invoke_stack_badge(row(&s, cell(&s, 48)), true);
+            crate::testing::settle(app);
+            assert!(rows(app)[48].ends_with(to), "{}", rows(app)[48]);
+        };
+        // The stack's top in the middle of the grid, and a screen past it
+        // either way.
+        app.invoke_select(0);
+        crate::testing::settle(app);
+        assert_eq!(app.get_grid_scroll(), 0.0);
+        app.invoke_scroll_by(100_000.0);
+        let end = app.get_grid_scroll();
+        let place = end / 2.0;
+        assert!(place > 1.2 * app.get_grid_h(), "{end}");
+        let mut wrong = Vec::new();
+        for on in [0, 95, 47, 48, 50] {
+            for from in [-1.0, 0.0, 1.0] {
+                badge("[1/4]");
+                choose(&s, on, &[]);
+                crate::testing::settle(app);
+                let to = place + from * app.get_grid_h();
+                app.invoke_scroll_by(to - app.get_grid_scroll());
+                let was = app.get_grid_scroll();
+                crate::testing::settle(app);
+                assert_eq!(app.get_grid_scroll(), was);
+                badge("[4]");
+                if app.get_grid_scroll() != was {
+                    wrong.push((on, from, "fold", was, app.get_grid_scroll()));
+                }
+                app.invoke_scroll_by(was - app.get_grid_scroll());
+                crate::testing::settle(app);
+                badge("[1/4]");
+                if app.get_grid_scroll() != was {
+                    wrong.push((on, from, "unfold", was, app.get_grid_scroll()));
+                }
+                badge("[4]");
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+
+        // The frame on screen far above, its row as it was or moved by
+        // the fold: the next key that moves it brings it into view.
+        for on in [0, 95] {
+            choose(&s, on, &[]);
+            crate::testing::settle(app);
+            app.invoke_scroll_by(place - app.get_grid_scroll());
+            badge("[1/4]");
+            badge("[4]");
+            assert_eq!(app.get_grid_scroll(), place);
+            press(
+                app,
+                if on == 0 {
+                    Key::RightArrow
+                } else {
+                    Key::LeftArrow
+                },
+            );
+            crate::testing::settle(app);
+            let now = app.get_grid_scroll();
+            assert!((now - place).abs() > 100.0, "{on}: {now}");
+        }
+        teardown(s);
+    }
+
+    /// The strip under the grid holds the same way under a badge, except
+    /// kept centered: there it goes to the frame on screen.
+    #[test]
+    fn a_badge_leaves_the_strip_where_it_was_scrolled() {
+        let s = setup_of("strip-scrolled", 96);
+        let app = &s.app;
+        choose(&s, 48, &[49, 50, 51]);
+        app.invoke_stack_make();
+        crate::testing::settle(app);
+        assert!(!app.get_strip_hidden() && app.get_strip_view() > 0.0);
+        let badge = || {
+            app.invoke_stack_badge(row(&s, cell(&s, 48)), false);
+            crate::testing::settle(app);
+        };
+        app.invoke_strip_hold(1e6);
+        let place = app.get_strip_scroll() / 2.0;
+        assert!(place > app.get_strip_view());
+        for on in [0, 95] {
+            choose(&s, on, &[]);
+            crate::testing::settle(app);
+            app.invoke_strip_hold(place);
+            assert_eq!(app.get_strip_scroll(), place);
+            for way in ["unfold", "fold"] {
+                badge();
+                assert_eq!(app.get_strip_scroll(), place, "{way}, {on} on screen");
+            }
+        }
+        app.set_strip_centered(true);
+        crate::testing::settle(app);
+        app.invoke_strip_hold(place);
+        badge();
+        assert!(app.get_strip_scroll() > place, "at the last frame");
+        teardown(s);
+    }
+
+    /// Ninety-six frames, twenty of them, x20 to x39, in a closed stack.
+    fn long_stack(what: &str) -> Setup {
+        let s = setup_of(what, 96);
+        choose(&s, 20, &(21..40).collect::<Vec<_>>());
+        s.app.invoke_stack_make();
+        crate::testing::settle(&s.app);
+        s
+    }
+
+    /// Whether the strip and the grid each show frame `i` whole.
+    fn in_sight(s: &Setup, i: usize) -> (bool, bool) {
+        let at = row(s, cell(s, i));
+        let app = &s.app;
+        let (left, width) = crate::cells::strip_layout(app).place(at).unwrap();
+        let from = app.get_strip_scroll();
+        let strip = left >= from && left + width <= from + app.get_strip_view();
+        let cell = app.get_tile_cell();
+        let cols = crate::grid::columns(app.get_grid_w(), cell);
+        let top = if app.get_lightbox() {
+            0.0
+        } else {
+            crate::grid::tiles_top(app.get_grid_tiles().row_count() as i32, cell, cols)
+        };
+        let count = app.get_thumbs().row_count() as i32;
+        let grid = crate::grid::Layout::square(cell, cols, count, &[]).shows(
+            app.get_grid_scroll(),
+            app.get_grid_h(),
+            at,
+            top,
+        );
+        (strip, grid)
+    }
+
+    /// A badge clicked in one view leaves the other with the frame on
+    /// screen in sight, if it showed it: a stack before it opened from the
+    /// grid's badge pushes it along the strip, which follows, and the
+    /// grid does under the strip's. Out of sight, it stays out.
+    #[test]
+    fn a_badge_in_one_view_leaves_the_other_its_frame() {
+        let s = long_stack("other-view");
+        let app = &s.app;
+        for in_grid in [true, false] {
+            let badge = || {
+                app.invoke_stack_badge(row(&s, cell(&s, 20)), in_grid);
+                crate::testing::settle(app);
+            };
+            let other = |(strip, grid): (bool, bool)| if in_grid { strip } else { grid };
+            let scroll = || {
+                if in_grid {
+                    app.get_strip_scroll()
+                } else {
+                    app.get_grid_scroll()
+                }
+            };
+            choose(&s, 0, &[]);
+            crate::testing::settle(app);
+            choose(&s, 60, &[]);
+            crate::testing::settle(app);
+            assert!(other(in_sight(&s, 60)));
+            badge();
+            assert!(other(in_sight(&s, 60)), "opened, in the grid: {in_grid}");
+            badge();
+            assert!(other(in_sight(&s, 60)), "closed, in the grid: {in_grid}");
+            app.invoke_strip_hold(0.0);
+            app.invoke_scroll_by(-1e6);
+            assert!(!other(in_sight(&s, 60)));
+            badge();
+            assert_eq!(scroll(), 0.0, "the other view went to its frame");
+            badge();
+            assert_eq!(scroll(), 0.0, "the other view went to its frame");
+        }
+        teardown(s);
+    }
+
+    /// A long stack closed from its last member's badge, its top far out
+    /// of sight: the view clicked in shows the top, wherever the frame on
+    /// screen is.
+    #[test]
+    fn a_stack_closed_from_a_far_member_shows_its_top() {
+        let s = setup_of("far-member", 96);
+        let app = &s.app;
+        choose(&s, 20, &(21..70).collect::<Vec<_>>());
+        app.invoke_stack_make();
+        crate::testing::settle(app);
+        for in_grid in [true, false] {
+            // The grid's members have badges in the lightbox alone.
+            if in_grid {
+                app.invoke_lightbox_enter();
+            } else {
+                app.invoke_lightbox_leave();
+            }
+            crate::testing::settle(app);
+            for on in [0, 69, 95] {
+                app.invoke_stack_badge(row(&s, cell(&s, 20)), in_grid);
+                choose(&s, 69, &[]);
+                crate::testing::settle(app);
+                let place = (app.get_strip_scroll(), app.get_grid_scroll());
+                choose(&s, on, &[]);
+                crate::testing::settle(app);
+                app.invoke_strip_hold(place.0);
+                app.invoke_scroll_by(place.1 - app.get_grid_scroll());
+                let mine = |(strip, grid): (bool, bool)| if in_grid { grid } else { strip };
+                assert!(!mine(in_sight(&s, 20)) && mine(in_sight(&s, 69)));
+                app.invoke_stack_badge(row(&s, cell(&s, 69)), in_grid);
+                crate::testing::settle(app);
+                assert!(mine(in_sight(&s, 20)), "{on} on screen, grid: {in_grid}");
+            }
+        }
+        teardown(s);
+    }
+
+    /// The list changed by nobody at the window, a version a read
+    /// brought and a member renamed on disk: the grid and the strip stay
+    /// where they were scrolled. A new list not laid out yet still is,
+    /// from its start.
+    #[test]
+    fn a_change_nobody_made_leaves_the_views_where_they_were() {
+        let mut s = long_stack("nobody");
+        let version = |s: &Setup, i: usize| {
+            let mut st = s.state.borrow_mut();
+            let f = st.file_by_path(&s.files[i]).unwrap();
+            st.sidecars[f].new_version(None, Some("Warm")).unwrap();
+            crate::versions::settle_later(&s.app);
+            assert!(crate::versions::settle_pending(&mut st, &s.app, &s.worker) > 0);
+        };
+        s.app.invoke_select(0);
+        crate::testing::settle(&s.app);
+        s.app.invoke_scroll_by(1e6);
+        s.app.invoke_strip_hold(1e6);
+        let place = (
+            s.app.get_strip_scroll() / 2.0,
+            s.app.get_grid_scroll() / 2.0,
+        );
+        s.app.invoke_strip_hold(place.0);
+        s.app.invoke_scroll_by(place.1 - s.app.get_grid_scroll());
+        let at = |s: &Setup| (s.app.get_strip_scroll(), s.app.get_grid_scroll());
+        assert_eq!(at(&s), place);
+
+        version(&s, 2);
+        crate::testing::settle(&s.app);
+        assert!(rows(&s.app).contains(&"x02.tif/Warm".to_string()));
+        assert_eq!(at(&s), place, "a version read");
+
+        let to = s.files[30].with_file_name("x30b.tif");
+        greycard_core::testing::rename_retry(&s.files[30], &to);
+        let root = s.files[0].parent().unwrap().parent().unwrap().to_path_buf();
+        let report = s.writer.index_tree(&root, &mut |_| {}).unwrap();
+        crate::WORKER.with(|w| *w.borrow_mut() = Some(s.worker.clone()));
+        healed(&s.state, &s.app, crate::stacks::Found::of(&report));
+        crate::WORKER.with(|w| *w.borrow_mut() = None);
+        crate::testing::settle(&s.app);
+        assert_eq!(on_disk(&s)[0][10], "x30b.tif", "the stack followed");
+        assert_eq!(at(&s), place, "a member renamed");
+
+        crate::panel::browser::rebuild_browser(&mut s.state.borrow_mut(), &s.app);
+        version(&s, 3);
+        crate::testing::settle(&s.app);
+        assert_eq!(at(&s), (0.0, 0.0), "a new list, from its start");
+        teardown(s);
+    }
+
     /// Verify that menu-bar stack state tracks the active photo and
     /// restores after dismissing a context menu opened on another photo.
     #[test]
@@ -1099,7 +1404,7 @@ mod tests {
         app.invoke_select(row(&s, cell(&s, 1)));
         press(app, "s");
         assert_eq!(rows(app), ["x0.tif", "x1.tif [2]", "x2.tif", "x4.tif"]);
-        app.invoke_stack_badge(row(&s, cell(&s, 1)));
+        app.invoke_stack_badge(row(&s, cell(&s, 1)), true);
         seen.clear();
         for _ in 0..2 {
             app.invoke_step(1, false);

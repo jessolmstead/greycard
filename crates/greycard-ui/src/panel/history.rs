@@ -570,13 +570,7 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     let Some(edit) = st.line(c).map(|l| l.current().clone()) else {
         return;
     };
-    if st
-        .develop
-        .target
-        .is_some_and(|i| i >= edit.adjustments.len())
-    {
-        st.develop.target = None;
-    }
+    st.develop.target = crate::panel::mask::target_after(st, &edit);
     crate::panel::mask::tools_after(st, app, &edit);
     show_edit(st, &edit, app, st.develop.target);
     if let Some(brush) = st

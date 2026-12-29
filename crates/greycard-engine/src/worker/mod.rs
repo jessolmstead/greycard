@@ -92,7 +92,7 @@ pub(crate) use self::base::{learned_failure, network};
 #[cfg(any(test, feature = "testing"))]
 pub use self::prefetch::{behind_prefetch, claim};
 pub use self::thumbs::{
-    THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipe, thumb_recipe,
+    THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipes, thumb_recipe,
 };
 pub use self::{
     handle::order_thumbnails,
@@ -432,6 +432,12 @@ pub struct FillReport {
     pub engines: Vec<(u64, crate::ai::Engine)>,
     /// Patches left as they were, and why: the model could not run.
     pub failed: Vec<(String, String)>,
+    /// Of those, the ones refused for the system's memory before the
+    /// model ran ([`crate::ai::NoFill::Memory`]).
+    pub no_memory: Vec<String>,
+    /// Of those, the ones whose making was cut short, greycard having
+    /// ended in it ([`crate::ai::NoFill::CutShort`]).
+    pub cut_short: Vec<String>,
     /// Of those, the ones no try again can help on this machine: no
     /// ONNX Runtime and none to fetch, a card whose whole memory is
     /// under the remove's need, or one whose shaders take no 16-bit
@@ -1492,6 +1498,11 @@ impl FrameDevelop {
     /// (`greycard_edit::baseline::FrameStart::of_frame`).
     pub fn lift(&self) -> Option<f32> {
         self.lift
+    }
+
+    /// The bytes the developed picture holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        std::mem::size_of_val(self.image.data.as_slice()) as u64
     }
 
     /// Reduce the developed picture once in linear light to `long_edge`,

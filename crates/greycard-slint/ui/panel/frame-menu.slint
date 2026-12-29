@@ -140,7 +140,7 @@ export component FrameMenu inherits Rectangle {
     /// The version the frame right-clicked is, by name; empty for the
     /// file's own, which Rename, Swap and Delete are not offered on.
     in property <string> version;
-    /// Whether a version can be made here: a frame, not culling.
+    /// Whether a version can be made here (`App.can-version`).
     in property <bool> can-version: true;
     /// New version (Ctrl+'), the frame's edit copied; from the
     /// original, the default edit.

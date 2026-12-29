@@ -128,7 +128,8 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), the saturation table's version
 /// ([`greycard_core::decode::HEADROOM`]), how a DNG is read
 /// ([`greycard_core::decode::DNG_DECODE`]), how a Sony ARW is read
-/// ([`greycard_core::decode::SONY_DECODE`]), the lens
+/// ([`greycard_core::decode::SONY_DECODE`]), how a picture file is read
+/// ([`greycard_core::picture::PICTURE_DECODE`]), the lens
 /// database's name as the caller gives
 /// it, and the look and profile directories as they stand (each file's
 /// name, length and modification time, the looks' subfolders included;
@@ -205,10 +206,11 @@ pub fn keys_made_under_in(
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
          {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
-         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; lenses {lenses:?}; files {}",
+         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {}; {}; {}; {}; lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
         greycard_core::decode::SONY_DECODE,
+        greycard_core::picture::PICTURE_DECODE,
         &files.to_hex()[..16]
     )
 }
@@ -353,6 +355,7 @@ mod tests {
             greycard_core::decode::HEADROOM,
             greycard_core::decode::DNG_DECODE,
             greycard_core::decode::SONY_DECODE,
+            greycard_core::picture::PICTURE_DECODE,
         ] {
             assert!(first.contains(&format!("; {part};")), "{part}: {first}");
         }

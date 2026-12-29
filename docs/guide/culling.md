@@ -26,6 +26,8 @@ grid, the Loupe, and Develop alike.
 | U | Unflag |
 | 6, 7, 8, 9 | Red, yellow, green or blue label; press again to clear it |
 
+Pick, reject, and unflag can be given other keys in **Settings > Keys**.
+
 Purple has no key; set it from the frame menu.
 
 **Right-click** a frame in the filmstrip, the grid or the picture for
@@ -119,7 +121,8 @@ Each thumbnail shows its stars and its flag on the line under its
 picture, in the grid and the filmstrip, and you can click them there
 (see [What a thumbnail shows](library.md#what-a-thumbnail-shows)). A
 labeled frame's whole cell is tinted toward its label's color in both,
-so a run of red frames stands out. A rating, flag, or label key also
+so a run of red frames stands out, and once selected it has a ring of
+that color round its picture. A rating, flag, or label key also
 says its word, such as "3 stars", at the bottom of the window for a few
 seconds, in every view, and so does undoing one. In Develop a badge with
 the flag, the stars, and the label shows over the picture for a moment
@@ -173,10 +176,12 @@ to put it on the rest), and titles that differ show as **Mixed**; a
 title typed there replaces all of them. **Ctrl+Z** takes back a
 keyword or a title like a rating.
 
-Under the fields, **Author** and **Copyright** show the name and the
-notice in the file itself, as set in the camera. They are there to
-read, not to type in, and a frame with neither shows neither. The ones
-you want written into your exports are in
+Under the fields, **Author** and **Copyright** show the frame's own name
+and notice when it has them (see
+[Which fields METADATA shows](#which-fields-metadata-shows)), and
+otherwise the ones in the file itself, as set in the camera. They are
+there to read, not to type in, and a frame with neither shows neither.
+The ones you want written into every export are in
 [Settings](settings.md#metadata).
 
 The caption and the place fields work as the title does. All of them
@@ -186,6 +191,36 @@ Keywords and the title are saved in the `.gcd`, and with **Write XMP
 sidecars** on they go into the XMP as well. The filter's **Keyword**
 column and its `keyword:` term find the words you add, and
 `keyword=Places` finds every keyword under Places too.
+
+### Which fields METADATA shows
+
+**Fields**, at the top of the section, chooses what it shows. The choice
+is the same in Library, the Loupe, and Info, and greycard remembers it.
+
+| **Fields** | What the section shows |
+|---|---|
+| **Default** | The fields above. |
+| **EXIF** | What the camera wrote: the camera and lens, the exposure and how it was set, the white balance, the flash, the capture time, the position, and the camera's own author and copyright. To read, not to type in; what the file does not say is left out. |
+| **IPTC** | The title, the caption, the keywords, and the place, and under them who made the frame and how it may be used. |
+| **EXIF + IPTC** | Both, one under the other. |
+
+The fields **IPTC** adds are typed as the title is, and go on every
+selected frame:
+
+| Field | What it holds |
+|---|---|
+| **Author** | Who made the frame. Put a semicolon between two names. |
+| **Copyright** | The notice, such as "© 2026 Jo Berg". |
+| **Copyright status** | **Unknown**, **Copyrighted**, or **Public domain**. |
+| **Usage terms** | What the frame may be used for. |
+| **Copyright web page** | The address of a page with the terms. |
+| **E-mail**, **Website** | How to reach the author. |
+
+They start empty, whatever the camera wrote. A frame's own **Author** and
+**Copyright** go into its exports in place of the ones in
+[Settings](settings.md#metadata) and the camera's, and the rest go into
+the exports' XMP. All are saved in the `.gcd`, and in the `.xmp` with
+**Write XMP sidecars** on.
 
 ## Culling mode
 
@@ -454,7 +489,7 @@ In the lightbox:
   next session. The lightbox's count across is kept separately from
   the grid's cell size: changing one leaves the other as it was.
 - The arrow keys, **Home**, and **End** move through the frames. A ring
-  marks the frame you are on, and a thinner one the rest of the
+  marks the frame you are on, and a fainter one the rest of the
   selection.
 - **Return**, or a double-click, opens the frame in the Loupe.
   **Return**, **Esc**, or **L** there bring you back to the lightbox

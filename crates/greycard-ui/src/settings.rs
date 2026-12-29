@@ -190,6 +190,10 @@ pub struct Settings {
     /// Whether the photo info card is expanded (persisted on click).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) info_expanded: bool,
+    /// Which fields METADATA shows, by its Fields menu's key: empty for
+    /// the default. Written as it is picked.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub(crate) metadata_fields: String,
     /// How many tiles go across the lightbox, as it was left. Held to
     /// the lightbox's own range when read.
     pub lightbox_across: i32,
@@ -549,7 +553,14 @@ pub fn category_named(name: &str) -> &'static str {
 
 /// The interface's palettes, by the names the Settings sheet shows;
 /// the first is the default.
-pub const THEMES: [&str; 4] = ["Charcoal", "Grey", "Light", "Lambda"];
+pub const THEMES: [&str; 6] = [
+    "Charcoal",
+    "Grey",
+    "Light",
+    "Lambda",
+    "Studio",
+    "Studio Light",
+];
 
 /// The theme `name` names, or the first for a name that is none.
 pub fn theme_named(name: &str) -> &'static str {
@@ -1208,6 +1219,7 @@ impl Default for Settings {
             grid_cell: crate::grid::CELL,
             grid_wheel: true,
             info_expanded: false,
+            metadata_fields: String::new(),
             lightbox_across: crate::lightbox::ACROSS,
             range_sample: crate::panel::viewport::SAMPLE_SIZES[0],
             hide_left: false,
@@ -1990,11 +2002,13 @@ mod tests {
             quality: 60.0,
             size: "2048".into(),
             custom: "3000".into(),
+            enlarge: "1.5x".into(),
             space: "Display P3".into(),
             embed: false,
             sharpen: "High".into(),
             on_exists: "Skip".into(),
             subfolder: "export".into(),
+            place: crate::sheet::IN_FOLDER.into(),
             name: "{date}_{seq:101}".into(),
             metadata: "None".into(),
             mark: "Image".into(),
@@ -2062,6 +2076,7 @@ mod tests {
             grid_cell: 256.0,
             grid_wheel: false,
             info_expanded: true,
+            metadata_fields: "exif-iptc".into(),
             lightbox_across: 5,
             range_sample: 21,
             hide_left: true,

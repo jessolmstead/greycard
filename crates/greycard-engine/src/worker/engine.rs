@@ -79,9 +79,14 @@ pub(super) fn left_out_words(
         ));
     }
     for (name, why) in &fills.failed {
-        out.push(format!(
-            "fill {name}: the fill model failed ({why}); left as it was"
-        ));
+        // Neither is a failure of the model's: the reason says it whole.
+        out.push(
+            if fills.no_memory.contains(name) || fills.cut_short.contains(name) {
+                format!("fill {name}: {why}; left as it was")
+            } else {
+                format!("fill {name}: the fill model failed ({why}); left as it was")
+            },
+        );
     }
     // The window's develop: an export says its own, naming the stages.
     if let DepthReport::Missing(why) = &fills.depth {
@@ -1703,11 +1708,7 @@ pub(super) fn run(
                     stepped,
                 } => {
                     let held = unwritten.held();
-                    let reserve = super::writer::reserve(
-                        unwritten.developed(),
-                        crate::memory::Gpu::of(gpu.as_ref()),
-                        crate::memory::Uses::of(&owed.edit),
-                    );
+                    let reserve = unwritten.next(crate::memory::Gpu::of(gpu.as_ref()));
                     // What the system read, never the whole memory
                     // standing in for it.
                     let available = greycard_ai::ram::measured_available();

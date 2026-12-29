@@ -662,6 +662,123 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// Every root's count from one query is the count of a query a root,
+    /// the JPEGs beside raws left out or listed apart: over pairs in
+    /// each spelling, exports of ours, missing raws and JPEGs, a raw of
+    /// the stem in another folder, folders under no root, a root whose
+    /// name begins another's, roots one in another, one named twice, one
+    /// with nothing, and the disk's own root.
+    #[test]
+    fn all_the_roots_counted_at_once_as_each_was_alone() {
+        let mut lib = crate::Library::open_in_memory().unwrap();
+        let names = [
+            "a.CR3", "a.JPG", "b.cr3", "B.jpeg", "c.JPG", "d.CR3", "e.ORF", "e.ORI", "e.JPG",
+            "f.tif", "f.jpg", "g.NEF", "g.jpg", "h.dng", "h.CR3", "h.JPG", "i.png",
+        ];
+        // Joined by name, so each lies under its parent on Windows too.
+        let at = |names: &[&str]| names.iter().fold(PathBuf::from("/"), |p, n| p.join(n));
+        let folders = [
+            at(&["p", "one"]),
+            at(&["p", "one", "2024"]),
+            at(&["p", "one", "2024", "may"]),
+            at(&["p", "one two"]),
+            at(&["p", "one.old", "x"]),
+            at(&["p", "o"]),
+            at(&["p", "two"]),
+            at(&["elsewhere"]),
+            at(&[]),
+        ];
+        for (f, folder) in folders.iter().enumerate() {
+            for (i, name) in names.iter().enumerate() {
+                // Which files are there, missing, and exports of ours
+                // differs from folder to folder.
+                let mix = (i * 7 + f * 5) % 11;
+                if mix == 0 {
+                    continue;
+                }
+                lib.conn
+                    .execute(
+                        "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash, \
+                         missing_since, made_from) VALUES (?, ?, ?, ?, 0, 0, ?, ?, ?)",
+                        rusqlite::params![
+                            crate::path_bytes(&folder.join(name)),
+                            crate::path_bytes(folder),
+                            folder.to_string_lossy(),
+                            name,
+                            format!("{f}-{i}"),
+                            (mix == 1).then_some(1),
+                            match mix {
+                                2 => Some("a.CR3"),
+                                3 => Some(""),
+                                _ => None,
+                            },
+                        ],
+                    )
+                    .unwrap();
+            }
+        }
+        let roots = [
+            at(&["p", "one"]),
+            at(&["p", "two"]),
+            at(&["p", "o"]),
+            at(&["p", "one", "2024"]),
+            at(&["p", "none"]),
+            at(&["p", "two"]),
+            at(&[]),
+        ];
+        let mut seen = Vec::new();
+        for apart in [false, true] {
+            lib.set_jpegs_apart(apart);
+            let alone: Vec<usize> = roots
+                .iter()
+                .map(|r| lib.count_under_canonical(r).unwrap())
+                .collect();
+            assert_eq!(lib.counts_under_canonical(&roots).unwrap(), alone);
+            assert_eq!(alone[4], 0);
+            assert!(alone[0] > alone[3] && alone[3] > 0);
+            seen.push(alone);
+        }
+        assert!(seen[0][0] < seen[1][0], "companions left out: {seen:?}");
+        assert!(lib.counts_under_canonical(&[]).unwrap().is_empty());
+    }
+
+    /// The roots' counts over a synthetic library of 400,000 rows under
+    /// 20 roots, a query a root against one for them all; run with
+    /// `--ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement over 400,000 rows; run by hand"]
+    fn the_roots_counted_over_four_hundred_thousand_rows() {
+        let dir = crate::index::tests::scratch("counts-400k");
+        let db = dir.join("library.sqlite");
+        let roots = crate::fixture::write_index(&db, &dir, 20, 400_000).unwrap();
+        let mut lib = crate::Library::open_read_only(&db).unwrap();
+        let time = |what: &dyn Fn() -> Vec<usize>| {
+            let mut best = f64::INFINITY;
+            let mut got = Vec::new();
+            for _ in 0..3 {
+                let t = std::time::Instant::now();
+                got = what();
+                best = best.min(t.elapsed().as_secs_f64());
+            }
+            (got, best)
+        };
+        for apart in [false, true] {
+            lib.set_jpegs_apart(apart);
+            let one = |r: &PathBuf| lib.count_under_canonical(r).unwrap();
+            let (each, before) = time(&|| roots.iter().map(one).collect());
+            let (_, single) = time(&|| vec![one(&roots[1])]);
+            let (all, after) = time(&|| lib.counts_under_canonical(&roots).unwrap());
+            assert_eq!(all, each);
+            eprintln!(
+                "apart {apart}: {:.3} s a query a root, {:.3} s of it the root of one \
+                 file; {:.3} s one query",
+                before, single, after
+            );
+        }
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn only_raws_and_jpegs_have_a_stem_to_pair_by() {
         assert_eq!(

@@ -337,6 +337,15 @@ What we mean to build, in no order within a theme.
 
 ### Develop tools and film
 
+- [ ] With Film on, the six tone sliders act on the scene, before the film
+      (issue 1004, agreed there): Contrast, Shadows, Midtones, Highlights,
+      Whites, and Blacks do the same job with Film on or off, global and
+      in a mask, and §1013's print readings go. The Film section gains a
+      slider for going past paper white, and perhaps one for going below
+      the film's black, since the paper's limits are the film's property;
+      Curves stay on the print. The cost is that every one of the six then
+      waits on the film's print, so it comes with whatever makes that
+      print quicker. After PR 1011, which is its first part.
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -551,7 +560,9 @@ What we mean to build, in no order within a theme.
       as it lands, with a preset if chosen, and a raw half written
       waits; the watch works today, the follow does not. Then our own
       PTP layer in Rust, with a transport for each system and no C
-      library; a prototype for Canon is unlanded and has met no camera
+      library; the library and a probe are in for Canon (§1095), tried
+      on one R6 Mark II, and for Nikon and Sony (§1100), which have met
+      no camera yet; the editor does not use them yet
 - [ ] A root on a bare mount point dimmed in the window: its look
       has no connection to the library's recorded mount points
       (§771, issue 231)
@@ -617,6 +628,10 @@ What we mean to build, in no order within a theme.
       which fields land (keywords above all) and whether it writes back
       into the sidecar; an Immich in a container over a copied shoot
       (§195)
+- [ ] Edit in with a set of frames, for an outside focus stacker
+      (Helicon Focus, Shine Stacker), and its result back beside them
+      as a merge's DNG is; also for a panorama tool or a keywording
+      script (asked by a tester, issue 1056)
 - [ ] Edit in on the picture itself, for a TIFF, PSD, JPEG, or PNG:
       a second entry an app, chosen at each send and never a
       setting, that hands over the file and no copy, so layers stay
@@ -628,13 +643,8 @@ What we mean to build, in no order within a theme.
 - [ ] Several export presets checked at once in the Export menu, in
       groups that check together, each written as its own set on the
       selection (discussion 774, PR 908)
-- [ ] A Subfolder made inside the Output folder, by a choice of where it
-      goes, Beside each original (the default) or In the Output folder;
-      choosing an Output folder then keeps the Subfolder (issue 1013,
-      taken by @Bokehlicious; with the folder kept per preset,
-      discussion 774)
-- [ ] The export's Folder row offers the frame's own folder again
-      once a folder was chosen (issues 389, 343)
+- [ ] The Output folder kept per export preset (discussion 774,
+      offered to opengeek on PR 1094)
 
 ### Speed and memory
 
@@ -771,6 +781,12 @@ What we mean to build, in no order within a theme.
       stale request for information closed
 - [ ] A scope page, what greycard is not, written with the roadmap's
       tidy; and the items a pull request is welcome for marked
+- [ ] Before anyone else gets write access: the signing and notary
+      secrets in a GitHub environment that asks for the maintainer's
+      approval, used by the release and package workflows
+- [ ] Before anyone else gets write access: master takes changes by pull
+      request with a code owner's approval, and a `CODEOWNERS` file
+      names who owns which area
 - [ ] The AppImage offering to install its desktop file and icon, as
       the tarball's `install.sh` does: without one GNOME has nothing
       to match the window to, shows no icon, and may group it under

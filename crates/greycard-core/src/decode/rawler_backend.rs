@@ -287,10 +287,10 @@ struct Names {
     models: Vec<(String, String)>,
 }
 
-/// The bodies with more than one name. rawler's `Camera` keeps no
+/// Every body in the decoder's table. rawler's `Camera` keeps no
 /// aliases (its loader makes each alias a camera of its own), so we
 /// read them from the table it is built from, which it publishes.
-fn aliased_bodies() -> &'static [Names] {
+fn bodies() -> &'static [Names] {
     static BODIES: std::sync::OnceLock<Vec<Names>> = std::sync::OnceLock::new();
     BODIES.get_or_init(|| {
         let table = match ::rawler::decoders::CAMERAS_TOML.parse::<toml::Table>() {
@@ -311,19 +311,19 @@ fn aliased_bodies() -> &'static [Names] {
             .into_iter()
             .flatten()
             .filter_map(|c| c.as_table())
-            .filter_map(|c| {
-                let aliases = c.get("model_aliases")?.as_array()?;
+            .map(|c| {
+                let aliases = c.get("model_aliases").and_then(|a| a.as_array());
                 let mut models = vec![(text(c, "model"), text(c, "clean_model"))];
-                models.extend(aliases.iter().filter_map(|a| {
+                models.extend(aliases.into_iter().flatten().filter_map(|a| {
                     let a = a.as_array()?;
                     let name = |i: usize| a.get(i)?.as_str().map(|s| s.trim().to_string());
                     Some((name(0)?, name(1)?))
                 }));
-                (models.len() > 1).then(|| Names {
+                Names {
                     make: text(c, "make"),
                     clean_make: text(c, "clean_make"),
                     models,
-                })
+                }
             })
             .collect()
     })
@@ -335,25 +335,45 @@ fn aliased_bodies() -> &'static [Names] {
 /// the others, each both as the EXIF spells it and cleaned. Both, so
 /// a body named by its EXIF make ("NIKON CORPORATION") fits the same
 /// profiles as one named by its clean make: the EXIF model carries the
-/// make ("NIKON D800E") where the clean one does not. Empty for a body
-/// with one name, or one the table does not know.
+/// make ("NIKON D800E") where the clean one does not.
+///
+/// The body's own name in the spelling not given is there too, where
+/// the two are different names and not one spaced or cased another way
+/// ([`crate::raw::folded_name`]): Adobe names a DC-G9 II's profiles by
+/// its EXIF, "Panasonic DC-G9M2". The cleaned one comes with its make,
+/// since the EXIF's can be a company's whole name.
+///
+/// Empty for a body with one name, or one the table does not know.
 pub fn other_names(make: &str, model: &str) -> Vec<String> {
+    use crate::raw::folded_name;
     let same = |a: &str, b: &str| !b.is_empty() && a.trim().eq_ignore_ascii_case(b);
-    let Some(body) = aliased_bodies().iter().find(|b| {
-        (same(make, &b.make) || same(make, &b.clean_make))
-            && b.models
-                .iter()
-                .any(|(m, c)| same(model, m) || same(model, c))
-    }) else {
-        return Vec::new();
-    };
-    let mut out: Vec<String> = body
-        .models
-        .iter()
-        .filter(|(m, c)| !same(model, m) && !same(model, c))
-        .flat_map(|(m, c)| [m.clone(), c.clone()])
-        .filter(|n| !n.is_empty())
-        .collect();
+    let own = |(m, c): &(String, String)| same(model, m) || same(model, c);
+    let given = [folded_name(&format!("{make} {model}")), folded_name(model)];
+    let mut out = Vec::new();
+    for body in bodies() {
+        if !(same(make, &body.make) || same(make, &body.clean_make)) || !body.models.iter().any(own)
+        {
+            continue;
+        }
+        for names in &body.models {
+            let (exif, clean) = names;
+            if !own(names) {
+                out.extend([exif.clone(), clean.clone()]);
+                continue;
+            }
+            // A name is new when no spelling of the given one, with
+            // the make or without, folds to it.
+            let new = |n: &str| !given.contains(&folded_name(n));
+            if new(exif) && new(&format!("{make} {exif}")) {
+                out.push(exif.clone());
+            }
+            let cleaned = format!("{} {clean}", body.clean_make);
+            if !clean.is_empty() && new(&cleaned) {
+                out.push(cleaned);
+            }
+        }
+    }
+    out.retain(|n| !n.is_empty());
     out.sort();
     out.dedup();
     out
@@ -2399,6 +2419,12 @@ pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
             .or_else(|| metadata.lens.as_ref().map(|l| l.lens_make.clone())),
         lens_model: text(&exif.lens_model)
             .or_else(|| metadata.lens.as_ref().map(|l| l.lens_name.clone())),
+        decoder_lens_model: metadata
+            .lens
+            .as_ref()
+            .map(|l| l.lens_model.trim())
+            .filter(|name| !name.is_empty() && Some(*name) != exif.lens_model.as_deref())
+            .map(str::to_string),
         focal_length: exif.focal_length.as_ref().and_then(rational),
         f_number: exif.fnumber.as_ref().and_then(rational),
         focus_distance: exif.subject_distance.as_ref().and_then(rational),
@@ -2442,19 +2468,60 @@ fn exposure_lift_of(source: &RawSource) -> Option<f32> {
     }
 }
 
-/// The decoder's metadata for `source`, with the lens a Pentax DNG
-/// names only in its maker note ([`with_maker_note_lens`]), and a
-/// Panasonic's or an Olympus's ([`with_maker_note_lens_name`]).
+/// The decoder's metadata for `source`, with a Sony ARW's EXIF lens name
+/// restored ([`with_sony_exif_lens_model`]), the lens a Pentax DNG names only
+/// in its maker note ([`with_maker_note_lens`]), and a Panasonic's or an
+/// Olympus's ([`with_maker_note_lens_name`]).
 fn metadata_of(
     decoder: &dyn ::rawler::decoders::Decoder,
     source: &RawSource,
     params: &RawDecodeParams,
 ) -> ::rawler::Result<RawMetadata> {
     let mut metadata = decoder.raw_metadata(source, params)?;
+    with_sony_exif_lens_model(decoder, source, params, &mut metadata);
     with_maker_note_lens(decoder, source, &mut metadata);
     with_maker_note_lens_name(&mut metadata, source.buf());
     with_maker_note_zone(&mut metadata, source.buf());
     Ok(metadata)
+}
+
+/// The lens a Sony ARW names in its EXIF `LensModel`, restored after
+/// rawler resolves its maker-note lens ID. Rawler replaces the tag with
+/// its own database's spelling, which may omit the mount and model code
+/// that lensfun uses (Sony's "E 18-300mm F3.5-6.3 B061" becomes
+/// "18-300mm F3.5-6.3 Di III-A VC VXD"). The resolved description stays
+/// in `metadata.lens`; the camera's standard tag stays the name greycard
+/// shows and exports, and the one a lens profile is looked for by when
+/// rawler's ([`Shot::decoder_lens_model`]) finds none. An ARW without the tag, or with one of no letter or
+/// digit (the "----" of a lens the body does not know), keeps rawler's
+/// resolved name.
+fn with_sony_exif_lens_model(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    params: &RawDecodeParams,
+    metadata: &mut RawMetadata,
+) {
+    use ::rawler::decoders::{FormatHint, WellKnownIFD};
+    use ::rawler::tags::ExifTag;
+
+    if decoder.format_hint() != FormatHint::ARW {
+        return;
+    }
+
+    let Ok(Some(ifd)) = decoder.ifd(source, params, WellKnownIFD::Exif) else {
+        return;
+    };
+
+    let Some(model) = ifd
+        .get_entry(ExifTag::LensModel)
+        .and_then(|entry| entry.value.as_string())
+        .map(|model| model.trim().to_string())
+        .filter(|model| model.chars().any(char::is_alphanumeric))
+    else {
+        return;
+    };
+
+    metadata.exif.lens_model = Some(model);
 }
 
 /// The lens of a Panasonic, Olympus, or OM System raw that names it
@@ -3185,7 +3252,7 @@ fn as_shot(wb: [f32; 4]) -> Option<[f64; 3]> {
 // its own.
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -3224,6 +3291,91 @@ mod tests {
         assert!(other_names("Canon", "EOS R5").is_empty());
         assert!(other_names("Nikon", "EOS 850D").is_empty());
         assert!(other_names("", "").is_empty());
+    }
+
+    /// A body whose EXIF model is not its clean name goes by both, from
+    /// whichever it is given: a decoded frame's clean names, a probe's
+    /// EXIF ones.
+    #[test]
+    fn a_body_s_exif_name_is_one_of_its_names() {
+        for (make, exif, clean_make, clean) in [
+            ("Panasonic", "DC-G9M2", "Panasonic", "DC-G9 II"),
+            ("Panasonic", "DC-GH5M2", "Panasonic", "DC-GH5 II"),
+            ("Panasonic", "DMC-GX7MK2", "Panasonic", "DMC-GX7 II"),
+            ("Panasonic", "DC-GX7MK3", "Panasonic", "DC-GX7 III"),
+            ("Panasonic", "DC-FZ10002", "Panasonic", "DC-FZ1000M2"),
+            ("NIKON CORPORATION", "NIKON Z50_2", "Nikon", "Z 50 II"),
+            ("NIKON CORPORATION", "NIKON Z5_2", "Nikon", "Z 5 II"),
+        ] {
+            assert_eq!(other_names(clean_make, clean), [exif], "{clean}");
+            assert_eq!(
+                other_names(make, exif),
+                [format!("{clean_make} {clean}")],
+                "{exif}"
+            );
+        }
+        // A company's whole name in the EXIF make: the probe learns the
+        // short one, and the frame has nothing to learn.
+        assert_eq!(
+            other_names("OLYMPUS IMAGING CORP.", "E-30"),
+            ["Olympus E-30"]
+        );
+        assert!(other_names("Olympus", "E-30").is_empty());
+        // One name spaced and cased another way is not a second one.
+        assert!(other_names("Nikon", "Z 5").is_empty());
+        assert!(other_names("NIKON CORPORATION", "NIKON Z 5").is_empty());
+        assert!(other_names("Panasonic", "DC-G9").is_empty());
+    }
+
+    /// No name we give a body is another body's, over the whole table:
+    /// a profile taken for the wrong camera would be taken silently.
+    #[test]
+    fn no_body_is_given_another_body_s_name() {
+        use crate::raw::folded_name;
+        use std::collections::{BTreeMap, BTreeSet};
+        // Which clean names each body holds, and who owns each spelling.
+        let mut owners: BTreeMap<String, BTreeSet<usize>> = BTreeMap::new();
+        for (i, b) in bodies().iter().enumerate() {
+            for (exif, clean) in &b.models {
+                for make in [&b.make, &b.clean_make] {
+                    for model in [exif, clean] {
+                        for n in [format!("{make} {model}"), model.clone()] {
+                            owners.entry(folded_name(&n)).or_default().insert(i);
+                        }
+                    }
+                }
+            }
+        }
+        let mut checked = 0;
+        for (i, b) in bodies().iter().enumerate() {
+            let own: BTreeSet<String> = b
+                .models
+                .iter()
+                .map(|(_, c)| folded_name(&format!("{} {c}", b.clean_make)))
+                .collect();
+            for (exif, clean) in &b.models {
+                for (make, model) in [(&b.make, exif), (&b.clean_make, clean)] {
+                    for n in other_names(make, model) {
+                        for full in [format!("{make} {n}"), n] {
+                            for &o in owners.get(&folded_name(&full)).into_iter().flatten() {
+                                // Two entries of one clean name are one
+                                // camera (a raw some firmware writes).
+                                let one = o == i
+                                    || bodies()[o].models.iter().any(|(_, c)| {
+                                        own.contains(&folded_name(&format!(
+                                            "{} {c}",
+                                            bodies()[o].clean_make
+                                        )))
+                                    });
+                                assert!(one, "{make} {model} goes by {full}, another body's");
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(checked > 100, "{checked}");
     }
 
     #[test]
@@ -4422,7 +4574,7 @@ mod tests {
     thread_local! {
         /// Set, every call [`guarded`] makes panics, as rawler did on
         /// a damaged file before it learned to refuse it.
-        pub(super) static RAWLER_PANICS: std::cell::Cell<bool> =
+        pub(in crate::decode) static RAWLER_PANICS: std::cell::Cell<bool> =
             const { std::cell::Cell::new(false) };
     }
 
@@ -4779,6 +4931,121 @@ mod tests {
         let source = RawSource::new_from_slice(&bytes);
         let decoder = ::rawler::get_decoder(&source).unwrap();
         metadata_of(decoder.as_ref(), &source, &RawDecodeParams::default()).unwrap()
+    }
+
+    /// An ARW's metadata, its EXIF naming `lens` when given and its
+    /// maker note naming rawler's Tamron 18-300mm by id.
+    fn sony_arw_metadata(lens: Option<&str>) -> RawMetadata {
+        use ::rawler::formats::tiff::{DirectoryWriter, TiffWriter};
+        use ::rawler::tags::{ExifTag, TiffCommonTag};
+
+        // One undefined tag 0x940c of eleven bytes at offset 18, with
+        // lens id 49468 enciphered at its offset 9.
+        let mut note = 1u16.to_le_bytes().to_vec();
+        note.extend(0x940cu16.to_le_bytes());
+        note.extend(7u16.to_le_bytes());
+        note.extend(11u32.to_le_bytes());
+        note.extend(18u32.to_le_bytes());
+        note.extend(0u32.to_le_bytes());
+        note.extend([0, 0, 0, 0, 0, 0, 0, 0, 0, 0x75, 0xb2]);
+
+        let mut file = std::io::Cursor::new(Vec::new());
+        let mut tiff = TiffWriter::new(&mut file).unwrap();
+        let mut exif = DirectoryWriter::default();
+        if let Some(lens) = lens {
+            exif.add_tag(ExifTag::LensModel, lens);
+        }
+        exif.add_tag_undefined(ExifTag::MakerNotes, note);
+        let exif_at = exif.build(&mut tiff).unwrap();
+        let mut root = DirectoryWriter::default();
+        root.add_tag(ExifTag::Make, "SONY");
+        root.add_tag(ExifTag::Model, "ILCE-7M4");
+        root.add_tag(TiffCommonTag::ExifIFDPointer, exif_at);
+        tiff.build(root).unwrap();
+
+        // This note's values are addressed from the file's start.
+        let data_at = file
+            .get_ref()
+            .windows(2)
+            .position(|w| w == [0x75, 0xb2])
+            .map(|at| at - 9)
+            .unwrap() as u32;
+        let entry_at = file
+            .get_ref()
+            .windows(8)
+            .position(|w| w == [0x0c, 0x94, 7, 0, 11, 0, 0, 0])
+            .unwrap();
+        file.get_mut()[entry_at + 8..entry_at + 12].copy_from_slice(&data_at.to_le_bytes());
+
+        let source = RawSource::new_from_slice(file.get_ref());
+        let decoder = ::rawler::get_decoder(&source).unwrap();
+        let makernote = decoder
+            .ifd(
+                &source,
+                &RawDecodeParams::default(),
+                ::rawler::decoders::WellKnownIFD::Makernote,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            makernote.get_entry(0x940c).unwrap().value,
+            ::rawler::formats::tiff::Value::Undefined(vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0x75, 0xb2])
+        );
+        let rawler = decoder
+            .raw_metadata(&source, &RawDecodeParams::default())
+            .unwrap();
+        assert_eq!(
+            rawler.exif.lens_model.as_deref(),
+            Some("18-300mm F3.5-6.3 Di III-A VC VXD"),
+            "{rawler:?}"
+        );
+        metadata_of(decoder.as_ref(), &source, &RawDecodeParams::default()).unwrap()
+    }
+
+    /// A Sony's standard EXIF name stands beside rawler's resolved lens;
+    /// without it, rawler's name is the fallback.
+    #[test]
+    fn a_sonys_exif_lens_model_wins_over_the_resolved_lens_name() {
+        let named = sony_arw_metadata(Some("E 18-300mm F3.5-6.3 B061"));
+        assert_eq!(
+            named.exif.lens_model.as_deref(),
+            Some("E 18-300mm F3.5-6.3 B061")
+        );
+        assert_eq!(
+            named.lens.as_ref().map(|l| l.lens_name.as_str()),
+            Some("Tamron 18-300mm F3.5-6.3 Di III-A VC VXD")
+        );
+        assert_eq!(
+            shot_of(&named).lens_model.as_deref(),
+            Some("E 18-300mm F3.5-6.3 B061")
+        );
+        // rawler's name goes along, for finding the profile.
+        assert_eq!(
+            shot_of(&named).decoder_lens_model.as_deref(),
+            Some("18-300mm F3.5-6.3 Di III-A VC VXD")
+        );
+
+        let unnamed = sony_arw_metadata(None);
+        assert_eq!(
+            unnamed.exif.lens_model.as_deref(),
+            Some("18-300mm F3.5-6.3 Di III-A VC VXD")
+        );
+        assert_eq!(shot_of(&unnamed).decoder_lens_model, None, "the same name");
+    }
+
+    /// A Sony's EXIF name with no letter or digit names no lens, so
+    /// rawler's stands.
+    #[test]
+    fn a_sonys_lens_model_of_dashes_or_spaces_is_no_name() {
+        for blank in ["----", "   ", "- - -"] {
+            let shot = shot_of(&sony_arw_metadata(Some(blank)));
+            assert_eq!(
+                shot.lens_model.as_deref(),
+                Some("18-300mm F3.5-6.3 Di III-A VC VXD"),
+                "{blank:?}"
+            );
+            assert_eq!(shot.decoder_lens_model, None, "{blank:?}");
+        }
     }
 
     /// A Nikon's metadata as rawler gives it, with the zones `standard`

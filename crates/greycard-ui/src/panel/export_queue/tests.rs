@@ -135,6 +135,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     let web = Sheet {
         size: "2048".into(),
         quality: 85.0,
+        place: crate::sheet::IN_FOLDER.into(),
         ..Sheet::default()
     };
     {
@@ -157,6 +158,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     app.set_exposure(0.5);
     // The folder the sheet's row shows, last chosen: no chooser.
     state.borrow_mut().work.export_last_folder = Some(dir.join("out"));
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     app.invoke_export_queue_add();
 
     let st = state.borrow();
@@ -199,7 +201,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     assert_eq!(export_queue::load(&queue_file(&dir))[0], queued);
 
     // A second set: the count says both.
-    // None chosen: the frame's own folder, as the row shows it.
+    // None chosen: beside each original, as the row says.
     {
         let mut st = state.borrow_mut();
         st.views.picked = vec![0];
@@ -211,7 +213,8 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     let second = state.borrow().work.export_queue[1].clone();
     assert_eq!(second.sheet.size, "1024");
     assert_eq!(second.preset, None, "an edited sheet names no preset");
-    assert_eq!(second.folder.as_deref(), Some(dir.as_path()));
+    assert_eq!(second.folder, None);
+    assert_eq!(export_queue::place_shown(&second), "Beside each original");
 
     // With a subfolder on the sheet, the entry goes beside each
     // frame, into it.
@@ -222,6 +225,24 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     assert_eq!(
         third.sheet.subfolder().unwrap().as_deref(),
         Some(Path::new("export"))
+    );
+
+    // In the Output folder instead: the entry keeps both, and its row
+    // names the two as one.
+    state.borrow_mut().work.export_last_folder = Some(dir.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
+    app.invoke_export_queue_add();
+    let fourth = state.borrow().work.export_queue[3].clone();
+    assert_eq!(fourth.folder.as_deref(), Some(dir.as_path()));
+    assert_eq!(
+        export_queue::place_shown(&fourth),
+        crate::files::path_shown(&dir.join("export"))
+    );
+    assert!(
+        crate::panel::queue_view::heading(&fourth).ends_with(&format!(
+            ", to {}",
+            crate::report::path_shown(&dir.join("export"))
+        ))
     );
     crate::testing::remove_dir_retry(&dir);
 }

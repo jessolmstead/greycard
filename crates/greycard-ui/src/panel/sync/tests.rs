@@ -387,8 +387,11 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     // The press returns with the reads out and nothing laid yet.
     assert_eq!(app.get_status(), "reading 4 frames...");
     assert!(
-        state.borrow().sidecars[1..]
+        state
+            .borrow()
+            .sidecars
             .iter()
+            .skip(1)
             .all(|s| s.history.is_empty())
     );
     assert_eq!(state.borrow().views.loads.whats(), ["sync"]);
@@ -400,7 +403,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     );
     {
         let st = state.borrow();
-        for s in &st.sidecars[1..] {
+        for s in st.sidecars.iter().skip(1) {
             assert_eq!(s.current().light.exposure, 1.25);
         }
         assert!(st.views.loads.queue.is_empty());
@@ -672,6 +675,36 @@ fn a_body_fits_by_its_other_name_whichever_make_names_it() {
             "{make} {model}"
         );
         assert!(d800e.fits(probed_body(&probe)), "{make} {model}");
+    }
+}
+
+/// A body whose EXIF model is not the name we give it: the open frame
+/// and a probe both fit a profile under either name, and not the
+/// first model's.
+#[test]
+fn a_body_fits_by_its_exif_name_and_its_own() {
+    use greycard_core::decode::rawler_backend::other_names;
+    for (makes, uniques, first) in [
+        (
+            [("Panasonic", "DC-G9 II"), ("Panasonic", "DC-G9M2")],
+            ["Panasonic DC-G9M2", "Panasonic DC-G9 II"],
+            "Panasonic DC-G9",
+        ),
+        (
+            [("Nikon", "Z 50 II"), ("NIKON CORPORATION", "NIKON Z50_2")],
+            ["Nikon Z50_2", "Nikon Z 50 II"],
+            "Nikon Z 50",
+        ),
+    ] {
+        for (make, model) in makes {
+            let mut probe = body(make, model, 100);
+            probe.other_names = other_names(make, model);
+            let fits = |unique| entry("p", Some(unique)).fits(probed_body(&probe));
+            for unique in uniques {
+                assert!(fits(unique), "{unique} on {make} {model}");
+            }
+            assert!(!fits(first), "{first} on {make} {model}");
+        }
     }
 }
 

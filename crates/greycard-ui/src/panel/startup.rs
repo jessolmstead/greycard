@@ -571,7 +571,13 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             .collect::<Vec<_>>(),
     )));
     // What the last run left, unless the command line says otherwise.
-    let (sheet, preset) = opening_sheet(&cli, &remembered)?;
+    let (mut sheet, preset) = opening_sheet(&cli, &remembered)?;
+    // Settings from before the place was kept, and no folder ever
+    // chosen: beside each original, not in a folder picked later for a
+    // quick export.
+    if sheet.place.is_empty() && remembered_folder(&remembered).is_none() {
+        sheet.place = sheet::BESIDE.into();
+    }
     show_sheet(&app, &sheet);
     show_presets_picker(&app, &remembered.shared.export_presets, preset.as_deref());
     show_folds(&app, &remembered.collapsed, &remembered.unfolded);
@@ -691,6 +697,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     ));
     app.set_wheel_resizes(remembered.grid_wheel);
     app.set_info_expanded(remembered.info_expanded);
+    crate::panel::fields::set(&app, &remembered.metadata_fields);
     app.set_lightbox_across(crate::lightbox::held(remembered.lightbox_across));
     app.set_range_sample(crate::panel::viewport::sample_size(remembered.range_sample));
     // Library's grid at the start when the last run left it there, or
@@ -2094,22 +2101,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // One still in a job after `LEAVING` is left in it, and the run
     // ends below without the C library's exit.
     worker.stop();
-    // And the index's two connections close, the indexer's pass
-    // stopping at its next batch, so the write-ahead log and its
-    // index are folded in and removed rather than left beside the
-    // library.
-    {
-        let mut st = state.borrow_mut();
-        st.views.index_reader = None;
-        // The watcher first, which holds a way to the indexer's
-        // thread.
-        st.views.library.watcher = None;
-        st.views.library.poll = None;
-        st.views.library.back_look = None;
-        if let Some(indexer) = st.views.index.take() {
-            indexer.stop(worker::LEAVING);
-        }
-    }
+    // And the index closes.
+    close_index(&mut state.borrow_mut());
 
     // The panel's choices, for the next run. Not from a screenshot or
     // a snapshot, which should leave the user's alone. Written as they
@@ -2177,23 +2170,11 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // driver on the window's thread (issue 844), and nothing a return
     // does past this point is ours to keep but the carried sets'
     // writes, waited for here as their drop waits.
-    if ends_at_once(
-        worker.finished(),
-        greycard_ai::runtime::loaded(),
-        cfg!(windows),
-    ) {
+    if must_end_at_once(&worker) {
         if let Err(e) = &ran {
             eprintln!("Error: {e:?}");
         }
-        let carrier = state.borrow().views.collections.carrier.clone();
-        if let Some(carrier) = carrier {
-            carrier.leave();
-        }
-        let index = state.borrow().views.index_path.clone();
-        if let Some(index) = index {
-            fold_library_log(&index, LOG_FOLD_WAIT);
-        }
-        crate::headless::leave(u8::from(failed));
+        end_at_once(&state, u8::from(failed));
     }
     ran?;
     Ok(if failed {
@@ -2215,6 +2196,80 @@ pub(crate) fn rendering_torn_down(st: &mut State) {
 /// whose return died in the GPU's driver with neither (issue 844).
 fn ends_at_once(worker_finished: bool, model_loaded: bool, windows: bool) -> bool {
     !worker_finished || model_loaded || windows
+}
+
+/// The index's two connections closed, the indexer's pass stopping at its
+/// next batch, so the write-ahead log and its index are folded in and
+/// removed rather than left beside the library.
+fn close_index(st: &mut State) {
+    st.views.index_reader = None;
+    // The watcher first, which holds a way to the indexer's thread.
+    st.views.library.watcher = None;
+    st.views.library.poll = None;
+    st.views.library.back_look = None;
+    if let Some(indexer) = st.views.index.take() {
+        indexer.stop(worker::LEAVING);
+    }
+}
+
+/// [`ends_at_once`] of this process and `worker`, asked to stop before.
+fn must_end_at_once(worker: &Worker) -> bool {
+    ends_at_once(
+        worker.finished(),
+        greycard_ai::runtime::loaded(),
+        cfg!(windows),
+    )
+}
+
+/// The process ended with `code` by `headless::leave`, once what a
+/// return's drops would have waited for is: the carried sets' writes,
+/// and the library's log folded in.
+fn end_at_once(state: &Shared, code: u8) -> ! {
+    // Held only where a Mac's Quit came inside a turn with the state.
+    let (carrier, index) = match state.try_borrow() {
+        Ok(st) => (
+            st.views.collections.carrier.clone(),
+            st.views.index_path.clone(),
+        ),
+        Err(_) => (None, None),
+    };
+    if let Some(carrier) = carrier {
+        carrier.leave();
+    }
+    if let Some(index) = index {
+        fold_library_log(&index, LOG_FOLD_WAIT);
+    }
+    crate::headless::leave(code)
+}
+
+/// A Mac's Quit, the exit hook's writes made: the worker stopped as the
+/// close stops it, and the process ended here where the close would end
+/// it at once. Left to return, AppKit ends it by the C library's exit,
+/// whose handlers take the GPU's driver down under a worker still in it.
+fn quit_in_the_loop(state: &Shared, worker: &Worker) {
+    // The worker's asks of the window answer at once from here.
+    crate::panel::card_loan::leaving();
+    let ended = worker.stop();
+    let at_once = must_end_at_once(worker);
+    tracing::info!(
+        "quit inside the event loop: the worker {}, {}",
+        if ended {
+            "stopped"
+        } else {
+            "is still in a job"
+        },
+        if at_once {
+            "ending at once"
+        } else {
+            "ending by the system's exit"
+        }
+    );
+    if at_once {
+        if let Ok(mut st) = state.try_borrow_mut() {
+            close_index(&mut st);
+        }
+        end_at_once(state, 0);
+    }
 }
 
 /// Slint asks winit for a transparent window on every platform, so
@@ -2737,13 +2792,23 @@ pub(crate) fn after_loop(app: &App, state: &Rc<Shared>, choices: &Choices) {
 }
 
 /// The loop is exiting: the choices are written while the window is
-/// still here to read them.
-pub(crate) fn exiting() {
+/// still here to read them. With `for_good` the process ends as this
+/// returns, `app.run()` never returning (a Mac's Quit), so the worker is
+/// stopped here too, after the writes.
+pub(crate) fn exiting(for_good: bool) {
     // First: a launch from here on starts an editor of its own rather
     // than hand its path to this one, now closing.
     crate::panel::handed::leave();
     if let Some(hook) = AT_EXIT.with(|h| h.borrow_mut().take()) {
         hook();
+    }
+    if for_good
+        && let (Some(state), Some(worker)) = (
+            STATE.with(|s| s.borrow().clone()),
+            WORKER.with(|w| w.borrow().clone()),
+        )
+    {
+        quit_in_the_loop(&state, &worker);
     }
 }
 
@@ -2796,6 +2861,7 @@ fn merged(
         keep_zoom,
         grid_wheel,
         info_expanded,
+        metadata_fields,
         folder_tree_subfolders,
         made_folders,
         profiles_all_cameras,
@@ -2894,6 +2960,7 @@ fn merged(
     settings.grid_wheel = grid_wheel;
     settings.strip_look = strip_look;
     settings.info_expanded = info_expanded;
+    settings.metadata_fields = metadata_fields;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.made_folders = made_folders;
     settings.profiles_all_cameras = profiles_all_cameras;
@@ -3323,6 +3390,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         grid_wheel: true,
         // Written when toggled, so `merged` preserves the saved value.
         info_expanded: false,
+        // Written when picked, as the one above.
+        metadata_fields: String::new(),
         lightbox_across: app.get_lightbox_across(),
         range_sample: app.get_range_sample(),
         // The lightbox puts the panes away for as long as it is on:

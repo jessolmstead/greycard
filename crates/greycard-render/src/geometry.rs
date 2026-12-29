@@ -80,10 +80,10 @@ fn cubic_by<const N: usize>(load: impl Fn(i64, i64) -> [f32; N], x: f32, y: f32)
 }
 
 /// The most pixels a frame may have past its source's own: 200 MP,
-/// 2.4 GB of three f32 channels before the finish copies it. Twice a
-/// panorama's canvas cap and above any still camera's single frame
-/// (150 MP the largest), so only a crop dragged far out to a
-/// keystone's bounds, which may reach 64 times the source, meets it.
+/// 2.4 GB of three f32 channels before the finish copies it. Above any
+/// still camera's single frame (150 MP the largest), so only a crop
+/// dragged far out to a keystone's bounds, which may reach 64 times the
+/// source, meets it; a panorama past it is held to its own size.
 /// The finish frames the masks' detail bands at the same size beside
 /// the picture, so the peak is several times one frame. A frame no
 /// larger than its source is never refused: the source is already

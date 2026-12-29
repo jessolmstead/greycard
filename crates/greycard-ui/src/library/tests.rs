@@ -121,7 +121,7 @@ fn odd_state(app: &App, dir: &Path) -> State {
     writer.index_folder(dir, &mut |_| {}).unwrap();
     drop(writer);
     let mut st = State::empty(files, app);
-    st.sidecars = vec![Sidecar::default(); 3];
+    st.sidecars = vec![Sidecar::default(); 3].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert!(
@@ -185,7 +185,7 @@ fn a_focal_stop_off_the_whole_millimeter_passes_its_own_terms() {
 fn state(app: &App, dir: &Path) -> State {
     let (files, sidecars, reader) = folder(dir);
     let mut st = State::empty(files, app);
-    st.sidecars = sidecars;
+    st.sidecars = sidecars.into();
     st.views.index_reader = Some(reader);
     refresh_ids(&mut st);
     st
@@ -458,7 +458,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
         .unwrap();
     let app = crate::testing::window(4);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 4];
+    st.sidecars = vec![Sidecar::default(); 4].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert_eq!(st.views.index_ids[3], None, "the JPEG has no row");
@@ -526,7 +526,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     drop(Library::open(&db).unwrap());
     let app = crate::testing::window(2);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 2];
+    st.sidecars = vec![Sidecar::default(); 2].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     // The note is counted while a Metadata column is open.
@@ -551,7 +551,7 @@ fn a_chip_pressed_on_the_bar_narrows_the_browser() {
     let (state, _worker) = state_for(&app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         refresh_ids(&mut st);
         crate::panel::browser::rebuild_browser(&mut st, &app);
@@ -670,6 +670,84 @@ fn a_background_pass_held_waits_and_runs_when_let_go() {
     }
     assert_eq!(indexed_under(&dir, &root), 2);
     indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root's first walk does not say how far it is; the next launch's
+/// does, of the files the index holds, and begins at the folder the last
+/// one had reached when a quit cut it short.
+#[test]
+fn a_root_walked_again_says_how_far_and_begins_where_a_quit_left_it() {
+    let dir = scratch("root-progress");
+    let root = dir.join("root");
+    for (i, d) in ["a", "b", "c"].iter().enumerate() {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+        write_frame(&root.join(d).join("x.tif"), &R6, i as u16);
+    }
+    let root = dunce::canonicalize(&root).unwrap();
+    let db = dir.join("data").join("library.sqlite");
+    let launch = || {
+        let (tx, rx) = mpsc::channel();
+        let looked = Arc::new(Mutex::new(Vec::new()));
+        let seen = looked.clone();
+        let indexer = Indexer::start_with(
+            db.clone(),
+            move |told| {
+                let _ = tx.send(told);
+            },
+            Guard {
+                each_file: Some(Arc::new(move |file: &Path| {
+                    seen.lock().unwrap().push(file.to_path_buf());
+                })),
+                ..Guard::default()
+            },
+        )
+        .expect("the indexer starts");
+        indexer.roots(vec![root.clone()]);
+        let mut said = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Told::RootProgress { root, done, total } => said.push((root, done, total)),
+                Told::Background { error, .. } => {
+                    assert_eq!(error, None);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        indexer.stop(Duration::from_secs(20));
+        let looked = std::mem::take(&mut *looked.lock().unwrap());
+        (said, looked)
+    };
+    let of =
+        |d: &[&str]| -> Vec<PathBuf> { d.iter().map(|d| root.join(d).join("x.tif")).collect() };
+    assert_eq!(launch(), (vec![], of(&["a", "b", "c"])), "a first walk");
+    let again = vec![(root.clone(), 0, 3)];
+    assert_eq!(launch(), (again.clone(), of(&["a", "b", "c"])));
+    // As a walk that had reached `b` leaves it.
+    #[cfg(unix)]
+    {
+        let hex = |p: &Path| -> String {
+            p.as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO meta (name, value) VALUES (?, ?)",
+            [format!("walk_place {}", hex(&root)), hex(&root.join("b"))],
+        )
+        .unwrap();
+        drop(conn);
+        assert_eq!(launch(), (again.clone(), of(&["b", "c", "a"])));
+        assert_eq!(
+            launch(),
+            (again, of(&["a", "b", "c"])),
+            "done, from its top"
+        );
+    }
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -5305,7 +5383,7 @@ fn columns_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.filter_columns = columns.to_vec();
         refresh_ids(&mut st);
@@ -5952,7 +6030,7 @@ fn narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh() {
     }
     let app = crate::testing::window(0);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); N];
+    st.sidecars = vec![Sidecar::default(); N].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     st.views.index_ids = (1..=N as i64).map(Some).collect();
     let best = |f: &mut dyn FnMut() -> f64| {
@@ -6022,7 +6100,7 @@ fn threaded_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.index_path = Some(dir.join("index").join("library.sqlite"));
         st.views.filter_columns = columns.to_vec();

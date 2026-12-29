@@ -126,6 +126,16 @@ pub fn render(
         };
         &framed
     };
+    // An enlarging is held to the most a frame may have, before any of
+    // it is made.
+    if settings.enlarges()
+        && let Some((w, h)) = settings.resized(picture.width, picture.height)
+    {
+        greycard_render::geometry::holdable(
+            (w as usize, h as usize),
+            greycard_render::geometry::MAX_FRAME_PIXELS,
+        )?;
+    }
     let planes = input
         .planes
         .as_ref()
@@ -373,6 +383,30 @@ mod tests {
             format!("{err:#}").contains("megapixels one may hold"),
             "{err:#}"
         );
+    }
+
+    /// A picture whose enlarging would pass the most a frame may have is
+    /// refused with the size it would have had.
+    #[test]
+    fn an_enlarging_too_large_to_hold_fails_the_finish() {
+        let settings = export::Settings {
+            enlarge: export::Enlarge::X200,
+            ..Default::default()
+        };
+        assert!(settings.enlarges());
+        let large = WorkingImage::new(10_000, 5_001);
+        let err = render(&large, &Edit::default(), &input(10_000, 5_001), &settings)
+            .map(|_| ())
+            .unwrap_err();
+        assert_eq!(err.size, (20_000, 10_002));
+        assert_eq!(err.limit, greycard_render::geometry::MAX_FRAME_PIXELS);
+        // Under a long edge nothing is enlarged, and nothing refused.
+        let small = export::Settings {
+            long_edge: Some(64),
+            ..settings
+        };
+        let out = render(&large, &Edit::default(), &input(10_000, 5_001), &small).unwrap();
+        assert_eq!((out.width, out.height), (64, 32));
     }
 
     /// The frame of [`a_frame_too_large_to_hold_fails_the_finish`]

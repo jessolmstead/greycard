@@ -54,7 +54,32 @@ fn quick_brush_menu_selects_and_reactivates_brushes() {
         crate::testing::settle(&app);
         let (at, size) = crate::testing::by_id(&app, "AdjustmentsList::quick-brush-button");
         click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-        let item = crate::testing::menu_entries(&app)
+        let entries = crate::testing::menu_entries(&app);
+        if name == "Midtones (-)" {
+            let labels: Vec<_> = entries
+                .iter()
+                .filter_map(|e| e.accessible_label())
+                .collect();
+            let tone_rows = [
+                "Highlights (-)",
+                "Highlights (+)",
+                "Midtones (-)",
+                "Midtones (+)",
+                "Shadows (-)",
+                "Shadows (+)",
+            ];
+            let positions: Vec<_> = tone_rows
+                .iter()
+                .map(|name| {
+                    labels
+                        .iter()
+                        .position(|label| label.as_str() == *name)
+                        .unwrap()
+                })
+                .collect();
+            assert!(positions.windows(2).all(|p| p[1] == p[0] + 1));
+        }
+        let item = entries
             .into_iter()
             .find(|e| e.accessible_label().as_deref() == Some(name))
             .unwrap_or_else(|| panic!("no Quick Brush menu entry {name}"));
@@ -79,6 +104,88 @@ fn quick_brush_menu_selects_and_reactivates_brushes() {
     app.invoke_place_released();
     choose("Midtones (-)");
     assert_eq!(app.get_midtones(), -1.0);
+    assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
+}
+
+#[test]
+fn quick_brush_menu_creates_each_new_adjustment() {
+    use slint::platform::PointerEventButton;
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    state.borrow_mut().develop.source_size = (400, 300);
+    state.borrow_mut().develop.image_size = (400, 300);
+    app.set_panel_tab("Masks".into());
+
+    type BrushCase = (&'static str, fn(&mut Look));
+    let cases: [BrushCase; 10] = [
+        ("Exposure (-)", |look| look.light.exposure = -1.0),
+        ("Exposure (+)", |look| look.light.exposure = 1.0),
+        ("Highlights (-)", |look| look.light.tone.highlights = -2.0),
+        ("Highlights (+)", |look| look.light.tone.highlights = 2.0),
+        ("Shadows (-)", |look| look.light.tone.shadows = -2.0),
+        ("Shadows (+)", |look| look.light.tone.shadows = 2.0),
+        ("Saturation (-)", |look| look.color.saturation = -0.5),
+        ("Saturation (+)", |look| look.color.saturation = 0.5),
+        ("Clarity (-)", |look| look.detail.clarity = -0.5),
+        ("Clarity (+)", |look| look.detail.clarity = 0.5),
+    ];
+    for (name, set_expected) in cases {
+        crate::testing::settle(&app);
+        let (at, size) = crate::testing::by_id(&app, "AdjustmentsList::quick-brush-button");
+        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let item = crate::testing::menu_entries(&app)
+            .into_iter()
+            .find(|e| e.accessible_label().as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("no Quick Brush menu entry {name}"));
+        item.mock_single_click(PointerEventButton::Left);
+        let mut expected = Look::default();
+        set_expected(&mut expected);
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.adjustments.len(), 1);
+        assert_eq!(st.develop.edit.adjustments[0].name, name);
+        assert_eq!(st.develop.edit.adjustments[0].look, expected, "{name}");
+        assert_eq!(app.get_placing(), "Brush");
+    }
+}
+
+#[test]
+fn quick_brushes_reactivate_with_color_and_detail_settings() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    state.borrow_mut().develop.source_size = (400, 300);
+    state.borrow_mut().develop.image_size = (400, 300);
+    app.set_panel_tab("Masks".into());
+    app.invoke_select_quick_brush("saturation-minus".into());
+    app.invoke_place_pressed(300.0, 200.0, false);
+    app.invoke_place_released();
+    app.set_saturation(-0.25);
+    app.invoke_select_quick_brush("clarity-plus".into());
+    app.invoke_place_pressed(320.0, 220.0, false);
+    app.invoke_place_released();
+    assert!(
+        state.borrow().develop.planes_asked.clarity,
+        "painting requests the clarity plane"
+    );
+    app.set_local_clarity(0.75);
+    let edit = {
+        let st = state.borrow();
+        read_edit(&app, &st.develop.edit, st.develop.target)
+    };
+    let mut sidecar = greycard_edit::Sidecar::default();
+    assert!(sidecar.record(edit));
+    let reopened = greycard_edit::Sidecar::from_json(&sidecar.to_json(), &Edit::default()).unwrap();
+
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    state.borrow_mut().sidecars[0] = reopened;
+    app.invoke_select(0);
+    app.invoke_select_quick_brush("saturation-minus".into());
+    assert_eq!(app.get_saturation(), -0.25);
+    app.invoke_select_quick_brush("clarity-plus".into());
+    assert_eq!(app.get_local_clarity(), 0.75);
     assert_eq!(state.borrow().develop.edit.adjustments.len(), 2);
 }
 
@@ -9297,4 +9404,42 @@ fn a_mask_worked_on_stays_when_its_shape_finds_nothing() {
         Some(0),
         "inverted"
     );
+}
+
+/// A mask whose shape waits on its model turns an arc on its row in a
+/// language that writes a decimal comma, as in English.
+#[test]
+fn a_waiting_masks_arc_is_drawn_in_a_language_with_a_decimal_comma() {
+    use i_slint_backend_testing::ElementHandle;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 900.0));
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    settle_layout(&app);
+    app.set_adjustment_pending(std::rc::Rc::new(slint::VecModel::from(vec![true])).into());
+    for tag in ["", "de"] {
+        let _language = crate::testing::in_language(tag);
+        // A tenth of a turn or so on, where its ends are no whole numbers.
+        crate::testing::settle(&app);
+        let finding = ElementHandle::find_by_element_type_name(&app, "Finding")
+            .next()
+            .expect("the row says it waits");
+        let paths = crate::testing::paths_in(&app, crate::testing::bounds_of(&finding));
+        assert_eq!(paths.len(), 2, "the track and the arc");
+        let (from, to) = match paths[1][..] {
+            [from, .., to] => (from, to),
+            _ => panic!("{tag:?}: no arc, {:?}", paths[1]),
+        };
+        // A quarter turn: as far across as the radius by the root of 2,
+        // against the track's own diameter.
+        let track = paths[0].iter().map(|p| p.1).fold(0.0, f32::max)
+            - paths[0].iter().map(|p| p.1).fold(f32::MAX, f32::min);
+        let across = (from.0 - to.0).hypot(from.1 - to.1);
+        assert!(
+            (across - track / 2.0 * 2f32.sqrt()).abs() < 0.05,
+            "{tag:?}: {from:?} to {to:?}, a track of {track}"
+        );
+    }
 }

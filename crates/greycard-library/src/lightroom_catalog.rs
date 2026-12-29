@@ -114,6 +114,12 @@ pub enum ImportError {
     },
     #[error("reading the catalog: {0}")]
     Db(#[from] rusqlite::Error),
+    /// SQLite found the catalog's file corrupt, or we did, reading it.
+    #[error("this catalog is damaged")]
+    Damaged,
+    /// Past SQLite's limits, or ours, on what one catalog may hold.
+    #[error("this catalog is too large to read")]
+    TooLarge,
     #[error("--root {0}: {1}")]
     Root(String, String),
     #[error(transparent)]
@@ -121,6 +127,25 @@ pub enum ImportError {
     /// Told to stop before it wrote anything: [`import_until`].
     #[error("stopped before it was done")]
     Stopped,
+}
+
+impl ImportError {
+    /// An error of reading the catalog at `path` as an import says it: a
+    /// damaged catalog and one too large in our words, SQLite's own kept
+    /// for the log.
+    fn plain(self, path: &Path) -> Self {
+        use rusqlite::ErrorCode;
+        let (Self::Open { source, .. } | Self::Db(source)) = &self else {
+            return self;
+        };
+        let plain = match source.sqlite_error_code() {
+            Some(ErrorCode::DatabaseCorrupt) => Self::Damaged,
+            Some(ErrorCode::TooBig) => Self::TooLarge,
+            _ => return self,
+        };
+        log::warn!("reading the catalog {}: {source}", crate::tilde(path));
+        plain
+    }
 }
 
 /// What the import is asked to do.
@@ -937,7 +962,7 @@ fn import_looked(
     let stamp = stamp_of(path);
     let catalog = read_until(path, stop);
     stopped()?;
-    let catalog = catalog?;
+    let catalog = catalog.map_err(|e| e.plain(path))?;
     log::info!(
         "importing the catalog {} ({}, schema {}), {}: {} roots, {} images, {} files",
         crate::tilde(path),
@@ -8952,6 +8977,42 @@ pub(crate) mod tests {
                 "{name}: {read:?}"
             );
         }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A damaged catalog and one too large are said in our words, with
+    /// none of SQLite's; another error of its is said as it was.
+    #[test]
+    fn a_catalog_that_will_not_read_is_said_plainly() {
+        use rusqlite::ffi::{SQLITE_CORRUPT, SQLITE_IOERR, SQLITE_TOOBIG};
+        let at = Path::new("s.lrcat");
+        for (code, words) in [
+            (SQLITE_CORRUPT, Some("this catalog is damaged")),
+            (SQLITE_TOOBIG, Some("this catalog is too large to read")),
+            (SQLITE_IOERR, None),
+        ] {
+            let open = || ImportError::Open {
+                path: at.to_path_buf(),
+                source: refused(code),
+            };
+            let db = || ImportError::Db(refused(code));
+            for (as_it_was, said) in [(open(), open().plain(at)), (db(), db().plain(at))] {
+                let words = words.map_or_else(|| as_it_was.to_string(), str::to_string);
+                assert_eq!(said.to_string(), words);
+            }
+        }
+
+        let dir = scratch("lrcat-plainly");
+        let path = dir.join("s.lrcat");
+        let db = empty_catalog(&path, "1504001");
+        db.execute_batch(
+            "DROP TABLE AgLibraryIPTC;
+             CREATE VIEW AgLibraryIPTC AS SELECT 1 AS image, 'a' AS caption;",
+        )
+        .unwrap();
+        drop(db);
+        let read = import(&path, &Options::default());
+        assert!(matches!(read, Err(ImportError::Damaged)), "{read:?}");
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

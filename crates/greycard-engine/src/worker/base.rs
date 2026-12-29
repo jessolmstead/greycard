@@ -607,11 +607,13 @@ impl WorkerModels<'_> {
                     self.fills.failed.push((patch.name(), why));
                 }
                 Some(NoFill::Memory) => {
+                    self.fills.no_memory.push(patch.name());
                     self.fills
                         .failed
                         .push((patch.name(), NoFill::MEMORY.into()));
                 }
                 Some(NoFill::CutShort(_)) => {
+                    self.fills.cut_short.push(patch.name());
                     self.fills
                         .failed
                         .push((patch.name(), NoFill::CUT_SHORT.into()));
@@ -1165,12 +1167,14 @@ impl crate::walk::Models for WorkerModels<'_> {
                 if self.patient {
                     self.short = Some(format!("fill {}: {}", patch.name(), NoFill::MEMORY));
                 }
+                self.fills.no_memory.push(patch.name());
                 self.fills
                     .failed
                     .push((patch.name(), NoFill::MEMORY.into()));
                 None
             }
             Err(NoFill::CutShort(_)) => {
+                self.fills.cut_short.push(patch.name());
                 self.fills
                     .failed
                     .push((patch.name(), NoFill::CUT_SHORT.into()));

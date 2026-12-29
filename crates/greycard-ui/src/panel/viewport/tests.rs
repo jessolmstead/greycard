@@ -4781,6 +4781,400 @@ fn auto_light_sets_the_sliders_in_one_step() {
     assert_eq!(app.get_exposure(), light.exposure);
 }
 
+/// A frame on a window, its edit's film and the drawn picture's each as
+/// a test says, for the Light section's Auto. On the engine's made
+/// pack ([`auto_over`]).
+struct AutoOver {
+    app: App,
+    state: Rc<Shared>,
+    _worker: Rc<Worker>,
+}
+
+/// `f` over a frame, the engine's film pack the made one on this
+/// thread.
+fn auto_over(f: impl FnOnce(&AutoOver)) {
+    let pack = greycard_engine::film::made_pack();
+    greycard_engine::film::with_read(Some(Some(pack)), || {
+        let app = window(1);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        app.invoke_select(0);
+        let over = AutoOver {
+            app,
+            state,
+            _worker,
+        };
+        over.wait();
+        f(&over);
+        AUTO_WHITE_GRID.with(|g| g.borrow_mut().take());
+    });
+}
+
+/// The made pack's negative on its paper, switched on.
+fn made_film() -> greycard_edit::Film {
+    greycard_edit::Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: "test_paper".into(),
+        base: Some(-0.5),
+        ..Default::default()
+    }
+}
+
+impl AutoOver {
+    fn wait(&self) {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::SAVE_MS + 100,
+        ));
+    }
+
+    /// The edit's film, as the section leaves it, saved.
+    fn edit_film(&self, film: &greycard_edit::Film) {
+        self.state.borrow_mut().develop.edit.film = film.clone();
+        crate::panel::film::show(&self.app, film);
+        self.app.invoke_develop_changed();
+        self.wait();
+        assert_eq!(&self.state.borrow().sidecars[0].current().film, film);
+    }
+
+    /// The picture drawn, a frame a stop darker than Auto's middle, grey:
+    /// `film`'s print of it, exposed at the baseline and `exposure`, or
+    /// the scene where the film is off.
+    fn draw(&self, film: &greycard_edit::Film, exposure: f32) {
+        use greycard_edit::auto::MIDDLE;
+        use greycard_render::finish::{BeforeFilm, FilmPrint, Guide, Source};
+        let mut scene = greycard_core::WorkingImage::new(80, 50);
+        for (i, px) in scene.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let stops = MIDDLE - 3.0 + 4.0 * (i as f32 + 0.5) / 4000.0;
+            px.fill(0.18 * 2f32.powf(stops));
+        }
+        let mut st = self.state.borrow_mut();
+        st.develop.shown_turn = Some((0, current_turn(&st)));
+        let stock = greycard_engine::film::stock_here(film).expect("the film is known");
+        let Some(stock) = stock else {
+            st.develop.drawn_kind = Source::SCENE;
+            st.develop.drawn_guide = Arc::new(Guide::NONE);
+            let grid = scene.data.as_chunks::<3>().0.to_vec();
+            AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = Some((grid, 80)));
+            return;
+        };
+        let stops = Source::SCENE.baseline(&Default::default()) + exposure;
+        // The print, were it read: bright, so the Exposure would go down.
+        AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = Some((vec![[0.9; 3]; 4000], 80)));
+        let print = FilmPrint::of(stops, FilmPrint::GREYS.map(|g| g.min(2.2)));
+        let before = BeforeFilm::of(&scene, Source::SCENE, stock);
+        st.develop.drawn_kind = Source::Film(print);
+        st.develop.drawn_guide = Arc::new(Guide::NONE.with_before_film(before));
+    }
+
+    /// The history's steps, and the Light section of the last.
+    fn line(&self) -> (usize, greycard_edit::Light) {
+        let st = self.state.borrow();
+        let l = &st.sidecars[0];
+        (l.history.len(), l.current().light)
+    }
+
+    /// The steps a press of Auto adds.
+    fn press(&self) -> usize {
+        let before = self.line().0;
+        self.app.invoke_light_auto();
+        self.wait();
+        self.line().0 - before
+    }
+
+    /// Auto waits while `drawn` is still up under an edit whose film is
+    /// `film`, and sets the sliders once `film`'s own picture is.
+    fn waits_for(&self, film: &greycard_edit::Film, drawn: &greycard_edit::Film) {
+        self.edit_film(film);
+        let light = self.line().1;
+        self.draw(drawn, 0.0);
+        assert_eq!(self.press(), 0, "{film:?} over {drawn:?}");
+        assert_eq!(self.line().1, light);
+        assert_eq!(self.app.get_exposure(), light.exposure);
+        self.draw(film, 0.0);
+        assert_eq!(self.press(), 1, "{film:?}");
+    }
+}
+
+/// Auto with Film on reads the scene the film printed, which comes with
+/// the print, and never the print: it sets the Exposure it sets with no
+/// film, in one step, and a second press, with the print at that
+/// exposure, changes nothing. A picture's under a film, or a print with
+/// no scene beside it, leaves the sliders where they are.
+#[test]
+fn auto_light_reads_the_scene_under_a_film() {
+    use greycard_render::finish::{BeforeFilm, Guide, Source};
+    auto_over(|over| {
+        let film = made_film();
+        over.edit_film(&film);
+        let light = over.line().1;
+        over.draw(&film, 0.0);
+        let print = over.state.borrow().develop.drawn_guide.clone();
+        let stock = print.before_film.as_ref().unwrap().stock().clone();
+        let white = greycard_core::WorkingImage::new(8, 8);
+        let picture = BeforeFilm::of(&white, Source::Display, stock);
+        for guide in [Guide::NONE, Guide::NONE.with_before_film(picture)] {
+            over.state.borrow_mut().develop.drawn_guide = Arc::new(guide);
+            assert_eq!(over.press(), 0);
+        }
+        over.draw(&film, 0.0);
+        assert_eq!(over.press(), 1);
+        let auto = over.line().1;
+        assert_eq!(
+            over.state.borrow().sidecars[0].current_label(),
+            Some(greycard_edit::history::AUTO_LIGHT)
+        );
+        assert!((auto.exposure - 1.0).abs() < 0.05, "{auto:?}");
+        assert_eq!(over.app.get_exposure(), auto.exposure);
+        assert_eq!(over.app.get_whites(), auto.tone.whites);
+        assert_eq!(auto.tone.contrast, light.tone.contrast);
+
+        over.draw(&film, auto.exposure);
+        assert_eq!(over.press(), 0);
+        assert_eq!(over.line().1, auto);
+
+        over.app.invoke_undo();
+        over.wait();
+        assert_eq!(over.line().1, light);
+    });
+}
+
+/// Film just switched on, the scene still drawn: its tones are not set
+/// on the print to come.
+#[test]
+fn auto_light_waits_for_a_film_switched_on() {
+    auto_over(|over| over.waits_for(&made_film(), &Default::default()));
+}
+
+/// Film just switched off, its print still drawn: the print's tones are
+/// not set on the scene to come.
+#[test]
+fn auto_light_waits_for_a_film_switched_off() {
+    let off = greycard_edit::Film {
+        enabled: false,
+        ..made_film()
+    };
+    auto_over(|over| {
+        over.edit_film(&made_film());
+        over.waits_for(&off, &made_film());
+    });
+}
+
+/// Another film, paper, filter, or print exposure chosen, the last one's
+/// print still drawn.
+#[test]
+fn auto_light_waits_for_another_film() {
+    let with = |change: fn(&mut greycard_edit::Film)| {
+        let mut film = made_film();
+        change(&mut film);
+        film
+    };
+    for film in [
+        with(|f| f.negative = "test_slide".into()),
+        with(|f| f.paper = "test_film".into()),
+        with(|f| f.filter = greycard_edit::LensFilter::Red),
+        with(|f| f.exposure = 0.5),
+    ] {
+        auto_over(|over| over.waits_for(&film, &made_film()));
+    }
+}
+
+/// A press of Auto over the Original brings the edit back, as any change
+/// does, and sets the sliders. With a film on, the Original's scene is
+/// not the edit's print: the edit comes back, and the next press, over
+/// its print, sets them.
+#[test]
+fn auto_light_over_the_original_brings_the_edit_back() {
+    auto_over(|over| {
+        let original = || {
+            over.draw(&Default::default(), 0.0);
+            over.state.borrow_mut().develop.original.on = true;
+            over.app.set_original_on(true);
+        };
+        let edit_shows = || !over.app.get_original_on() && !over.state.borrow().develop.original.on;
+        original();
+        assert_eq!(over.press(), 1);
+        assert!(edit_shows());
+        let auto = over.line().1;
+        assert!((auto.exposure - 1.0).abs() < 0.05, "{auto:?}");
+        assert_eq!(over.app.get_exposure(), auto.exposure);
+
+        over.app.invoke_undo();
+        over.wait();
+        over.edit_film(&made_film());
+        original();
+        assert_eq!(over.press(), 0);
+        assert!(edit_shows());
+        over.draw(&made_film(), 0.0);
+        assert_eq!(over.press(), 1);
+    });
+}
+
+/// Auto white balance with Film on reads the scene the film printed, not
+/// the print: the white is the one it sets with no film, and a second
+/// press finds it again. A print with no scene beside it is not read.
+#[test]
+fn auto_white_balance_reads_the_scene_under_a_film() {
+    use greycard_core::WorkingImage;
+    use greycard_core::color::{WhitePoint, profile_from_frame, resolve_white_balance};
+    use greycard_render::finish::{BeforeFilm, FilmPrint, Guide, PrintedOn, Source};
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let frame = daylight_frame();
+    let profile = profile_from_frame(&frame).unwrap();
+    let shot = resolve_white_balance(&frame, &profile, WhitePoint::AsShot).unwrap();
+    // A scene in a warm light, and a print of it as grey as a black and
+    // white film's.
+    let mut scene = WorkingImage::new(40, 50);
+    for (i, px) in scene.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let level = 0.05 + 0.5 * i as f32 / 2000.0;
+        *px = [1.25 * level, level, 0.7 * level];
+    }
+    let grid = scene.data.as_chunks::<3>().0.to_vec();
+    let print = || (vec![[0.4; 3]; 2000], 40);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.base_white = Some(WhiteBase::from(&shot, 1.0));
+        st.develop.frame = Some((Arc::new(frame), Box::new(profile)));
+        st.develop.shown_turn = Some((0, current_turn(&st)));
+    }
+    let press = |drawn: Source, guide: Guide, texture: (Vec<[f32; 3]>, usize)| {
+        app.set_as_shot(true);
+        {
+            let mut st = state.borrow_mut();
+            st.develop.drawn_kind = drawn;
+            st.develop.drawn_guide = Arc::new(guide);
+        }
+        AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = Some(texture));
+        app.invoke_wb_auto();
+        AUTO_WHITE_GRID.with(|g| g.borrow_mut().take());
+        (app.get_as_shot(), app.get_temperature(), app.get_tint())
+    };
+    let film = Source::Film(FilmPrint::of(0.8, FilmPrint::GREYS.map(|g| g.min(2.2))));
+    // Whatever it was printed on: the scene's white is its own.
+    let stock = PrintedOn::default;
+    let under = || Guide::NONE.with_before_film(BeforeFilm::of(&scene, Source::SCENE, stock()));
+
+    let want = press(Source::SCENE, Guide::NONE, (grid, 40));
+    assert!(!want.0);
+    assert!((f64::from(want.1)) < shot.temp_tint.cct - 500.0, "{want:?}");
+    assert_eq!(press(film, under(), print()), want);
+    assert_eq!(press(film, under(), print()), want, "again");
+    assert!(press(film, Guide::NONE, print()).0, "the print is not read");
+}
+
+/// The Neutral dropper with Film on reads the scene: Film is off in the
+/// picture while it is out, a click waits for that develop, and putting
+/// it down brings the film back. With Film off it asks for no develop,
+/// and neither does a mask's, whose white acts on the print.
+#[test]
+fn the_neutral_dropper_reads_the_scene_under_a_film() {
+    use crate::panel::edit::edit_to_develop;
+    use crate::panel::startup::land_pending;
+    use crate::worker::{FillReport, LearnedReport};
+    let (app, state, _worker) = a_frame_with_a_mask();
+    let land = || {
+        crate::testing::land_develop(&app, &state, LearnedReport::Off, FillReport::default());
+        land_pending(&mut state.borrow_mut(), &app);
+    };
+    let settle = || {
+        i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
+            crate::panel::edit::DEBOUNCE_MS + 50,
+        ));
+        land();
+    };
+    let generation = || state.borrow().develop.generation;
+    let film_shown = || {
+        edit_to_develop(&app, &state.borrow().develop.edit)
+            .film
+            .enabled
+    };
+    crate::testing::click_panel_tab(&app, "Develop");
+    settle();
+
+    // Film off: any develop of the frame will do.
+    let asked = generation();
+    app.invoke_pick_started("White".into());
+    assert_eq!(generation(), asked);
+    assert!(dropper_develop_current(&state.borrow(), "White"));
+    assert_eq!(app.get_status(), "click something neutral; Esc to finish");
+    app.invoke_stop_placing();
+
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    settle();
+    assert!(state.borrow().develop.edit.film.enabled);
+    assert!(film_shown());
+    let asked = generation();
+    app.invoke_pick_started("White".into());
+    assert_eq!(generation(), asked + 1, "at once");
+    assert!(!film_shown(), "the film is off while picking");
+    assert!(state.borrow().develop.edit.film.enabled, "not in the edit");
+    app.invoke_pick_pressed(30.0, 20.0);
+    assert_eq!(app.get_status(), "white balance: wait for the develop");
+    land();
+    assert_eq!(
+        app.get_status(),
+        "Film is off while picking; click something neutral; Esc to finish"
+    );
+    assert!(dropper_develop_current(&state.borrow(), "White"));
+
+    // Put down, or left behind by another tab: the film is back.
+    let asked = generation();
+    app.invoke_stop_placing();
+    assert!(film_shown());
+    settle();
+    assert!(generation() > asked, "the film's develop");
+    app.invoke_pick_started("White".into());
+    land();
+    let asked = generation();
+    crate::testing::click_panel_tab(&app, "Masks");
+    assert_eq!(app.get_picking(), "");
+    settle();
+    assert!(generation() > asked, "the film's develop, off the tab");
+
+    // A mask's own.
+    if state.borrow().develop.target.is_none() {
+        app.invoke_target_changed(1);
+    }
+    settle();
+    let asked = generation();
+    app.invoke_pick_started("White".into());
+    assert_eq!(app.get_picking(), "White");
+    assert_eq!(generation(), asked);
+    assert!(film_shown(), "a mask's white acts on the print");
+    assert!(dropper_develop_current(&state.borrow(), "White"));
+    assert_eq!(app.get_status(), "click something neutral; Esc to finish");
+}
+
+/// Into Cull drawn developed with the Neutral dropper out: the frame
+/// stays on screen, so the film it had off is developed again, and the
+/// mode is not left for it.
+#[test]
+fn cull_drawn_developed_brings_the_film_back_from_the_dropper() {
+    let app = window(1);
+    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    state.borrow_mut().develop.edit.film.enabled = true;
+    app.set_film_enabled(true);
+    let enter = || {
+        crate::panel::cull::enter_developed(&mut state.borrow_mut(), &app);
+        assert!(state.borrow().culling.developed.is_some());
+        state.borrow().develop.generation
+    };
+    // Nothing in hand: the develop on screen stands.
+    let asked = state.borrow().develop.generation;
+    assert_eq!(enter(), asked);
+    crate::panel::cull::leave_developed(&mut state.borrow_mut(), &app);
+
+    app.invoke_pick_started("White".into());
+    let asked = state.borrow().develop.generation;
+    assert_eq!(enter(), asked + 1);
+    assert_eq!(app.get_picking(), "");
+    crate::WORKER.with(|w| *w.borrow_mut() = None);
+}
+
 /// Auto is a button in the Light section's header, 12 px after the
 /// title, there for the picture and not for a mask, whose light it
 /// does not set: shown only while the section is open, and a click on

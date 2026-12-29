@@ -476,7 +476,7 @@ fn ids_made_at_schema_10_are_made_alike_by_every_build() {
 
 /// Writes the golden ids again. Only before schema 10's cut.
 #[test]
-#[ignore]
+#[ignore = "writes the golden ids fixture"]
 fn write_the_golden_ids() {
     if !crate::testing::may_write_golden() {
         return;
@@ -719,7 +719,6 @@ edit.rs: pub adjustments: Vec<Adjustment>,
 edit.rs: pub quick_brush: Option<crate::brush::QuickBrush>,
 geometry.rs: #[serde(tag = \"kind\", rename_all = \"snake_case\")] pub enum Aspect
 geometry.rs: enum Aspect: struct variant Ratio
-geometry.rs: enum Guides: struct variant Four
 geometry.rs: pub crop: Option<Crop>,
 geometry.rs: pub facing: Option<Facing>,
 geometry.rs: pub kept: Vec<GuideStroke>,
@@ -1351,7 +1350,7 @@ fn no_default_changes_within_schema_10() {
 
 /// Writes the golden defaults again. Only before schema 10's cut.
 #[test]
-#[ignore]
+#[ignore = "writes the golden defaults fixture"]
 fn write_the_golden_defaults() {
     if !crate::testing::may_write_golden() {
         return;
@@ -1365,7 +1364,7 @@ fn write_the_golden_defaults() {
 /// 200-state sidecar, and on measure_724's files when `MEASURE_724`
 /// names their folder: printed for step2.md, by hand.
 #[test]
-#[ignore]
+#[ignore = "a measurement, run by hand"]
 fn sparse_against_whole_by_hand() {
     if let Ok(dir) = std::env::var("MEASURE_724") {
         measure_files(std::path::Path::new(&dir));

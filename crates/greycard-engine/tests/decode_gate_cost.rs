@@ -256,13 +256,14 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
     let (w, h) = (2000u32, 1500u32);
     let dir = greycard_core::testing::Scratch::new("decode-gate-pictures");
     let ramp = |x: u32| x as f32 / w as f32;
-    // Each untagged, so sRGB, but the float one, which is profiled.
-    let pictures: [(&str, image::DynamicImage, u64, u64, bool); 4] = [
+    // Each untagged, so sRGB, with the bytes a pixel a thumbnail's reader
+    // copies of it; a preview's writes three more of a float one. RGB
+    // floats are read where they are; with an alpha they are copied.
+    let pictures: [(&str, image::DynamicImage, u64, bool); 5] = [
         (
             "grey8.png",
             image::GrayImage::from_fn(w, h, |x, _| image::Luma([(ramp(x) * 255.0) as u8])).into(),
-            1,
-            1,
+            3,
             false,
         ),
         (
@@ -271,8 +272,7 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
                 image::Luma([(ramp(x) * 65535.0) as u16])
             })
             .into(),
-            2,
-            2,
+            3,
             false,
         ),
         (
@@ -282,8 +282,7 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
                 image::Rgb([v, v / 2, v / 3])
             })
             .into(),
-            6,
-            2,
+            3,
             false,
         ),
         (
@@ -293,22 +292,41 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
                 image::Rgb([v, v * 0.5, v * 0.25])
             })
             .into(),
+            0,
+            true,
+        ),
+        (
+            "float-alpha.tif",
+            image::Rgba32FImage::from_fn(w, h, |x, _| {
+                let v = ramp(x);
+                image::Rgba([v, v * 0.5, v * 0.25, 1.0])
+            })
+            .into(),
             12,
-            4,
             true,
         ),
     ];
-    for (name, picture, bpp, bpc, profiled) in pictures {
+    for (name, picture, copied, float) in pictures {
         let path = dir.path().join(name);
         picture.save(&path).expect("saved");
         drop(picture);
-        let counted = greycard_engine::decode_gate::picture_cost(
-            u64::from(w),
-            u64::from(h),
-            bpp,
-            bpc,
-            profiled,
-        );
+        let decoder = greycard_core::picture::picture_decoder(
+            image::ImageReader::open(&path)
+                .expect("opens")
+                .with_guessed_format()
+                .expect("read"),
+        )
+        .expect("a head");
+        let to_srgb = greycard_core::picture::ToSrgb::of_profile(None).expect("sRGB");
+        let counted = greycard_engine::decode_gate::picture_cost_of(&decoder, &to_srgb);
+        let copies = |preview| {
+            greycard_engine::decode_gate::picture_copies(&decoder, &to_srgb, preview)
+                / u64::from(w * h)
+        };
+        assert_eq!(copies(false), copied, "{name}: a thumbnail's copies");
+        let written = if float { 3 } else { 0 };
+        assert_eq!(copies(true), copied + written, "{name}: a preview's copies");
+        drop(decoder);
         let (preview, previewed) = peak_of(|| {
             greycard_engine::camera::camera_picture_at_least(&path, w).expect("decodes")
         });
@@ -342,6 +360,8 @@ fn a_small_picture_is_judged_by_what_it_holds() {
         ("rgb8.png", image::DynamicImage::new_rgb8(w, h)),
         ("rgb16.png", image::DynamicImage::new_rgb16(w, h)),
         ("rgb16.tif", image::DynamicImage::new_rgb16(w, h)),
+        ("float.tif", image::DynamicImage::new_rgb32f(w, h)),
+        ("float-alpha.tif", image::DynamicImage::new_rgba32f(w, h)),
     ];
     for (name, picture) in pictures {
         let path = dir.path().join(name);
