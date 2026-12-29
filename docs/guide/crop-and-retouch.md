@@ -35,6 +35,9 @@ arrow in a section's header puts back that section alone.
    - Hold **Alt** as you drag, inside the rectangle or outside it,
      to draw a new crop the same way. Some desktops keep Alt and a
      drag for moving windows; use **Draw** there.
+   - To move the picture, zoom in with the mouse wheel, then hold
+     **Space** and drag, or drag with the middle button. The crop
+     stays as it is.
 3. Click **Done**, press Esc, or switch to another tab. The picture
    shows cropped. With **Draw**, **Level**, or a guide in hand, the
    first Esc puts it down and the next leaves the crop.
@@ -81,6 +84,13 @@ when the slider rests.
 **Past the edge** lets the crop reach past the picture after a rotation
 or a perspective correction. What the picture does not cover is
 exported black.
+
+**Fill the corners**, under it, fills what the picture does not cover
+instead, with the same model as Fill. While you crop, or move a slider,
+the picture is mirrored into the corners; the fill is made when you are
+done. A thin corner of sky, grass, or wall fills well. A deep one
+can look soft. Where the fill cannot be made, because its model is not
+downloaded or memory is short, the corners stay black.
 
 ### Straightening
 
@@ -140,12 +150,13 @@ and from one side:
 3. Drag along two edges that should run straight across.
 
 This sets the angle, **Vertical**, **Horizontal**, and **Shear**
-together, so that all four lines run true. **Stretch** stays where you
-set it. The line at the top of the picture says which edge is wanted
-next. If the lines cannot be used, the status line says why and you can
-draw again; when only the second pair was at fault, the first is kept.
-A tilt past 40° stops there, and the pair that asked for it still leans
-a little.
+together, so that all four lines run true. The order does not matter:
+you can also go round a window's frame, one side after another.
+**Stretch** stays where you set it. The line at the top of the picture
+says what to draw, then asks for each next line. If the lines cannot be
+used, the status line says why and you can draw again; when only the
+last two were at fault, the first two are kept. A tilt past 40° stops
+there, and the pair that asked for it still leans a little.
 
 **Auto** finds the lines by itself: the long straight edges near
 upright and near level, such as a building's sides and its windows'

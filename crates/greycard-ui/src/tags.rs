@@ -22,7 +22,7 @@
 use std::path::{Path, PathBuf};
 
 use greycard_edit::Order;
-use greycard_edit::meta::{Change, Flag, Label, Meta, Place, Text};
+use greycard_edit::meta::{Change, CopyrightStatus, Credit, Flag, Label, Meta, Place, Text};
 
 use crate::tr;
 
@@ -36,11 +36,18 @@ pub struct Tags {
     pub flag: Flag,
     pub label: Label,
     pub keywords: Vec<String>,
-    /// Each of `Text::ALL`: the title, the caption, and the location's
-    /// four.
+    /// The title, the caption, and the location's four ([`words`]).
     pub texts: [String; 6],
+    /// Whole, so that a creator whose name holds a semicolon is put
+    /// back as one.
+    pub credit: Credit,
     pub time_shift: i64,
     pub position: Option<Place>,
+}
+
+/// The texts that are not the credit's, in `Text::ALL`'s order.
+fn words() -> [Text; 6] {
+    std::array::from_fn(|i| Text::ALL[i])
 }
 
 impl Tags {
@@ -50,7 +57,8 @@ impl Tags {
             flag: meta.flag,
             label: meta.label,
             keywords: meta.keywords.clone(),
-            texts: Text::ALL.map(|t| meta.text(t).to_string()),
+            texts: words().map(|t| meta.text(t).into_owned()),
+            credit: meta.credit.clone(),
             time_shift: meta.time_shift,
             position: meta.position,
         }
@@ -61,9 +69,10 @@ impl Tags {
         meta.flag = self.flag;
         meta.label = self.label;
         meta.keywords = self.keywords;
-        for (field, text) in Text::ALL.into_iter().zip(self.texts) {
+        for (field, text) in words().into_iter().zip(self.texts) {
             meta.put_text(field, &text);
         }
+        meta.credit = self.credit;
         meta.set_time_shift(self.time_shift);
         meta.position = self.position;
     }
@@ -92,6 +101,9 @@ pub fn notice(change: &Change) -> String {
             tr!("No keyword {word}", word = greycard_edit::meta::shown(word))
         }
         Change::Text(field, text) => text_notice(*field, text.is_empty()),
+        Change::Status(CopyrightStatus::Unknown) => tr!("No copyright status"),
+        Change::Status(CopyrightStatus::Copyrighted) => tr!("Copyrighted"),
+        Change::Status(CopyrightStatus::PublicDomain) => tr!("Public domain"),
         Change::TimeShift(by) => tr!("Capture time {}", signed(*by)),
         Change::ClearTimeShift => tr!("Capture time as the camera set it"),
         // The undo list's name for a position pasted or geotagged
@@ -119,9 +131,23 @@ fn text_notice(field: Text, cleared: bool) -> String {
         (Text::Title, false) => tr!("Titled"),
         (Text::Caption, true) => tr!("No caption"),
         (Text::Caption, false) => tr!("Captioned"),
+        (Text::Author, true) => tr!("No author"),
+        (Text::Author, false) => tr!("Author set"),
+        (Text::Copyright, true) => tr!("No copyright"),
+        (Text::Copyright, false) => tr!("Copyright set"),
+        (Text::UsageTerms, true) => tr!("No usage terms"),
+        (Text::UsageTerms, false) => tr!("Usage terms set"),
+        (Text::RightsUrl, true) => tr!("No copyright web page"),
+        (Text::RightsUrl, false) => tr!("Copyright web page set"),
+        (Text::Email, true) => tr!("No e-mail"),
+        (Text::Email, false) => tr!("E-mail set"),
+        (Text::Website, true) => tr!("No website"),
+        (Text::Website, false) => tr!("Website set"),
         // Any of the location's four, set or cleared.
-        (_, true) => tr!("No location"),
-        (_, false) => tr!("Location set"),
+        (Text::Sublocation | Text::City | Text::State | Text::Country, true) => tr!("No location"),
+        (Text::Sublocation | Text::City | Text::State | Text::Country, false) => {
+            tr!("Location set")
+        }
     }
 }
 
@@ -164,10 +190,10 @@ pub fn hidden_by_filter(change: &Change, who: &str, many: bool, filter: &str) ->
         ),
         Change::Text(Text::Title, text) if text.is_empty() => tr!("untitled"),
         Change::Text(Text::Title, _) => tr!("titled"),
-        // No filter reads the caption or the location, so neither can
-        // take a frame out of the list: the notice's own word, should
-        // one ever do so.
-        Change::Text(..) => notice(change),
+        // No filter reads the caption, the location, or the credit, so
+        // none can take a frame out of the list: the notice's own word,
+        // should one ever do so.
+        Change::Text(..) | Change::Status(_) => notice(change),
         Change::TimeShift(_) | Change::ClearTimeShift => tr!("moved in time"),
         // No filter reads the position: the notice's own word, should
         // one ever do so.
@@ -217,8 +243,20 @@ pub fn between(from: &Tags, to: &Tags) -> Option<Change> {
             .iter()
             .find(|w| !has(&to.keywords, w))
             .map(|w| Change::RemoveKeyword(w.clone()))
-    } else if let Some(i) = (0..Text::ALL.len()).find(|&i| from.texts[i] != to.texts[i]) {
-        Some(Change::Text(Text::ALL[i], to.texts[i].clone()))
+    } else if let Some(i) = (0..to.texts.len()).find(|&i| from.texts[i] != to.texts[i]) {
+        Some(Change::Text(words()[i], to.texts[i].clone()))
+    } else if from.credit != to.credit {
+        if from.credit.status != to.credit.status {
+            return Some(Change::Status(to.credit.status));
+        }
+        let said = |tags: &Tags| Meta {
+            credit: tags.credit.clone(),
+            ..Meta::default()
+        };
+        let (was, now) = (said(from), said(to));
+        (Text::ALL.into_iter())
+            .find(|&f| was.text(f) != now.text(f))
+            .map(|f| Change::Text(f, now.text(f).into_owned()))
     } else if from.time_shift != to.time_shift {
         Some(match to.time_shift {
             0 => Change::ClearTimeShift,
@@ -571,6 +609,7 @@ mod tests {
             label: Label::None,
             keywords: Vec::new(),
             texts: Default::default(),
+            credit: Default::default(),
             time_shift: 0,
             position: None,
         }
@@ -673,6 +712,28 @@ mod tests {
             notice(&Change::Text(Text::Caption, String::new())),
             "No caption"
         );
+    }
+
+    /// A change to one of the credit's fields is taken back whole: a
+    /// creator whose name holds a semicolon is one creator again. The
+    /// word for the step is the field's own.
+    #[test]
+    fn the_credit_is_put_back_as_it_was_and_named_by_its_field() {
+        let mut meta = Meta::default();
+        meta.credit.creator = vec!["Harbor; Sons".into(), "Jo".into()];
+        let before = Tags::of(&meta);
+        assert!(Change::Text(Text::Author, "Åsa".into()).apply(&mut meta));
+        let named = Tags::of(&meta);
+        assert!(Change::Status(CopyrightStatus::PublicDomain).apply(&mut meta));
+        let after = Tags::of(&meta);
+        let says = |from, to| notice(&between(from, to).expect("a change"));
+        assert_eq!(says(&before, &named), "Author set");
+        assert_eq!(says(&named, &after), "Public domain");
+        assert_eq!(says(&after, &named), "No copyright status");
+        before.clone().put(&mut meta);
+        assert_eq!(meta.credit.creator, ["Harbor; Sons", "Jo"]);
+        assert_eq!(Tags::of(&meta), before);
+        assert_eq!(between(&before, &Tags::of(&meta)), None);
     }
 
     #[test]

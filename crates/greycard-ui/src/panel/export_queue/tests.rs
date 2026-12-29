@@ -135,6 +135,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     let web = Sheet {
         size: "2048".into(),
         quality: 85.0,
+        place: crate::sheet::IN_FOLDER.into(),
         ..Sheet::default()
     };
     {
@@ -157,6 +158,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     app.set_exposure(0.5);
     // The folder the sheet's row shows, last chosen: no chooser.
     state.borrow_mut().work.export_last_folder = Some(dir.join("out"));
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     app.invoke_export_queue_add();
 
     let st = state.borrow();
@@ -199,7 +201,7 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     assert_eq!(export_queue::load(&queue_file(&dir))[0], queued);
 
     // A second set: the count says both.
-    // None chosen: the frame's own folder, as the row shows it.
+    // None chosen: beside each original, as the row says.
     {
         let mut st = state.borrow_mut();
         st.views.picked = vec![0];
@@ -211,7 +213,8 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     let second = state.borrow().work.export_queue[1].clone();
     assert_eq!(second.sheet.size, "1024");
     assert_eq!(second.preset, None, "an edited sheet names no preset");
-    assert_eq!(second.folder.as_deref(), Some(dir.as_path()));
+    assert_eq!(second.folder, None);
+    assert_eq!(export_queue::place_shown(&second), "Beside each original");
 
     // With a subfolder on the sheet, the entry goes beside each
     // frame, into it.
@@ -222,6 +225,24 @@ fn add_to_queue_keeps_what_export_would_take_and_writes_it() {
     assert_eq!(
         third.sheet.subfolder().unwrap().as_deref(),
         Some(Path::new("export"))
+    );
+
+    // In the Output folder instead: the entry keeps both, and its row
+    // names the two as one.
+    state.borrow_mut().work.export_last_folder = Some(dir.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
+    app.invoke_export_queue_add();
+    let fourth = state.borrow().work.export_queue[3].clone();
+    assert_eq!(fourth.folder.as_deref(), Some(dir.as_path()));
+    assert_eq!(
+        export_queue::place_shown(&fourth),
+        crate::files::path_shown(&dir.join("export"))
+    );
+    assert!(
+        crate::panel::queue_view::heading(&fourth).ends_with(&format!(
+            ", to {}",
+            crate::report::path_shown(&dir.join("export"))
+        ))
     );
     crate::testing::remove_dir_retry(&dir);
 }
@@ -299,6 +320,89 @@ fn the_queue_runs_in_order_and_each_entry_leaves_when_done() {
     }
     drop(st);
     crate::testing::remove_dir_retry(&dir);
+}
+
+/// The queue asks nothing as it runs: under Overwrite if changed a file
+/// at an entry's name that no record of the frame's wrote is left as it
+/// was, and the export goes beside it. The same entry run again, that
+/// file still there, passes the export over and adds no copy.
+#[test]
+fn a_queued_overwrite_if_changed_run_again_adds_no_copy() {
+    let dir = crate::testing::scratch_dir("queue-if-changed");
+    let source = dir.join("frame.png");
+    image::RgbImage::new(32, 24).save(&source).unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let theirs = out.join("frame.jpg");
+    std::fs::write(&theirs, b"someone's own").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    for (exported, skipped) in [(1, 0), (0, 1)] {
+        {
+            let mut st = state.borrow_mut();
+            let mut a = entry(&st, &[0], None, "Full");
+            a.folder = Some(out.clone());
+            a.sheet.on_exists = export::OnExists::OverwriteIfChanged.name().into();
+            add(&mut st, &app, a);
+        }
+        app.invoke_export_queue_run();
+        let tally = crate::testing::run_set(&app, &heard);
+        assert_eq!((tally.exported, tally.skipped), (exported, skipped));
+        assert_eq!(std::fs::read(&theirs).unwrap(), b"someone's own");
+        assert!(out.join("frame-1.jpg").is_file());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 2);
+    }
+    assert!(
+        worker.stop_all(std::time::Duration::from_secs(20)),
+        "the worker stops"
+    );
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// Two entries of one frame to one folder under Increment, what Keep
+/// both is: each gets a name of its own, and neither is written over.
+#[test]
+fn two_entries_to_one_folder_each_get_a_name() {
+    let dir = crate::testing::scratch_dir("queue-one-folder");
+    let source = dir.join("frame.png");
+    image::RgbImage::from_fn(64, 48, |x, y| {
+        image::Rgb([(x * 37) as u8, (y * 91) as u8, 90])
+    })
+    .save(&source)
+    .unwrap();
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("frame.jpg"), b"someone's own").unwrap();
+    let app = crate::testing::window(1);
+    let (worker, heard) = crate::testing::heard_worker();
+    let state = crate::testing::state_with(&app, vec![source], worker.clone());
+    {
+        let mut st = state.borrow_mut();
+        for quality in [95.0, 30.0] {
+            let mut a = entry(&st, &[0], None, "Full");
+            a.sheet.quality = quality;
+            a.folder = Some(out.clone());
+            a.sheet.on_exists = export::OnExists::Increment.name().into();
+            add(&mut st, &app, a);
+        }
+    }
+    app.invoke_export_queue_run();
+    for _ in 0..2 {
+        assert_eq!(crate::testing::run_set(&app, &heard).exported, 1);
+    }
+    assert_eq!(
+        std::fs::read(out.join("frame.jpg")).unwrap(),
+        b"someone's own"
+    );
+    let length = |name: &str| std::fs::metadata(out.join(name)).unwrap().len();
+    assert!(length("frame-1.jpg") > length("frame-2.jpg"), "in order");
+    assert_eq!(std::fs::read_dir(&out).unwrap().count(), 3);
+    assert!(
+        worker.stop_all(std::time::Duration::from_secs(20)),
+        "the worker stops"
+    );
+    crate::testing::remove_scratch(state, &dir);
 }
 
 /// The status line counts across the whole run, not within each

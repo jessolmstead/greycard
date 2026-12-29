@@ -154,9 +154,11 @@ static build `ort`'s authors publish: it fetches the archive into
 (`.dylib` on a Mac, `onnxruntime.dll` on Windows) with your C++
 toolchain, and puts it and Dawn, the GPU backend the models run on,
 into `target/debug/` and `target/release/` (name a profile to do just
-that one). Run it again after `cargo clean`; with nothing changed it
-does nothing. A build without it runs: the editor, the command line
-and the tests say "the AI features are off: no libonnxruntime.so
+that one). On x86-64 Linux it also needs `rustc`
+([§1080](notes/1080-the-models-weights-off-system-memory.md)). Run it
+again after `cargo clean`; with nothing changed it does nothing. A
+build without it runs: the editor, the command line and the tests say
+"the AI features are off: no libonnxruntime.so
 beside greycard …" and go on without them. The x86-64 library needs
 AVX2, BMI2 and the rest of x86-64-v3 (Intel from Haswell, AMD from
 Zen); on an older processor the AI features are off the same way.

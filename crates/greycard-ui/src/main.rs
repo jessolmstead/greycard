@@ -56,6 +56,7 @@ mod scope;
 mod settings;
 mod shared;
 mod sidebars;
+mod sidecar_list;
 mod sidecars;
 mod software_start;
 #[cfg(test)]
@@ -132,7 +133,7 @@ pub(crate) use greycard_slint::*;
     about = "RAW editor: open a file or a folder, develop it, export it"
 )]
 struct Cli {
-    /// A RAW, JPEG, PNG or TIFF file to open, or a directory of them.
+    /// A RAW, JPEG, PNG, TIFF, or JPEG XL file to open, or a directory of them.
     /// Without one: the last file's folder if the settings remember
     /// one that still exists, else the desktop's folder chooser.
     path: Option<PathBuf>,
@@ -549,6 +550,12 @@ struct Cli {
     /// to its frame, then quit with the mean
     #[arg(long, value_name = "N", hide = true)]
     time_texture: Option<u32>,
+    /// Once the first develop is at rest, drag each of these sliders as
+    /// a hand does, logging the pictures the drag showed, the gap
+    /// between its frames, and the time from its release to the picture
+    /// at rest, then quit
+    #[arg(long, value_name = "SLIDERS", value_delimiter = ',', hide = true)]
+    time_drag: Vec<panel::time_drag::Slider>,
     /// Open with the before and after view on (Y), side by side, or
     /// split: for the timing runs, a slider timed with the view open
     /// against the same run without it
@@ -745,7 +752,7 @@ pub(crate) struct State {
     /// Every file's sidecar: its current edit and history. A frame the
     /// index listed holds a stand-in from its row until something needs
     /// the whole sidecar; see `rows`.
-    pub(crate) sidecars: Vec<Sidecar>,
+    pub(crate) sidecars: sidecar_list::Sidecars,
     /// Whether each file's sidecar was read from disk, and what its
     /// row stands in for while it was not (`rows::FromRow`).
     pub(crate) from_row: Vec<rows::FromRow>,
@@ -804,7 +811,7 @@ impl State {
                 .collect(),
             files,
             current: None,
-            sidecars: vec![Sidecar::default(); count],
+            sidecars: vec![Sidecar::default(); count].into(),
             from_row: vec![rows::FromRow::read(); count],
             camera_match: Default::default(),
             import: panel::import::Sheet::default(),
@@ -857,6 +864,8 @@ impl State {
                 xmp_sidecars: false,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
+                default_preset: String::new(),
+                starts: Default::default(),
                 author: String::new(),
                 copyright: String::new(),
                 deletes_allowed: false,
@@ -1002,6 +1011,7 @@ impl State {
                 index: None,
                 index_reader: None,
                 index_ids: vec![None; count],
+                titles: Vec::new(),
                 index_passed: vec![true; count],
                 index_generation: 0,
                 index_of: String::new(),
@@ -1062,14 +1072,17 @@ impl State {
                 drawn_generation: 0,
                 drawn_planes: None,
                 picture_asked: None,
+                corners: Default::default(),
                 as_shot_white: None,
                 before_as_shot: None,
                 white_cache: None,
                 shown_white: None,
                 debounce: slint::Timer::default(),
+                held_pause: slint::Timer::default(),
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
                 checked: Vec::new(),
@@ -1099,6 +1112,7 @@ impl State {
                 bins: None,
                 scope: scope::Scope::default(),
                 curve_drag: None,
+                para_drag: None,
                 hover: None,
                 hover_shown: None,
                 readouts: Vec::new(),
@@ -1118,6 +1132,7 @@ impl State {
                 crop_turn: None,
                 crop_start: Default::default(),
                 crop_last: "Free".into(),
+                crop_last_portrait: None,
                 crop_start_due: false,
                 crop_fit_due: None,
                 fill_choice: None,
@@ -1137,6 +1152,7 @@ impl State {
                 people_all: Default::default(),
                 picking: None,
                 wheel_rest: None,
+                curve_rest: RefCell::new(None),
                 mask_drag: None,
                 rasters: HashMap::new(),
                 refined: HashMap::new(),
@@ -1165,6 +1181,8 @@ impl State {
                 lens_depth_pending: false,
                 focus_shown: None,
                 asked: HashMap::new(),
+                sent_from: HashMap::new(),
+                tried: HashMap::new(),
                 masks_failed: HashMap::new(),
                 mask_tries: HashMap::new(),
                 retries: HashMap::new(),
@@ -1259,6 +1277,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::title_bar::install(app);
     window_fit::menu_bar::install(app, &state);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
@@ -1280,6 +1299,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::fields::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
@@ -1303,6 +1323,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
+    panel::strip_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

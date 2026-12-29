@@ -69,7 +69,7 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue *(a DR100 recipe of 20 or more frames with the same Color, Color Chrome, and Highlight/Shadow Tone settings gets its own named group and look)* |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue, a white balance shift (except on a body whose raw already has the shift: the X-H2 and the GFX100RF) *(a DR100, DR200, or DR400 recipe of 20 or more frames with the same Color, Color Chrome, Highlight/Shadow Tone, and white balance shift settings gets its own named group and look, preferring DR100 frames when 20 or more exist)* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
@@ -114,6 +114,18 @@ the line under it counts the frames read ("Reading picture styles:
 120 of 800"). A folder outside your library is read from the files
 themselves, which on a network share takes a few seconds for a few
 hundred frames. macOS's `._` files beside the raws are passed over.
+
+In **This folder** scope, greycard also picks up Fujifilm JPEGs
+(`.jpg` or `.jpeg`) saved beside `.RAF` files, such as exports from
+Fujifilm X RAW Studio, when their filename matches the raw's stem
+(`DSCH2175.jpg`) or starts with the stem followed by `_`, `-`, a
+space, or `(` (`DSCH2175_CN.jpg`, `DSCH2175(1).jpg`). Each JPEG is
+checked against its raw's embedded JPEG for the same camera,
+timestamp, uncropped aspect ratio, sRGB color space, and base white
+balance; third-party editor exports are skipped. One raw contributes
+at most once to each style or recipe group, so you can export several
+different film simulations or recipes from the same set of raws into
+one folder and fit each of them in a single run.
 
 Each group's result appears as a line when it is done. When the run
 ends, the new looks are in the LOOK section's list. **Fit** then
