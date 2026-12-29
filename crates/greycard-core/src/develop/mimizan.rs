@@ -79,6 +79,7 @@ use rayon::prelude::*;
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftNum, FftPlanner};
 
+use super::cpu::CpuCopy;
 use crate::error::{Error, Result};
 use crate::raw::CfaPattern;
 
@@ -1247,36 +1248,29 @@ fn evidence(samples: &Samples, prior: &Prior) -> f64 {
 /// [`evidence`]: `|L⁻¹y|²` over its sets and windows, their `log det G`,
 /// and the count of values.
 ///
-/// On an x86-64 processor with AVX2 the same body runs compiled for it,
-/// four doubles a step where the base target takes two. As in the
-/// non-local means, only the width changes, and the sums come out the
-/// same to the bit.
-#[inline(never)]
+/// Runs the widest copy the processor has ([`CpuCopy`]): the AVX2 one
+/// takes four doubles a step where the base target takes two.
 fn evidence_row(samples: &Samples, prior: &Prior, blocks: &Blocks, row: usize) -> (f64, f64, f64) {
-    #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
-        // SAFETY: the processor was just seen to have AVX2.
-        return unsafe { evidence_row_avx2(samples, prior, blocks, row) };
-    }
-    evidence_row_body(samples, prior, blocks, row)
+    evidence_row_on(CpuCopy::best(), samples, prior, blocks, row)
 }
 
-/// [`evidence_row`]'s body compiled for AVX2. Safe in itself, and unsafe
-/// to call from code not compiled for AVX2, which must first see that
-/// the processor has it.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2")]
-fn evidence_row_avx2(
+/// [`evidence_row`] by the copy given.
+#[inline(never)]
+fn evidence_row_on(
+    copy: CpuCopy,
     samples: &Samples,
     prior: &Prior,
     blocks: &Blocks,
     row: usize,
 ) -> (f64, f64, f64) {
-    evidence_row_body(samples, prior, blocks, row)
+    copy.run(
+        #[inline(always)]
+        || evidence_row_body(samples, prior, blocks, row),
+    )
 }
 
-/// [`evidence_row`] itself, inlined into each target's copy, and so is
-/// all it calls in its loops.
+/// [`evidence_row`] itself, inlined into each copy, and so is all it
+/// calls in its loops.
 #[inline(always)]
 fn evidence_row_body(
     samples: &Samples,
@@ -3373,20 +3367,11 @@ mod tests {
     /// and with the set the evidence leaves out.
     #[test]
     fn the_sets_side_by_side_give_the_bits_of_one_at_a_time() {
-        type Row = fn(&Samples, &Prior, &Blocks, usize) -> (f64, f64, f64);
-        fn avx2() -> Option<(&'static str, Row)> {
-            #[cfg(target_arch = "x86_64")]
-            if std::arch::is_x86_feature_detected!("avx2") {
-                // SAFETY: the processor was just seen to have AVX2.
-                return Some(("AVX2", |s, p, b, r| unsafe {
-                    evidence_row_avx2(s, p, b, r)
-                }));
-            }
-            eprintln!("no AVX2 on this processor, its copy is not compared");
-            None
+        let mut copies = vec![CpuCopy::BASE];
+        match CpuCopy::avx2() {
+            Some(avx2) => copies.push(avx2),
+            None => eprintln!("no AVX2 on this processor, its copy is not compared"),
         }
-        let base: (&str, Row) = ("base", evidence_row_body);
-        let copies: Vec<_> = std::iter::once(base).chain(avx2()).collect();
         let nz = carriers(&xtrans_tile().pattern());
         let usual = |noise_rb| Prior {
             noise_rb,
@@ -3430,11 +3415,11 @@ mod tests {
                     let plain = plain_row(&samples, prior, &blocks, row);
                     assert!(plain.0.is_finite() && plain.1.is_finite(), "{plain:?}");
                     assert_eq!(plain.2 == 0.0, sets == 1 && samples.rows[row].0 == 0);
-                    for (name, copy) in &copies {
+                    for &copy in &copies {
                         assert_eq!(
-                            bits(copy(&samples, prior, &blocks, row)),
+                            bits(evidence_row_on(copy, &samples, prior, &blocks, row)),
                             bits(plain),
-                            "{name}, {sets} sets by {stride}, {windows} windows, row {row}, noise {:?}",
+                            "{copy:?}, {sets} sets by {stride}, {windows} windows, row {row}, noise {:?}",
                             prior.noise_rb
                         );
                     }
