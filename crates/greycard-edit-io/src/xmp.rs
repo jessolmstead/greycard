@@ -3530,9 +3530,9 @@ fn credit_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
 }
 
 /// The creator's phone and address and the data mining a packet carries,
-/// put on a frame an earlier build took the rest of the credit for; true
-/// when it moved. That build left them in the file, so each is taken
-/// where the frame says none, whether or not the credit was set here.
+/// put on a frame whose mark says they were not read; true when it
+/// moved. An earlier build left them in the file, so each is taken where
+/// the frame says none, whether or not the credit was set here.
 /// Asked once a mark ([`Adopted::contact`]), as [`credit_caught_up`].
 fn contact_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
     let Some(bytes) = own.bytes() else {
@@ -3615,7 +3615,8 @@ fn adopt_own(
         if !credit {
             took.meta |= credit_caught_up(own, sidecar);
         }
-        // Not where the whole credit was cleared here, unread.
+        // Not where a credit never read was cleared here. One that was
+        // read and then cleared had these in the file still, never shown.
         if !contact && (credit || !sidecar.meta.credit.is_empty()) {
             took.meta |= contact_caught_up(own, sidecar);
         }
@@ -6727,6 +6728,16 @@ mod tests {
         sidecar.meta_at.credit.at = 5;
         adopt(&frame, &mut sidecar, || None);
         assert!(sidecar.meta.credit.is_empty(), "cleared here");
+
+        // One read and then cleared never had these to clear.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(old.clone()),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta_at.credit.at = 5;
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.credit.data_mining, "DMI");
+        assert_eq!(sidecar.meta.credit.email, "", "cleared here");
 
         save_dated(&frame, &meta, None, || None, Some(&old)).unwrap();
         let text = std::fs::read_to_string(short_path(&frame)).unwrap();
