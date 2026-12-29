@@ -384,20 +384,21 @@ impl Rights {
             author, copyright, ..
         } = Rights::new(&creators.join("; "), copyright);
         let mut left = TERMS_BYTES;
-        let mut fits = |given: &str, read: fn(&str) -> Option<String>, most: usize| {
-            let text = read(given).filter(|_| given.trim().len() <= most)?;
-            left = left.checked_sub(escape(&text).len())?;
-            Some(text)
-        };
+        let fits =
+            |left: &mut usize, given: &str, read: fn(&str) -> Option<String>, most: usize| {
+                let text = read(given).filter(|_| given.trim().len() <= most)?;
+                *left = left.checked_sub(escape(&text).len())?;
+                Some(text)
+            };
         self.author = author;
         self.copyright = copyright;
         self.marked = marked;
         // The short ones first: long terms do not cost the addresses.
-        self.data_mining = fits(terms.data_mining, statement, STATEMENT_MAX);
-        self.web_statement = fits(terms.web_statement, statement, STATEMENT_MAX);
-        self.email = fits(terms.email, statement, STATEMENT_MAX);
-        self.website = fits(terms.website, statement, STATEMENT_MAX);
-        self.phone = fits(terms.phone, statement, STATEMENT_MAX);
+        self.data_mining = fits(&mut left, terms.data_mining, statement, STATEMENT_MAX);
+        self.web_statement = fits(&mut left, terms.web_statement, statement, STATEMENT_MAX);
+        self.email = fits(&mut left, terms.email, statement, STATEMENT_MAX);
+        self.website = fits(&mut left, terms.website, statement, STATEMENT_MAX);
+        self.phone = fits(&mut left, terms.phone, statement, STATEMENT_MAX);
         let postal = [
             terms.address,
             terms.contact_city,
@@ -405,21 +406,20 @@ impl Rights {
             terms.contact_postcode,
             terms.contact_country,
         ];
-        let read = postal.map(|text| fits(text, passage, STATEMENT_MAX));
-        let whole = postal
-            .iter()
-            .zip(&read)
-            .all(|(given, kept)| kept.is_some() || passage(given).is_none());
-        if whole {
+        // One left out takes no room from the terms.
+        let parts = postal.map(passage);
+        let size: usize = parts.iter().flatten().map(|text| escape(text).len()).sum();
+        if postal.iter().all(|text| text.trim().len() <= STATEMENT_MAX) && size <= left {
+            left -= size;
             [
                 self.address,
                 self.contact_city,
                 self.contact_region,
                 self.contact_postcode,
                 self.contact_country,
-            ] = read;
+            ] = parts;
         }
-        self.usage_terms = fits(terms.usage_terms, passage, PASSAGE_MAX);
+        self.usage_terms = fits(&mut left, terms.usage_terms, passage, PASSAGE_MAX);
         self
     }
 
@@ -3693,6 +3693,37 @@ mod tests {
         assert_eq!(r.website.as_deref(), Some("w"));
         assert_eq!(r.phone.as_deref(), Some("1"));
         assert_eq!((r.address, r.contact_city), (None, None), "as one");
+
+        // An address left out leaves its room to the terms.
+        let (street, usage) = ("s".repeat(1000), "u".repeat(1800));
+        let r = Rights::default().with_credit(
+            &[],
+            "",
+            None,
+            Terms {
+                usage_terms: &usage,
+                address: &street,
+                contact_city: &street,
+                contact_region: &street,
+                ..Terms::default()
+            },
+        );
+        assert_eq!(r.address, None);
+        assert_eq!(r.usage_terms.as_ref(), Some(&usage));
+
+        // One that is kept takes its room from them.
+        let r = Rights::default().with_credit(
+            &[],
+            "",
+            None,
+            Terms {
+                usage_terms: &usage,
+                address: &street,
+                ..Terms::default()
+            },
+        );
+        assert_eq!(r.address, Some(street));
+        assert_eq!(r.usage_terms, None);
     }
 
     /// Degrees from EXIF's three rationals and a hemisphere.

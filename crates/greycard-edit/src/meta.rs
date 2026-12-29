@@ -2699,7 +2699,10 @@ mod tests {
         let m = read(
             r#"{"rating": 2, "credit": {"creator": [" B ", "A", "", "b"],
                 "copyright": " © A ", "status": "public_domain", "usage_terms": 7,
-                "email": "a@example.com", "later": true}}"#,
+                "email": "a@example.com", "phone": " 1 ", "address": "Quay\n2",
+                "contact_city": "Bergen", "contact_region": "Vestland",
+                "contact_postcode": "5003", "contact_country": "Norway",
+                "data_mining": "DMI", "later": true}}"#,
         );
         assert_eq!(m.rating, 2);
         assert_eq!(m.credit.creator, ["B", "A"]);
@@ -2707,6 +2710,12 @@ mod tests {
         assert_eq!(m.credit.status, CopyrightStatus::PublicDomain);
         assert_eq!(m.credit.usage_terms, "");
         assert_eq!(m.credit.email, "a@example.com");
+        assert_eq!((&*m.credit.phone, &*m.credit.address), ("1", "Quay\n2"));
+        assert_eq!(m.credit.contact_city, "Bergen");
+        assert_eq!(m.credit.contact_region, "Vestland");
+        assert_eq!(m.credit.contact_postcode, "5003");
+        assert_eq!(m.credit.contact_country, "Norway");
+        assert_eq!(m.credit.data_mining, "DMI");
         let json = serde_json::to_string(&m).unwrap();
         assert_eq!(read(&json), m);
         assert!(

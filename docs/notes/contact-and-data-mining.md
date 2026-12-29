@@ -16,7 +16,9 @@ an address is another address. The contact's city is not the frame's
 vocabulary, such as `http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED`.
 greycard does not check it against a list, so a value it does not know
 still reaches the export. It is read from an attribute, an element, or
-RDF's `rdf:resource`, and written as an element with text.
+RDF's `rdf:resource`. A new one is written as an element with text, and
+an attribute stays one. A form that is none of these is not read, and a
+write leaves it in the file.
 
 **A file level.** A build that knows the credit without these would drop
 them on its next save, so a file that holds one is written at
@@ -33,11 +35,13 @@ write under such a mark leaves the file's alone.
 packet, `TERMS_BYTES`. It goes from 3,000 bytes to 2,500: with every field
 at its most, the new elements took the packet 356 bytes past a JPEG's
 segment. The data mining is placed first and the usage terms last. An
-address that does not fit is left out whole.
+address that does not fit is left out whole, and then takes no room from
+the terms.
 
 **Not done.**
 - The window does not show these fields: METADATA's IPTC view needs its
-  words agreed first.
+  words agreed first. A new name typed there over the creator leaves the
+  old phone and address in the credit.
 - `plus:OtherConstraints`, which the data mining value
   `DMI-PROHIBITED-SEECONSTRAINT` refers to, is not carried.
 - The headline, the credit line, the source, the job title, and the

@@ -1628,10 +1628,11 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
                     packet.mark(prop);
                 }
                 // A URL, which RDF may have as a resource in place of
-                // the text.
+                // the text. A form with neither is not read, and a write
+                // leaves it.
                 Prop::DataMining => {
                     let url = child.attribute((RDF, "resource")).or(child.text());
-                    if let Some(url) = url {
+                    if let Some(url) = url.filter(|url| !url.trim().is_empty()) {
                         put(&mut packet, prop, url, &mut flag_is_ours);
                     }
                 }
@@ -2144,7 +2145,8 @@ fn write_had(
     // out: under its mark, only what the meta says of it is written.
     let unread = |p: Prop| {
         let read = |m: &Adopted| m.credit && (m.contact || p != Prop::DataMining);
-        p.is_credit() && !p.credited(&meta.credit) && had.is_some_and(|m| !read(m))
+        let strange = p == Prop::DataMining && !before.has(p);
+        p.is_credit() && !p.credited(&meta.credit) && (strange || had.is_some_and(|m| !read(m)))
     };
     for prop in Prop::CREDIT.into_iter().filter(|p| unread(*p)) {
         done[prop.index()] = true;
@@ -3612,7 +3614,9 @@ fn adopt_own(
         }
         if !credit {
             took.meta |= credit_caught_up(own, sidecar);
-        } else if !contact {
+        }
+        // Not where the whole credit was cleared here, unread.
+        if !contact && (credit || !sidecar.meta.credit.is_empty()) {
             took.meta |= contact_caught_up(own, sidecar);
         }
         if !place || !paths || !credit || !contact {
@@ -6649,6 +6653,13 @@ mod tests {
             assert_eq!(meta_of(&out), meta, "{out}");
             assert_eq!(out.matches(URL).count(), 1, "{out}");
         }
+        // A form not read is not ours to take out.
+        let odd = format!("<p:DataMining> <rdf:Description rdf:value=\"{URL}\"/></p:DataMining>");
+        let xml = packet("", &odd);
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.credit.data_mining, "");
+        meta.set_rating(4);
+        assert!(write(&xml, &meta, None).unwrap().contains(&odd));
     }
 
     /// An XMP taken by a build that read the credit but not the creator's
@@ -6691,6 +6702,31 @@ mod tests {
         assert_eq!(credit.email, "typed@example.org", "ours stands");
         assert!(sidecar.xmp.as_ref().is_some_and(|m| m.contact), "ours now");
         assert!(!adopt(&frame, &mut sidecar, || None).moved(), "once");
+
+        // Under a mark from before any of the credit was read, too, on a
+        // frame that has one.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                credit: false,
+                ..old.clone()
+            }),
+            meta: meta.clone(),
+            ..greycard_edit::Sidecar::default()
+        };
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.credit.phone, "+351 1");
+
+        // But not on one whose whole credit was cleared here.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                credit: false,
+                ..old.clone()
+            }),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta_at.credit.at = 5;
+        adopt(&frame, &mut sidecar, || None);
+        assert!(sidecar.meta.credit.is_empty(), "cleared here");
 
         save_dated(&frame, &meta, None, || None, Some(&old)).unwrap();
         let text = std::fs::read_to_string(short_path(&frame)).unwrap();

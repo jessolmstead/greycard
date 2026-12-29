@@ -4538,6 +4538,45 @@ mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// Each part of a frame's terms and its creator's contact is said as
+    /// itself, none as another.
+    #[test]
+    fn a_frames_terms_and_contact_are_each_said_as_themselves() {
+        let said = said_of(&greycard_edit::Meta {
+            credit: greycard_edit::meta::Credit {
+                usage_terms: "terms".into(),
+                rights_url: "web".into(),
+                email: "email".into(),
+                website: "website".into(),
+                phone: "phone".into(),
+                address: "address".into(),
+                contact_city: "city".into(),
+                contact_region: "region".into(),
+                contact_postcode: "postcode".into(),
+                contact_country: "country".into(),
+                data_mining: "mining".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        let some = |text: &str| Some(text.to_string());
+        let want = Rights {
+            usage_terms: some("terms"),
+            web_statement: some("web"),
+            email: some("email"),
+            website: some("website"),
+            phone: some("phone"),
+            address: some("address"),
+            contact_city: some("city"),
+            contact_region: some("region"),
+            contact_postcode: some("postcode"),
+            contact_country: some("country"),
+            data_mining: some("mining"),
+            ..Default::default()
+        };
+        assert_eq!(said, want);
+    }
+
     /// A frame's stars and label as its meta holds them: the stars 1 to
     /// 5 and the label by the sidecar's own name; none for an unrated or
     /// unlabeled frame, and a reject not at all.
