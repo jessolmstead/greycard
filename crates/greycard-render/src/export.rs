@@ -1756,12 +1756,19 @@ pub fn said_of(meta: &greycard_edit::Meta) -> Rights {
             &credit.creator,
             &credit.copyright,
             credit.status.marked(),
-            [
-                &credit.usage_terms,
-                &credit.rights_url,
-                &credit.email,
-                &credit.website,
-            ],
+            greycard_core::exif::Terms {
+                usage_terms: &credit.usage_terms,
+                web_statement: &credit.rights_url,
+                email: &credit.email,
+                website: &credit.website,
+                phone: &credit.phone,
+                address: &credit.address,
+                contact_city: &credit.contact_city,
+                contact_region: &credit.contact_region,
+                contact_postcode: &credit.contact_postcode,
+                contact_country: &credit.contact_country,
+                data_mining: &credit.data_mining,
+            },
         )
         .with_frame(
             &meta.title,
