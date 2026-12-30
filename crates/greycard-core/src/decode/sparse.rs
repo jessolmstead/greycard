@@ -88,11 +88,10 @@ impl<R: Read + Seek> Sparse<R> {
     }
 
     /// [`Sparse::new`] with a buffer let go after, not pooled.
-    pub(crate) fn unpooled(file: R, len: u64) -> Option<Self> {
+    pub(crate) fn unpooled(file: R, len: u64) -> std::io::Result<Self> {
         Self::with_buffer(file, len, |size| {
-            Ok(super::buffers::global().take_unpooled(size))
+            super::buffers::global().take_unpooled(size)
         })
-        .ok()
     }
 
     fn with_buffer(

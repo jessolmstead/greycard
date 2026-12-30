@@ -100,9 +100,9 @@ fn a_buffer_the_decoder_keeps_is_not_pooled() {
 #[test]
 fn a_buffer_taken_unpooled_is_let_go() {
     let buffers = Buffers::leaked(8 * CLASS);
-    drop(buffers.take(100));
+    drop(buffers.take(100).unwrap());
     let pooled = buffers.pooled();
-    let mut taken = buffers.take_unpooled(1000);
+    let mut taken = buffers.take_unpooled(1000).unwrap();
     taken.write(0..10).fill(1);
     assert_eq!(buffers.live(), (1000, 1));
     assert_eq!(buffers.pooled(), pooled);

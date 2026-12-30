@@ -374,12 +374,18 @@ impl Buffers {
 
     /// [`Buffers::take`] for one use: a buffer of `len` bytes and no
     /// more, not from the pool, and let go when it drops.
-    pub(crate) fn take_unpooled(&'static self, len: usize) -> Taken {
-        let (_, bytes, aside) = self.admit(len as u64, false);
-        Taken {
-            vec: vec![0; len],
-            lease: Some(Lease::new(self, bytes, 0, aside)),
+    pub(crate) fn take_unpooled(&'static self, len: usize) -> std::io::Result<Taken> {
+        if len as u64 > MOST_HELD {
+            return Err(none_to_be_had(len));
         }
+        let (_, bytes, aside) = self.admit(len as u64, false);
+        // Its place at the gate, given back if no buffer is had.
+        let mut place = Permit(Some(Lease::new(self, bytes, 0, aside)));
+        let vec = crate::fs::zeroed(len).map_err(|_| none_to_be_had(len))?;
+        Ok(Taken {
+            vec,
+            lease: place.0.take(),
+        })
     }
 
     /// Leave for a file of `bytes` read whole, once the gate lets it in.

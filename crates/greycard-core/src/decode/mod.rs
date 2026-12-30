@@ -270,9 +270,7 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
 pub(crate) fn tiff_pieces(path: &Path) -> std::io::Result<Option<buffers::Filled>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let Some(mut sparse) = sparse::Sparse::unpooled(file, len) else {
-        return Ok(None);
-    };
+    let mut sparse = sparse::Sparse::unpooled(file, len)?;
     let known =
         matches!(sparse.piece(0, 4), Ok(b"II*\0" | b"MM\0*")) && sparse::fetch_tiff(&mut sparse)?;
     // The walk goes on past a directory that will not read: a share gone
