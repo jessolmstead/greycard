@@ -1490,6 +1490,18 @@ msgstr "拉伸"
 msgid "Shear"
 msgstr "倾斜"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "自定长宽比"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "全部复位"
@@ -9639,6 +9651,7 @@ msgid "merging: writing the file"
 msgstr "正在合并：写入文件"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "未合并：{why}"
@@ -9656,6 +9669,36 @@ msgstr[0] "已将 {n} 张照片合并为 {name}"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}；{why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "将设置粘贴到所选照片"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "将 {n} 张照片合并到 HDR"
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "已导入 {n} 个预设中的 {done} 个"
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."

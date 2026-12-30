@@ -1491,6 +1491,18 @@ msgstr "延展"
 msgid "Shear"
 msgstr "傾斜"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "自訂長寬比"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "全部重設"
@@ -7219,8 +7231,11 @@ msgstr "已有另一個群組名為「{new}」。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 #: crates/greycard-ui/src/panel/look_rename.rs
+#, fuzzy
+#| msgid ""
+#| "{file} was not imported: there is a preset called \"{name}\" already."
 msgid "There is a look called \"{new}\" already."
-msgstr "已有名為「{new}」的風格。"
+msgstr "{file} 未匯入：已有名為「{name}」的預設。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -9510,8 +9525,11 @@ msgid "renaming {old} to {new}..."
 msgstr "正在將 {old} 重新命名為 {new}..."
 
 #: crates/greycard-ui/src/panel/look_rename.rs
+#, fuzzy
+#| msgid "Reading the edits of {n} more frame to count them..."
+#| msgid_plural "Reading the edits of {n} more frames to count them..."
 msgid "Renaming: the edits are being read and written..."
-msgstr "正在重新命名：正在讀取和寫入編輯..."
+msgstr "正在讀取另外 {n} 張相片的編輯以便計算..."
 
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -9650,6 +9668,7 @@ msgid "merging: writing the file"
 msgstr "正在合併：寫入檔案"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "未合併：{why}"
@@ -9667,6 +9686,36 @@ msgstr[0] "已將 {n} 張相片合併為 {name}"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}；{why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "將設定貼至所選相片"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "將 {n} 張相片合併為 HDR"
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "已匯入 {n} 個預設中的 {done} 個"
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."
