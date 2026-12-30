@@ -321,8 +321,8 @@ export component App inherits Window {
     /// The apps the frame menu's Edit in offers, by name: those of the
     /// Settings sheet's list still on the disk. None offers no Edit in.
     in property <[string]> edit-in-apps: [];
-    /// Whether each of them is offered for the frame right-clicked: a
-    /// raw app is greyed for a frame that is not a camera raw.
+    /// Whether each of them is offered for the selection: a raw app is
+    /// greyed for one with no camera raw in it.
     in property <[bool]> edit-in-enabled: [];
     /// Whether each is sent the raw, which exports nothing, so an
     /// export under way does not grey it.
@@ -331,8 +331,8 @@ export component App inherits Window {
     /// Which of them are greyed now: those not offered, and while an
     /// export is under way those that need one.
     pure callback edit-in-greyed([bool], [bool], bool) -> [bool];
-    /// The frame right-clicked, exported and handed to the app at that
-    /// place of `edit-in-apps`.
+    /// The selection, exported and handed to the app at that place of
+    /// `edit-in-apps`.
     callback menu-edit-in(int);
     /// The frame menu's Reset to Original, over the selection.
     callback menu-reset();

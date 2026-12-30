@@ -1,17 +1,22 @@
 //! Edit in another editor, from the frame menu, as Lightroom hands a
 //! frame to one: the frame exported with its edit as a 16-bit TIFF
 //! beside its file, under its name and "-edit", through the export's
-//! own path as a set of one; the file handed to the app picked from the
-//! Settings sheet's list (`crate::edit_in` builds the command); and the file
+//! own path; the file handed to the app picked from the Settings
+//! sheet's list (`crate::edit_in` builds the command); and the file
 //! watched, so that once the app has written it the index has it and
 //! the list shows it beside its raw, stacked with it.
+//!
+//! It takes the selection, as Export does: the frames are exported as
+//! one set, and the app is started once the last is written, on every
+//! file that was. A set stopped on the way starts nothing. The TIFFs
+//! stay where they are, whatever comes of them.
 //!
 //! The export is the sheet's defaults but for the format, TIFF 16-bit,
 //! and the color space and the metadata, which are the sheet's: what
 //! the last export went out with unless they have been changed since,
 //! so a sheet set to None hands over a file with none. The name goes through
 //! the set's naming, so a file there already is never written over.
-//! The frame right-clicked is the one exported, a version as itself.
+//! A version is exported as itself.
 //!
 //! An app that takes the raw (`how::Takes::Raw`: PureRAW, Photo AI) is
 //! handed the raw itself, with no export: offered for a camera raw, a
@@ -75,20 +80,12 @@ pub(crate) struct EditIn {
     /// Those of them the frame menu offers, by place: the ones on the
     /// disk when it was last built, a raw app only for a camera raw.
     offered: Vec<Offered>,
-    /// Whether the frame the menu was last built for is a camera raw,
+    /// Whether a frame the menu was last built for is a camera raw,
     /// as far as the session knows without reading it: what decides
     /// whether a raw app is offered.
     raw_frame: bool,
-    /// The set exporting a frame for an app, until its frame is done,
-    /// and that frame: its file, its version's id, and the app.
-    set: Option<Arc<queue::Set>>,
-    frame: Option<(PathBuf, Option<String>, PathBuf)>,
-    /// The arguments that app is launched with, taken with it at the
-    /// press, so a list changed meanwhile never changes them.
-    frame_args: Vec<String>,
-    /// The name that app goes by, taken with them, for when it will
-    /// not start.
-    frame_name: String,
+    /// The set exporting frames for an app, until its last is done.
+    exporting: Option<Exporting>,
     /// The files handed to the app, one a name, shared with the
     /// thread that watches them; it lets go when this does.
     pub(crate) watches: Arc<Mutex<Vec<Watch>>>,
@@ -200,6 +197,16 @@ pub(crate) struct Offered {
     pub(crate) takes: Takes,
     pub(crate) args: Vec<String>,
     pub(crate) corrects_lens: bool,
+}
+
+/// A set exporting for an app, taken with its arguments at the press, so
+/// a list changed meanwhile never changes them; the files written so
+/// far, in the set's order; and whether a Stop passed a frame over.
+struct Exporting {
+    set: Arc<queue::Set>,
+    chosen: Offered,
+    written: Vec<PathBuf>,
+    stopped: bool,
 }
 
 /// A file handed to the app.
@@ -451,8 +458,8 @@ fn show_list(app: &App, edit_in: &EditIn) {
 
 /// The frame menu's apps, as it is built: only those still on the
 /// disk, so a stale one is never offered but stays on the list until
-/// it is taken off. A raw app is greyed unless the menu's frame is a
-/// camera raw, never left out: the menu keeps one shape whatever the
+/// it is taken off. A raw app is greyed unless one of the menu's frames
+/// is a camera raw, never left out: the menu keeps one shape whatever the
 /// frame (an item of its own for one app, a submenu for more), which a
 /// menu that turned from a submenu into an item between two frames did
 /// not. A stat an app; the names were worked out before.
@@ -500,20 +507,35 @@ pub(crate) fn offer(app: &App, edit_in: &mut EditIn) {
 }
 
 /// The frame menu is built for cell `c`: whether its raw apps are
-/// offered or greyed. A camera raw only ([`camera_raw`]), by what the
-/// session knows without a read, so the menu never waits on the disk; a
-/// raw whose mosaic is not known yet is offered, and read at the press,
-/// off the window's thread.
+/// offered or greyed, for a set that holds a camera raw or for none
+/// ([`may_be_raw`]).
 pub(crate) fn menu_for(st: &mut State, c: Option<usize>) {
-    let raw = c.is_some_and(|c| {
-        st.path_at(c).is_some_and(|p| camera_raw_name(p))
-            && !matches!(
-                crate::panel::browser::known_mosaic(st, c),
-                crate::panel::browser::OpenMosaic::NotMosaic
-                    | crate::panel::browser::OpenMosaic::Unreadable
-            )
-    });
+    let raw = c.is_some_and(|c| frames_for(st, c).into_iter().any(|c| may_be_raw(st, c)));
     st.work.edit_in.raw_frame = raw;
+}
+
+/// The frames Edit in takes when pressed on cell `c`: the selection
+/// `c` is in, as Export takes it, or `c` alone outside it.
+fn frames_for(st: &State, c: usize) -> Vec<usize> {
+    let set = crate::panel::browser::chosen_frames(st);
+    if set.binary_search(&c).is_ok() {
+        set
+    } else {
+        vec![c]
+    }
+}
+
+/// Whether cell `c` is a camera raw ([`camera_raw`]) by what the session
+/// knows without a read, so the menu never waits on the disk; a raw
+/// whose mosaic is not known yet is taken for one, and read at the
+/// press, off the window's thread.
+fn may_be_raw(st: &State, c: usize) -> bool {
+    use crate::panel::browser::{OpenMosaic, known_mosaic};
+    st.path_at(c).is_some_and(|p| camera_raw_name(p))
+        && !matches!(
+            known_mosaic(st, c),
+            OpenMosaic::NotMosaic | OpenMosaic::Unreadable
+        )
 }
 
 /// Whether `path` is named as a camera raw can be: a raw's extension,
@@ -587,6 +609,7 @@ pub(crate) fn stem_of(source: &Path) -> String {
 
 /// Where the export of `source` (a version named `version`) goes, as
 /// the set names it under `settings`: beside the file, under [`stem_of`].
+#[cfg(test)]
 pub(crate) fn out_of(
     source: &Path,
     version: Option<&str>,
@@ -608,10 +631,11 @@ pub(crate) fn out_of(
 }
 
 /// The frame menu's Edit in with the app at `which` of those it
-/// offers: the frame right-clicked exported, once its sidecar is in
-/// hand, or, for an app that takes the raw, the raw handed over.
+/// offers, on the selection the menu is over ([`frames_for`]): the
+/// frames exported, once their sidecars are in hand, or, for an app that
+/// takes the raw, the raws handed over.
 pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: usize) {
-    let (key, chosen, what) = {
+    let (keys, pressed, chosen, what) = {
         let mut held = state.borrow_mut();
         let st: &mut State = &mut held;
         let Some(chosen) = st.work.edit_in.offered.get(which).cloned() else {
@@ -633,28 +657,34 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
             app.set_status(tr!("not exported: another export is under way").into());
             return;
         }
-        let Some(key) = st.views.menu_file.or(st.current).and_then(|c| st.key_of(c)) else {
+        let Some(c) = st.views.menu_file.or(st.current) else {
             return;
         };
+        let Some(pressed) = st.key_of(c) else {
+            return;
+        };
+        let keys: Vec<_> = (frames_for(st, c).into_iter())
+            .filter_map(|c| st.key_of(c))
+            .collect();
         // A request dropped or a frame gone says what was asked: an
         // export, or a raw that was not sent.
         let what = match chosen.takes {
             Takes::Tiff => crate::rows::Request::Export,
             Takes::Raw => crate::rows::Request::Send(chosen.name.clone()),
         };
-        (key, chosen, what)
+        (keys, pressed, chosen, what)
     };
     crate::rows::request(
         state,
         app,
         worker,
-        vec![key.clone()],
+        keys,
         crate::rows::Scope::Line,
         what.clone(),
         Box::new(move |state, app, worker, at| {
             let frames: Vec<usize> = at.into_iter().flatten().collect();
             match chosen.takes {
-                Takes::Tiff => start(state, app, &key, &frames, chosen),
+                Takes::Tiff => start(state, app, &pressed, &frames, chosen),
                 Takes::Raw => {
                     let (unread, keys) = {
                         let st = state.borrow();
@@ -671,7 +701,7 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
                         what,
                         Box::new(move |state, app, _, at| {
                             let frames: Vec<usize> = at.into_iter().flatten().collect();
-                            hand_raws(state, app, &key, &frames, &chosen);
+                            hand_raws(state, app, &pressed, &frames, &chosen);
                         }),
                     );
                 }
@@ -680,7 +710,7 @@ pub(crate) fn asked(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, which: u
     );
 }
 
-/// The raws of `frames` (the one `pressed` today; a set later) handed to
+/// The raws of `frames`, the set `pressed` is in, handed to
 /// `chosen`, by the name it goes by and with its arguments, with no export: each
 /// frame's edit made a state as for an export, the hand-over noted in
 /// its History, and every raw on as few command lines as hold them. A
@@ -902,7 +932,8 @@ pub(crate) fn wrote(st: &State, path: &Path) {
         .wrote(path);
 }
 
-/// The export of the frame `pressed` for `chosen`, its sidecar in hand.
+/// The export of `frames`, the set `pressed` is in, for `chosen`, their
+/// sidecars in hand.
 fn start(
     state: &Rc<Shared>,
     app: &App,
@@ -921,9 +952,6 @@ fn start(
     else {
         return;
     };
-    let Some(frame) = frames.into_iter().next() else {
-        return;
-    };
     let settings = settings_for(app);
     // A profile file the sheet names that does not serve: said, and
     // nothing handed over in another space.
@@ -933,70 +961,113 @@ fn start(
         return;
     }
     let mut st = state.borrow_mut();
-    let source = frame.0.clone();
-    let version = frame.4.clone();
-    let out = out_of(
-        &source,
-        version.as_ref().map(|v| v.name.as_str()),
-        &settings,
+    tracing::info!(
+        "edit in: {} frame(s) exported for {}",
+        frames.len(),
+        chosen.path.display()
     );
-    tracing::info!("edit in: {} to {}", source.display(), out.display());
+    let stems = frames.iter().map(|f| stem_of(&f.0)).collect();
     let set = crate::panel::deliver::start_set(
         &mut st,
         app,
         crate::panel::deliver::Pending {
-            frames: vec![frame],
+            frames,
             folder: None,
             sub: None,
             settings,
             preset: None,
-            stems: vec![stem_of(&source)],
+            stems,
         },
         OnExists::Increment,
     );
-    st.work.edit_in.frame = set
-        .is_some()
-        .then(|| (source, version.map(|v| v.id), chosen.path));
-    st.work.edit_in.frame_args = chosen.args;
-    st.work.edit_in.frame_name = chosen.name;
-    st.work.edit_in.set = set;
+    st.work.edit_in.exporting = set.map(|set| Exporting {
+        set,
+        chosen,
+        written: Vec::new(),
+        stopped: false,
+    });
 }
 
-/// Whether `set` is the frame on its way to an app.
+/// Whether `set` is the frames on their way to an app.
 pub(crate) fn is_its(st: &State, set: &Arc<queue::Set>) -> bool {
-    let its = st.work.edit_in.set.as_ref();
-    its.is_some_and(|s| Arc::ptr_eq(s, set))
+    let its = st.work.edit_in.exporting.as_ref();
+    its.is_some_and(|e| Arc::ptr_eq(&e.set, set))
 }
 
-/// A frame of `set` done: when it is Edit in's and was written, the
-/// file is handed to the app and watched. An app that will not start is
-/// said on the status line, and the file stays, watched all the same: a
-/// save over it from an app opened by hand comes back too.
-pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done: &queue::Done) {
+/// Frame `index` of `set` done, exported from `source` (its version's
+/// id, none for the file's own): when the set is Edit in's and the file
+/// was written, it is watched; and with the last frame done the app is
+/// started on every file written. A frame that failed is left out, as
+/// the export's own line says; a set a Stop cut short starts nothing,
+/// since a part of it is not what was asked for. An app that will not
+/// start is said on the status line, and the files stay, watched all the
+/// same: a save over one from an app opened by hand comes back too.
+pub(crate) fn frame_done(
+    st: &mut State,
+    app: &App,
+    set: &Arc<queue::Set>,
+    index: usize,
+    (source, version): (&Path, Option<&str>),
+    done: &queue::Done,
+) {
     if let queue::Done::Exported { path, .. } = done {
         wrote(st, path);
     }
     let edit_in = &mut st.work.edit_in;
-    if !edit_in.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, set)) {
+    let Some(exporting) = (edit_in.exporting.as_mut()).filter(|e| Arc::ptr_eq(&e.set, set)) else {
+        return;
+    };
+    match done {
+        queue::Done::Exported { path, .. } => {
+            exporting.written.push(path.clone());
+            watch_file(app, edit_in, path, source, version);
+        }
+        queue::Done::Canceled => exporting.stopped = true,
+        queue::Done::Skipped { .. } | queue::Done::Failed { .. } => {}
+    }
+    if !set.is_last(index) {
         return;
     }
-    edit_in.set = None;
-    let (Some((source, version, chosen)), queue::Done::Exported { path, .. }) =
-        (edit_in.frame.take(), done)
+    let Some(Exporting {
+        chosen,
+        written,
+        stopped,
+        ..
+    }) = edit_in.exporting.take()
     else {
         return;
     };
+    let program = chosen.path.display();
+    if stopped || written.is_empty() {
+        tracing::info!("edit in: the export did not finish; {program} not started");
+        return;
+    }
+    let files: Vec<&Path> = written.iter().map(PathBuf::as_path).collect();
+    match hand_over(&chosen.path, &chosen.args, &files) {
+        Ok(()) => tracing::info!("edit in: {} file(s) handed to {program}", files.len()),
+        Err(e) => {
+            tracing::warn!(
+                "edit in: {program} would not start for {} file(s): {e}",
+                files.len()
+            );
+            app.set_status(tr!("{app} would not start", app = chosen.name).into());
+        }
+    }
+}
+
+/// `path`, just exported from `source` for an app, watched.
+fn watch_file(app: &App, edit_in: &mut EditIn, path: &Path, source: &Path, version: Option<&str>) {
     {
         // One watch a name: an earlier one's stamp would take this
         // export for a save.
         let mut list = edit_in.watches.lock().expect("edit in watches");
-        list.retain(|w| w.out != *path);
+        list.retain(|w| w.out != path);
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         list.push(Watch {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            out: path.clone(),
-            source,
-            version,
+            out: path.to_path_buf(),
+            source: source.to_path_buf(),
+            version: version.map(str::to_string),
             raw_hash: None,
             raw_tries: 0,
             held: None,
@@ -1009,19 +1080,6 @@ pub(crate) fn frame_done(st: &mut State, app: &App, set: &Arc<queue::Set>, done:
     if !std::mem::replace(&mut edit_in.watching, true) {
         watch(app, Arc::downgrade(&edit_in.watches));
     }
-    let args = std::mem::take(&mut edit_in.frame_args);
-    let name = std::mem::take(&mut edit_in.frame_name);
-    match hand_over(&chosen, &args, path) {
-        Ok(()) => tracing::info!("edit in: {} handed to {}", path.display(), chosen.display()),
-        Err(e) => {
-            tracing::warn!(
-                "edit in: {} would not start for {}: {e}",
-                chosen.display(),
-                path.display()
-            );
-            app.set_status(tr!("{app} would not start", app = name).into());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1029,42 +1087,35 @@ thread_local! {
     /// The commands a test's Edit in would have started.
     pub(crate) static LAUNCHED: RefCell<Vec<how::Launch>> = const { RefCell::new(Vec::new()) };
     /// The launch of a hand-over, counted from 0, at which a test's app
-    /// will not start (none: every launch starts). A TIFF's hand-over is
-    /// one launch.
+    /// will not start (none: every launch starts).
     pub(crate) static WONT_START: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
 }
 
-/// `file` opened in `chosen` with its arguments `args`, without waiting
-/// on it. A desktop entry with no `gio` to launch it opens the file in
-/// the desktop's own app for it instead.
-fn hand_over(chosen: &Path, args: &[String], file: &Path) -> std::io::Result<()> {
-    let launch = how::launch_with(chosen, args, file, Platform::this());
-    #[cfg(test)]
-    {
-        if WONT_START.with(|w| w.get()) == Some(0) {
-            return Err(std::io::ErrorKind::NotFound.into());
-        }
-        LAUNCHED.with(|l| l.borrow_mut().push(launch));
-        Ok(())
-    }
-    #[cfg(not(test))]
-    match spawn(&launch) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && how::is_desktop_entry(chosen) => {
+/// `files` opened in `chosen` with its arguments `args`, as
+/// [`hand_over_all`] opens them. A desktop entry with no `gio` to launch
+/// it opens each in the desktop's own app for it instead.
+fn hand_over(chosen: &Path, args: &[String], files: &[&Path]) -> std::io::Result<()> {
+    match hand_over_all(chosen, args, files) {
+        #[cfg(not(test))]
+        Err((started, e))
+            if e.kind() == std::io::ErrorKind::NotFound && how::is_desktop_entry(chosen) =>
+        {
             tracing::warn!(
-                "edit in: no {} to launch {}; the file opened with xdg-open",
-                launch.program.display(),
+                "edit in: no gio to launch {}; the files opened with xdg-open",
                 chosen.display()
             );
-            spawn(&how::fallback(file))
+            files[started..]
+                .iter()
+                .try_for_each(|file| spawn(&how::fallback(file)))
         }
-        other => other,
+        other => other.map_err(|(_, e)| e),
     }
 }
 
 /// `files` opened in `chosen`, as few launches as hold them
-/// (`how::runs_with`), without waiting on any. No fallback for a desktop
-/// entry with no `gio`: the desktop's own app for a raw is not the tool
-/// chosen, so the hand-over fails and says so. The first launch that
+/// (`how::runs_with`), without waiting on any. No fallback here for a
+/// desktop entry with no `gio`: the desktop's own app for a raw is not
+/// the tool chosen, so the hand-over fails and says so. The first launch that
 /// will not start stops the rest, and says how many of `files` the
 /// launches before it carried, the first so many.
 fn hand_over_all(
