@@ -77,9 +77,18 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// at landing.
 pub const FILM_FORMAT_LEVEL: u32 = 45;
 
+/// The level of an anamorphic desqueeze: a named number, settled at
+/// landing.
+pub const DESQUEEZE_LEVEL: u32 = 47;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
+
+/// The file level of the creator's phone and address and of the data
+/// mining, in the same credit ([`FILE_LEVELS`]): a named number, settled
+/// at landing.
+pub const CONTACT_LEVEL: u32 = 46;
 
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
@@ -365,6 +374,14 @@ pub const LEVELS: &[Level] = &[
         name: "film.format",
         holds: |e| e.film.format != crate::FilmFormat::Mm35,
     },
+    // 2026-12-29: an anamorphic lens's squeeze undone. An earlier build
+    // shows the frame squeezed, its crop at another shape, and would
+    // drop the field.
+    Level {
+        level: DESQUEEZE_LEVEL,
+        name: "geometry.desqueeze",
+        holds: |e| e.geometry.desqueeze != 1.0,
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -423,6 +440,14 @@ pub const FILE_LEVELS: &[FileLevel] = &[
         level: CREDIT_LEVEL,
         name: "meta credit",
         holds: |s| !s.meta.credit.is_empty() || !s.meta_at.credit.is_unset(),
+    },
+    // 2026-12-29: the creator's phone and address, and whether the frame
+    // may be used for data mining, in the same credit. A build at 45
+    // reads the credit without them and would drop them on its next save.
+    FileLevel {
+        level: CONTACT_LEVEL,
+        name: "meta credit contact",
+        holds: |s| s.meta.credit.holds_contact_level(),
     },
 ];
 
@@ -844,6 +869,21 @@ mod tests {
         };
     }
 
+    /// A desqueeze holds its level; none holds nothing, and is not
+    /// written.
+    #[test]
+    fn a_desqueeze_holds_its_level() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        assert!(!serde_json::to_string(&edit).unwrap().contains("desqueeze"));
+        edit.geometry.desqueeze = 1.33;
+        assert_eq!(write_floor([&edit]), DESQUEEZE_LEVEL);
+        let json = serde_json::to_string(&edit).unwrap();
+        assert!(json.contains("\"desqueeze\":1.33"), "{json}");
+        let back: Edit = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.geometry, edit.geometry);
+    }
+
     /// A harmony over the grading's wheels holds its level, the
     /// picture's or a mask's, switched off or not; Off holds nothing,
     /// whatever the wheels' hues.
@@ -905,6 +945,29 @@ mod tests {
         s.meta_at.credit.at = 5;
         assert_eq!(file_floor(&s), CREDIT_LEVEL);
         const { assert!(KNOWN >= CREDIT_LEVEL, "this build knows the level") };
+    }
+
+    /// Each of the creator's phone, their address, and the data mining
+    /// holds a level of its own; the rest of the credit does not hold it.
+    #[test]
+    fn a_contact_or_data_mining_holds_its_file_level() {
+        let sets: [fn(&mut crate::meta::Credit) -> &mut String; 7] = [
+            |c| &mut c.phone,
+            |c| &mut c.address,
+            |c| &mut c.contact_city,
+            |c| &mut c.contact_region,
+            |c| &mut c.contact_postcode,
+            |c| &mut c.contact_country,
+            |c| &mut c.data_mining,
+        ];
+        for (i, field) in sets.into_iter().enumerate() {
+            let mut s = Sidecar::default();
+            s.meta.credit.email = "a@example.com".into();
+            assert_eq!(file_floor(&s), CREDIT_LEVEL, "{i}");
+            *field(&mut s.meta.credit) = "A".into();
+            assert_eq!(file_floor(&s), CONTACT_LEVEL, "{i}");
+        }
+        const { assert!(KNOWN >= CONTACT_LEVEL, "this build knows the level") };
     }
 
     /// An edit whose crop may pass the picture's edge holds level 18,

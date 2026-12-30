@@ -216,9 +216,8 @@ What we mean to build, in no order within a theme.
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
       projection left alone; then an optional straighten (issue 364)
-- [ ] A JPEG's lens found from its own tags and shown with its
-      corrections off, so an old camera's uncorrected JPEG is two
-      clicks from corrected, not a search (issue 343)
+- [ ] A JPEG's lens found from its own tags for older Canons, as it
+      now is for Panasonic, Olympus, and OM System (issue 343)
 
 ### Masks, fill, and models
 
@@ -331,7 +330,8 @@ What we mean to build, in no order within a theme.
 ### Develop tools and film
 
 - [ ] With Film on, the six tone sliders act on the scene, before the film
-      (issue 1004, agreed there): Contrast, Shadows, Midtones, Highlights,
+      (issue 1004, agreed there; iblazhko builds it, asked on the issue
+      2026-12-28; the film print's speed is in, §1134): Contrast, Shadows, Midtones, Highlights,
       Whites, and Blacks do the same job with Film on or off, global and
       in a mask, and §1013's print readings go. The Film section gains a
       slider for going past paper white, and perhaps one for going below
@@ -377,8 +377,6 @@ What we mean to build, in no order within a theme.
       than the mixer's eight bands: one skin tone or one sky without
       its neighbors. A color-range mask does the picking already
       (the owner, 2026-11-29)
-- [ ] White balance presets from the camera's own, where a maker
-      note carries them (Canon, Nikon), under the fixed six (§636)
 - [ ] A Compress slider in the Light section: the guide plane of §85
       pulled toward mid grey by a strength, so bright regions come
       down and dark ones up together and the texture inside each rides
@@ -397,9 +395,6 @@ What we mean to build, in no order within a theme.
       table (issue 419)
 - [ ] Edits made to every selected frame as they are made, the
       sections chosen once (issue 110, 2026-11-09)
-- [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
-      (1.33, 1.5, 1.8, 2.0), stretching one axis exactly, apart from
-      the perspective's aspect adjust (issue 212)
 - [ ] A preset that carries metadata fields (caption, a manual
       lens's name) beside the develop settings (issue 343)
 - [ ] Presets compared before applying: two or four applied side by
@@ -591,9 +586,6 @@ What we mean to build, in no order within a theme.
       channel at a time (§747)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
-- [ ] The merge asked of every bracket's stack at once, so a whole
-      card is merged in one step: the brackets are found and stacked
-      (§1124), each still merged by hand (§523)
 - [ ] A bracketed panorama in one step: the selection's frames
       grouped into brackets by their exposure steps, each bracket
       merged, and the results stitched; today each bracket is merged
@@ -611,10 +603,6 @@ What we mean to build, in no order within a theme.
       elsewhere, and the queued frames marked in the strip and the
       grid; the Folder row, the list, removal, Export the queue, and
       Clear landed (§409, §416, §430)
-- [ ] Check that Immich reads greycard's XMPs from an external library:
-      which fields land (keywords above all) and whether it writes back
-      into the sidecar; an Immich in a container over a copied shoot
-      (§195)
 - [ ] Edit in with a set of frames, for an outside focus stacker
       (Helicon Focus, Shine Stacker), and its result back beside them
       as a merge's DNG is; also for a panorama tool or a keywording
@@ -718,6 +706,17 @@ What we mean to build, in no order within a theme.
 
 ### Platforms, packaging, and code health
 
+- [ ] Inline tests of over 1,000 lines move to files of their own, the
+      ten largest first (index.rs is 19,139 lines, 13,425 of them one
+      test module); a pure move, after the branches in review land
+- [ ] index.rs split into about ten files under index/, index_paths
+      (560 lines, 13 parameters) kept whole in that step; after its
+      tests move
+- [ ] deliver() in panel/deliver.rs (1,679 lines) as one function an
+      outcome, Developed and Opened first
+- [ ] The worker's run (worker/engine.rs, 3,355 lines, up 610 in nine
+      days) given a struct for the open frame, then its job arms moved
+      out; alone, in small steps
 - [ ] On Metal the window parts from the CPU by up to 33 levels at one
       to five pixels of the parity sweep's small frames, each with
       Black & White, a look table, and masks; skipping Light, the
@@ -1319,7 +1318,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] A post-export command in an export preset, run with the exported
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
-      pool's naming-and-destination item. Waits on the XMP check (§195)
+      pool's naming-and-destination item. The XMP check (§195) is done
+      (discussion 292); the command is being built there, in steps
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; a DNG any app
       writes within the hour is taken, Lightroom's Enhance among them;
@@ -1328,7 +1328,10 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       the Mac launch on the machine first: nobody has run PR 322 there
       (issue 208)
 - [ ] A paragraph in `where-greycard-fits.md` on greycard as the raw
-      developer for an Immich library. Waits on the XMP check (§195)
+      developer for an Immich library, from the XMP check's results in
+      discussion 292: Immich finds the sidecars itself, nests keywords
+      split at `/`, and leaves greycard's fields alone when it writes
+      back; a tag added in Immich stays in Immich (§973)
 
 ### Speed and memory
 

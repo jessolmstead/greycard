@@ -951,6 +951,11 @@ pub struct Kept {
     /// picture it was made from: a viewport's Amount drag blurs again
     /// from it.
     blurred: Option<crate::lens_blur::Prepared>,
+    /// A held slider's picture before the film, on the device, with the
+    /// very picture it was made from and what the finish reads of it.
+    film_scene: Option<(Arc<WorkingImage>, Arc<greycard_gpu::Image>, BeforeFilm)>,
+    /// What a held slider's film prints by on the device.
+    film_made: Option<Arc<crate::film::Made>>,
     /// The refined masks' picture, with the steps to the picture it
     /// was tapped from.
     mask_picture: Option<(Vec<Step>, Arc<greycard_render::refine::MaskPicture>)>,
@@ -1087,9 +1092,9 @@ fn align(kept: &[Step], steps: &[Step]) -> Option<(usize, Vec<Option<usize>>)> {
 /// as [`Kept::resume`] finds a point, its steps the start of the walk's
 /// picture and its places allowed, or as [`Kept::turned`] turns a base
 /// or a pair made at another turn. What a point holds (a picture on
-/// the device, a retouch's unmade fills) is not weighed: an answer of
-/// yes where the point would not serve only lets a walk go on as it
-/// would have.
+/// the device, a retouch's unmade fills, the masks' bands) is not
+/// weighed: an answer of yes where the point would not serve only lets
+/// a walk go on as it would have.
 pub(crate) fn would_resume(
     kept: &[Step],
     places: &[Place],
@@ -1179,7 +1184,7 @@ impl Kept {
             .enumerate()
             .filter_map(|(i, p)| {
                 let (at, map) = align(&p.steps, &steps.steps)?;
-                let serves = Self::point_serves(p, steps, plan, at, &map)
+                let serves = self.point_serves(p, steps, plan, at, &map)
                     && (!p.rested
                         || learned_of(&p.steps)
                             .is_some_and(|model| models.denoises_by(model) == p.by))
@@ -1306,8 +1311,11 @@ impl Kept {
     /// Whether point `p`, whose steps make the start of `steps`' picture
     /// up to `at` ([`align`], `map`), serves a walk under `plan`: its
     /// places allowed, and a picture on the device only for a walk that
-    /// goes on there. A retouch's unmade fills are [`Kept::resume`]'s.
+    /// goes on there. Nor one past the masks' bands without them: they are
+    /// made beside the walk, and one that stopped before they landed kept
+    /// none. A retouch's unmade fills are [`Kept::resume`]'s.
     fn point_serves(
+        &self,
         p: &Point,
         steps: &Steps,
         plan: &[Place],
@@ -1325,6 +1333,27 @@ impl Kept {
             && (!matches!(p.buf, KeptBuf::Device(_))
                 || (plan.get(next) == Some(&Place::Gpu)
                     && !matches!(steps.steps.get(next), Some(Step::Op(Stage::Finish(_))))))
+            && (p.taps.planes.is_some()
+                || !matches!(self.tapped_planes(&steps.steps[..at]), Some(None)))
+    }
+
+    /// The masks' bands kept here that the tap in `steps` would make: none
+    /// inside where they are not kept, and none at all without a tap.
+    fn tapped_planes(&self, steps: &[Step]) -> Option<Option<Arc<DetailPlanes>>> {
+        steps.iter().enumerate().find_map(|(t, s)| match s {
+            Step::Tap(Tap::Planes {
+                wants,
+                haze_after,
+                level_scale,
+                ..
+            }) => Some(
+                self.planes
+                    .as_ref()
+                    .filter(|k| k.serves(&steps[..t], wants, *haze_after, *level_scale))
+                    .map(|k| k.planes.clone()),
+            ),
+            _ => None,
+        })
     }
 
     /// Whether point `p` is a base or a pair that [`Kept::turned`] turns
@@ -1400,6 +1429,7 @@ impl Kept {
         self.uploaded = None;
         self.haze = None;
         self.blurred = None;
+        self.film_scene = None;
         self.points = points;
         Some(self.points.len() - 1)
     }
@@ -1426,6 +1456,9 @@ impl Kept {
         }
         if self.blurred.as_ref().is_some_and(|b| !b.held_by(&held)) {
             self.blurred = None;
+        }
+        if (self.film_scene.as_ref()).is_some_and(|(from, ..)| !held(from)) {
+            self.film_scene = None;
         }
     }
 
@@ -1457,6 +1490,8 @@ impl Kept {
         self.uploaded = None;
         self.haze = None;
         self.blurred = None;
+        self.film_scene = None;
+        self.film_made = None;
     }
 
     /// Let go of the picture before the sharpen where the device holds
@@ -1759,7 +1794,7 @@ impl Kept {
     pub fn starts_past(&self, steps: &Steps, plan: &[Place], at: usize) -> bool {
         self.points.iter().any(|p| {
             align(&p.steps, &steps.steps).is_some_and(|(past, map)| {
-                past > at && Self::point_serves(p, steps, plan, past, &map)
+                past > at && self.point_serves(p, steps, plan, past, &map)
             }) || (p.steps.len() > at && Self::turns_to(p, steps, plan))
         })
     }
@@ -1800,6 +1835,13 @@ impl Kept {
     #[cfg(test)]
     pub(crate) fn upload(&self) -> Option<&Arc<greycard_gpu::Image>> {
         self.uploaded.as_ref().map(|(_, image)| image)
+    }
+
+    /// A held slider's scene before the film on the device, for the tests
+    /// of what is kept.
+    #[cfg(test)]
+    pub(crate) fn film_scene(&self) -> Option<&Arc<greycard_gpu::Image>> {
+        self.film_scene.as_ref().map(|(_, scene, _)| scene)
     }
 
     /// The dehaze's reduced copy, for the tests of what is kept.
@@ -2507,22 +2549,7 @@ fn start(
         // after its keeps are put: a point kept there holds none, and the
         // walk resumed from it does not pass their tap again.
         if taps.planes.is_none() {
-            taps.planes = steps.steps[..at]
-                .iter()
-                .enumerate()
-                .find_map(|(t, s)| match s {
-                    Step::Tap(Tap::Planes {
-                        wants,
-                        haze_after,
-                        level_scale,
-                        ..
-                    }) => kept
-                        .planes
-                        .as_ref()
-                        .filter(|k| k.serves(&steps.steps[..t], wants, *haze_after, *level_scale))
-                        .map(|k| k.planes.clone()),
-                    _ => None,
-                });
+            taps.planes = kept.tapped_planes(&steps.steps[..at]).flatten();
         }
         let settings = settings_of(steps);
         return Ok((
@@ -3017,6 +3044,12 @@ fn attempt(
                     });
                 }
                 ran?;
+                // Kept by their steps, which are the same whether or not
+                // a fill was made: of the picture before this one.
+                if matches!(stage, Stage::Retouch(..)) {
+                    kept.planes = None;
+                    kept.mask_picture = None;
+                }
                 // A step with a part run on the device is the device's,
                 // so a point it keeps serves only a plan that puts it
                 // there.
@@ -3906,6 +3939,11 @@ fn cpu_op(
     Ok(())
 }
 
+/// Whether `steps` are a held slider's ([`Purpose::Held`]).
+fn is_held(steps: &Steps) -> bool {
+    steps.ops().any(|s| matches!(s, Stage::ReduceHeld(_)))
+}
+
 /// The regions' plane under `stage`'s `print`, whose cells place a
 /// pixel in them ([`greycard_render::finish::Guide::over`]), and beside
 /// it the scene printed, which Auto reads.
@@ -4210,12 +4248,57 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             let mut let_go = |need, free| models.let_go_for_op(need, free);
+            // A held slider's print stays on the device, its scene there
+            // from one move to the next where the move leaves it.
+            if stage.reduced_by > 1 {
+                let size = (input.width, input.height);
+                let made = crate::film::Made::of(ctx, stage, size, kept.film_made.take())?;
+                kept.film_made = Some(made.clone());
+                let (scene, before) = match kept.film_scene.take() {
+                    // The scene is the last move's; what it is printed on
+                    // is this one's.
+                    Some((from, scene, before)) if Arc::ptr_eq(&from, input) => {
+                        (scene, before.printed_on(stage.stock()))
+                    }
+                    _ => (
+                        Arc::new(ctx.upload(input)?),
+                        BeforeFilm::of(input, st.meta.source, stage.stock()),
+                    ),
+                };
+                kept.film_scene = Some((input.clone(), scene.clone(), before.clone()));
+                let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
+                let Some(drawn) =
+                    crate::film::draw_on_device(ctx, &scene, full, &made, &give_way, &mut let_go)?
+                else {
+                    return Err(greycard_gpu::Error::GaveWay);
+                };
+                let guide = st.taps.guide.take();
+                st.taps.guide =
+                    guide.map(|g| Arc::new(g.over_cells(drawn.cells).with_before_film(before)));
+                st.buf = Buf::Texture(drawn.texture);
+                st.meta.source = Source::Film(drawn.print);
+                seconds.push(StageTime::since("film", On::Gpu, started));
+                places.push(Place::Gpu);
+                return Ok(());
+            }
             let before = BeforeFilm::of(input, st.meta.source, stage.stock());
-            match crate::film::apply_on_device(ctx, input, stage, &give_way, &mut let_go)? {
+            // The viewport's print is left on the device as it is drawn,
+            // and read back for what the guide measures of it.
+            let shown = walked.sharpen_mask.is_none()
+                && matches!(
+                    steps.steps.get(end),
+                    Some(Step::Op(Stage::Finish(crate::stages::Finish::Shader)))
+                );
+            let (applied, texture) =
+                crate::film::print_on_device(ctx, input, stage, shown, &give_way, &mut let_go)?;
+            match applied {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
                     place_on_print(st, &print, stage, before);
-                    st.buf = Buf::Working(Arc::new(print));
+                    st.buf = match texture {
+                        Some(texture) => Buf::Texture(texture),
+                        None => Buf::Working(Arc::new(print)),
+                    };
                     st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::GaveWay => return Err(greycard_gpu::Error::GaveWay),
@@ -4273,8 +4356,9 @@ fn device_run(
                 let image = Arc::new(ctx.upload(picture)?);
                 seconds.push(StageTime::since("upload", On::Queued, started));
                 // Held past the first op it would hold a frame's
-                // picture on the card for nothing.
-                if !download {
+                // picture on the card for nothing, but a held slider's,
+                // which its next move reads again.
+                if !download || is_held(steps) {
                     kept.uploaded = Some((picture.clone(), image.clone()));
                 }
                 image
@@ -6537,8 +6621,8 @@ pub(crate) mod tests {
     /// An edit with the film walks as the same edit without it, then
     /// the film's print of that picture (`film::apply`) to the bit, and
     /// hands the finish a film's print. On a device the run before it
-    /// is read back for it, in the viewport too, whose picture then
-    /// comes in memory; a move of the film alone walks again from the
+    /// is read back for it, in the viewport too, whose print is left
+    /// there as its texture; a move of the film alone walks again from the
     /// developed picture kept before it. On greycard-film's made pack.
     #[test]
     fn the_film_walks_as_its_stage_on_the_developed_picture() {
@@ -6602,7 +6686,7 @@ pub(crate) mod tests {
             &NoHold,
         )
         .expect("the viewport walks");
-        assert!(matches!(walked.buf, Buf::Working(_)));
+        assert!(matches!(walked.buf, Buf::Texture(_)));
         assert_eq!(walked.meta.source, Source::Film(read));
         let mut warmer = on.clone();
         warmer.film.exposure = 0.5;

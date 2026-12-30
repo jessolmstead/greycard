@@ -841,6 +841,7 @@ impl State {
                 facets_wanted: Vec::new(),
                 awaiting_index: false,
                 last_folder: None,
+                restored: None,
                 select_at_start: None,
                 not_reopened: None,
                 overrides_at_start: None,
@@ -941,6 +942,7 @@ impl State {
                 edit_in: Default::default(),
                 merge_relist: false,
                 merge_edits: HashMap::new(),
+                brackets: Default::default(),
                 sync: sync::Sync::default(),
                 saves: Default::default(),
                 unsaved: Default::default(),
@@ -949,6 +951,7 @@ impl State {
             culling: owners::Culling {
                 cull: None,
                 cull_move_on: false,
+                rating_key_clears: false,
                 loupe_cull: false,
                 show_developed: false,
                 developed: None,
@@ -974,6 +977,14 @@ impl State {
                 compare_tiles: Rc::new(VecModel::default()),
                 drawn: None,
                 owed: None,
+                landed: None,
+                landed_kept: None,
+                // A test's landings are kept at once; one asks for more.
+                landed_every: if cfg!(test) {
+                    std::time::Duration::ZERO
+                } else {
+                    panel::startup::CHOICES_EVERY
+                },
                 laid: None,
                 // The scopes come back as the previews do.
                 scope: {
