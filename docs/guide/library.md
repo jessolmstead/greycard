@@ -631,7 +631,8 @@ as "Sort: Capture time, oldest first". The menu offers:
 - **Capture time**, from each frame's own date in its EXIF, moved by
   its [shift](culling.md#shift-capture-time) when a camera's clock was
   off;
-- **Name**, the file's name;
+- **Name**, the file's name, capitals and small letters alike and a
+  number in it read as a number, so `5112-2` comes before `5112-10`;
 - **Rating**;
 - **Date edited**, when the frame's edit was last saved;
 - **Focus**, how sharp the sharpest part of the frame's embedded

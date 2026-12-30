@@ -2249,6 +2249,9 @@ impl Library {
     /// Per-connection settings, none of them a write to the file.
     fn settle_connection(conn: &Connection) -> Result<()> {
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // The order of names, for [`Order::sql`]: the one function
+        // [`Order::compare`] calls.
+        conn.create_collation(order::NAME_COLLATION, order::compare_names)?;
         conn.create_scalar_function(
             "ulower",
             1,
