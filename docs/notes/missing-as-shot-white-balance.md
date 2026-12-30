@@ -66,8 +66,8 @@ shots roughly 1400–1700 K too cool. Checking flash fired avoids both.
 
 **Reading flash from CIFF.** `rawler`'s CRW decoder does not yet
 expose `exif.flash`. `decode::ciff::flash_fired` reads Canon's
-`CameraSettings` (`0x102d`, `SHORT`) index `28` (`FlashActivity`: `0`
-did not fire, nonzero and not `u16::MAX` fired) with a depth limit of
+`CameraSettings` (`0x102d`, `SHORT`) index `29` (`FlashBits`: `0`
+when off, nonzero when flash fired/used) with a depth limit of
 10, a visited-heap set, and a byte budget matching `rawler`'s CIFF
 parser. In both `decode_source` and `white_source`, EXIF `Flash` bit
 `0` is checked first and `ciff::flash_fired` is checked for CRWs. When
@@ -81,7 +81,7 @@ data.
 When `rawler` adds EXIF parsing to its CRW decoder, `decode::ciff` can
 be removed.
 
-**Scope and limits.** `CameraSettings[28]` was verified on PowerShot
+**Scope and limits.** `CameraSettings[29]` was verified on PowerShot
 G3 and G5 samples only, not yet on G6, S45, S50, S60, S70, Pro1,
 Pro70, or EOS D30. Headerless CHDK `.CRW` dumps carry no CIFF heap, so
 `ciff::flash_fired` returns `false` and they fall back to grey-world.
@@ -89,7 +89,8 @@ Any file whose active crop has no usable unclipped samples still
 returns `None`.
 
 **Tests.** `decode::ciff::tests` covers nested `0x300a -> 0x300b ->
-0x102d` traversal, `FlashActivity` values (`0`, `1`, `2`, `u16::MAX`),
+0x102d` traversal, `FlashBits` values (`0x0000`, `0x2008`, `0x2088`,
+`0x4001`),
 non-CIFF and empty inputs, self-referencing sub-heaps, truncated tags,
 and wrong tag types. `color::tests::fallback_flash_gains_resolves_to_5500k`
 verifies the 5500 K flash round-trip and missing-calibration `None`.

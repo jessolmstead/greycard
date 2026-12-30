@@ -9998,7 +9998,7 @@ fn white_whole(path: &Path) -> Result<(CameraWhite, u64)> {
 }
 
 /// Whether the shot's flash fired: EXIF `Flash` bit 0, or Canon CIFF
-/// `CameraSettings[28]` for CRWs (whose decoder does not populate
+/// `CameraSettings[29]` for CRWs (whose decoder does not populate
 /// `exif.flash`).
 fn flash_fired_from(
     hint: ::rawler::decoders::FormatHint,

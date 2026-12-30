@@ -7,8 +7,8 @@
 //! bits 14..15, data type in bits 11..13, id in bits 0..10), followed by
 //! either a 32-bit length and offset into the heap or 8 bytes inline.
 //!
-//! Currently this reads `CameraSettings` (0x102d) index 28
-//! (`FlashActivity`: 0 = did not fire, 1 = fired).
+//! Currently this reads `CameraSettings` (0x102d) index 29
+//! (`FlashBits`: 0 = no flash bits set, nonzero = flash fired/used).
 
 use std::collections::HashSet;
 
@@ -19,11 +19,11 @@ const TYPE_SUB1: u16 = 0x2800;
 const TYPE_SUB2: u16 = 0x3000;
 const STORAGE_IN_HEAP: u16 = 0x0000;
 const STORAGE_IN_ENTRY: u16 = 0x4000;
-const FLASH_ACTIVITY_INDEX: usize = 28;
+const FLASH_BITS_INDEX: usize = 29;
 const MAX_DEPTH: u32 = 10;
 
 /// True when `file` is a Canon CIFF (CRW) whose `CameraSettings` tag
-/// records `FlashActivity` (index 28) as fired. Returns `false` for
+/// records nonzero `FlashBits` (index 29). Returns `false` for
 /// non-CIFF files, malformed heaps, or files without the tag.
 pub(super) fn flash_fired(file: &[u8]) -> bool {
     let Some(root_start) = ciff_root(file) else {
@@ -33,7 +33,7 @@ pub(super) fn flash_fired(file: &[u8]) -> bool {
     visited.insert((root_start, file.len()));
     let mut budget = file.len().saturating_mul(2).saturating_add(1024);
     find_camera_settings_flash(file, root_start, file.len(), 0, &mut visited, &mut budget)
-        .is_some_and(|v| v != 0 && v != u16::MAX)
+        .is_some_and(|v| v != 0)
 }
 
 fn ciff_root(file: &[u8]) -> Option<usize> {
@@ -107,7 +107,7 @@ fn find_camera_settings_flash(
                 }
             }
         } else if id == TAG_CAMERA_SETTINGS && typ == TYPE_SHORT {
-            let byte_off = FLASH_ACTIVITY_INDEX * 2;
+            let byte_off = FLASH_BITS_INDEX * 2;
             if data_len >= byte_off + 2 {
                 return le_u16(buf, data_start + byte_off);
             }
@@ -152,14 +152,14 @@ mod tests {
         out
     }
 
-    fn camera_settings(activity: u16) -> Vec<u8> {
+    fn camera_settings(flash_bits: u16) -> Vec<u8> {
         let mut shorts = [0u16; 32];
-        shorts[FLASH_ACTIVITY_INDEX] = activity;
+        shorts[FLASH_BITS_INDEX] = flash_bits;
         shorts.iter().flat_map(|s| s.to_le_bytes()).collect()
     }
 
-    fn nested_crw(activity: u16) -> Vec<u8> {
-        let cs = camera_settings(activity);
+    fn nested_crw(flash_bits: u16) -> Vec<u8> {
+        let cs = camera_settings(flash_bits);
         let exif = heap(&cs, &[(TAG_CAMERA_SETTINGS, cs.len() as u32, 0)]);
         let props = heap(&exif, &[(0x300b, exif.len() as u32, 0)]);
         let root = heap(&props, &[(0x300a, props.len() as u32, 0)]);
@@ -167,11 +167,11 @@ mod tests {
     }
 
     #[test]
-    fn reads_flash_activity_from_nested_ciff() {
-        assert!(!flash_fired(&nested_crw(0)));
-        assert!(flash_fired(&nested_crw(1)));
-        assert!(flash_fired(&nested_crw(2)));
-        assert!(!flash_fired(&nested_crw(u16::MAX)));
+    fn reads_flash_bits_from_nested_ciff() {
+        assert!(!flash_fired(&nested_crw(0x0000)));
+        assert!(flash_fired(&nested_crw(0x2008))); // built-in E-TTL
+        assert!(flash_fired(&nested_crw(0x2088))); // built-in E-TTL + 2nd curtain
+        assert!(flash_fired(&nested_crw(0x4001))); // external manual
     }
 
     #[test]
@@ -185,7 +185,7 @@ mod tests {
         let cyclic = heap(&[], &[(0x300a, len, 0)]);
         assert!(!flash_fired(&crw(&cyclic)));
 
-        // Truncated CameraSettings tag (fewer than 29 shorts).
+        // Truncated CameraSettings tag (fewer than 30 shorts).
         let short_cs = vec![1u8; 20];
         let root = heap(
             &short_cs,
