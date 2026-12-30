@@ -911,7 +911,7 @@ fn tags_before(st: &State, files: &[usize]) -> Vec<(usize, Tags)> {
 /// The step a change made, over the files of `before` that `moved`,
 /// recorded for culling's undo.
 fn record_tags(st: &mut State, before: Vec<(usize, Tags)>, moved: &[usize]) {
-    let step = before
+    let step: Vec<tags::Moved> = before
         .into_iter()
         .filter(|(f, _)| moved.contains(f))
         .map(|(f, before)| tags::Moved {
@@ -2785,6 +2785,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 overridden,
                 // A folder, a capture's file, or no path.
                 last_folder: _,
+                restored: _,
                 not_reopened: _,
                 screenshot: _,
                 snapshot: _,
@@ -2910,6 +2911,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 merge_relist: _,
                 // Words, no path.
                 export_said: _,
+                // The files just exported, looked for as they are shown.
+                export_reveal: _,
                 // Their own types, which follow what they keep or let
                 // a path that no longer matches go.
                 exporting: _,
@@ -3200,6 +3203,8 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 camera: _,
                 other_names: _,
                 looks: _,
+                looks_kept: _,
+                by_name: _,
                 look: _,
                 look_for: _,
                 profile_tone: _,
@@ -3769,14 +3774,14 @@ fn step_to(state: &Rc<Shared>, app: &App, worker: &Worker, row: i32, moves: bool
 
 /// Culling's undo (`back`) or redo, and the one outside it when a
 /// mark was the last thing done: the session's last rating, flag
-/// or label change taken back or made again, and nothing else, with
+/// or label change, or stack action, taken back or made again, with
 /// a toast saying what it left ("Undo: No stars"). The row to select
 /// after, for the caller to open once the state is free: the changed
 /// frame's, so what changed is on screen, or the nearest when the
 /// filter no longer shows the current one. None when there was
 /// nothing to step, or nothing to move to.
-pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> Option<usize> {
-    step_tags_at(st, app, back, None)
+pub(crate) fn step_tags(st: &mut State, app: &App, worker: &Worker, back: bool) -> Option<usize> {
+    step_tags_at(st, app, worker, back, None)
 }
 
 /// [`step_tags`] on the step `at` (`None` the latest on its side):
@@ -3785,6 +3790,7 @@ pub(crate) fn step_tags(st: &mut State, app: &App, back: bool) -> Option<usize> 
 pub(crate) fn step_tags_at(
     st: &mut State,
     app: &App,
+    worker: &Worker,
     back: bool,
     at: Option<tags::Reach>,
 ) -> Option<usize> {
@@ -3793,7 +3799,13 @@ pub(crate) fn step_tags_at(
         (false, None) => st.culling.tags.redo(),
         (_, Some(at)) => st.culling.tags.take(back, &at),
     };
-    let step = step?;
+    let step = match step? {
+        tags::Step::Marks(step) => step,
+        tags::Step::Stacks(step) => {
+            crate::panel::stacks::step_back(st, app, worker, back, &step);
+            return None;
+        }
+    };
     let landing = tags::landing(
         &step,
         |p| st.file_by_path(p),
@@ -3966,7 +3978,7 @@ pub(crate) fn meta_on_frames(
             crate::rows::Request::Keyword
         }
         meta::Change::Text(meta::Text::Title, _) => crate::rows::Request::Title,
-        meta::Change::Text(..) => crate::rows::Request::Words,
+        meta::Change::Text(..) | meta::Change::Status(_) => crate::rows::Request::Words,
         meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
             crate::rows::Request::TimeShift
         }
@@ -4147,7 +4159,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return false;
             };
-            let Some(change) = meta::Change::from_key(&key) else {
+            // A flag's chord says whether Shift was held: it flags either way.
+            let Some(change) = meta::Change::from_key(key.trim_start_matches("Shift+")) else {
                 return false;
             };
             meta_on_selection(&state, &app, &worker, change)

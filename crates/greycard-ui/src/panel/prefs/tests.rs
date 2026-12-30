@@ -1326,6 +1326,29 @@ fn the_first_themes_keep_the_blue_on_the_curve_and_the_picture() {
     }
 }
 
+/// Each built-in palette's appearance, as the window's `Theme` gives
+/// it once the palette is in force, and `light` with it. A name that
+/// is no palette's reads as Charcoal, a dark one.
+#[test]
+fn each_theme_says_its_appearance() {
+    let app = crate::testing::window(0);
+    let theme = app.global::<crate::Theme>();
+    for name in crate::settings::THEMES {
+        theme.set_name(name.into());
+        let light = matches!(name, "Light" | "Studio Light");
+        let want = if light {
+            crate::Appearance::Light
+        } else {
+            crate::Appearance::Dark
+        };
+        assert_eq!(theme.get_appearance(), want, "{name}'s appearance");
+        assert_eq!(theme.get_light(), light, "{name}'s light");
+    }
+    theme.set_name("No such palette".into());
+    assert_eq!(theme.get_appearance(), crate::Appearance::Dark);
+    assert!(!theme.get_light());
+}
+
 /// The theme list: a pick puts its palette in force at once, the
 /// window's `Theme` with it, Studio's white ink over its blue among
 /// them, and a name the settings do not know goes back to Charcoal.

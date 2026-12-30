@@ -11,7 +11,7 @@ import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
 // the Rust side's tests.
 export { SectionDrag, FrameDrag } from "kit/globals.slint";
-export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
+export { Theme, Appearance, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
@@ -33,6 +33,8 @@ export { StripMarks } from "stores/marks.slint";
 export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
+export { MetaFields } from "stores/meta-fields.slint";
+import { MetaFields } from "stores/meta-fields.slint";
 export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
 import { ToastHost } from "kit/mod.slint";
 import { ExportMenuState } from "stores/export-menu.slint";
@@ -431,6 +433,9 @@ export component App inherits Window {
     callback stack-compare();
     /// Stack bursts: each burst of the folders listed made a stack.
     callback stack-bursts();
+    /// Stack brackets: each exposure bracket of the frames selected, or
+    /// of the folders listed, made a stack.
+    callback stack-brackets();
     /// Merge to HDR: the frames chosen merged into one linear DNG.
     callback merge-hdr();
     /// Merge to Panorama: the frames chosen stitched into one.
@@ -455,9 +460,10 @@ export component App inherits Window {
     /// Ctrl+V, or the menu's Paste settings: the sheet, over the
     /// selection.
     callback paste-asked();
-    /// A culling key over the browser: the text of it, and true when
-    /// it meant something. Rust reads the key, applies it to the
-    /// whole selection and writes the sidecars; the badges follow.
+    /// A culling key over the browser: its chord (a flag's is P, X, or
+    /// U, whatever was pressed, "Shift+" on it when held), and true when
+    /// it meant something. Rust reads the key, applies it to the whole
+    /// selection and writes the sidecars; the badges follow.
     callback meta-key(string) -> bool;
     /// The frame's own quarter turns, clockwise: the camera's
     /// orientation tag put right. Not an edit, so undo, the history
@@ -1068,6 +1074,13 @@ export component App inherits Window {
     /// Library Loupe on Developed: true when the active frame's develop failed.
     in property <bool> edit-unmade: false;
     out property <bool> cull-mode: root.culling || root.cull-developed;
+    /// Whether the camera's JPEG is what the window shows, in the Loupe
+    /// or Compare. `culling` stays on under the grid and the lightbox
+    /// opened over it, and from a launch that comes back to the grid.
+    out property <bool> cull-in-view: root.culling && !root.grid-open;
+    /// Whether a version can be made of the frame chosen: what both
+    /// menus offer, and Rust refuses by the same (`versions::refused`).
+    out property <bool> can-version: root.selected >= 0 && !root.cull-in-view && !root.frozen;
     changed cull-mode => {
         if (root.cull-mode && !root.grid-open) {
             root.library-in-loupe = true;
@@ -1414,8 +1427,8 @@ export component App inherits Window {
     /// read-only line: the one every frame chosen shows, empty for
     /// none, Mixed where two differ (`panel::position`).
     in property <string> frame-position: "";
-    /// The artist and the copyright the selection's own files hold, for
-    /// the section's read-only lines, as the position is.
+    /// The selection's author and copyright, its frames' own or else
+    /// their files', for the section's read-only lines, as the position is.
     in property <string> frame-author: "";
     in property <string> frame-copyright: "";
     in property <[KeywordChip]> frame-keywords: [];
@@ -1449,6 +1462,30 @@ export component App inherits Window {
         if (root.texts-dirty.country) {
             root.texts-dirty.country = false;
             root.text-edited(5, root.texts-typed.country);
+        }
+        if (root.texts-dirty.author) {
+            root.texts-dirty.author = false;
+            root.text-edited(6, root.texts-typed.author);
+        }
+        if (root.texts-dirty.copyright) {
+            root.texts-dirty.copyright = false;
+            root.text-edited(7, root.texts-typed.copyright);
+        }
+        if (root.texts-dirty.usage-terms) {
+            root.texts-dirty.usage-terms = false;
+            root.text-edited(8, root.texts-typed.usage-terms);
+        }
+        if (root.texts-dirty.rights-url) {
+            root.texts-dirty.rights-url = false;
+            root.text-edited(9, root.texts-typed.rights-url);
+        }
+        if (root.texts-dirty.email) {
+            root.texts-dirty.email = false;
+            root.text-edited(10, root.texts-typed.email);
+        }
+        if (root.texts-dirty.website) {
+            root.texts-dirty.website = false;
+            root.text-edited(11, root.texts-typed.website);
         }
     }
     /// The Keywords field's text, the completions offered for it and
@@ -2190,6 +2227,7 @@ export component App inherits Window {
     in-out property <float> film-halation: 1;
     in-out property <float> film-grain: 1;
     in-out property <string> film-filter: "none";
+    in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -2741,6 +2779,13 @@ export component App inherits Window {
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
     in-out property <float> geo-strength: 100;
+    // An anamorphic lens's squeeze undone (`Geometry.desqueeze`), and
+    // the row's words for it, which the Rust side keeps.
+    in-out property <float> geo-desqueeze: 1;
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    callback desqueeze-picked();
+    callback desqueeze-typed();
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -3609,6 +3654,12 @@ export component App inherits Window {
     /// until Close when a frame failed or it was stopped.
     in-out property <bool> export-ended: false;
     in property <bool> export-ended-held: false;
+    /// The export that is over wrote something, which the card's folder
+    /// button shows in the file manager; and whether it is shown with
+    /// no press, the Export menu's switch.
+    in property <bool> export-reveals: false;
+    in-out property <bool> export-reveal-done: false;
+    callback export-reveal();
     /// A set running, or a queue's run between its sets: Escape and
     /// the card's Stop both end it.
     out property <bool> export-under-way: root.export-running || root.export-queue-busy;
@@ -3778,6 +3829,7 @@ export component App inherits Window {
     in-out property <string> export-size: "Full";
     /// The long edge typed for the Custom size, as typed.
     in-out property <string> export-custom: "1600";
+    in-out property <string> export-enlarge: "Off";
     /// The picture's size as an export writes it at Full: the frame
     /// after the crop, in pixels.
     in-out property <int> frame-width: 0;
@@ -3788,10 +3840,10 @@ export component App inherits Window {
     /// it is refused (each empty when there is nothing to say).
     pure callback export-subfolder-name(string) -> string;
     pure callback export-subfolder-problem(string) -> string;
-    /// The export sheet's Folder row for a typed subfolder, the frame
-    /// (its name and its row), the turn below and room for so many
-    /// characters.
-    pure callback export-folder-line(string, string, int, int, int) -> string;
+    /// The folder the export sheet's Output folder row shows, for
+    /// where the files go (`export-place`), the turn below and room for
+    /// so many characters; empty when they go beside each original.
+    pure callback export-folder-line(string, int, int) -> string;
     /// Counts the folders chosen, so the row reads the new one.
     in property <int> export-folder-turn;
     /// The row's Choose button.
@@ -3809,16 +3861,17 @@ export component App inherits Window {
     in-out property <string> export-sharpen: "Standard";
     /// What an export does when a file of that name is already there.
     in-out property <string> export-on-exists: "Increment";
-    /// A folder under each frame's own to export into; empty for the
-    /// folder the sheet's Folder row shows.
+    /// Where the files go: beside each original, or in the folder
+    /// chosen; and a folder to export into there, empty for none.
     in-out property <string> export-subfolder: "";
+    in-out property <string> export-place: "Beside each original";
     /// The pattern each export's file is named by, and the sheet's
     /// line under it: the first frame's file as it names it (for a
-    /// pattern, a subfolder, a format, the frame by its name and its
+    /// pattern, a subfolder and its place, a format, the frame by its name and its
     /// row, the set's size, and the folder's turn), and whether it
     /// names none.
     in-out property <string> export-name: "{name}";
-    pure callback export-name-example(string, string, string, string, string, int, int, int) -> string;
+    pure callback export-name-example(string, string, string, string, string, string, int, int, int) -> string;
     pure callback export-name-refused(string) -> bool;
     pure callback export-name-source(string, int, int) -> string;
     callback export-sheet-opened();
@@ -3863,11 +3916,13 @@ export component App inherits Window {
     changed export-quality => { root.export-sheet-changed(); }
     changed export-size => { root.export-sheet-changed(); }
     changed export-custom => { root.export-sheet-changed(); }
+    changed export-enlarge => { root.export-sheet-changed(); }
     changed export-space => { root.export-sheet-changed(); }
     changed export-embed => { root.export-sheet-changed(); }
     changed export-sharpen => { root.export-sheet-changed(); }
     changed export-on-exists => { root.export-sheet-changed(); }
     changed export-subfolder => { root.export-sheet-changed(); }
+    changed export-place => { root.export-sheet-changed(); }
     changed export-name => { root.export-sheet-changed(); }
     changed export-metadata => { root.export-sheet-changed(); }
     changed export-mark => { root.export-sheet-changed(); }
@@ -5169,6 +5224,7 @@ export component App inherits Window {
         else if (what == "stack-remove") { root.stack-remove(); }
         else if (what == "stack-compare") { root.stack-compare(); }
         else if (what == "stack-bursts") { root.stack-bursts(); }
+        else if (what == "stack-brackets") { root.stack-brackets(); }
         else if (what == "version-from-original") { root.version-new-asked(true, true); }
         else if (what == "delete") { root.delete-asked("selection"); }
         else if (what == "queue-remove") { root.queue-menu-remove(); }
@@ -5390,17 +5446,21 @@ export component App inherits Window {
                     title: @tr("Stack bursts");
                     activated => { root.menu-picked("stack-bursts"); }
                 }
+                MenuItem {
+                    title: @tr("Stack brackets");
+                    activated => { root.menu-picked("stack-brackets"); }
+                }
             }
             MenuItem {
                 // Menu bar: Edit
                 title: @tr("New version");
-                enabled: root.bar-live && !root.culling;
+                enabled: root.bar-free && root.can-version;
                 shortcut: root.menu-key("Ctrl+'", root.keys-rev, root.menu-live);
                 activated => { root.menu-chord("Ctrl+'", false); }
             }
             MenuItem {
                 title: @tr("New version from the original");
-                enabled: root.bar-live && !root.culling;
+                enabled: root.bar-free && root.can-version;
                 activated => { root.menu-picked("version-from-original"); }
             }
             MenuSeparator { }
@@ -5464,16 +5524,19 @@ export component App inherits Window {
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Pick");
+                    shortcut: root.menu-key("P", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("P", false); }
                 }
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Reject");
+                    shortcut: root.menu-key("X", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("X", false); }
                 }
                 MenuItem {
                     // Menu bar: Frame › Flag
                     title: @tr("Unflag");
+                    shortcut: root.menu-key("U", root.keys-rev, root.menu-live);
                     activated => { root.menu-chord("U", false); }
                 }
             }
@@ -6581,7 +6644,7 @@ export component App inherits Window {
                     || chord == "5" || chord == "6" || chord == "7" || chord == "8" || chord == "9"
                     || chord == "P" || chord == "X" || chord == "U"
                     || chord == "Shift+P" || chord == "Shift+X" || chord == "Shift+U")
-                && root.meta-key(text)) {
+                && root.meta-key(chord)) {
                 return EventResult.accept;
             }
             // With the brush or a repair's patch in hand in Develop,
@@ -7398,6 +7461,7 @@ export component App inherits Window {
                                     collapsed-metadata <=> root.collapsed-metadata;
                                     opened-alone => { root.alone-with-cull(); }
                                     text-edited(field, t) => { root.text-edited(field, t); }
+                                    fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                                     keyword-typed(t) => { root.keyword-typed(t); }
                                     keyword-added(t) => { root.keyword-added(t); }
                                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -8246,6 +8310,10 @@ export component App inherits Window {
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
                                     geo-strength <=> root.geo-strength;
+                                    desqueeze-name <=> root.desqueeze-name;
+                                    desqueeze-custom <=> root.desqueeze-custom;
+                                    desqueeze-picked => { root.desqueeze-picked(); }
+                                    desqueeze-typed => { root.desqueeze-typed(); }
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }
@@ -8388,6 +8456,7 @@ export component App inherits Window {
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
                                     film-filter <=> root.film-filter;
+                                    film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;
@@ -8575,6 +8644,7 @@ export component App inherits Window {
                                 set-count: root.set-count;
                                 collapsed-metadata <=> root.collapsed-metadata;
                                 text-edited(field, t) => { root.text-edited(field, t); }
+                                fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                                 keyword-typed(t) => { root.keyword-typed(t); }
                                 keyword-added(t) => { root.keyword-added(t); }
                                 keyword-removed(t) => { root.keyword-removed(t); }
@@ -8944,6 +9014,7 @@ export component App inherits Window {
                     set-count: root.set-count;
                     collapsed-metadata <=> root.collapsed-metadata;
                     text-edited(field, t) => { root.text-edited(field, t); }
+                    fields-picked(k) => { root.commit-texts(); keys.focus(); MetaFields.picked(k); }
                     keyword-typed(t) => { root.keyword-typed(t); }
                     keyword-added(t) => { root.keyword-added(t); }
                     keyword-removed(t) => { root.keyword-removed(t); }
@@ -9549,6 +9620,11 @@ export component App inherits Window {
             action: root.export-under-way ? (root.export-stopping ? @tr("Stopping...") : @tr("Stop"))
                 : @tr("Close");
             action-enabled: !root.export-under-way || !root.export-stopping;
+            // An outcome with nothing wrong in it goes by itself.
+            leaves: root.export-ended && !root.export-ended-held && !root.export-under-way;
+            rested => { root.export-ended = false; }
+            reveals: !root.export-under-way && root.export-reveals;
+            reveal-pressed => { root.export-reveal(); if (!root.sheet-open()) { keys.focus(); } }
             action-pressed => {
                 if (root.export-under-way) { root.export-stop(); } else { root.export-ended = false; }
                 if (!root.sheet-open()) { keys.focus(); }
@@ -9791,12 +9867,6 @@ export component App inherits Window {
                 clicked => { root.gpu-again(); keys.focus(); }
             }
         }
-    }
-    // An outcome with nothing wrong in it goes by itself.
-    Timer {
-        interval: 5s;
-        running: root.export-ended && !root.export-ended-held && !root.export-under-way;
-        triggered => { root.export-ended = false; }
     }
 
     // Under every sheet, over everything else: a wheel or a touchpad's
@@ -10288,11 +10358,12 @@ export component App inherits Window {
         export-quality <=> root.export-quality;
         export-size <=> root.export-size;
         export-custom <=> root.export-custom;
+        export-enlarge <=> root.export-enlarge;
         frame-width <=> root.frame-width;
         frame-height <=> root.frame-height;
         custom-edge(a) => { return root.custom-edge(a); }
         export-subfolder-name(a) => { return root.export-subfolder-name(a); }
-        export-folder-line(a, b, c, d, e) => { return root.export-folder-line(a, b, c, d, e); }
+        export-folder-line(a, b, c) => { return root.export-folder-line(a, b, c); }
         frame-index: root.selected;
         export-folder-turn: root.export-folder-turn;
         export-folder-choose => { root.export-folder-choose(); }
@@ -10303,11 +10374,13 @@ export component App inherits Window {
         export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
         export-embed-forced: root.export-embed-forced;
+        export-reveal-done <=> root.export-reveal-done;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;
+        export-place <=> root.export-place;
         export-name <=> root.export-name;
-        export-name-example(a, b, c, d, e, f, g, h) => { return root.export-name-example(a, b, c, d, e, f, g, h); }
+        export-name-example(a, b, c, d, e, f, g, h, i) => { return root.export-name-example(a, b, c, d, e, f, g, h, i); }
         export-name-refused(a) => { return root.export-name-refused(a); }
         export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
         sheet-opened => { root.export-sheet-opened(); }
@@ -10704,7 +10777,7 @@ export component App inherits Window {
             root.menu-done();
         }
         version: root.menu-version;
-        can-version: root.selected >= 0 && !root.culling && !root.frozen;
+        can-version: root.can-version;
         queue: root.frozen;
         queue-remove => { root.queue-menu-remove(); }
         // A new version's name sheet takes the focus itself: no
@@ -10728,6 +10801,7 @@ export component App inherits Window {
         stack-remove => { root.stack-remove(); root.menu-done(); }
         stack-compare => { root.stack-compare(); root.menu-done(); }
         stack-bursts => { root.stack-bursts(); root.menu-done(); }
+        stack-brackets => { root.stack-brackets(); root.menu-done(); }
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }

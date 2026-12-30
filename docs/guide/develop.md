@@ -229,7 +229,9 @@ On a raw, the arrow at the right of **Auto** (or a right-click on it)
 opens the presets: **Daylight**, **Cloudy**, **Shade**, **Tungsten**,
 **Fluorescent**, and **Flash**. Each sets **Temperature** and
 **Tint** to that light and turns **As shot** off, one step in the
-history, as **Auto** is. They are the same light on every camera:
+history, as **Auto** is. On a Canon raw whose file keeps the
+camera's own presets, they are the camera's, as its menu has them. On
+any other raw, they are the same light on every camera:
 
 | Preset | Temperature | Tint |
 |---|---|---|
@@ -245,6 +247,11 @@ sliders are yours to move. A JPEG, PNG, TIFF, or JPEG XL, and a
 mask's white balance, have no presets.
 
 Press Escape to put the **Neutral** dropper down.
+
+With **Film** on, **Auto** reads the picture from before the film, and
+so does **Neutral**: Film is off in the picture while the dropper is in
+hand, and comes back when you put it down. A mask's **Neutral** reads
+the picture with the film on it.
 
 ## Camera profile
 
@@ -736,7 +743,8 @@ you click it:
 - **Purple** and **Green** each have **Center** (the hue), **Width**
   (how many hues count) and **Amount**.
 - **Pick hue** gives you a dropper. Zoom to 1:1 and click a fringe to
-  center the nearer of the two on its hue.
+  center the nearer of the two on its hue. While you pick, the defringe
+  is off in the picture, and so is **Film**.
 
 ## Detail
 
@@ -787,7 +795,7 @@ do not fringe.
 | Slider | Range | What it does |
 |---|---|---|
 | **Amount** | 0 to 200% | How strongly edges are sharpened. |
-| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller is sharpened at the same radius as the full frame. |
+| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller or enlarged is sharpened at the same radius as the full frame. |
 | **Threshold** | 0 to 10% | Differences below it are mostly left alone, so smooth skin, sky, and noise stay smooth. Raise it if grain sharpens. |
 
 **Show mask** paints in red where the sharpening acts, as SHARPEN's
@@ -803,8 +811,8 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the Export menu's **Sharpen**
-for a frame with an Output sharpen, the picture's or a mask's, so the
+at zero. An export made smaller or enlarged skips the Export menu's
+**Sharpen** for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
 ## Soft proof and monitor
@@ -1055,6 +1063,10 @@ Turn on the switch at the title, then choose:
   the lens. It changes how the film sees the scene, so a red one darkens
   a blue sky on black and white film, and a neutral grey keeps its
   exposure. On a color film it tints the picture.
+- **Format**, the size of film the picture is taken as: **35 mm**, three
+  sizes of 120, **4 × 5**, and **8 × 10**. On larger film the same grain
+  and glow cover less of the picture, so it is sharper and smoother. Try
+  a larger one on a panorama or any picture that looks soft at 1:1.
 - **Exposure**, −3 to +3 EV: a brighter or a darker print.
 - **Halation** (0 to 200%, default 100%): the red glow around bright
   light, and the slight softness of light scattered in the film. Some

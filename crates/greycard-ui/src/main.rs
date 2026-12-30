@@ -79,8 +79,8 @@ mod window_fit;
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
     export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
-    move_frames, naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
-    tool_results, wheel, zoom,
+    move_frames, naming, outline, placeholder, preset_fit, regroup, scrolling, selection, sort,
+    strip, tags, tool_results, wheel, zoom,
 };
 
 // The window's words: `crate::tr!` here as in the library, and the
@@ -841,6 +841,7 @@ impl State {
                 facets_wanted: Vec::new(),
                 awaiting_index: false,
                 last_folder: None,
+                restored: None,
                 select_at_start: None,
                 not_reopened: None,
                 overrides_at_start: None,
@@ -925,6 +926,7 @@ impl State {
                 export_checks: 0,
                 export_looking: None,
                 export_one_line: None,
+                export_reveal: Default::default(),
                 export_said: None,
                 export_pending: None,
                 export_pending_policy: export::OnExists::Overwrite,
@@ -1203,6 +1205,8 @@ impl State {
                 camera: (String::new(), String::new()),
                 other_names: Vec::new(),
                 looks: Vec::new(),
+                looks_kept: Default::default(),
+                by_name: Default::default(),
                 look: None,
                 look_for: None,
                 profile_tone: None,
@@ -1299,12 +1303,14 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::fields::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
     panel::export_profiles::install(app, &state);
     panel::export_menu::install(app, &state, &worker);
     panel::export_queue::install(app, &state, &worker);
+    panel::export_reveal::install(app, &state);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);
     panel::order::install(app);

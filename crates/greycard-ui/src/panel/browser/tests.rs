@@ -2093,7 +2093,8 @@ fn the_culling_keys_reach_the_browser_in_both_views() {
     for key in ["1", "5", "0", "p", "X", "u", "6", "9"] {
         press(&app, key);
     }
-    assert_eq!(*pressed.borrow(), ["1", "5", "0", "p", "X", "u", "6", "9"]);
+    // A flag's key sends the flag's letter, whatever its own text is.
+    assert_eq!(*pressed.borrow(), ["1", "5", "0", "P", "X", "U", "6", "9"]);
     // And the grid, where the plus and minus are still its own.
     press(&app, "g");
     press(&app, "3");

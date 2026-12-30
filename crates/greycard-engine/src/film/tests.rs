@@ -737,6 +737,253 @@ fn a_filtered_stage_prints_on_a_device_as_on_the_cpu() {
     }
 }
 
+/// The width of a blur, its standard deviation in pixels, read off what
+/// it makes of a point.
+fn width_of(blur: &greycard_film::spatial::Blur) -> f64 {
+    let n = 2 * blur.reach() + 33;
+    let mid = n / 2;
+    let mut point = greycard_film::spatial::Plane::zeros(Rect::new(0, 0, n, n));
+    point.data[mid * n + mid] = 1.0;
+    let spread = blur.apply(&point, n, n, Rect::new(0, 0, n, n), 4);
+    let (mut sum, mut square) = (0.0f64, 0.0f64);
+    for y in 0..n {
+        for x in 0..n {
+            let v = f64::from(spread.data[y * n + x]);
+            sum += v;
+            square += v * (x as f64 - mid as f64).powi(2);
+        }
+    }
+    (square / sum).sqrt()
+}
+
+/// Every pass sized in microns is as wide in pixels as the format says:
+/// its microns over the long edge's share of a pixel. The three blurs
+/// upstream has in pixels are the same at every format.
+#[test]
+fn a_micron_covers_the_pixels_its_format_gives_it() {
+    let pack = test_pack();
+    let (w, h) = (9000, 6000);
+    let mut f = film(&pack);
+    assert_eq!(format_mm(f.format), 35.0, "an edit's own, as ever");
+    for &format in FilmFormat::ALL {
+        f.format = format;
+        let of = |w, h| {
+            let stage = stage_with(&pack, &f, 0.0).unwrap();
+            format!("{:?}", film_for(&pack, &stage, w, h).unwrap().plans())
+        };
+        assert_eq!(of(w, h), of(h, w), "a portrait's as a landscape's");
+    }
+    f.format = FilmFormat::Mm35;
+    let profile = pack.profile(&f.negative).unwrap();
+    let glow = greycard_film::frame::Halation::for_film(profile).first_sigma_um[0];
+    let at = |format: FilmFormat, f: &mut greycard_edit::Film| {
+        f.format = format;
+        film_for(&pack, &stage_with(&pack, f, 0.0).unwrap(), w, h).unwrap()
+    };
+    let small = at(FilmFormat::Mm35, &mut f);
+    let (glare, unsharp) = (small.plans().glare.unwrap(), small.plans().unsharp.unwrap());
+    let grain = small.plans().grain.unwrap();
+    let mut last = f64::INFINITY;
+    for &format in FilmFormat::ALL {
+        let film = at(format, &mut f);
+        let plans = film.plans();
+        let (_, bounces, _) = plans.halation.unwrap().halo.as_ref().unwrap();
+        // The blurs' kernels are upstream's, up to a twelfth wider than
+        // the Gaussian they are named for (§897).
+        let want = glow / (format_mm(format) * 1000.0 / w as f64);
+        let got = width_of(&bounces[0].parts[0].1);
+        println!("{}: the glow {got:.2} px, {want:.2} asked", format.name());
+        assert!((got / want - 1.0).abs() < 0.12, "{got} against {want}");
+        assert!(got < last, "narrower on a larger format");
+        last = got;
+        // Crystals a pixel by its area on the film, their clouds by
+        // its side.
+        let times = format_mm(format) / FORMAT_MM;
+        let own = plans.grain.unwrap();
+        for (a, b) in own
+            .layers
+            .iter()
+            .flatten()
+            .zip(grain.layers.iter().flatten())
+        {
+            assert!((a.n / b.n / times.powi(2) - 1.0).abs() < 1e-9);
+            assert!((b.cloud_sigma / a.cloud_sigma / times - 1.0).abs() < 1e-9);
+        }
+        assert_eq!(own.last, grain.last, "the scan's own, in pixels");
+        assert_eq!(plans.glare.unwrap().1, glare.1);
+        assert_eq!(plans.unsharp.unwrap().0, unsharp.0);
+    }
+}
+
+/// Every format's print on a device is the CPU's, whole, quick, and
+/// reduced as a held slider's.
+#[test]
+fn every_format_prints_on_a_device_as_on_the_cpu() {
+    let Some(ctx) = gpu() else { return };
+    let pack = test_pack();
+    let img = frame(320, 240);
+    let mut seen: Vec<Vec<f32>> = Vec::new();
+    for &format in FilmFormat::ALL {
+        let mut f = film(&pack);
+        f.format = format;
+        for (size, reduced_by) in [(None, 1), (Some((120, 90)), 1), (None, 3)] {
+            let mut stage = stage_with(&pack, &f, 0.5).unwrap();
+            assert_eq!(stage.format, format);
+            stage.size = size;
+            stage.reduced_by = reduced_by;
+            let Applied::Printed(cpu, _) =
+                apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+            else {
+                panic!("gave way unasked")
+            };
+            let Applied::Printed(dev, _) =
+                apply_on_device(&ctx, &img, &stage, &|| false, &mut |_, _| false).unwrap()
+            else {
+                panic!("gave way unasked")
+            };
+            print!("{}, {size:?}, by {reduced_by}: ", format.name());
+            assert_device_print(&pack, &stage, &img, &dev, &cpu);
+            assert!(!seen.contains(&cpu.data), "a print of its own");
+            seen.push(cpu.data);
+        }
+    }
+}
+
+/// A picture reduced and then printed, as a held slider's is, looks as
+/// the whole print does once reduced, at every format: no further from
+/// it on a larger one than on 35 mm. Without the grain, whose strength
+/// `the_grain_is_as_strong_from_the_held_print_to_the_whole` holds.
+#[test]
+fn a_reduced_print_is_the_whole_seen_small_at_every_format() {
+    let pack = test_pack();
+    let (w, h) = (1200, 800);
+    // Lamps on a ramp: each a few pixels across once reduced.
+    let mut img = frame(w, h);
+    for (cx, cy) in [(300, 200), (700, 500), (1000, 300)] {
+        for y in cy - 12..cy + 12 {
+            for x in cx - 12..cx + 12 {
+                img.data[(y * w + x) * 3..][..3].copy_from_slice(&[12.0, 10.0, 8.0]);
+            }
+        }
+    }
+    let print =
+        |img: &WorkingImage, stage: &FilmStage| match apply_with(&pack, img.clone(), stage, &|| {
+            false
+        })
+        .unwrap()
+        {
+            Applied::Printed(out, _) => out,
+            Applied::GaveWay => panic!("gave way unasked"),
+        };
+    for factor in [2usize, 4] {
+        let small = (w / factor, h / factor);
+        let mut at_35 = 0.0;
+        for &format in FilmFormat::ALL {
+            let mut f = film(&pack);
+            f.grain = false;
+            f.format = format;
+            let mut stage = stage_with(&pack, &f, 0.5).unwrap();
+            let whole = shrink(&print(&img, &stage), small);
+            stage.reduced_by = factor as u32;
+            let reduced = print(&shrink(&img, small), &stage);
+            let (worst, _, _) = apart(&whole, &reduced);
+            let mean = (whole.data.iter().zip(&reduced.data))
+                .map(|(a, b)| f64::from((a - b).abs()))
+                .sum::<f64>()
+                / whole.data.len() as f64;
+            println!(
+                "{} by {factor}: {mean:.2e} off, {worst:.2e} at most",
+                format.name()
+            );
+            if format == FilmFormat::Mm35 {
+                at_35 = mean;
+            }
+            assert!(mean < 1e-3, "{mean}");
+            assert!(mean <= 1.25 * at_35, "{mean} against 35 mm's {at_35}");
+        }
+    }
+}
+
+/// How much of a picture's fine detail a print keeps at 1:1 on a frame
+/// 21016 by 11608, a merged panorama's size: the contrast of stripes 4,
+/// 8, and 16 pixels from one to the next, against the same print with
+/// every pass off, so the stocks' own contrast is left out. The grain
+/// averages out over the stripes, and is not counted as detail.
+#[test]
+fn a_larger_format_keeps_more_detail_on_a_large_picture() {
+    const PERIODS: [usize; 3] = [4, 8, 16];
+    let pack = test_pack();
+    let n = 256;
+    let stripes = |period: usize| {
+        let mut img = WorkingImage::new(n, n);
+        for (i, px) in img.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let turn = std::f32::consts::TAU * (i % n) as f32 / period as f32;
+            px.fill(0.18 * (1.0 + 0.2 * turn.cos()));
+        }
+        Image {
+            w: n,
+            h: n,
+            data: img.data,
+        }
+    };
+    // The green's wave at the period.
+    let contrast = |im: &Image, period: usize| -> f64 {
+        let (mut re, mut im_) = (0.0f64, 0.0f64);
+        for y in 0..n {
+            for x in 0..n {
+                let turn = std::f64::consts::TAU * (x % period) as f64 / period as f64;
+                let v = f64::from(im.at(x, y)[1]);
+                re += v * turn.cos();
+                im_ += v * turn.sin();
+            }
+        }
+        re.hypot(im_)
+    };
+    let kept = |format: FilmFormat, halation: f32, grain: f32| -> [f64; 3] {
+        let mut f = film(&pack);
+        f.format = format;
+        f.set_halation(halation);
+        f.set_grain(grain);
+        let stage = stage_with(&pack, &f, 0.0).unwrap();
+        let film = film_for(&pack, &stage, 21016, 11608).unwrap();
+        let off = Film::with_model(
+            film.model().clone(),
+            pack.profile(&stage.negative).unwrap(),
+            &stage_params(&stage),
+            &SpatialParams::off(1.0),
+        )
+        .unwrap();
+        PERIODS.map(|p| {
+            let img = stripes(p);
+            contrast(&film.render(&img, PATH, 4), p) / contrast(&off.render(&img, PATH, 4), p)
+        })
+    };
+    let mut all = Vec::new();
+    for &format in FilmFormat::ALL {
+        let row = kept(format, 1.0, 1.0);
+        let words = |k: [f64; 3]| k.map(|v| format!("{:.0}%", 100.0 * v)).join(" ");
+        println!(
+            "{}: kept at {PERIODS:?} px {}; Grain at 0 {}; Halation at 0 {}",
+            format.name(),
+            words(row),
+            words(kept(format, 1.0, 0.0)),
+            words(kept(format, 0.0, 1.0)),
+        );
+        all.push(row);
+    }
+    // Sharper at every step up, and well so from 35 mm to 4 × 5.
+    for pair in all.windows(2) {
+        assert!(pair[1][0] > pair[0][0], "{pair:?}");
+    }
+    let sheet = FilmFormat::ALL
+        .iter()
+        .position(|f| *f == FilmFormat::FourFive)
+        .unwrap();
+    for (small, large) in all[0].iter().zip(&all[sheet]).take(2) {
+        assert!(*large > 1.5 * small, "{large} against {small}");
+    }
+}
+
 /// A quick round that runs the card out of room notes the film's
 /// shortage at the frame's size, as the walk notes it; the next quick
 /// round of that frame is then held back before anything is asked of
@@ -870,10 +1117,48 @@ fn the_menus_and_their_defaults() {
     eprintln!("{} films, the slides {slides:?}", all.len());
     assert!(slides.contains(&"fujifilm_velvia_100"));
     assert!(!scans(&pack, DEFAULT_NEGATIVE));
+    let prints = papers(&pack);
     assert!(
-        papers(&pack)
+        prints
             .iter()
             .all(|s| pack.profile(&s.id).unwrap().is_print())
+    );
+    for id in ["kodak_2383", "kodak_2393"] {
+        assert!(prints.iter().any(|s| s.id == id), "{id}");
+    }
+    for id in [
+        "kodak_verita_200d",
+        "kodak_vision3_50d",
+        "kodak_vision3_250d",
+        "kodak_vision3_200t",
+        "kodak_vision3_500t",
+    ] {
+        assert!(all.iter().any(|s| s.id == id), "{id}");
+        assert_eq!(
+            default_paper(&pack, id).as_deref(),
+            Some("kodak_2383"),
+            "{id}"
+        );
+    }
+    let mut sidecar = greycard_edit::Sidecar::default();
+    sidecar.record(greycard_edit::Edit {
+        film: greycard_edit::Film {
+            enabled: true,
+            negative: "kodak_vision3_250d".into(),
+            paper: DEFAULT_PAPER.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let round_tripped =
+        greycard_edit::Sidecar::from_json(&sidecar.to_json(), &greycard_edit::Edit::default())
+            .unwrap();
+    assert_eq!(round_tripped.current().film.paper, DEFAULT_PAPER);
+    assert_eq!(
+        stage_with(&pack, &round_tripped.current().film, 0.0)
+            .unwrap()
+            .paper,
+        DEFAULT_PAPER
     );
     assert_eq!(
         default_paper(&pack, PRO_400H).as_deref(),
@@ -959,6 +1244,51 @@ fn a_black_and_white_negative_prints_on_its_own_kind_by_default() {
         default_paper(&pack, "untargeted").as_deref(),
         Some("test_paper")
     );
+}
+
+/// A saved edit keeps the paper it already names when a negative's
+/// `target_print` (such as a cine print film under `K75P`) is available
+/// and becomes `default_paper`.
+#[test]
+fn a_saved_edit_keeps_its_paper_over_a_target_print() {
+    let mut pack = greycard_film::testing::synthetic_pack();
+    let mut print_film = pack.profiles["test_paper"].clone();
+    print_film.id = "test_print_film".into();
+    print_film.name = "Test Print Film".into();
+    print_film.support = greycard_film::pack::Support::Film;
+    print_film.viewing_illuminant = greycard_film::Illuminant::Kinoton75P;
+    pack.profiles.insert(print_film.id.clone(), print_film);
+    pack.profiles
+        .get_mut("test_film")
+        .unwrap()
+        .reference_illuminant = greycard_film::Illuminant::Incandescent;
+    pack.profiles.get_mut("test_film").unwrap().target_print = Some("test_print_film".into());
+    pack.hashes
+        .insert("test".into(), "saved_edit_keeps_paper".into());
+    let pack = Arc::new(pack);
+
+    assert_eq!(
+        default_paper(&pack, "test_film").as_deref(),
+        Some("test_print_film")
+    );
+
+    let mut sidecar = greycard_edit::Sidecar::default();
+    sidecar.record(greycard_edit::Edit {
+        film: greycard_edit::Film {
+            enabled: true,
+            negative: "test_film".into(),
+            paper: "test_paper".into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let round_tripped =
+        greycard_edit::Sidecar::from_json(&sidecar.to_json(), &greycard_edit::Edit::default())
+            .unwrap();
+    assert_eq!(round_tripped.current().film.paper, "test_paper");
+    let stage = stage_with(&pack, &round_tripped.current().film, 0.0).unwrap();
+    assert_eq!(stage.negative, "test_film");
+    assert_eq!(stage.paper, "test_paper");
 }
 
 /// The slides are offered among the films, and scanned: the paper
