@@ -542,7 +542,7 @@ mod tests {
         assert_eq!(
             e.to_string(),
             format!(
-                "{}: read-only: made with a newer greycard (it asks for schema 48 to write \
+                "{}: read-only: made with a newer greycard (it asks for schema 49 to write \
                  it), so Fine Grain was not applied",
                 raw.display()
             )
@@ -551,9 +551,9 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&d);
     }
 
-    /// A sidecar a build at schema 48 wrote, past this build's write
+    /// A sidecar a build at schema 49 wrote, past this build's write
     /// floor.
-    const NEWER: &str = r#"{"floors": {"read": 10, "write": 48}, "current": {"version": 48, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
+    const NEWER: &str = r#"{"floors": {"read": 10, "write": 49}, "current": {"version": 49, "light": {"exposure": 0.5, "sparkle": 1}}, "meta": {"rating": 2}}"#;
 
     /// `--import` refuses a name the store has and says how to
     /// replace it, tries every file whatever is refused, and fails at

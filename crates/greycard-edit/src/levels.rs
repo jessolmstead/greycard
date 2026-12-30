@@ -90,6 +90,9 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The provisional level for the Levels section, settled at landing.
+pub const TONAL_LEVELS_LEVEL: u32 = 48;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -382,6 +385,11 @@ pub const LEVELS: &[Level] = &[
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
     },
+    Level {
+        level: TONAL_LEVELS_LEVEL,
+        name: "tonal_levels",
+        holds: |e| !e.tonal_levels.is_default(),
+    },
 ];
 
 /// A level a field outside every state holds: the meta, a line's
@@ -512,6 +520,25 @@ mod tests {
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
     const PROMISED: &[u32] = &[43, 44];
+
+    #[test]
+    fn tonal_levels_raise_the_floor_only_when_changed() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.tonal_levels = crate::tonal_levels::Levels::new([0.1, 0.9, 0.4, 0.05, 0.95]).unwrap();
+        assert_eq!(write_floor([&edit]), TONAL_LEVELS_LEVEL);
+        edit.tonal_levels = edit
+            .tonal_levels
+            .with_channel(crate::tonal_levels::Channel::Red, [0.1, 0.9, 0.5, 0.0, 1.0])
+            .unwrap();
+        assert_eq!(write_floor([&edit]), TONAL_LEVELS_LEVEL);
+        edit.tonal_levels = edit.tonal_levels.with_enabled(false);
+        assert_eq!(write_floor([&edit]), TONAL_LEVELS_LEVEL);
+        edit.tonal_levels = crate::tonal_levels::Levels::default().with_enabled(false);
+        assert_eq!(write_floor([&edit]), TONAL_LEVELS_LEVEL);
+        edit.tonal_levels = edit.tonal_levels.with_enabled(true);
+        assert_eq!(write_floor([&edit]), VERSION);
+    }
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
