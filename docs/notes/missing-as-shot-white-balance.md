@@ -46,9 +46,12 @@ after decoding (including `AsShotWhiteXY`):
 
 - If the flash fired, resolve `5500 K` (`duv = 0.0`,
   `color::FALLBACK_FLASH_CCT`) through the frame's camera profile.
-- Otherwise, take the grey-world mean of unclipped, finite, black- and
-  black-delta-subtracted samples inside the frame's crop (for both
-  `SensorLayout::Cfa` and `SensorLayout::Linear`).
+- Otherwise, call `rawler::imgop::balance::auto_white_balance(&image,
+  3)` and normalize the result to green `1.0` via `as_shot`. This
+  reuses `rawler`'s block-based grey-world estimator (12×12 blocks,
+  rejecting blocks with clipped samples, subtracting black levels, and
+  guarding against dark frames) without calling `rawler`'s develop
+  path.
 
 Raws that already record an as-shot white balance are untouched. A
 monochrome frame keeps `[1.0; 3]`. The fallback is applied at decode
@@ -84,8 +87,7 @@ returns `None`.
 **Tests.** `decode::ciff::tests` covers nested `0x300a -> 0x300b ->
 0x102d` traversal, `FlashActivity` values (`0`, `1`, `2`, `u16::MAX`),
 non-CIFF and empty inputs, self-referencing sub-heaps, truncated tags,
-and wrong tag types. `color::tests` covers CFA grey-world with crop,
-black-level subtraction, clipped-pixel exclusion, all-clipped `None`,
-linear `f32` RGB, and 5500 K flash round-trip resolution.
+and wrong tag types. `color::tests::fallback_flash_gains_resolves_to_5500k`
+verifies the 5500 K flash round-trip and missing-calibration `None`.
 `decode::tests::the_samples_crws_decode` decoded all 24 real G3 and G5
 CRW samples with finite, positive gains.

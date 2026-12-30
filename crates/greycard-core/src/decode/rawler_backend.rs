@@ -1860,6 +1860,16 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         raw_image_of(decoder.as_ref(), source, &params, false).map_err(decoder_error)?;
     with_camera_balance(decoder.format_hint(), &mut image, source.buf());
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
+    let flash_fired = metadata.exif.flash.is_some_and(|f| f & 1 != 0)
+        || (decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
+            && super::ciff::flash_fired(source.buf()));
+    // Reuse rawler's block-based auto WB estimator (not its develop path)
+    // when the file records no as-shot white balance and the flash did not fire.
+    let auto_wb = if !is_monochrome(&image) && !flash_fired && as_shot(image.wb_coeffs).is_none() {
+        ::rawler::imgop::balance::auto_white_balance(&image, 3).and_then(as_shot)
+    } else {
+        None
+    };
     let active_area = image.active_area.map(|r| Rect {
         x: r.p.x,
         y: r.p.y,
@@ -1886,19 +1896,18 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         frame.as_shot_coefficients = Some(gains);
     }
     if frame.as_shot_coefficients.is_none() {
-        let flash_fired = metadata.exif.flash.is_some_and(|f| f & 1 != 0)
-            || (decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
-                && super::ciff::flash_fired(source.buf()));
-        if let Some(gains) = crate::color::fallback_as_shot(&frame, flash_fired) {
+        let fallback = if flash_fired {
+            crate::color::fallback_flash_gains(&frame.calibrations)
+                .map(|g| ("5500 K (flash fired)", g))
+        } else {
+            auto_wb.map(|g| ("auto white balance", g))
+        };
+        if let Some((source_name, gains)) = fallback {
             log::info!(
                 "{} {}: no as-shot white balance in the file; using {} ({:.4}, 1.0000, {:.4})",
                 frame.make,
                 frame.model,
-                if flash_fired {
-                    "5500 K (flash fired)"
-                } else {
-                    "gray-world"
-                },
+                source_name,
                 gains[0],
                 gains[2]
             );
