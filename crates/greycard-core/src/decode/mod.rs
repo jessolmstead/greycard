@@ -12,6 +12,7 @@ use crate::error::Result;
 use crate::raw::{Orientation, RawFrame};
 
 mod buffers;
+mod canon_whites;
 mod focus;
 mod pef;
 pub(crate) mod rating;
@@ -31,6 +32,7 @@ pub use buffers::{
 };
 #[cfg(feature = "testing")]
 pub use buffers::{hold_all_but, hold_budget, idle_pooled, pool_idle_buffer, take_in_line};
+pub use canon_whites::{canon_whites_of_cr2, canon_whites_of_ctmd};
 pub use rating::CameraRating;
 pub use sequence::{Bracket, Sequence};
 
@@ -516,6 +518,28 @@ pub fn sequence_path(path: impl AsRef<Path>) -> Result<Option<Sequence>> {
     )
 }
 
+/// Whether the raw at `path` was shot with the camera set to bracket its
+/// exposures, by its maker note: a Canon CR3's BracketMode, which it
+/// writes whatever EXIF's `ExposureMode` says (1, manual, for a bracket
+/// shot in manual). `None` for any other file, and a note that does not
+/// say. Read from the file's head with no decode.
+pub fn exposure_bracket_path(path: impl AsRef<Path>) -> Result<Option<bool>> {
+    let path = path.as_ref();
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cr3"))
+    {
+        return Ok(None);
+    }
+    rawler_backend::guarded(
+        || rawler_backend::half_copy_at(path),
+        || {
+            let file = std::fs::File::open(path)?;
+            Ok(style::canon_brackets(std::io::BufReader::new(file)))
+        },
+    )
+}
+
 /// The extensions of the raws [`sequence_path`] can find a shot in:
 /// Olympus's and OM System's. Another maker read later adds its own.
 const SEQUENCE_EXTENSIONS: [&str; 2] = ["orf", "ori"];
@@ -617,6 +641,14 @@ pub fn may_have_camera_frame(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| FRAMED_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Whether the file at `path` is of a kind whose decode can find the
+/// camera's own white balance presets ([`crate::raw::CameraWhites`]), by
+/// its name alone: what a preset waits for the decode of.
+pub fn may_have_camera_whites(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cr3") || e.eq_ignore_ascii_case("cr2"))
 }
 
 /// Whether the file at `path` is of a kind [`sequence_path`] can find a
