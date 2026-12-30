@@ -14126,7 +14126,7 @@ pub(crate) mod tests {
     /// and the times; ignored, since it is a measurement and not a
     /// check. `cargo test -p greycard-library -- --ignored --nocapture`.
     #[test]
-    #[ignore]
+    #[ignore = "a measurement, run by hand"]
     fn a_thousand_frames_for_the_numbers() {
         let dir = scratch("thousand");
         let frames = [R5, R6, A7];
@@ -14175,6 +14175,7 @@ pub(crate) mod tests {
             picks.len(),
             counted.as_secs_f64() * 1000.0,
         );
+        drop(lib);
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
