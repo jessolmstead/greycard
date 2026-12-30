@@ -242,3 +242,6 @@ English “Develop”, so the Loupe's mode row keeps its width. The verb
 | Caption | 题注 | |
 | Forward / Back | 前进 / 后退 | |
 | Fill (zoom) | 填满窗口 | |
+| Exposure bracket | 包围曝光 | a set of exposures; counted with 组 |
+| Desqueeze | 变形还原 | undoes an anamorphic lens's squeeze |
+| Film format | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |

@@ -268,3 +268,6 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 | Caption | 圖說 | 题注 | alt. 說明, which is already Help |
 | Forward / Back | 前進 / 返回 | 前进 / 后退 | |
 | Fill (zoom) | 填滿視窗 | 填满窗口 | |
+| Exposure bracket | 包圍曝光 | 包围曝光 | a set of exposures; counted with 組 |
+| Desqueeze | 變形還原 | 变形还原 | undoes an anamorphic lens's squeeze |
+| Film format | 片幅 | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |

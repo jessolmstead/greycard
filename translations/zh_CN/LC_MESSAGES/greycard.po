@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: greycard\n"
 "Report-Msgid-Bugs-To: https://github.com/jessolmstead/greycard/issues\n"
-"PO-Revision-Date: 2026-12-29 17:47+0800\n"
+"PO-Revision-Date: 2026-12-31 02:30+0800\n"
 "Last-Translator: Wong Kwan <paulwongkwan@users.noreply.github.com>\n"
 "Language-Team: Chinese (simplified)\n"
 "Language: zh_CN\n"
@@ -253,10 +253,8 @@ msgid "Stack bursts"
 msgstr "堆叠连拍"
 
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Stack bursts"
 msgid "Stack brackets"
-msgstr "堆叠连拍"
+msgstr "堆叠包围曝光"
 
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
@@ -432,12 +430,9 @@ msgid "Merge"
 msgstr "合并"
 
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Merge {n} frame to HDR"
-#| msgid_plural "Merge {n} frames to HDR"
 msgid "Merge {n} bracket to HDR"
 msgid_plural "Merge {n} brackets to HDR"
-msgstr[0] "将 {n} 张照片合并到 HDR"
+msgstr[0] "将 {n} 组包围曝光合并到 HDR"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
@@ -445,10 +440,8 @@ msgstr "合并到 HDR"
 
 #. Menu bar: Frame, all the frames of several brackets merged into one picture
 #: crates/greycard-slint/ui/app.slint
-#, fuzzy
-#| msgid "Merge to HDR"
 msgid "Merge to one HDR"
-msgstr "合并到 HDR"
+msgstr "合并为一个 HDR"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to panorama"
@@ -1508,14 +1501,12 @@ msgstr "倾斜"
 #. Perspective section: undoes the squeeze of an anamorphic lens
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Desqueeze"
-msgstr ""
+msgstr "变形还原"
 
 #. Perspective section: the box for a squeeze not in the list
 #: crates/greycard-slint/ui/panel/crop.slint
-#, fuzzy
-#| msgid "Custom aspect"
 msgid "Custom desqueeze"
-msgstr "自定长宽比"
+msgstr "自定义变形还原"
 
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
@@ -1819,10 +1810,8 @@ msgstr "跳过"
 
 #. Export menu: a switch that shows a finished export's files
 #: crates/greycard-slint/ui/panel/deliver.slint
-#, fuzzy
-#| msgid "Reveal in file manager"
 msgid "Reveal in file manager when done"
-msgstr "在文件管理器中显示"
+msgstr "完成后在文件管理器中显示"
 
 #. Export sheet: a heading over a group of rows
 #: crates/greycard-slint/ui/panel/deliver.slint
@@ -2219,27 +2208,27 @@ msgstr "拾取对焦点"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "35 mm"
-msgstr ""
+msgstr "35 mm"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "120 (6 × 6)"
-msgstr ""
+msgstr "120 (6 × 6)"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "120 (6 × 7)"
-msgstr ""
+msgstr "120 (6 × 7)"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "120 (6 × 9)"
-msgstr ""
+msgstr "120 (6 × 9)"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "4 × 5"
-msgstr ""
+msgstr "4 × 5"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "8 × 10"
-msgstr ""
+msgstr "8 × 10"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
@@ -2257,11 +2246,9 @@ msgstr "相纸"
 
 #. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
 #: crates/greycard-slint/ui/panel/edit.slint
-#, fuzzy
-#| msgid "Format"
 msgctxt "film size"
 msgid "Format"
-msgstr "格式"
+msgstr "画幅"
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Halation"
@@ -4044,7 +4031,7 @@ msgstr "选片"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "Clear a rating by pressing its key again"
-msgstr ""
+msgstr "再次按同一星级键可清除星级"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
@@ -7375,8 +7362,6 @@ msgid "{}, under {}"
 msgstr "{}，位于 {} 下"
 
 #: crates/greycard-ui/src/panel/collections.rs
-#, fuzzy
-#| msgid "Rename the collection"
 msgid "Rename collection"
 msgstr "重命名收藏夹"
 
@@ -9454,8 +9439,6 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr "{} 是链接；请在其文件夹中手动重命名该风格"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-#, fuzzy
-#| msgid "Rename the look {shown}"
 msgid "Rename look {shown}"
 msgstr "重命名风格 {shown}"
 
@@ -9694,25 +9677,20 @@ msgid "{line}; {why}"
 msgstr "{line}；{why}"
 
 #: crates/greycard-ui/src/panel/merge/brackets.rs
-#, fuzzy
-#| msgid "Paste them onto the selected frames"
 msgid "not merged: no bracket to merge among the selected frames"
-msgstr "将设置粘贴到所选照片"
+msgstr "未合并：所选照片中没有可合并的包围曝光组"
 
 #. Merge to HDR over many frames: the brackets found, and the frames of none
 #: crates/greycard-ui/src/panel/merge/brackets.rs
 msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
 msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
-msgstr[0] ""
+msgstr[0] "{n} 组包围曝光可合并；所选照片中有 {skipped} 张已跳过"
 
 #. Jobs list: a run of HDR merges at its end, finished or stopped
 #: crates/greycard-ui/src/panel/merge/brackets.rs
-#, fuzzy
-#| msgid "Imported {done} of {n} preset"
-#| msgid_plural "Imported {done} of {n} presets"
 msgid "merged {made} of {n} bracket"
 msgid_plural "merged {made} of {n} brackets"
-msgstr[0] "已导入 {n} 个预设中的 {done} 个"
+msgstr[0] "已合并 {n} 组包围曝光中的 {made} 组"
 
 #: crates/greycard-ui/src/panel/missing.rs
 msgid "The library index could not be read."
@@ -10180,18 +10158,13 @@ msgstr "正在移动附属文件..."
 msgid "The sidecars could not be moved; see the log."
 msgstr "无法移动附属文件；见日志。"
 
-# draft
 #: crates/greycard-ui/src/panel/preset_list.rs
-#, fuzzy
-#| msgid "Another group is already named \"{new}\"."
 msgid "Another preset is already named \"{name}\"."
-msgstr "已有另一个组名为“{new}”。"
+msgstr "已有另一个预设名为“{name}”。"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
-#, fuzzy
-#| msgid "Save preset"
 msgid "Rename preset"
-msgstr "保存预设"
+msgstr "重命名预设"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "a group needs a name"
@@ -10782,10 +10755,8 @@ msgid "Name the new version"
 msgstr "为新版本命名"
 
 #: crates/greycard-ui/src/panel/versions.rs
-#, fuzzy
-#| msgid "Rename version..."
 msgid "Rename version"
-msgstr "重命名版本..."
+msgstr "重命名版本"
 
 #: crates/greycard-ui/src/panel/versions.rs
 msgid ""
