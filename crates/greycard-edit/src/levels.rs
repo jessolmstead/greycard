@@ -77,6 +77,10 @@ pub const HARMONY_LEVEL: u32 = 41;
 /// at landing.
 pub const FILM_FORMAT_LEVEL: u32 = 45;
 
+/// The level of an anamorphic desqueeze: a named number, settled at
+/// landing.
+pub const DESQUEEZE_LEVEL: u32 = 47;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
@@ -369,6 +373,14 @@ pub const LEVELS: &[Level] = &[
         level: FILM_FORMAT_LEVEL,
         name: "film.format",
         holds: |e| e.film.format != crate::FilmFormat::Mm35,
+    },
+    // 2026-12-29: an anamorphic lens's squeeze undone. An earlier build
+    // shows the frame squeezed, its crop at another shape, and would
+    // drop the field.
+    Level {
+        level: DESQUEEZE_LEVEL,
+        name: "geometry.desqueeze",
+        holds: |e| e.geometry.desqueeze != 1.0,
     },
 ];
 
@@ -855,6 +867,21 @@ mod tests {
                 "this build knows the level"
             )
         };
+    }
+
+    /// A desqueeze holds its level; none holds nothing, and is not
+    /// written.
+    #[test]
+    fn a_desqueeze_holds_its_level() {
+        let mut edit = Edit::default();
+        assert_eq!(write_floor([&edit]), VERSION);
+        assert!(!serde_json::to_string(&edit).unwrap().contains("desqueeze"));
+        edit.geometry.desqueeze = 1.33;
+        assert_eq!(write_floor([&edit]), DESQUEEZE_LEVEL);
+        let json = serde_json::to_string(&edit).unwrap();
+        assert!(json.contains("\"desqueeze\":1.33"), "{json}");
+        let back: Edit = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.geometry, edit.geometry);
     }
 
     /// A harmony over the grading's wheels holds its level, the
