@@ -28,21 +28,26 @@
 //! held list narrowed as its field is typed into; a pick goes by id. A
 //! menu of hundreds was no use to read, and taller than the device's
 //! texture limit it ended the editor (`MenuFit` in the window's theme).
+//!
+//! The pane draws them as a tree of sets (`collections::sets`): a set
+//! is a slash path, opens and shuts by its triangle or its row, and
+//! which are open is kept in the settings.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use greycard_library::Rehash;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::collections::{Collection, Frame, Pair, Smart, full_name};
+use crate::collections::{Collection, Frame, Node, Pair, Smart, full_name};
 use crate::filter::{Saved, SavedBar};
 use crate::panel::browser::chosen_frames;
 use crate::roots::View;
 use crate::worker::Worker;
 use crate::{
-    App, CollectionChip, CollectionChoice, CollectionHeld, FilterState, Shared, State, tr,
+    App, CollectionChip, CollectionChoice, CollectionHeld, CollectionLine, FilterState, Shared,
+    State, tr,
 };
 
 /// How many collections Add to collection names; All collections...
@@ -57,6 +62,12 @@ pub(crate) const MENU_NAMED: usize = greycard_library::collections::RECENT;
 pub(crate) struct Held {
     /// The sidebar's rows, replaced only when they change.
     pub(crate) rows: Rc<VecModel<CollectionChip>>,
+    /// The pane's tree of them, the same way: the sets, and the
+    /// collections in those open.
+    lines: Rc<VecModel<CollectionLine>>,
+    /// The sets open in the tree, by path: the settings'
+    /// `collection_sets_open`.
+    pub(crate) open: BTreeSet<String>,
     /// The few the frame menu names, replaced only when they change: a
     /// model made afresh rebuilds the menu's items under a menu that is
     /// up.
@@ -278,6 +289,8 @@ pub(crate) fn show(st: &State, app: &App) {
     // In place, as the roots' rows (`roots::show`): rows made again
     // leave the list empty for a frame, and all under it jumps.
     let held = &st.views.collections_held;
+    let lines = lines_of(store, &held.open, &chips);
+    crate::panel::startup::sync_rows(&held.lines, lines);
     crate::panel::startup::sync_rows(&held.rows, chips);
     let (places, more) = menu_places(&store.list, &store.recent);
     let quick = places
@@ -288,6 +301,74 @@ pub(crate) fn show(st: &State, app: &App) {
     app.set_collection_has_more(more);
     app.set_collection_open(open.map(|id| name_of(st, id)).unwrap_or_default().into());
     app.set_collection_reorder(open.is_some() && hand);
+}
+
+/// The tree's rows from the store's: `chips` is the flat list's, the
+/// hand-filled ones then the smart ones, as [`show`] makes it.
+fn lines_of(
+    store: &crate::collections::Store,
+    open: &BTreeSet<String>,
+    chips: &[CollectionChip],
+) -> Vec<CollectionLine> {
+    let nodes = store.tree(open);
+    // The sets drawn with their totals, in one pass over the store.
+    let totals = store.frames_in(nodes.iter().filter_map(|n| match n {
+        Node::Set { path, .. } => Some(path.as_str()),
+        _ => None,
+    }));
+    let item = |at: usize, depth: usize| CollectionLine {
+        depth: depth as i32,
+        chip: chips[at].clone(),
+        ..Default::default()
+    };
+    nodes
+        .into_iter()
+        .map(|node| match node {
+            Node::Set { path, depth, open } => CollectionLine {
+                is_set: true,
+                depth: depth as i32,
+                expanded: open,
+                chip: CollectionChip {
+                    name: greycard_library::collection_sets::leaf(&path).into(),
+                    count: totals.get(&path).copied().unwrap_or(0) as i32,
+                    ..Default::default()
+                },
+                path: path.into(),
+            },
+            Node::Collection { at, depth } => item(at, depth),
+            Node::Smart { at, depth } => item(store.list.len() + at, depth),
+        })
+        .collect()
+}
+
+/// The set `path` and every set it is in opened, and kept so, for a
+/// collection just made in it or renamed into it to be in sight.
+fn open_to(st: &mut State, path: &str) {
+    use greycard_library::collection_sets::{clean, sets_of};
+    let path = clean(path);
+    let mut changed = false;
+    for set in sets_of([path.as_str()]) {
+        changed |= st.views.collections_held.open.insert(set.to_string());
+    }
+    if changed {
+        keep_open(st);
+    }
+}
+
+/// The open sets written to the settings.
+fn keep_open(st: &State) {
+    let open: Vec<String> = st.views.collections_held.open.iter().cloned().collect();
+    crate::panel::prefs::keep(st, |s| s.collection_sets_open = open);
+}
+
+/// A set's triangle or row: it opened or shut.
+fn set_toggled(st: &mut State, app: &App, path: &str) {
+    let open = &mut st.views.collections_held.open;
+    if !open.remove(path) {
+        open.insert(path.to_string());
+    }
+    keep_open(st);
+    show(st, app);
 }
 
 /// The view a smart collection looks over: the root it was saved under,
@@ -947,6 +1028,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             }
             let added = c.add(&add).added;
             let (id, name) = (c.id.clone(), full_name(&c.set, &c.name));
+            open_to(&mut st, &c.set);
             st.views.collections.list.push(c);
             st.views.collections.sort();
             st.views.collections.save(&id);
@@ -970,6 +1052,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
                 s = Smart::new(&typed, filter.clone(), root.clone());
             }
             let (id, name) = (s.id.clone(), full_name(&s.set, &s.name));
+            open_to(&mut st, &s.set);
             tracing::info!(
                 "smart collection {name} saved: {}",
                 s.filter.filter().describe()
@@ -985,6 +1068,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         }
         Asked::Rename(id) => {
             let (set, name) = crate::collections::split_name(&typed);
+            open_to(&mut st, &set);
             if let Some(c) = st.views.collections.collection_mut(&id) {
                 (c.set, c.name) = (set, name);
             } else if let Some(s) = st.views.collections.smart.iter_mut().find(|s| s.id == id) {
@@ -1143,6 +1227,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     app.set_collections(ModelRc::from(
         state.borrow().views.collections_held.rows.clone(),
     ));
+    app.set_collection_lines(ModelRc::from(
+        state.borrow().views.collections_held.lines.clone(),
+    ));
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_toggled(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                set_toggled(&mut state.borrow_mut(), &app, &path);
+            }
+        });
+    }
     app.set_collection_quick(ModelRc::from(
         state.borrow().views.collections_held.quick.clone(),
     ));

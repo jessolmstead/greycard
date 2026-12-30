@@ -672,8 +672,12 @@ it; the grid, the filmstrip and the lightbox then show its frames.
   open. The frames themselves are not touched.
 
 A name with slashes, such as `Clients/2026/Cover`, puts the
-collection in a set: the list sorts by set, and shows the set muted
-before the name.
+collection in a set, here `2026` inside `Clients`. The list shows the
+sets as a tree, as **FOLDERS** does: click a set, or its triangle, to
+open or close it. Sets start closed, and greycard remembers the ones
+you open. A set's row shows how many different frames the collections
+inside it hold; a frame in two of them counts once, and smart
+collections aren't counted.
 
 ### Order
 

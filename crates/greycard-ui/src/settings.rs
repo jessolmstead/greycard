@@ -317,6 +317,10 @@ pub struct Settings {
     /// The PRESETS list's sections folded away, by their keys
     /// (`panel::preset_list`). Written as a section folds.
     pub preset_folds: Vec<String>,
+    /// The collections pane's sets open, each by its path
+    /// (`Clients/2026`); every other one is shut. Written as a set
+    /// opens or shuts.
+    pub collection_sets_open: Vec<String>,
     /// The folders opened, the most recent first and at most
     /// [`RECENT_FOLDERS`] of them, each by its canonical path and
     /// once: a folder opened again moves to the front. Written as a
@@ -1263,6 +1267,7 @@ impl Default for Settings {
             rawtherapee_answered: Vec::new(),
             preset_favorites: Vec::new(),
             preset_folds: Vec::new(),
+            collection_sets_open: Vec::new(),
             recent_folders: Vec::new(),
             recent_collections: Vec::new(),
             start_folder: String::new(),
@@ -2140,6 +2145,7 @@ mod tests {
             rawtherapee_answered: vec!["/home/x/Pictures/rt".into()],
             preset_favorites: vec!["warm.gcp".into(), "Film/portra.gcp".into()],
             preset_folds: vec!["group:Film".into()],
+            collection_sets_open: vec!["Clients".into(), "Clients/2026".into()],
             export_last_folder: "/home/x/Pictures/out".into(),
             export_profiles: vec!["/home/x/profiles/paper.icc".into()],
             exported: true,
@@ -2285,6 +2291,8 @@ mod tests {
         // And from before the favorites, none and nothing folded.
         assert!(read.preset_favorites.is_empty());
         assert!(read.preset_folds.is_empty());
+        // And from before the collection sets, every set shut.
+        assert!(read.collection_sets_open.is_empty());
         // And from before the folder tree, a folder's own frames.
         assert!(!read.folder_tree_subfolders);
         assert_eq!(read.open_folder, "");

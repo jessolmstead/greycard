@@ -2473,3 +2473,157 @@ fn a_frame_taken_out_of_another_collection_moves_nothing() {
     assert_eq!(on_screen(&state.borrow()), "y.tif");
     teardown(s);
 }
+
+/// The pane's tree as words: a set `+path` or `-path`, a collection
+/// by its name, indented by its depth.
+fn lines(app: &App) -> Vec<String> {
+    let rows = app.get_collection_lines();
+    (0..rows.row_count())
+        .map(|r| rows.row_data(r).unwrap())
+        .map(|l| {
+            let pad = "  ".repeat(l.depth as usize);
+            if l.is_set {
+                format!("{pad}{}{}", if l.expanded { '+' } else { '-' }, l.path)
+            } else {
+                format!("{pad}{}", l.chip.name)
+            }
+        })
+        .collect()
+}
+
+/// A collection made by name, written, its id.
+fn made_empty(s: &Setup, typed: &str) -> String {
+    let mut st = s.state.borrow_mut();
+    let c = Collection::new(typed);
+    let id = c.id.clone();
+    st.views.collections.list.push(c);
+    st.views.collections.sort();
+    st.views.collections.save(&id);
+    id
+}
+
+/// The middle of a set's row in the pane.
+fn set_middle(app: &App, path: &str) -> (f32, f32) {
+    middle_of(app, &format!("set:{path}"))
+}
+
+#[test]
+fn the_pane_draws_sets_that_open_and_shut_and_keep_their_state() {
+    let s = setup("set-tree");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Clients/2026/Cover");
+    made_empty(&s, "Loose");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A click on the set's row opens it; on its triangle too.
+    let (x, y) = set_middle(app, "Clients");
+    click(app, x, y);
+    assert_eq!(lines(app), ["+Clients", "  -Clients/2026", "Loose"]);
+    app.invoke_collection_set_toggled("Clients/2026".into());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  +Clients/2026", "    Cover", "Loose"]
+    );
+    let open: Vec<String> = state
+        .borrow()
+        .views
+        .collections_held
+        .open
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(open, ["Clients", "Clients/2026"]);
+    // Shut, the set under it stays open for the next time.
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app)[2], "    Cover");
+    // The flat list the strip's menu reads is as it was.
+    assert_eq!(app.get_collections().row_count(), 2);
+    // The triangle alone, by a press on it.
+    let (_, y) = set_middle(app, "Clients");
+    let fold = crate::testing::all_by_id(app, "CollectionRow::fold").remove(0);
+    let (p, size) = (fold.absolute_position(), fold.size());
+    click(app, p.x + size.width / 2.0, y);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A right-click on a set opens nothing: it has no menu.
+    crate::testing::click_with(app, slint::platform::PointerEventButton::Right, x, y);
+    assert!(!app.get_menu_up());
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    teardown(s);
+}
+
+/// A collection made in a shut set, or renamed into one, opens the sets
+/// it is in, so it is in sight.
+#[test]
+fn a_collection_made_in_a_shut_set_is_shown() {
+    let s = setup("set-made");
+    let (app, state) = (&s.app, &s.state);
+    let loose = made_empty(&s, "Loose");
+    made_empty(&s, "Clients/2026/Cover");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_new();
+    app.set_collection_sheet_name("Clients/2026/Back".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(
+        lines(app),
+        [
+            "+Clients",
+            "  +Clients/2026",
+            "    Back",
+            "    Cover",
+            "Loose"
+        ]
+    );
+    app.invoke_collection_rename(loose.as_str().into());
+    app.set_collection_sheet_name("Trips/Loose".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(lines(app)[4..], ["+Trips", "  Loose"]);
+    teardown(s);
+}
+
+#[test]
+fn a_set_row_carries_the_frames_of_its_collections_each_once() {
+    let s = setup("set-totals");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    let acme = made_empty(&s, "Clients/Acme");
+    made_empty(&s, "Later/Empty");
+    {
+        let mut st = state.borrow_mut();
+        let store = &mut st.views.collections;
+        let r = |hash: &str| crate::collections::Reference {
+            hash: hash.into(),
+            hint: format!("{hash}.ARW"),
+            version: None,
+        };
+        // `a` in both: once in Clients.
+        for (id, refs) in [(&cover, [r("a"), r("b")]), (&acme, [r("a"), r("c")])] {
+            store.list.iter_mut().find(|c| &c.id == id).unwrap().refs = refs.to_vec();
+        }
+    }
+    show(&state.borrow(), app);
+    let totals = |app: &App| -> Vec<(String, i32)> {
+        let rows = app.get_collection_lines();
+        (0..rows.row_count())
+            .map(|r| rows.row_data(r).unwrap())
+            .filter(|l| l.is_set)
+            .map(|l| (l.path.to_string(), l.chip.count))
+            .collect()
+    };
+    assert_eq!(
+        totals(app),
+        [("Clients".to_string(), 3), ("Later".to_string(), 0)]
+    );
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(
+        totals(app),
+        [
+            ("Clients".to_string(), 3),
+            ("Clients/2026".to_string(), 2),
+            ("Later".to_string(), 0),
+        ]
+    );
+    teardown(s);
+}

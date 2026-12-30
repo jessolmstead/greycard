@@ -1,32 +1,45 @@
 // The collections in the grid's left pane, under the roots and the
-// folders: a row a collection, its sets muted before its name and its
-// frame count at its right, the smart ones (saved filters) after the
-// rest with a mark of their own, the one open lit, and at the foot a
-// way to make one. A right-click on a row offers a new name, capture
-// order for one filled by hand, forgetting the frames of the one open
-// that will not be found again, and deleting it, which deletes its file
-// and touches no frame.
+// folders, as a tree: the sets the collections' paths name, each opening
+// and shutting with its triangle or its row and with the frames its
+// collections hold at its right, each once; and in each the
+// collections, a row a collection with its frame count at its right,
+// the smart ones (saved filters) after the rest with a mark of their
+// own, the one open lit. At the foot a way to make one. A right-click on
+// a collection offers a new name, capture order for one filled by hand,
+// forgetting the frames of the one open that will not be found again,
+// and deleting it, which deletes its file and touches no frame.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
 import { Section, ScrollPane, EmptyLink } from "../controls.slint";
-import { CollectionChip } from "../structs.slint";
+import { CollectionChip, CollectionLine } from "../structs.slint";
 
 component CollectionRow inherits Rectangle {
-    in property <CollectionChip> chip;
+    in property <CollectionLine> line;
     in property <bool> ctrl-click-menu;
     callback clicked();
+    /// A set's triangle pressed.
+    callback toggled();
     callback menu(length, length);
     pure callback menu-shown() -> bool;
+    property <CollectionChip> chip: root.line.chip;
+    /// A number at the right: a collection's own frames, or the
+    /// distinct ones in a set, none said as nothing. A smart one
+    /// holds none of its own.
+    property <bool> counted: root.line.is-set ? root.chip.count > 0 : !root.chip.smart;
     height: Theme.control-height - 6px;
     border-radius: Theme.radius-sm;
     background: root.chip.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
-    accessible-label: (root.chip.set == "" ? "" : root.chip.set + "/") + root.chip.name;
+    accessible-label: root.line.is-set ? root.line.path
+        : (root.chip.set == "" ? "" : root.chip.set + "/") + root.chip.name;
     // Spoken by a screen reader: the kind of a row in the collections list
-    accessible-description: root.chip.smart ? @tr("smart collection") : @tr("collection");
-    accessible-value: root.chip.smart ? "" : root.chip.count;
-    accessible-item-selectable: true;
+    accessible-description: root.line.is-set ? @tr("collection set")
+        : root.chip.smart ? @tr("smart collection") : @tr("collection");
+    accessible-value: !root.counted ? "" : root.chip.count;
+    accessible-expandable: root.line.is-set;
+    accessible-expanded: root.line.is-set && root.line.expanded;
+    accessible-item-selectable: !root.line.is-set;
     accessible-item-selected: root.chip.on;
     accessible-action-default => { root.clicked(); }
     animate background { duration: Theme.quick; }
@@ -42,7 +55,7 @@ component CollectionRow inherits Rectangle {
                 && e.modifiers.meta;
             let asks = e.button == PointerEventButton.right || ctrl-menu;
             self.skip = closing || asks || e.button != PointerEventButton.left;
-            if (asks) {
+            if (asks && !root.line.is-set) {
                 root.menu(self.absolute-position.x + self.mouse-x,
                     self.absolute-position.y + self.mouse-y);
             }
@@ -53,24 +66,45 @@ component CollectionRow inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: Theme.space-1;
+        padding-left: 2px + root.line.depth * 12px;
         padding-right: Theme.space-2;
         spacing: Theme.space-1;
+        // The triangle, or its room, so names at one depth line up
+        // whether or not they fold, as in the folders' tree.
+        Rectangle {
+            width: Theme.icon;
+            if root.line.is-set: fold := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.line.expanded ? @tr("Fold {}", root.chip.name)
+                    : @tr("Unfold {}", root.chip.name);
+                accessible-action-default => { root.toggled(); }
+                clicked => { root.toggled(); }
+                Image {
+                    source: @image-url("../icons/chevron-right.svg");
+                    colorize: fold.has-hover ? Theme.text : Theme.text-muted;
+                    width: Theme.icon;
+                    height: Theme.icon;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    transform-rotation: root.line.expanded ? 90deg : 0deg;
+                }
+            }
+        }
+        if root.line.is-set: Image {
+            source: root.line.expanded ? @image-url("../icons/folder-open.svg")
+                : @image-url("../icons/folder.svg");
+            colorize: Theme.text-muted;
+            width: 12px;
+            height: 12px;
+            y: (parent.height - self.height) / 2;
+        }
         if root.chip.smart: Image {
             source: @image-url("../icons/sparkles.svg");
             colorize: Theme.text-muted;
             width: 12px;
             height: 12px;
             y: (parent.height - self.height) / 2;
-        }
-        if root.chip.set != "": Text {
-            text: root.chip.set + " /";
-            color: Theme.text-muted;
-            font-size: Theme.font-xs;
-            vertical-alignment: center;
-            overflow: elide;
-            horizontal-stretch: 0;
-            max-width: 120px;
         }
         Text {
             text: root.chip.name;
@@ -88,7 +122,7 @@ component CollectionRow inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 0;
         }
-        if !root.chip.smart: Text {
+        if root.counted: Text {
             text: root.chip.count;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
@@ -102,9 +136,12 @@ export component CollectionsSection inherits Section {
     // Its + menu.
     adds: [{ text: @tr("New collection..."), key: "new", enabled: true }];
     add-chosen(k) => { root.focus-keys(); root.add(); }
-    in property <[CollectionChip]> collections;
+    /// The tree's rows, as drawn: sets shut leave out what is in them.
+    in property <[CollectionLine]> lines;
     in property <bool> ctrl-click-menu;
     in-out property <bool> collapsed-collections;
+    /// A set opened or shut, by its path.
+    callback set-toggled(string);
     /// A collection chosen, by its id.
     callback picked(string);
     callback rename(string);
@@ -170,7 +207,7 @@ export component CollectionsSection inherits Section {
         }
         // Three rows at least, and the pane's share past them up to
         // the whole list (app.slint), the rest a scroll away.
-        if root.collections.length > 0: Rectangle {
+        if root.lines.length > 0: Rectangle {
             property <length> floor: min(rows.preferred-height, 3 * (Theme.control-height - 6px) + 2px);
             preferred-height: self.floor;
             min-height: self.floor;
@@ -181,26 +218,31 @@ export component CollectionsSection inherits Section {
                     spacing: 1px;
                     // Clear of the scroll bar's band, as the folders' rows are.
                     padding-right: Theme.scrollbar-band;
-                    for c in root.collections: collection-row := CollectionRow {
-                        // Its key, for automation: the collection's id.
-                        accessible-id: c.id;
-                        chip: c;
+                    for l in root.lines: collection-row := CollectionRow {
+                        // Its key, for automation: the collection's id, or
+                        // the set's path.
+                        accessible-id: l.is-set ? "set:" + l.path : l.chip.id;
+                        line: l;
                         ctrl-click-menu: root.ctrl-click-menu;
                         menu-shown => { return root.menu-shown(); }
-                        clicked => { root.picked(c.id); root.focus-keys(); }
-                        menu(x, y) => { root.open-menu(c, x, y); }
+                        clicked => {
+                            if (l.is-set) { root.set-toggled(l.path); } else { root.picked(l.chip.id); }
+                            root.focus-keys();
+                        }
+                        toggled => { root.set-toggled(l.path); root.focus-keys(); }
+                        menu(x, y) => { root.open-menu(l.chip, x, y); }
                     }
                 }
             }
         }
-        if root.collections.length == 0: Text {
+        if root.lines.length == 0: Text {
             text: @tr("No collections yet");
             max-height: self.preferred-height;
             color: Theme.text-muted;
             font-size: Theme.font-xs;
             wrap: word-wrap;
         }
-        if root.collections.length == 0: new-link := EmptyLink {
+        if root.lines.length == 0: new-link := EmptyLink {
             text: @tr("New collection...");
             clicked => { root.focus-keys(); root.add(); }
         }

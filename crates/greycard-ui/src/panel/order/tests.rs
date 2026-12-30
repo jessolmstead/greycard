@@ -1883,12 +1883,17 @@ fn capture_the_section_headers() {
             on: true,
             ..Default::default()
         }])));
-        app.set_collections(ModelRc::new(VecModel::from(vec![crate::CollectionChip {
+        let portfolio = crate::CollectionChip {
             id: "c0".into(),
             name: "Portfolio".into(),
             count: 9,
             ..Default::default()
+        };
+        app.set_collection_lines(ModelRc::new(VecModel::from(vec![crate::CollectionLine {
+            chip: portfolio.clone(),
+            ..Default::default()
         }])));
+        app.set_collections(ModelRc::new(VecModel::from(vec![portfolio])));
         let presets = ["Soft", "Punchy", "Mono"];
         app.set_preset_names(ModelRc::new(VecModel::from(
             presets

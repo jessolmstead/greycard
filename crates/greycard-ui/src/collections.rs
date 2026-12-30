@@ -939,5 +939,8 @@ pub fn resolve(
     Ok(shown)
 }
 
+pub mod sets;
+pub use sets::Node;
+
 #[cfg(test)]
 mod tests;
