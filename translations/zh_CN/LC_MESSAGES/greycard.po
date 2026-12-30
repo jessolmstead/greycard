@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: greycard\n"
 "Report-Msgid-Bugs-To: https://github.com/jessolmstead/greycard/issues\n"
-"PO-Revision-Date: 2026-12-31 02:30+0800\n"
+"PO-Revision-Date: 2026-12-31 02:48+0800\n"
 "Last-Translator: Wong Kwan <paulwongkwan@users.noreply.github.com>\n"
 "Language-Team: Chinese (simplified)\n"
 "Language: zh_CN\n"
@@ -441,7 +441,7 @@ msgstr "合并到 HDR"
 #. Menu bar: Frame, all the frames of several brackets merged into one picture
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to one HDR"
-msgstr "合并为一个 HDR"
+msgstr "合并为一张 HDR 照片"
 
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to panorama"

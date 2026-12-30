@@ -245,3 +245,4 @@ English “Develop”, so the Loupe's mode row keeps its width. The verb
 | Exposure bracket | 包围曝光 | a set of exposures; counted with 组 |
 | Desqueeze | 变形还原 | undoes an anamorphic lens's squeeze |
 | Film format | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |
+| Merge to one HDR | 合并为一张 HDR 照片 | all frames of several brackets into one picture |

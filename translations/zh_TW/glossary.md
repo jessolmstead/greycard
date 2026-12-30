@@ -271,3 +271,4 @@ edit holds) stays 編輯, as the Simplified catalog has it.
 | Exposure bracket | 包圍曝光 | 包围曝光 | a set of exposures; counted with 組 |
 | Desqueeze | 變形還原 | 变形还原 | undoes an anamorphic lens's squeeze |
 | Film format | 片幅 | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |
+| Merge to one HDR | 合併為一張 HDR 相片 | 合并为一张 HDR 照片 | all frames of several brackets into one picture |
