@@ -13,6 +13,9 @@ zeros the file's length, with the walk a DNG's preview already uses
 TIFF whose walk leaves something out is still read whole, and a read
 that fails is an error, not a TIFF that says nothing.
 
+The buffer is the file's length and is let go at once, not pooled: kept
+for the pool's 30 s, it was held beside the decode that came next.
+
 Photoshop keeps its layers in one tag (ImageSourceData, 0x935c), most
 of the file in the TIFFs that showed this. The walk now passes it over
 as it does the other bulk tags. Reading the directories through a plain

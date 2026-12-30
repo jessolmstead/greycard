@@ -263,11 +263,12 @@ pub(crate) fn read_file(path: &Path) -> std::io::Result<Vec<u8>> {
 /// directories and their values ([`sparse::fetch_tiff`]): what its EXIF
 /// and its size are read from, some KB of a file that may be a GB of
 /// pixels and layers. None for a file that is no classic TIFF, or whose
-/// walk left out something a reader may want: it is read whole.
+/// walk left out something a reader may want: it is read whole. The
+/// buffer is not pooled: a decode may follow, and would hold it too.
 pub(crate) fn tiff_pieces(path: &Path) -> std::io::Result<Option<buffers::Filled>> {
     let file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let Some(mut sparse) = sparse::Sparse::new(file, len) else {
+    let Some(mut sparse) = sparse::Sparse::unpooled(file, len) else {
         return Ok(None);
     };
     let known =

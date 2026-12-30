@@ -84,14 +84,24 @@ impl<R: Read + Seek> Sparse<R> {
 
     /// [`Sparse::new`] with its buffer from `buffers`.
     pub(crate) fn new_in(file: R, len: u64, buffers: &'static Buffers) -> Option<Self> {
+        Self::with_buffer(file, len, |size| buffers.take(size))
+    }
+
+    /// [`Sparse::new`] with a buffer let go after, not pooled.
+    pub(crate) fn unpooled(file: R, len: u64) -> Option<Self> {
+        Self::with_buffer(file, len, |size| {
+            super::buffers::global().take_unpooled(size)
+        })
+    }
+
+    fn with_buffer(file: R, len: u64, take: impl FnOnce(usize) -> Taken) -> Option<Self> {
         let size = usize::try_from(len).ok()?;
         let blocks = usize::try_from(len.div_ceil(BLOCK)).ok()?;
         Some(Sparse {
             file,
             len,
-            // From the pool, all zeros: pages never read are never
-            // written.
-            buf: buffers.take(size),
+            // All zeros: pages never read are never written.
+            buf: take(size),
             have: vec![false; blocks],
             pos: 0,
             read: 0,
