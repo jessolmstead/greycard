@@ -51,6 +51,18 @@ export global Tips {
     }
 }
 
+// The clock of what turns or slides for a job that cannot say how far it
+// has got: a step ten times a second while there is one, moved by the
+// window. A pass over a large root runs for hours, and `animation-tick()`
+// draws the window at every refresh of the screen for as long as
+// anything on it reads it. One clock for all of it, so that the ring and
+// a bar beside it move in one drawing.
+export global JobsClock {
+    /// Goes round at 84: whole turns of the ring's 12 steps, and whole
+    /// slides of a bar's 28.
+    in-out property <int> step;
+}
+
 // Which of the mask shapes' models are not in the store: their buttons
 // say a download comes first. Set by the window.
 export global MaskModels {

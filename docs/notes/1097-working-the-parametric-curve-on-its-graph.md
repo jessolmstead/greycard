@@ -1,4 +1,4 @@
-# Working the parametric curve on its graph
+# §1097. Working the parametric curve on its graph (2026-12-28)
 
 Part of [discussion 303](https://github.com/jessolmstead/greycard/discussions/303).
 The parametric curve could only be changed from its four sliders. The
