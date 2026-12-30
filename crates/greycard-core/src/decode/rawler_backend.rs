@@ -1860,9 +1860,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
         raw_image_of(decoder.as_ref(), source, &params, false).map_err(decoder_error)?;
     with_camera_balance(decoder.format_hint(), &mut image, source.buf());
     let metadata = metadata_of(decoder.as_ref(), source, &params).map_err(decoder_error)?;
-    let flash_fired = metadata.exif.flash.is_some_and(|f| f & 1 != 0)
-        || (decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
-            && super::ciff::flash_fired(source.buf()));
+    let flash_fired = flash_fired_from(decoder.format_hint(), source, Some(&metadata));
     // Reuse rawler's block-based auto WB estimator (not its develop path)
     // when the file records no as-shot white balance and the flash did not fire.
     let auto_wb = if !is_monochrome(&image) && !flash_fired && as_shot(image.wb_coeffs).is_none() {
@@ -8035,6 +8033,99 @@ pub(super) mod tests {
         crate::testing::remove_dir_retry(&dir);
     }
 
+    /// Without recorded as-shot white balance, `white_source` reads the
+    /// samples (or EXIF Flash for 5500 K) on a whole file so it agrees
+    /// with `decode_source`, and reports `known = false` on a piece
+    /// buffer so `white_counted` reads the whole file.
+    #[test]
+    fn white_source_agrees_with_decode_source_without_as_shot_wb() {
+        use ::rawler::camera_profile::CameraProfile;
+        use ::rawler::dng::writer::DngWriter;
+        use ::rawler::dng::{
+            CompressionParams, CropMode, DNG_VERSION_V1_4, DngPhotometricConversion,
+        };
+        use ::rawler::imgop::xyz::Illuminant;
+        use ::rawler::pixarray::PixU16;
+        use ::rawler::rawimage::{BlackLevel, WhiteLevel};
+        use ::rawler::tags::{DngTag, ExifTag};
+
+        let cm = vec![
+            0.7107, -0.0861, -0.1265, -0.5989, 1.571, -0.0016, -0.2112, 0.4405, 0.4113,
+        ];
+        let build = |flash: Option<u16>| {
+            let mut raw = a_mosaic(BlackLevel::new(&[200u16], 1, 1, 1));
+            // Distinct unclipped RGGB planes so auto_white_balance gives
+            // clearly non-neutral gains (R=1600, G=1000, B=1400 above black).
+            let (w, h) = (raw.width, raw.height);
+            let mut data = vec![0u16; w * h];
+            for row in 0..h {
+                for col in 0..w {
+                    data[row * w + col] = match (row % 2, col % 2) {
+                        (0, 0) => 1800,
+                        (1, 1) => 1600,
+                        _ => 1200,
+                    };
+                }
+            }
+            raw.data = RawImageData::Integer(PixU16::new_with(data, w, h).data);
+            raw.whitelevel = WhiteLevel::new(vec![4000]);
+            let mut profile = CameraProfile::default();
+            profile.calibration_illuminant[0] = Some(Illuminant::D65);
+            profile.color_matrix[0] = Some(cm.clone());
+            raw.camera_profiles = vec![profile];
+
+            let mut file = std::io::Cursor::new(Vec::new());
+            let mut dng = DngWriter::new(&mut file, DNG_VERSION_V1_4).unwrap();
+            let mut main = dng.subframe_on_root(0);
+            main.raw_image(
+                &raw,
+                CropMode::ActiveArea,
+                ::rawler::dng::DngCompression::Uncompressed,
+                DngPhotometricConversion::Original,
+                &CompressionParams::default(),
+            )
+            .unwrap();
+            main.finalize().unwrap();
+            dng.load_base_tags(&raw).unwrap();
+            dng.root_ifd_mut().remove_tag(DngTag::AsShotNeutral);
+            if let Some(flag) = flash {
+                dng.exif_ifd_mut().add_tag(ExifTag::Flash, flag);
+            }
+            dng.close().unwrap();
+            file.into_inner()
+        };
+
+        // No flash: both decode_source and white_source fall back to
+        // rawler::imgop::balance::auto_white_balance on the samples.
+        let no_flash = build(None);
+        let source = RawSource::new_from_slice(&no_flash);
+        let (frame, _) = decode_source(&source).unwrap();
+        let (white, known) = white_source(&source, true).unwrap();
+        assert!(known);
+        assert_eq!(white.as_shot_coefficients, frame.as_shot_coefficients);
+        let auto_gains = white.as_shot_coefficients.unwrap();
+        assert!(
+            (auto_gains[0] - 1.0).abs() > 0.1 && (auto_gains[2] - 1.0).abs() > 0.1,
+            "expected non-neutral auto WB gains, got {auto_gains:?}"
+        );
+        let (piece_white, piece_known) = white_source(&source, false).unwrap();
+        assert!(!piece_known);
+        assert_eq!(piece_white.as_shot_coefficients, None);
+
+        // Flash fired: both resolve 5500 K instead of auto WB.
+        let with_flash = build(Some(1));
+        let source = RawSource::new_from_slice(&with_flash);
+        let (frame, _) = decode_source(&source).unwrap();
+        let (white, known) = white_source(&source, true).unwrap();
+        assert!(known);
+        assert_eq!(white.as_shot_coefficients, frame.as_shot_coefficients);
+        assert_eq!(
+            white.as_shot_coefficients,
+            crate::color::fallback_flash_gains(&frame.calibrations)
+        );
+        assert_ne!(white.as_shot_coefficients, Some(auto_gains));
+    }
+
     /// A RAF's preview is read through its embedded JPEG's end, by the
     /// offset and the length its header gives; a length that ends
     /// before the EXIF the probe wants, or past the file, or a file
@@ -9851,7 +9942,9 @@ impl CameraWhite {
 }
 
 /// The camera's as-shot white and its calibrations, from rawler's
-/// dummy image as [`stance_path`] reads the crop: what a frame that is
+/// dummy image as [`stance_path`] reads the crop (reading the samples
+/// only when no as-shot white is recorded, so the fallback matches
+/// [`decode_source`]): what a frame that is
 /// not open needs for the kelvin its As shot means, when a preset's or
 /// a Sync's white balance lands on it (the engine's
 /// `preset_fit::as_shot_at`). The
@@ -9879,7 +9972,7 @@ fn white_counted(path: &Path) -> Result<(CameraWhite, u64)> {
         match read_pieces(path, super::sparse::fetch_metadata) {
             Ok(Some((buf, read))) => {
                 let source = buf.source().with_path(path);
-                match guarded(|| None, || white_source(&source)) {
+                match guarded(|| None, || white_source(&source, false)) {
                     Ok((white, true)) => return Ok((white, read)),
                     Ok(_) => log::debug!("{}: no white in its pieces; read on", path.display()),
                     Err(e) => log::debug!("{}: from its pieces: {e}; read on", path.display()),
@@ -9899,18 +9992,55 @@ fn white_whole(path: &Path) -> Result<(CameraWhite, u64)> {
         || half_copy_at(path),
         || {
             let (source, read) = read_whole(path)?;
-            white_source(&source).map(|(white, _)| (white, read))
+            white_source(&source, true).map(|(white, _)| (white, read))
         },
     )
 }
 
+/// Whether the shot's flash fired: EXIF `Flash` bit 0, or Canon CIFF
+/// `CameraSettings[28]` for CRWs (whose decoder does not populate
+/// `exif.flash`).
+fn flash_fired_from(
+    hint: ::rawler::decoders::FormatHint,
+    source: &RawSource,
+    metadata: Option<&RawMetadata>,
+) -> bool {
+    metadata
+        .and_then(|m| m.exif.flash)
+        .is_some_and(|f| f & 1 != 0)
+        || (hint == ::rawler::decoders::FormatHint::CRW && super::ciff::flash_fired(source.buf()))
+}
+
+/// Fallback as-shot gains when a non-monochrome file records none:
+/// 5500 K when the flash fired, else `rawler`'s block-based auto white
+/// balance over the decoded samples.
+fn fallback_white(
+    decoder: &dyn ::rawler::decoders::Decoder,
+    source: &RawSource,
+    params: &RawDecodeParams,
+    calibrations: &[crate::raw::Calibration],
+) -> Result<Option<[f64; 3]>> {
+    let metadata = metadata_of(decoder, source, params).ok();
+    if flash_fired_from(decoder.format_hint(), source, metadata.as_ref()) {
+        return Ok(crate::color::fallback_flash_gains(calibrations));
+    }
+    let mut image = raw_image_of(decoder, source, params, false).map_err(decoder_error)?;
+    with_camera_balance(decoder.format_hint(), &mut image, source.buf());
+    Ok(::rawler::imgop::balance::auto_white_balance(&image, 3).and_then(as_shot))
+}
+
 /// The white one source gives, and whether it gave one: not when the
-/// as-shot white is missing, nor when the camera balanced the samples by
-/// gains that will not read.
-fn white_source(source: &RawSource) -> Result<(CameraWhite, bool)> {
+/// camera balanced the samples by gains that will not read, nor when a
+/// fallback cannot be determined. When `whole` is true and no as-shot
+/// white is recorded, falls back to 5500 K on flash or reads the samples
+/// for `rawler::imgop::balance::auto_white_balance`, matching
+/// [`decode_source`]. On a piece buffer (`whole` is false), a missing
+/// recorded white returns `known = false` so [`white_counted`] reads the
+/// whole file.
+fn white_source(source: &RawSource, whole: bool) -> Result<(CameraWhite, bool)> {
     let decoder = decoder_of(source).map_err(decoder_error)?;
-    let mut image = raw_image_of(decoder.as_ref(), source, &RawDecodeParams::default(), true)
-        .map_err(decoder_error)?;
+    let params = RawDecodeParams::default();
+    let mut image = raw_image_of(decoder.as_ref(), source, &params, true).map_err(decoder_error)?;
     with_camera_balance(decoder.format_hint(), &mut image, source.buf());
     let known = !balanced_by_camera(decoder.format_hint(), &image);
     let mut calibrations = calibrations_of(&image);
@@ -9920,16 +10050,14 @@ fn white_source(source: &RawSource) -> Result<(CameraWhite, bool)> {
     );
     let as_shot_coefficients = if is_monochrome(&image) {
         as_shot_of(&image)
+    } else if let Some(gains) =
+        white_xy_gains(decoder.as_ref(), source, &calibrations).or(as_shot(image.wb_coeffs))
+    {
+        Some(gains)
+    } else if whole {
+        fallback_white(decoder.as_ref(), source, &params, &calibrations)?
     } else {
-        white_xy_gains(decoder.as_ref(), source, &calibrations)
-            .or(as_shot(image.wb_coeffs))
-            .or_else(|| {
-                let flash_fired = decoder.format_hint() == ::rawler::decoders::FormatHint::CRW
-                    && super::ciff::flash_fired(source.buf());
-                flash_fired
-                    .then(|| crate::color::fallback_flash_gains(&calibrations))
-                    .flatten()
-            })
+        None
     };
     let white = CameraWhite {
         as_shot_coefficients,
