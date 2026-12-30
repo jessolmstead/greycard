@@ -268,6 +268,12 @@ msgstr "스택 비교"
 msgid "Stack bursts"
 msgstr "연사 스택"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "연사 스택"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -1597,6 +1603,18 @@ msgstr "늘이기"
 msgid "Shear"
 msgstr "기울이기"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "사용자 지정 종횡비"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "모두 재설정"
@@ -1781,6 +1799,13 @@ msgstr "긴 변"
 msgid "Full"
 msgstr "전체 크기"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "{} 확대"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "픽셀"
@@ -1897,6 +1922,13 @@ msgstr "변경된 경우 덮어쓰기"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "건너뛰기"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "파일 관리자에서 보기"
 
 # draft
 #. Export sheet: a heading over a group of rows
@@ -2310,6 +2342,30 @@ msgstr "초점 표시"
 msgid "Pick focus"
 msgstr "초점 선택"
 
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
@@ -2326,6 +2382,14 @@ msgstr "필름 종류"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "인화지"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "형식"
 
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
@@ -5293,6 +5357,13 @@ msgstr[0] ""
 msgid "{format}, quality {quality}"
 msgstr "{format}, 품질 {quality}"
 
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "{} 확대"
+
 # draft
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{n} px"
@@ -7738,15 +7809,15 @@ msgid "{n} raw has no fixed picture style and is not grouped."
 msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "RAW {n}장은 고정된 픽처 스타일이 없어 그룹에 넣지 않았습니다."
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "'{new}' 룩이 이미 있습니다."
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "다른 그룹의 이름이 이미 '{new}'입니다."
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "'{new}' 룩이 이미 있습니다."
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -8597,6 +8668,8 @@ msgstr "폴더로 내보내기"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder}이(가) 없습니다"
 
@@ -8841,6 +8914,12 @@ msgstr "대기열이 실행 중입니다. 먼저 중지하십시오"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "내보내기 대기열을 비웠습니다({sets})"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "{}을(를) 표시할 수 없습니다: {e}"
 
 #. METADATA section, EXIF: the flash went off
 #: crates/greycard-ui/src/panel/fields.rs
@@ -9968,6 +10047,7 @@ msgstr "중지됨: 미리 보기 캐시가 가득 찼습니다"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "중지됨"
 
@@ -10315,10 +10395,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "이제 룩 폴더에 {old} 파일이 없습니다. 이름을 바꾸지 않았습니다"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "이미 이름이 {old}입니다"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old}의 이름을 바꾸지 않았습니다: {why}"
 
@@ -10334,6 +10410,10 @@ msgstr "{old}의 이름을 바꾸지 않았습니다: {why}; 아무것도 바뀌
 msgid "renaming {old} to {new}..."
 msgstr "{old}의 이름을 {new}(으)로 바꾸는 중..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "이름 바꾸는 중: 편집을 읽고 쓰는 중..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10346,8 +10426,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "이름을 바꾸지 않았습니다: 폴더의 편집을 아직 읽는 중이었습니다"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "이름 바꾸는 중: 편집을 읽고 쓰는 중..."
+msgid "{old} is its name already"
+msgstr "이미 이름이 {old}입니다"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -10437,10 +10517,6 @@ msgstr[0] "조정은 최대 {n}개"
 msgid "nothing placed"
 msgstr "배치된 것이 없습니다"
 
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "{}을(를) 표시할 수 없습니다: {e}"
-
 # draft
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"
@@ -10493,6 +10569,7 @@ msgid "merging: writing the file"
 msgstr "병합 중: 파일 쓰는 중"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "병합하지 않았습니다: {why}"
@@ -10510,6 +10587,37 @@ msgstr[0] "사진 {n}장을 {name}(으)로 병합했습니다"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}; {why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "선택한 사진에 붙여넣기"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+# draft
+#. Jobs list: one merge for each bracket, one after another
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "사진 {n}장을 HDR로 병합"
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "프리셋 {n}개 중 {done}개를 가져왔습니다"
 
 #: crates/greycard-ui/src/panel/missing.rs
 #, fuzzy

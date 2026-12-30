@@ -67,6 +67,17 @@ pub(crate) struct Left {
     tiles: Vec<(usize, crate::versions::Key)>,
 }
 
+impl Left {
+    /// Its stack by the id it was put back under.
+    pub(crate) fn renamed(&mut self, ids: &std::collections::HashMap<String, String>) {
+        if let Some(id) = &mut self.stack_of
+            && let Some(new) = ids.get(id)
+        {
+            *id = new.clone();
+        }
+    }
+}
+
 /// Shift as it was when a zoom's glide began (`Cull::glide_shift`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GlideShift {
@@ -2948,7 +2959,7 @@ fn tile_view(
         blocks: how.blocks,
         center: (center.0 * scale, center.1 * scale),
         on_grid: true,
-        matrix: geometry.matrix(),
+        matrix: geometry.matrix(tw, th),
         plane: geometry.plane_size(tw, th),
         frame_origin: frame.origin,
         frame_size: frame.size,
@@ -4477,7 +4488,8 @@ pub(crate) fn ask_scope(st: &mut State, app: &App, c: usize) {
         flip,
         ..Geometry::default()
     }
-    .matrix();
+    // Turns alone, which are the same on a source of any size.
+    .matrix(1.0, 1.0);
     let scope = st.develop.scope;
     let Some(cull) = st.culling.cull.as_mut() else {
         return;
