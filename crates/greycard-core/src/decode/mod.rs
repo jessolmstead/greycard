@@ -1453,6 +1453,11 @@ mod tests {
             );
             let gains = frame.as_shot_coefficients.expect("as-shot white");
             assert!(gains.iter().all(|g| g.is_finite() && *g > 0.0), "{gains:?}");
+            let camera_white = super::white_path(path).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(
+                camera_white.as_shot_coefficients, frame.as_shot_coefficients,
+                "{name}"
+            );
             assert!(!frame.calibrations.is_empty(), "{name}");
             let preview = super::preview_path(path).unwrap_or_else(|e| panic!("{name}: {e}"));
             let (probe, ..) = super::index_read_path(path).unwrap_or_else(|e| panic!("{e}"));

@@ -69,10 +69,14 @@ expose `exif.flash`. `decode::ciff::flash_fired` reads Canon's
 `CameraSettings` (`0x102d`, `SHORT`) index `28` (`FlashActivity`: `0`
 did not fire, nonzero and not `u16::MAX` fired) with a depth limit of
 10, a visited-heap set, and a byte budget matching `rawler`'s CIFF
-parser. In `decode_source`, EXIF `Flash` bit `0` is checked first and
-`ciff::flash_fired` is checked for CRWs. In `white_source` (dummy
-decode, no samples), only the 5500 K flash fallback can run; non-flash
-frames without recorded WB stay `None`.
+parser. In both `decode_source` and `white_source`, EXIF `Flash` bit
+`0` is checked first and `ciff::flash_fired` is checked for CRWs. When
+no as-shot white is recorded on a whole-file read, `white_source`
+shares the same fallback as `decode_source`: 5500 K when flash fired,
+or reading the samples for `rawler::imgop::balance::auto_white_balance`
+otherwise. Piece-buffer reads return `known = false` so
+`white_counted` reads the whole file instead of guessing from partial
+data.
 
 When `rawler` adds EXIF parsing to its CRW decoder, `decode::ciff` can
 be removed.
@@ -90,4 +94,8 @@ non-CIFF and empty inputs, self-referencing sub-heaps, truncated tags,
 and wrong tag types. `color::tests::fallback_flash_gains_resolves_to_5500k`
 verifies the 5500 K flash round-trip and missing-calibration `None`.
 `decode::tests::the_samples_crws_decode` decoded all 24 real G3 and G5
-CRW samples with finite, positive gains.
+CRW samples with finite, positive gains and confirmed `white_path`
+agrees with `decode_path` on every file.
+`decode::rawler_backend::tests::white_source_agrees_with_decode_source_without_as_shot_wb`
+covers synthetic DNGs without `AsShotNeutral` (no flash, flash fired,
+and piece-buffer fallback).
