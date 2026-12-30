@@ -4677,12 +4677,7 @@ export component App inherits Window {
     /// Public so the Rust side asks the same question before it puts
     /// a sheet up of its own accord.
     public pure function sheet-open() -> bool {
-        return root.export-open || root.fetch-open || root.preset-open || root.rejects-open
-            || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
-            || root.time-shift-open || root.geotag-open
-            || root.settings-open || root.sync-open || root.import-open || root.match-open
-            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.folder-sheet-open || root.preset-report-open
-            || root.lr-open || root.rt-open || root.keys-open;
+        return root.sheets-up > 0;
     }
 
     /// Whether the picture is what the window shows: Library's Loupe
