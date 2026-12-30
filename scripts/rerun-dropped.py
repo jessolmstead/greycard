@@ -122,7 +122,14 @@ def sweep(repo, dry_run):
         for job in dropped:
             print(f"{'would start' if dry_run else 'starting'} again: {job['name']}, {where}")
             if not dry_run:
-                gh(f"repos/{repo}/actions/jobs/{job['id']}/rerun", "-X", "POST")
+                # A run already going again, from the job before this
+                # one, may refuse the request: say so and go on. The
+                # next sweep takes what is still dropped.
+                try:
+                    gh(f"repos/{repo}/actions/jobs/{job['id']}/rerun", "-X", "POST")
+                except RuntimeError as refused:
+                    print(f"refused, left for the next sweep: {job['name']}: {refused}")
+                    continue
             started += 1
     print(f"{len(runs)} runs in {HOURS} hours, {started} jobs {'to start' if dry_run else 'started'} again")
 
