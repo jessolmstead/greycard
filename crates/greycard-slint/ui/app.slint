@@ -433,6 +433,9 @@ export component App inherits Window {
     callback stack-compare();
     /// Stack bursts: each burst of the folders listed made a stack.
     callback stack-bursts();
+    /// Stack brackets: each exposure bracket of the frames selected, or
+    /// of the folders listed, made a stack.
+    callback stack-brackets();
     /// Merge to HDR: the frames chosen merged into one linear DNG.
     callback merge-hdr();
     /// Merge to Panorama: the frames chosen stitched into one.
@@ -2224,6 +2227,7 @@ export component App inherits Window {
     in-out property <float> film-halation: 1;
     in-out property <float> film-grain: 1;
     in-out property <string> film-filter: "none";
+    in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
     // Which sections are folded away; kept between runs.
@@ -2775,6 +2779,13 @@ export component App inherits Window {
     in-out property <float> geo-stretch: 0;
     in-out property <float> geo-shear: 0;
     in-out property <float> geo-strength: 100;
+    // An anamorphic lens's squeeze undone (`Geometry.desqueeze`), and
+    // the row's words for it, which the Rust side keeps.
+    in-out property <float> geo-desqueeze: 1;
+    in-out property <string> desqueeze-name: "Off";
+    in-out property <string> desqueeze-custom;
+    callback desqueeze-picked();
+    callback desqueeze-typed();
     in-out property <int> geo-turns: 0;
     in-out property <bool> geo-flip: false;
     callback geometry-turned(int);
@@ -3643,6 +3654,12 @@ export component App inherits Window {
     /// until Close when a frame failed or it was stopped.
     in-out property <bool> export-ended: false;
     in property <bool> export-ended-held: false;
+    /// The export that is over wrote something, which the card's folder
+    /// button shows in the file manager; and whether it is shown with
+    /// no press, the Export menu's switch.
+    in property <bool> export-reveals: false;
+    in-out property <bool> export-reveal-done: false;
+    callback export-reveal();
     /// A set running, or a queue's run between its sets: Escape and
     /// the card's Stop both end it.
     out property <bool> export-under-way: root.export-running || root.export-queue-busy;
@@ -5207,6 +5224,7 @@ export component App inherits Window {
         else if (what == "stack-remove") { root.stack-remove(); }
         else if (what == "stack-compare") { root.stack-compare(); }
         else if (what == "stack-bursts") { root.stack-bursts(); }
+        else if (what == "stack-brackets") { root.stack-brackets(); }
         else if (what == "version-from-original") { root.version-new-asked(true, true); }
         else if (what == "delete") { root.delete-asked("selection"); }
         else if (what == "queue-remove") { root.queue-menu-remove(); }
@@ -5427,6 +5445,10 @@ export component App inherits Window {
                 MenuItem {
                     title: @tr("Stack bursts");
                     activated => { root.menu-picked("stack-bursts"); }
+                }
+                MenuItem {
+                    title: @tr("Stack brackets");
+                    activated => { root.menu-picked("stack-brackets"); }
                 }
             }
             MenuItem {
@@ -8288,6 +8310,10 @@ export component App inherits Window {
                                     geo-stretch <=> root.geo-stretch;
                                     geo-shear <=> root.geo-shear;
                                     geo-strength <=> root.geo-strength;
+                                    desqueeze-name <=> root.desqueeze-name;
+                                    desqueeze-custom <=> root.desqueeze-custom;
+                                    desqueeze-picked => { root.desqueeze-picked(); }
+                                    desqueeze-typed => { root.desqueeze-typed(); }
                                     perspective-moving <=> root.perspective-moving;
                                     geometry-settled => { root.geometry-settled(); }
                                     crop-toggled => { root.crop-toggled(); }
@@ -8430,6 +8456,7 @@ export component App inherits Window {
                                     film-halation <=> root.film-halation;
                                     film-grain <=> root.film-grain;
                                     film-filter <=> root.film-filter;
+                                    film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;
@@ -9593,6 +9620,11 @@ export component App inherits Window {
             action: root.export-under-way ? (root.export-stopping ? @tr("Stopping...") : @tr("Stop"))
                 : @tr("Close");
             action-enabled: !root.export-under-way || !root.export-stopping;
+            // An outcome with nothing wrong in it goes by itself.
+            leaves: root.export-ended && !root.export-ended-held && !root.export-under-way;
+            rested => { root.export-ended = false; }
+            reveals: !root.export-under-way && root.export-reveals;
+            reveal-pressed => { root.export-reveal(); if (!root.sheet-open()) { keys.focus(); } }
             action-pressed => {
                 if (root.export-under-way) { root.export-stop(); } else { root.export-ended = false; }
                 if (!root.sheet-open()) { keys.focus(); }
@@ -9835,12 +9867,6 @@ export component App inherits Window {
                 clicked => { root.gpu-again(); keys.focus(); }
             }
         }
-    }
-    // An outcome with nothing wrong in it goes by itself.
-    Timer {
-        interval: 5s;
-        running: root.export-ended && !root.export-ended-held && !root.export-under-way;
-        triggered => { root.export-ended = false; }
     }
 
     // Under every sheet, over everything else: a wheel or a touchpad's
@@ -10348,6 +10374,7 @@ export component App inherits Window {
         export-profile-choose => { root.export-profile-choose(); }
         export-embed <=> root.export-embed;
         export-embed-forced: root.export-embed-forced;
+        export-reveal-done <=> root.export-reveal-done;
         export-sharpen <=> root.export-sharpen;
         export-on-exists <=> root.export-on-exists;
         export-subfolder <=> root.export-subfolder;
@@ -10774,6 +10801,7 @@ export component App inherits Window {
         stack-remove => { root.stack-remove(); root.menu-done(); }
         stack-compare => { root.stack-compare(); root.menu-done(); }
         stack-bursts => { root.stack-bursts(); root.menu-done(); }
+        stack-brackets => { root.stack-brackets(); root.menu-done(); }
         merge-hdr => { root.merge-hdr(); root.menu-done(); }
         merge-pano => { root.merge-pano(); root.menu-done(); }
         merge-focus => { root.merge-focus(); root.menu-done(); }

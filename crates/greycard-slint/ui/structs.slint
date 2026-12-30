@@ -752,6 +752,8 @@ export struct JobRow {
     waiting: bool,
     /// Ended failed: it stays until its × takes it off.
     can-dismiss: bool,
+    /// The frames that did not go and why, a line each.
+    failures: string,
 }
 
 /// One set of the export queue as the export sheet lists it: the
