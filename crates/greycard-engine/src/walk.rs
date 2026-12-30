@@ -78,9 +78,9 @@ pub enum Place {
     Gpu,
 }
 
-/// Whether a base walked at `places` ran any of its in-memory device
-/// stages ([`Stage::in_memory_on_device`]: the CA, the demosaic, the
-/// profiled denoise, the lens) on the device, which a base keeps
+/// Whether a base walked at `places` ran any of its in-memory device stages (the CA, the demosaic,
+/// the profiled denoise, the lens, and the defringe: [`Stage::in_memory_on_device`] less the lens
+/// blur and the film, which stand past the base) on the device, which a base keeps
 /// (`FrameKept::on_gpu`) for the samples' log and the tests to say.
 pub fn base_on_device(steps: &Steps, places: &[Place]) -> bool {
     steps.steps.iter().zip(places).any(|(s, p)| {
@@ -91,19 +91,15 @@ pub fn base_on_device(steps: &Steps, places: &[Place]) -> bool {
     })
 }
 
-/// Where each step of `steps` runs for `purpose`, with a device `lent`
-/// or not. Every walk with a device runs there the stages that work a
-/// picture in memory and hand it back (the CA, the demosaic, the
-/// profiled denoise, the lens, and the defringe:
-/// [`Stage::in_memory_on_device`]): the viewport, the prefetch,
-/// and the export, so a base one makes is the base the others would,
-/// and the editor's export and the command line's are one picture on
-/// one machine. The viewport and the export also run there the Detail
-/// section, the dehaze, and the sharpen ([`Stage::device`]): the
-/// viewport's run ends at its half-float texture and its shader, the
-/// export's in full floats read back for the CPU's finish. The reduced
-/// pictures, the models' pictures, and a merge's frames are all the
-/// CPU's.
+/// Where each step of `steps` runs for `purpose`, with a device `lent` or not. Every walk with a
+/// device runs there the stages that work a picture in memory and hand it back (the CA, the
+/// demosaic, the profiled denoise, the lens, the defringe, the lens blur, and the film:
+/// [`Stage::in_memory_on_device`]): the viewport, the prefetch, and the export, so a base one makes
+/// is the base the others would, and the editor's export and the command line's are one picture on
+/// one machine. The viewport and the export also run there the Detail section, the dehaze, the
+/// effects, and the sharpen ([`Stage::device`]): the viewport's run ends at its half-float texture
+/// and its shader, the export's in full floats read back for the CPU's finish. The reduced
+/// pictures, the models' pictures, and a merge's frames are all the CPU's.
 pub fn plan(steps: &Steps, purpose: &Purpose, lent: bool) -> Vec<Place> {
     let shader = lent
         && matches!(
