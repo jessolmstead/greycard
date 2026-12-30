@@ -266,6 +266,12 @@ msgstr "比較堆疊"
 msgid "Stack bursts"
 msgstr "堆疊連拍"
 
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Stack bursts"
+msgid "Stack brackets"
+msgstr "堆疊連拍"
+
 #. Menu bar: Edit
 #: crates/greycard-slint/ui/app.slint
 msgid "New version"
@@ -446,8 +452,24 @@ msgstr "新增遮色片"
 msgid "Merge"
 msgstr "合併"
 
+# draft
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge {n} frame to HDR"
+#| msgid_plural "Merge {n} frames to HDR"
+msgid "Merge {n} bracket to HDR"
+msgid_plural "Merge {n} brackets to HDR"
+msgstr[0] "將 {n} 張相片合併為 HDR"
+
 #: crates/greycard-slint/ui/app.slint
 msgid "Merge to HDR"
+msgstr "合併為 HDR"
+
+#. Menu bar: Frame, all the frames of several brackets merged into one picture
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "Merge to HDR"
+msgid "Merge to one HDR"
 msgstr "合併為 HDR"
 
 # draft
@@ -1589,6 +1611,18 @@ msgstr "延展"
 msgid "Shear"
 msgstr "傾斜"
 
+#. Perspective section: undoes the squeeze of an anamorphic lens
+#: crates/greycard-slint/ui/panel/crop.slint
+msgid "Desqueeze"
+msgstr ""
+
+#. Perspective section: the box for a squeeze not in the list
+#: crates/greycard-slint/ui/panel/crop.slint
+#, fuzzy
+#| msgid "Custom aspect"
+msgid "Custom desqueeze"
+msgstr "自訂長寬比"
+
 #: crates/greycard-slint/ui/panel/crop.slint
 msgid "Reset all"
 msgstr "全部重設"
@@ -1773,6 +1807,13 @@ msgstr "長邊"
 msgid "Full"
 msgstr "全尺寸"
 
+#. Export menu: makes the export larger than the picture
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarge"
+msgstr "放大{}色輪"
+
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Pixels"
 msgstr "像素"
@@ -1857,18 +1898,14 @@ msgstr "子資料夾"
 msgid "None: directly to output folder"
 msgstr "無：直接放入輸出資料夾"
 
-#: crates/greycard-slint/ui/panel/deliver.slint
-msgid "Saved in {} in the Output folder."
-msgstr ""
-
-#: crates/greycard-slint/ui/panel/deliver.slint
-msgid "Saved in {} beside each original."
-msgstr "儲存在每張原始相片旁的 {} 中。"
-
 # draft
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Saved in {} in the Output folder."
 msgstr "儲存在輸出資料夾的 {} 中。"
+
+#: crates/greycard-slint/ui/panel/deliver.slint
+msgid "Saved in {} beside each original."
+msgstr "儲存在每張原始相片旁的 {} 中。"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "If it exists"
@@ -1894,6 +1931,13 @@ msgstr "有變更時覆寫"
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Skip"
 msgstr "跳過"
+
+#. Export menu: a switch that shows a finished export's files
+#: crates/greycard-slint/ui/panel/deliver.slint
+#, fuzzy
+#| msgid "Reveal in file manager"
+msgid "Reveal in file manager when done"
+msgstr "在檔案管理員中顯示"
 
 # draft
 #. Export sheet: a heading over a group of rows
@@ -1979,18 +2023,9 @@ msgid "Output folder"
 msgstr "輸出資料夾"
 
 # draft
-#. Export menu: destination next to each original
 #: crates/greycard-slint/ui/panel/deliver.slint
-#: crates/greycard-ui/src/export_menu.rs
-#: crates/greycard-ui/src/export_queue.rs
 msgid "Beside each original"
 msgstr "位於每張原始相片旁"
-
-#: crates/greycard-slint/ui/panel/deliver.slint
-#, fuzzy
-#| msgid " beside each original"
-msgid "Beside each original"
-msgstr "，位於每張原始相片旁"
 
 #: crates/greycard-slint/ui/panel/deliver.slint
 msgid "Add to queue"
@@ -2315,6 +2350,30 @@ msgstr "顯示對焦範圍"
 msgid "Pick focus"
 msgstr "取樣對焦點"
 
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "35 mm"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 6)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 7)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "120 (6 × 9)"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "4 × 5"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "8 × 10"
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "FILM"
@@ -2331,6 +2390,14 @@ msgstr "底片型號"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Paper"
 msgstr "相紙"
+
+#. Film: the size of film the picture is taken as, 35 mm to 8 × 10 inches
+#: crates/greycard-slint/ui/panel/edit.slint
+#, fuzzy
+#| msgid "Format"
+msgctxt "film size"
+msgid "Format"
+msgstr "格式"
 
 # draft
 #: crates/greycard-slint/ui/panel/edit.slint
@@ -4270,6 +4337,10 @@ msgid "CULLING"
 msgstr "挑片"
 
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Clear a rating by pressing its key again"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
 msgid "SIDECARS"
 msgstr "附屬檔案"
 
@@ -5274,6 +5345,13 @@ msgstr[0] "；{n} 張相機 JPEG 在其 RAW 檔案刪除時留在原處（{name}
 msgid "{format}, quality {quality}"
 msgstr "{format}，品質 {quality}"
 
+#. Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+#: crates/greycard-ui/src/export_menu.rs
+#, fuzzy
+#| msgid "Enlarge {}"
+msgid "Enlarged {}"
+msgstr "放大{}色輪"
+
 # draft
 #: crates/greycard-ui/src/export_menu.rs
 msgid "{n} px"
@@ -5286,12 +5364,6 @@ msgid "{}, next to each original"
 msgstr "{}，位於每張原始相片旁"
 
 # draft
-#. Export menu: subfolder destination inside the folder chosen
-#: crates/greycard-ui/src/export_menu.rs
-msgid "{}, in the Output folder"
-msgstr "{}，在輸出資料夾中"
-
-# draft
 #. Export menu: original/unresized output
 #: crates/greycard-ui/src/export_menu.rs
 msgid "Full size"
@@ -5300,10 +5372,8 @@ msgstr "全尺寸"
 # draft
 #. Export menu: subfolder destination inside the folder chosen
 #: crates/greycard-ui/src/export_menu.rs
-#, fuzzy
-#| msgid "Output folder"
 msgid "{}, in the Output folder"
-msgstr "輸出資料夾"
+msgstr "{}，在輸出資料夾中"
 
 # draft
 #: crates/greycard-ui/src/export_queue.rs
@@ -7665,15 +7735,15 @@ msgid "{n} raw has no fixed picture style and is not grouped."
 msgid_plural "{n} raws have no fixed picture style and are not grouped."
 msgstr[0] "{n} 張 RAW 沒有固定的相片風格，未分入群組。"
 
-#: crates/greycard-ui/src/panel/camera_match.rs
-#: crates/greycard-ui/src/panel/look_rename.rs
-msgid "There is a look called \"{new}\" already."
-msgstr "已有名為「{new}」的風格。"
-
 # draft
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "Another group is already named \"{new}\"."
 msgstr "已有另一個群組名為「{new}」。"
+
+#: crates/greycard-ui/src/panel/camera_match.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "There is a look called \"{new}\" already."
+msgstr "已有名為「{new}」的風格。"
 
 #: crates/greycard-ui/src/panel/camera_match.rs
 msgid "No library yet: this folder only."
@@ -7809,7 +7879,9 @@ msgid "{}, under {}"
 msgstr "{}，位於 {} 下"
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename the collection"
+#, fuzzy
+#| msgid "Rename the collection"
+msgid "Rename collection"
 msgstr "重新命名收藏集"
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -8483,6 +8555,8 @@ msgstr "匯出到資料夾"
 
 #: crates/greycard-ui/src/panel/deliver.rs
 #: crates/greycard-ui/src/panel/export_queue.rs
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
 msgid "{folder} is not there"
 msgstr "{folder} 不存在"
 
@@ -8725,6 +8799,12 @@ msgstr "佇列正在執行；請先停止"
 #: crates/greycard-ui/src/panel/export_queue.rs
 msgid "export queue cleared ({sets})"
 msgstr "已清空匯出佇列（{sets}）"
+
+#: crates/greycard-ui/src/panel/export_reveal.rs
+#: crates/greycard-ui/src/panel/export_reveal/tests.rs
+#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
+msgid "could not show {}: {e}"
+msgstr "無法顯示 {}：{e}"
 
 # draft
 #. METADATA section, EXIF: the flash went off
@@ -9833,6 +9913,7 @@ msgstr "已停止：預覽快取已滿"
 
 # draft
 #: crates/greycard-ui/src/panel/local_previews.rs
+#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "stopped"
 msgstr "已停止"
 
@@ -10097,7 +10178,9 @@ msgid "{} is a link; rename the look in its folder by hand"
 msgstr "{} 是連結；請在其資料夾中手動重新命名該風格"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Rename the look {shown}"
+#, fuzzy
+#| msgid "Rename the look {shown}"
+msgid "Rename look {shown}"
 msgstr "重新命名風格 {shown}"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
@@ -10164,10 +10247,6 @@ msgid "{old} has no file in the look folder now; nothing was renamed"
 msgstr "風格資料夾中現在沒有 {old} 的檔案；未重新命名任何內容"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "{old} is its name already"
-msgstr "{old} 已經是它的名稱"
-
-#: crates/greycard-ui/src/panel/look_rename.rs
 msgid "{old} was not renamed: {why}"
 msgstr "{old} 未重新命名：{why}"
 
@@ -10183,6 +10262,10 @@ msgstr "{old} 未重新命名：{why}；未做任何變更"
 msgid "renaming {old} to {new}..."
 msgstr "正在將 {old} 重新命名為 {new}..."
 
+#: crates/greycard-ui/src/panel/look_rename.rs
+msgid "Renaming: the edits are being read and written..."
+msgstr "正在重新命名：正在讀取和寫入編輯..."
+
 # draft
 #: crates/greycard-ui/src/panel/look_rename.rs
 msgid "not renamed: a capture, an export, or a timing run never renames"
@@ -10193,8 +10276,8 @@ msgid "not renamed: the folder's edits were still being read"
 msgstr "未重新命名：仍在讀取資料夾的編輯"
 
 #: crates/greycard-ui/src/panel/look_rename.rs
-msgid "Renaming: the edits are being read and written..."
-msgstr "正在重新命名：正在讀取和寫入編輯..."
+msgid "{old} is its name already"
+msgstr "{old} 已經是它的名稱"
 
 #: crates/greycard-ui/src/panel/mask.rs
 msgid "Adjustment {n}"
@@ -10278,10 +10361,6 @@ msgstr[0] "最多 {n} 個調整"
 msgid "nothing placed"
 msgstr "未放置任何內容"
 
-#: crates/greycard-ui/src/panel/menu.rs crates/greycard-ui/src/tree.rs
-msgid "could not show {}: {e}"
-msgstr "無法顯示 {}：{e}"
-
 # draft
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "select two frames or more to merge"
@@ -10334,6 +10413,7 @@ msgid "merging: writing the file"
 msgstr "正在合併：寫入檔案"
 
 #: crates/greycard-ui/src/panel/merge.rs
+#: crates/greycard-ui/src/panel/merge/brackets.rs
 #: crates/greycard-ui/src/panel/merge/tests.rs
 msgid "not merged: {why}"
 msgstr "未合併：{why}"
@@ -10351,6 +10431,27 @@ msgstr[0] "已將 {n} 張相片合併為 {name}"
 #: crates/greycard-ui/src/panel/merge.rs
 msgid "{line}; {why}"
 msgstr "{line}；{why}"
+
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Paste them onto the selected frames"
+msgid "not merged: no bracket to merge among the selected frames"
+msgstr "將設定貼至所選相片"
+
+#. Merge to HDR over many frames: the brackets found, and the frames of none
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+msgid "{n} bracket to merge; {skipped} of the selected frames skipped"
+msgid_plural "{n} brackets to merge; {skipped} of the selected frames skipped"
+msgstr[0] ""
+
+#. Jobs list: a run of HDR merges at its end, finished or stopped
+#: crates/greycard-ui/src/panel/merge/brackets.rs
+#, fuzzy
+#| msgid "Imported {done} of {n} preset"
+#| msgid_plural "Imported {done} of {n} presets"
+msgid "merged {made} of {n} bracket"
+msgid_plural "merged {made} of {n} brackets"
+msgstr[0] "已匯入 {n} 個預設集中的 {done} 個"
 
 # draft
 #: crates/greycard-ui/src/panel/missing.rs
@@ -10883,6 +10984,19 @@ msgstr "正在移動附屬檔案..."
 #: crates/greycard-ui/src/panel/prefs.rs
 msgid "The sidecars could not be moved; see the log."
 msgstr "無法移動附屬檔案；見記錄檔。"
+
+# draft
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Another group is already named \"{new}\"."
+msgid "Another preset is already named \"{name}\"."
+msgstr "已有另一個群組名為「{new}」。"
+
+#: crates/greycard-ui/src/panel/preset_list.rs
+#, fuzzy
+#| msgid "Save preset"
+msgid "Rename preset"
+msgstr "儲存預設集"
 
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "a group needs a name"
@@ -11498,8 +11612,10 @@ msgid "Name the new version"
 msgstr "為新版本命名"
 
 #: crates/greycard-ui/src/panel/versions.rs
-msgid "Rename the version"
-msgstr "重新命名版本"
+#, fuzzy
+#| msgid "Rename version..."
+msgid "Rename version"
+msgstr "重新命名版本..."
 
 # draft
 #: crates/greycard-ui/src/panel/versions.rs
@@ -11672,25 +11788,9 @@ msgstr "取樣時底片已關閉；按一下中性色的部分；按 Esc 結束"
 # draft
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid ""
-"defringe and Film are off while picking; zoom to 1:1 and click a fringe; "
-"Esc to finish"
-msgstr "取樣時去除色邊和底片已關閉；縮放到 1:1 並按一下色邊；按 Esc 結束"
-
-#: crates/greycard-ui/src/panel/viewport.rs
-#, fuzzy
-#| msgid "click something neutral; Esc to finish"
-msgid "Film is off while picking; click something neutral; Esc to finish"
-msgstr "按一下中性色的部分；按 Esc 結束"
-
-#: crates/greycard-ui/src/panel/viewport.rs
-#, fuzzy
-#| msgid ""
-#| "defringe is off while picking; zoom to 1:1 and click a fringe; Esc to "
-#| "finish"
-msgid ""
 "defringe and Film are off while picking; zoom to 1:1 and click a fringe; Esc "
 "to finish"
-msgstr "取樣時去除色邊已關閉；縮放到 1:1 並按一下色邊；按 Esc 結束"
+msgstr "取樣時去除色邊和底片已關閉；縮放到 1:1 並按一下色邊；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
 msgid "click something neutral; Esc to finish"
@@ -12744,6 +12844,9 @@ msgstr "正在檢查..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
+
+#~ msgid "Rename the version"
+#~ msgstr "重新命名版本"
 
 # draft
 #~ msgid "{name} pinned on the left"
