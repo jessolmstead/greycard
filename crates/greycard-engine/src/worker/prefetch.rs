@@ -1513,9 +1513,9 @@ pub(super) fn note(line: String) {
 pub(super) fn tap(line: &str) {
     #[cfg(test)]
     {
-        let watched = WATCHED.lock().expect("the tap");
+        let watched = crate::lock_recover(&WATCHED);
         if watched.iter().any(|w| line.contains(w.as_str())) {
-            TAP.lock().expect("the tap").push(line.to_string());
+            crate::lock_recover(&TAP).push(line.to_string());
         }
     }
     #[cfg(not(test))]
@@ -1530,7 +1530,7 @@ static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Keep the lines that name `name` from now on, for [`said`].
 #[cfg(test)]
 pub(super) fn watch(name: &str) {
-    WATCHED.lock().expect("the tap").push(name.to_string());
+    crate::lock_recover(&WATCHED).push(name.to_string());
 }
 
 /// What a test has a prefetch of a file do at one of its checks between
@@ -1554,10 +1554,7 @@ static CHECKS: Mutex<Vec<(PathBuf, AtCheck)>> = Mutex::new(Vec::new());
 /// `what`, once.
 #[cfg(test)]
 pub(super) fn at_next_check(path: &Path, what: AtCheck) {
-    CHECKS
-        .lock()
-        .expect("the checks")
-        .push((path.to_path_buf(), what));
+    crate::lock_recover(&CHECKS).push((path.to_path_buf(), what));
 }
 
 /// A check between stages, as a test asked for it ([`at_next_check`]).
@@ -1565,7 +1562,7 @@ fn at_check(path: &Path, stage: &'static str) {
     #[cfg(test)]
     {
         let what = {
-            let mut checks = CHECKS.lock().expect("the checks");
+            let mut checks = crate::lock_recover(&CHECKS);
             checks
                 .iter()
                 .position(|(p, _)| p == path)
@@ -1588,8 +1585,7 @@ fn at_check(path: &Path, stage: &'static str) {
 /// watches.
 #[cfg(test)]
 pub(super) fn said(name: &str) -> Vec<String> {
-    TAP.lock()
-        .expect("the tap")
+    crate::lock_recover(&TAP)
         .iter()
         .filter(|l| l.contains(name))
         .cloned()

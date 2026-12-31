@@ -63,7 +63,7 @@ impl<T: Send + 'static> LetGo<T> {
     pub(super) fn give(&self, gone: T) {
         #[cfg(test)]
         if let Some(kept) = &self.kept {
-            kept.lock().expect("kept by a test").push(gone);
+            crate::lock_recover(kept).push(gone);
             return;
         }
         if let Some(to) = &self.to {

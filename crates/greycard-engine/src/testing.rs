@@ -277,7 +277,7 @@ pub mod edited {
                 },
                 _ => return,
             };
-            let _ = tx.lock().unwrap().send(said);
+            let _ = crate::lock_recover(&tx).send(said);
         });
         worker.set_thumb_cache(Some(
             greycard_library::thumbs::Thumbs::at(

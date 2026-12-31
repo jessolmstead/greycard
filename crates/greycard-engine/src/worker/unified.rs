@@ -26,7 +26,7 @@ pub(super) fn give_back_after_fills(
     let gave = crate::ai::give_back_unified(&mut all, beside, moment);
     #[cfg(test)]
     if gave {
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         let begun = q.ran_at_by_test.len();
         q.unified_gave_by_test.push(begun);
         let landed = q.landed.as_ref().map(|(g, _)| *g);

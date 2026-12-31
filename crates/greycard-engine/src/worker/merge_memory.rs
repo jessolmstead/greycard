@@ -108,7 +108,7 @@ impl MergeMemory {
         {
             let queue = self.queue.upgrade()?;
             let (lock, cv) = &*queue;
-            let mut q = lock.lock().expect("worker queue");
+            let mut q = crate::lock_recover(lock);
             if q.stopping {
                 return None;
             }
@@ -132,7 +132,7 @@ impl MergeMemory {
                 // Taken back, so nothing goes for it later; one the
                 // worker has begun on is waited for.
                 let queue = self.queue.upgrade()?;
-                let mut q = queue.0.lock().expect("worker queue");
+                let mut q = crate::lock_recover(&queue.0);
                 let waiting = q.merge_asks.len();
                 q.merge_asks.retain(|a| a.id != id);
                 if q.merge_asks.len() < waiting {
@@ -162,7 +162,7 @@ impl Holder for MergeMemory {
         self.went
             .fetch_add(went.pair.saturating_add(went.shelf), Ordering::SeqCst);
         #[cfg(test)]
-        self.each.lock().unwrap().push(went);
+        crate::lock_recover(&self.each).push(went);
     }
 }
 

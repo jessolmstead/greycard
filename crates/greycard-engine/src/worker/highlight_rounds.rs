@@ -791,8 +791,7 @@ fn the_worker_delivers_the_fill_after_the_picture() {
                 generation, fills, ..
             } = o
             {
-                tx.lock()
-                    .unwrap()
+                crate::lock_recover(&tx)
                     .send((generation, fills.highlight_pending))
                     .unwrap();
             }
@@ -1033,14 +1032,13 @@ fn a_newer_develop_stops_the_fill_round() {
             generation, fills, ..
         } = o
         {
-            tx.lock()
-                .unwrap()
+            crate::lock_recover(&tx)
                 .send((generation, fills.highlight_pending))
                 .unwrap();
         }
     });
     let edit = on(plain());
-    worker.queue.0.lock().unwrap().develop_on_fill_ask = Some(Job::Develop {
+    crate::lock_recover(&worker.queue.0).develop_on_fill_ask = Some(Job::Develop {
         edit: edit.clone(),
         generation: 2,
         turn: 0,
@@ -1190,13 +1188,13 @@ fn the_round_lets_go_of_the_picture_without_the_fill() {
                 let alive = held.iter().filter(|w| w.upgrade().is_some()).count()
                     + planes.iter().filter(|w| w.upgrade().is_some()).count()
                     + usize::from(guide.upgrade().is_some());
-                *said.lock().unwrap() = Some(alive);
+                *crate::lock_recover(&said) = Some(alive);
             }));
         });
         let mut round = Round::next(round.ahead);
         r.go(&edit, 0, &mut base, &mut round, &NoHold).unwrap();
         crate::walk::ON_PAST_BY_TEST.with(|f| *f.borrow_mut() = None);
-        assert_eq!(*seen.lock().unwrap(), Some(0), "{:?}", edit.detail);
+        assert_eq!(*crate::lock_recover(&seen), Some(0), "{:?}", edit.detail);
     }
 }
 
