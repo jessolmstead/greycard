@@ -2247,3 +2247,102 @@ fn a_queues_run_reveals_its_first_batchs_folder_once() {
     assert!(asked.try_recv().is_err());
     crate::testing::remove_dir_retry(&dir);
 }
+
+#[test]
+fn keep_both_cannot_number_a_file_onto_a_later_checked_output() {
+    for first in ["Overwrite if changed", "Overwrite"] {
+        let (dir, files) = shoot("tree-keep-number", 1);
+        let app = crate::testing::window(1);
+        let (state, _worker) = crate::testing::state_for(&app, files);
+        state.borrow_mut().current = Some(0);
+        let out = dir.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        std::fs::write(out.join("IMG_0000.jpg"), b"existing").unwrap();
+        app.set_export_subfolder("out".into());
+        for (name, pattern, policy) in [
+            ("Web", "{name}", first),
+            ("Other", "{name}-1", "Overwrite if changed"),
+        ] {
+            app.set_export_name(pattern.into());
+            app.set_export_on_exists(policy.into());
+            app.invoke_export_preset_saved(name.into());
+            app.invoke_export_tree_toggle(name.into(), false);
+        }
+        app.invoke_export_checked(true);
+        assert!(app.get_overwrite_open());
+        app.invoke_overwrite_answered(1);
+        assert!(state.borrow().work.export_queue.is_empty(), "{first}");
+        assert!(state.borrow().work.queue_run.is_none());
+        assert!(app.get_export_open());
+        assert!(app.get_export_tree_problem().contains("Other"));
+        assert_eq!(
+            std::fs::read(out.join("IMG_0000.jpg")).unwrap(),
+            b"existing"
+        );
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
+#[test]
+fn a_recorded_numbered_output_is_protected_when_queuing() {
+    let (dir, files) = shoot("tree-recorded-number", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::write(out.join("IMG_0000.jpg"), b"existing").unwrap();
+    let numbered = out.join("IMG_0000-1.jpg");
+    std::fs::write(&numbered, b"previous export").unwrap();
+    let (bytes, hash) = queue::hash_file(&numbered).unwrap();
+    let proof = queue::Proof {
+        fingerprint: None,
+        bytes: Some(bytes),
+        hash: Some(hash),
+    };
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        let edit = st.sidecars[0].current().clone();
+        assert!(st.sidecars[0].record_export(&edit, proof.record(&numbered, None, 1)));
+    }
+    app.set_export_subfolder("out".into());
+    for (name, pattern, policy) in [
+        ("Web", "{name}", "Overwrite if changed"),
+        ("Other", "{name}-1", "Overwrite"),
+    ] {
+        app.set_export_name(pattern.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(false);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Other"));
+    assert!(!app.get_overwrite_open());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn a_later_preset_cannot_reuse_the_numbered_file_just_written() {
+    let (dir, files) = shoot("tree-reuse", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    std::fs::create_dir_all(dir.join("out")).unwrap();
+    std::fs::write(dir.join("out/IMG_0000.jpg"), b"existing").unwrap();
+    app.set_export_subfolder("out".into());
+    for (name, pattern, policy) in [
+        ("Web", "{name}", "Increment"),
+        ("Other", "{name}", "Overwrite if changed"),
+    ] {
+        app.set_export_name(pattern.into());
+        app.set_export_on_exists(policy.into());
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_checked(false);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_tree_problem().contains("Web"));
+    assert!(app.get_export_tree_problem().contains("Other"));
+    crate::testing::remove_dir_retry(&dir);
+}

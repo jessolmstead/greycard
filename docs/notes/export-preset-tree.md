@@ -37,9 +37,13 @@ Overwrite if changed, carry approval for each named file by queued
 frame id for this run alone. Keep both uses the same ids for the files
 to write beside, so unchanged exports in that set can still be skipped.
 Plain Overwrite uses Increment for Keep both as in a single export.
+Check the resulting names again before adding any batch, since a
+numbered file can be the target of a later preset.
 
 Add to queue keeps the saved policies without asking. Overwrite if
 changed can write beside a file the frame's records cannot account
-for. Allow for the next free numbered name when checking later sets.
+for. Reserve both possible destinations when checking later sets,
+including previously recorded numbered files the worker can reuse
+and the next free numbered name.
 The check is made when the sets are submitted. As with any queued
 export, a later change on disk is subject to the stored policy.

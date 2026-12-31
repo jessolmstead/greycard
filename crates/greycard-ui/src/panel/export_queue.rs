@@ -369,12 +369,13 @@ pub(crate) struct PendingBatch {
 impl PendingBatch {
     // Only a later overwrite can destroy an earlier output. Account for
     // Increment's numbered names, including those taken by other sets.
-    fn conflicts(&mut self, st: &State) -> Result<Vec<PathBuf>, String> {
+    fn conflicts(&mut self, st: &State, keep_both: bool) -> Result<Vec<PathBuf>, String> {
         let Some(last) = self.plans.iter().rposition(Plan::replaces) else {
             return Ok(Vec::new());
         };
         let sources = deliver::set_sources(&self.frames);
         let mut taken = std::collections::HashMap::<String, &str>::new();
+        let mut numbered = vec![Vec::<(u32, String)>::new(); self.frames.len()];
         let custom = crate::i18n::text("Custom");
         let mut there = Vec::new();
         let key = |path: &Path| {
@@ -411,22 +412,36 @@ impl PendingBatch {
             // It skips every name planned for this set when numbering it.
             let planned: std::collections::HashSet<_> = outs
                 .iter()
-                .filter(|_| policy == OnExists::OverwriteIfChanged && index < last)
+                .filter(|_| policy == OnExists::OverwriteIfChanged)
                 .map(|(path, _)| key(path))
                 .collect();
             for (frame, ((source, _, _, _, version), (path, _))) in
                 self.frames.iter().zip(outs).enumerate()
             {
+                let collision = |previous: &str| {
+                    tr!(
+                        "{first} and {second} would write the same file. Change the name or folder.",
+                        first = previous,
+                        second = name
+                    )
+                };
                 let output = key(&path);
                 if let Some(previous) = taken.get(&output) {
                     if plan.replaces() {
-                        return Err(tr!(
-                            "{first} and {second} would write the same file. Change the name or folder.",
-                            first = previous,
-                            second = name
-                        ));
+                        return Err(collision(previous));
                     }
                     continue;
+                }
+                let earlier = &mut numbered[frame];
+                fn reserve(earlier: &mut Vec<(u32, String)>, k: &str) {
+                    if let Some(n) = Path::new(k)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .and_then(|s| s.rsplit_once('-'))
+                        .and_then(|(_, n)| n.parse().ok())
+                    {
+                        earlier.push((n, k.to_owned()));
+                    }
                 }
                 if greycard_core::output::occupied(&path) {
                     if policy == OnExists::Skip {
@@ -435,23 +450,55 @@ impl PendingBatch {
                     let ours = self.run
                         && policy == OnExists::OverwriteIfChanged
                         && deliver::frame_ours(st, source, version.as_ref(), &path).is_some();
-                    if policy == OnExists::OverwriteIfChanged && index < last && (!self.run || ours)
+                    // A previous set can create a record that does not exist
+                    // yet. The worker may reuse it for this same frame.
+                    if policy == OnExists::OverwriteIfChanged && (!self.run || ours) {
+                        for (n, prior) in earlier.iter() {
+                            if !planned.contains(prior)
+                                && key(&greycard_core::output::numbered(&path, *n)) == *prior
+                            {
+                                return Err(collision(taken[prior]));
+                            }
+                        }
+                    }
+                    if policy == OnExists::OverwriteIfChanged
+                        && index < last
+                        && (!self.run || ours || keep_both)
                     {
+                        // Without an explicit Keep both the worker can reuse a
+                        // numbered export recorded for this frame (aside_before).
+                        // Reserve those candidates as well as the next free name.
+                        if (!self.run || ours)
+                            && let Some(known) = deliver::known(st, source, version.as_ref())
+                        {
+                            for (prior, _) in
+                                queue::ours_beside(&known.sidecar, known.version.as_deref(), &path)
+                            {
+                                let k = key(&prior);
+                                if !planned.contains(&k) {
+                                    reserve(earlier, &k);
+                                    taken.entry(k).or_insert(name);
+                                }
+                            }
+                        }
                         let beside = greycard_core::output::free_name_but(&path, |p| {
                             let k = key(p);
                             planned.contains(&k) || taken.contains_key(&k)
                         });
                         if let Some(beside) = beside {
-                            taken.insert(key(&beside), name);
+                            let k = key(&beside);
+                            reserve(earlier, &k);
+                            taken.insert(k, name);
                         }
                     }
-                    if self.run && plan.replaces() && !ours {
+                    if self.run && !keep_both && plan.replaces() && !ours {
                         if policy == OnExists::OverwriteIfChanged {
                             self.asked.push((index, frame, path.clone()));
                         }
                         there.push(path);
                     }
                 }
+                reserve(earlier, &output);
                 taken.insert(output, name);
             }
         }
@@ -468,6 +515,13 @@ impl PendingBatch {
                     if plan.sheet.on_exists() == OnExists::Overwrite {
                         plan.sheet.on_exists = OnExists::Increment.name().into();
                     }
+                }
+                // Numbering a file can put it in a later preset's path.
+                // Keep the original per-frame answers and ask no second time.
+                if let Err(why) = self.conflicts(st, true) {
+                    app.set_export_tree_problem(why.into());
+                    app.set_export_open(true);
+                    return;
                 }
             }
             2 => {}
@@ -605,7 +659,7 @@ fn submit_plans(
     };
     if checked {
         app.set_export_tree_problem(Default::default());
-        match batch.conflicts(st) {
+        match batch.conflicts(st, false) {
             Err(why) => {
                 app.set_export_tree_problem(why.into());
                 app.set_export_open(true);
