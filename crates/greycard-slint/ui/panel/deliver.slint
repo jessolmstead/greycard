@@ -190,7 +190,13 @@ export component ExportSheet inherits Rectangle {
     /// The sheet is up: what the line under Name read of the files
     /// before is read again.
     callback sheet-opened();
-    init => { root.sheet-opened(); }
+    // Keep both can reveal a collision after the overwrite question.
+    in-out property <bool> retry-expanded;
+    init => {
+        root.expanded = root.retry-expanded && root.export-tree-problem != "";
+        root.retry-expanded = false;
+        root.sheet-opened();
+    }
     property <string> name-example: root.export-name-example(root.export-name, root.export-subfolder, root.export-place, root.export-format, root.export-metadata, root.file-name, root.frame-index, root.set-count, root.export-folder-turn);
     in-out property <string> export-metadata;
     in-out property <string> export-mark;
@@ -265,9 +271,15 @@ export component ExportSheet inherits Rectangle {
         root.expanded = true;
     }
     function submit(run: bool) {
-        if root.has-tree { root.export-checked(run); }
-        else if run { root.export(); }
-        else { root.queue-add(); }
+        if root.has-tree {
+            // Keep the editor mounted through sidecar and folder checks.
+            root.retry-expanded = root.expanded;
+            root.export-checked(run);
+        } else {
+            root.export-open = false;
+            if run { root.export(); }
+            else { root.queue-add(); }
+        }
     }
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
@@ -312,7 +324,6 @@ export component ExportSheet inherits Rectangle {
                     // Not while the queue's Clear is asked, nor while
                     // Export is off.
                     if (!e.repeat && !root.naming && !root.grouping && !root.confirm-clear && root.can-submit) {
-                        root.export-open = false;
                         root.submit(true);
                     }
                     return accept;
@@ -345,9 +356,8 @@ export component ExportSheet inherits Rectangle {
                 Rectangle { height: 1px; background: Theme.border; }
                 middle := HorizontalLayout {
                     vertical-stretch: 1;
-                    if root.show-tree: ExportTree {
+                    if root.show-tree: preset-tree := ExportTree {
                         width: root.details ? parent.width - root.sheet-width - 1px : parent.width;
-                        problem: root.export-tree-problem;
                         rows: root.export-tree-rows;
                         custom: root.export-custom-row;
                         groups: root.export-tree-groups;
@@ -865,9 +875,32 @@ export component ExportSheet inherits Rectangle {
                 }
                 Rectangle { height: 1px; background: Theme.border; }
                 footer := VerticalLayout {
+                    // Leave all spare height to the tree, even with queued sets.
+                    max-height: self.preferred-height;
                     padding: Theme.space-5;
                     padding-top: Theme.space-3;
                     spacing: Theme.space-3;
+                    if root.has-tree && root.export-tree-problem != "": problem := Rectangle {
+                        background: Theme.warn-yellow.with-alpha(0.10);
+                        border-radius: Theme.radius-sm;
+                        HorizontalLayout {
+                            padding: Theme.space-2;
+                            spacing: Theme.space-2;
+                            Image {
+                                source: @image-url("../icons/triangle-alert.svg");
+                                colorize: Theme.warn-yellow;
+                                width: Theme.icon;
+                                height: Theme.icon;
+                            }
+                            Text {
+                                text: root.export-tree-problem;
+                                color: Theme.warn-yellow;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
                     if root.has-tree: Text {
                         text: root.export-tree-count == 0 ? @tr("Check one or more rows to export.")
                             : @tr("{n} frame" | "{n} frames" % root.set-count) + " × "
@@ -886,14 +919,14 @@ export component ExportSheet inherits Rectangle {
                         queue-add-button := PanelButton {
                             text: @tr("Add to queue");
                             enabled: root.ready;
-                            clicked => { root.export-open = false; root.submit(false); }
+                            clicked => { root.submit(false); }
                         }
                         export-button := PanelButton {
                             text: @tr("Export");
                             icon: @image-url("../icons/image-down.svg");
                             primary: true;
                             enabled: root.can-submit;
-                            clicked => { root.export-open = false; root.submit(true); }
+                            clicked => { root.submit(true); }
                         }
                     }
                     // The queue's sets, one row each, the bin at its end

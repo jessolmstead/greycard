@@ -3015,7 +3015,7 @@ pub(super) fn start_set_answered(
     );
     // The set's progress is the job card's (`export-line`), the one
     // place it is shown in every view; what the status line said on
-    // the way here ("exporting to FOLDER...") is done with.
+    // the way here ("checking FOLDER...") is done with.
     way_done(st, app);
     app.set_export_ended(false);
     // A queue's batch: its run began the count (`export_queue::run`).
@@ -3402,6 +3402,8 @@ fn choose_export_folder(state: &Rc<Shared>, app: &App) {
         };
         sheet_folder(&st, raw)
     };
+    // A checked press may still be gathering sidecars for the old folder.
+    super::export_tree::changed(app);
     // An export still waiting on its look is not started: said with
     // the chooser's answer, since the status line shows that last.
     let overtaken = {
@@ -3620,7 +3622,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             show_sheet(&app, &selected);
             crate::panel::export_profiles::show(&st, &app);
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
-            super::export_tree::refresh(&mut st, &app);
+            super::export_tree::redraw(&mut st, &app);
             keep_presets(&st, &app);
         });
     }
@@ -4021,8 +4023,11 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
         app,
         folder,
         frames,
-        menu.is_some(),
-        picked,
+        if menu.is_some() {
+            FolderOrigin::Menu { picked }
+        } else {
+            FolderOrigin::Dialog
+        },
         move |st, app, frames, folder| {
             let stems = set_stems(st, &frames, &name);
             let set = Pending {
@@ -4038,6 +4043,19 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
     );
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum FolderOrigin {
+    Dialog,
+    Menu { picked: bool },
+    Checked(Option<i32>),
+}
+
+impl FolderOrigin {
+    fn superseded(self, app: &App) -> bool {
+        matches!(self, Self::Checked(turn) if super::export_tree::superseded(app, turn))
+    }
+}
+
 /// Check the one shared output folder before either kind of immediate
 /// export is submitted. One beside each original bypasses this chooser.
 pub(super) fn with_export_folder(
@@ -4045,8 +4063,7 @@ pub(super) fn with_export_folder(
     app: &App,
     folder: PathBuf,
     frames: SetFrames,
-    menu: bool,
-    picked: bool,
+    origin: FolderOrigin,
     start: impl FnOnce(&mut State, &App, SetFrames, PathBuf) + Send + 'static,
 ) {
     // The frames' edits held while the export waits, so a switch
@@ -4066,11 +4083,8 @@ pub(super) fn with_export_folder(
             .extend(frames.iter().map(|f| (Arc::downgrade(&hold), f.1.clone())));
         st.work.export_checks
     };
-    say_on_the_way(
-        &mut state.borrow_mut(),
-        app,
-        tr!("exporting to {folder}...", folder = folder.display()),
-    );
+    let checking = tr!("checking {folder}...", folder = folder.display());
+    say_on_the_way(&mut state.borrow_mut(), app, checking.clone());
     let go = move |app: &App, folder: PathBuf| {
         // Held until the set is begun, which holds them itself.
         let _hold = hold;
@@ -4093,6 +4107,13 @@ pub(super) fn with_export_folder(
                 return;
             }
             st.work.export_looking = None;
+            // A later action can have a status of its own by now.
+            if st.work.export_said.as_ref() == Some(&checking) {
+                way_done(&mut st, app);
+            }
+            if origin.superseded(app) {
+                return;
+            }
             // Another export under way since: this one is not started.
             if st.work.exporting.is_some() || st.work.export_choosing || st.work.queue_run.is_some()
             {
@@ -4101,7 +4122,7 @@ pub(super) fn with_export_folder(
             }
         }
         let Some(why) = problem else {
-            if picked {
+            if matches!(origin, FolderOrigin::Menu { picked: true }) {
                 remember_export_last_folder(&mut state.borrow_mut(), app, &folder);
             }
             return go(app, folder);
@@ -4109,7 +4130,7 @@ pub(super) fn with_export_folder(
         tracing::warn!("export folder: {why}");
         // The user just picked this folder in the menu's chooser: say so
         // rather than ask again at once.
-        if menu {
+        if matches!(origin, FolderOrigin::Menu { .. }) {
             refuse(app, true, &why);
             return;
         }
@@ -4119,6 +4140,9 @@ pub(super) fn with_export_folder(
             if let Some(state) = STATE.with(|s| s.borrow().clone()) {
                 let mut st = state.borrow_mut();
                 st.work.export_choosing = false;
+                if origin.superseded(app) {
+                    return;
+                }
                 if let Ok(Some(folder)) = &chosen {
                     remember_export_last_folder(&mut st, app, folder);
                 }

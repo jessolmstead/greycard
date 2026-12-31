@@ -91,7 +91,21 @@ impl Tree {
     pub(super) fn remember(&mut self, app: &App, presets: &[ExportPreset]) {
         let name = super::deliver::chosen_preset(app).unwrap_or_else(|| NO_PRESET.into());
         let current = super::deliver::read_sheet(app);
-        if sheet::find(presets, &name).is_some_and(|p| p.sheet.same(&current)) {
+        let saved = sheet::find(presets, &name);
+        let matches_saved = saved.is_some_and(|p| p.sheet.same(&current));
+        // Loading a row into the editor also fires sheet change callbacks.
+        // Only a different output for a checked row cancels a pending press.
+        if self.checked.contains(&name.to_ascii_lowercase()) {
+            let unchanged = match self.draft(&name) {
+                Some(previous) => previous.same(&current),
+                None if saved.is_some() => matches_saved,
+                None => Sheet::default().same(&current),
+            };
+            if !unchanged {
+                changed(app);
+            }
+        }
+        if matches_saved {
             self.forget(&name);
         } else {
             self.drafts.insert(name.to_ascii_lowercase(), current);
@@ -205,13 +219,23 @@ impl Tree {
     }
 }
 
+// An edit, a different selection or a new press supersedes a pending
+// submission, even if the folder is still being checked off-thread.
+pub(super) fn changed(app: &App) {
+    app.set_export_sheet_turn(app.get_export_sheet_turn().wrapping_add(1));
+    app.set_export_tree_problem(Default::default());
+}
+
+pub(super) fn superseded(app: &App, turn: Option<i32>) -> bool {
+    turn.is_some_and(|turn| !app.get_export_open() || app.get_export_sheet_turn() != turn)
+}
+
 // A slider can change on every pointer move. Only the active row's
 // summary and edit mark can change, even if its group is folded.
 pub(super) fn edited(st: &mut State, app: &App) {
     let work = &mut st.work;
     let tree = &mut work.export_tree;
     tree.remember(app, &work.export_presets);
-    app.set_export_tree_problem(Default::default());
     let Some(p) = sheet::find(&work.export_presets, &app.get_export_preset()) else {
         app.set_export_custom_row(tree.preset_row(&tree.custom()));
         return;
@@ -229,6 +253,12 @@ pub(super) fn edited(st: &mut State, app: &App) {
 }
 
 pub(super) fn refresh(st: &mut State, app: &App) {
+    changed(app);
+    redraw(st, app);
+}
+
+// Browsing changes which rows are visible, not the submitted selection.
+pub(super) fn redraw(st: &mut State, app: &App) {
     let work = &mut st.work;
     work.export_tree.remember(app, &work.export_presets);
     let rows = work.export_tree.rows(&work.export_presets);
@@ -245,7 +275,6 @@ pub(super) fn refresh(st: &mut State, app: &App) {
         app.set_export_tree_groups(ModelRc::new(VecModel::from(groups)));
     }
     app.set_export_custom_row(work.export_tree.preset_row(&work.export_tree.custom()));
-    app.set_export_tree_problem(Default::default());
     app.set_export_tree_count(work.export_tree.checked.len() as i32);
     // Replacing the model destroys the focused group header when it folds.
     // Keep the existing controls through that row and resize at the end.
@@ -267,6 +296,16 @@ pub(super) fn refresh(st: &mut State, app: &App) {
 }
 
 pub(super) fn install(app: &App, state: &Rc<Shared>) {
+    let (weak, folding) = (app.as_weak(), state.clone());
+    app.on_export_tree_fold(move |name| {
+        let Some(app) = weak.upgrade() else { return };
+        let mut st = folding.borrow_mut();
+        let collapsed = &mut st.work.export_tree.collapsed;
+        if !collapsed.remove(name.as_str()) {
+            collapsed.insert(name.to_string());
+        }
+        redraw(&mut st, &app);
+    });
     let (weak, state) = (app.as_weak(), state.clone());
     let update = move |edit: &dyn Fn(&mut Tree), persist: bool| {
         if let Some(app) = weak.upgrade() {
@@ -280,17 +319,6 @@ pub(super) fn install(app: &App, state: &Rc<Shared>) {
     };
     let toggle = update.clone();
     app.on_export_tree_toggle(move |name, group| toggle(&|t| t.toggle(&name, group), false));
-    let fold = update.clone();
-    app.on_export_tree_fold(move |name| {
-        fold(
-            &|t| {
-                if !t.collapsed.remove(name.as_str()) {
-                    t.collapsed.insert(name.to_string());
-                }
-            },
-            false,
-        )
-    });
     let group = update.clone();
     app.on_export_tree_group(move |name| group(&|t| t.move_to(None, &name), true));
     let single = update.clone();

@@ -2346,3 +2346,229 @@ fn a_later_preset_cannot_reuse_the_numbered_file_just_written() {
     assert!(app.get_export_tree_problem().contains("Other"));
     crate::testing::remove_dir_retry(&dir);
 }
+
+#[test]
+fn a_collision_keeps_the_editor_and_names_the_failed_action() {
+    use crate::testing::{click_id, count_id, settle};
+    use i_slint_backend_testing::{AccessibleRole, ElementHandle};
+    use slint::platform::PointerEventButton;
+
+    crate::testing::drawing_backend();
+    let (dir, files) = shoot("tree-retry", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.clone());
+        give_edits(&mut st);
+    }
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
+    app.set_export_on_exists("Overwrite".into());
+    for name in ["Large print", "Small print"] {
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.set_export_open(true);
+    settle(&app);
+    ElementHandle::find_by_accessible_label(&app, "Small print")
+        .find(|e| e.accessible_role() == Some(AccessibleRole::Button))
+        .unwrap()
+        .mock_single_click(PointerEventButton::Left);
+    settle(&app);
+    assert_eq!(count_id(&app, "ExportSheet::format-row"), 1);
+    let submit = |id| {
+        click_id(&app, id);
+        settle(&app);
+        if let Some(mut checks) = deliver::HELD.take() {
+            assert!(
+                app.get_export_open(),
+                "the folder check must not hide the sheet"
+            );
+            assert_eq!(count_id(&app, "ExportSheet::format-row"), 1);
+            checks.pop().unwrap()(&app);
+            settle(&app);
+        }
+        assert!(app.get_export_open());
+        assert_eq!(count_id(&app, "ExportSheet::format-row"), 1);
+        assert_eq!(app.get_export_preset(), "Small print");
+        assert!(state.borrow().work.export_queue.is_empty());
+        assert!(state.borrow().work.export_said.is_none());
+        let warning = app.get_export_tree_problem();
+        assert!(warning.contains("Large print") && warning.contains("Small print"));
+        warning
+    };
+    deliver::HELD.set(Some(Vec::new()));
+    let export = submit("ExportSheet::export-button");
+    assert_eq!(count_id(&app, "ExportSheet::problem"), 1);
+    let queue = submit("ExportSheet::queue-add-button");
+    assert_eq!(count_id(&app, "ExportSheet::problem"), 1);
+    assert_ne!(export, queue);
+    app.set_export_subfolder("small".into());
+    app.invoke_export_sheet_changed();
+    assert!(app.get_export_tree_problem().is_empty());
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn the_compact_tree_keeps_its_height_with_two_queued_sets() {
+    use crate::testing::{by_id, settle};
+    crate::testing::drawing_backend();
+    let (dir, files) = shoot("tree-height", 1);
+    let app = crate::testing::window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1100.0));
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    for name in [
+        "Large print",
+        "Small print",
+        "Web small",
+        "Web large",
+        "Proofs",
+        "Poster",
+    ] {
+        app.invoke_export_preset_saved(name.into());
+        app.invoke_export_tree_toggle(name.into(), false);
+    }
+    app.invoke_export_tree_group("Clients".into());
+    app.set_export_open(true);
+    let space = || {
+        settle(&app);
+        by_id(&app, "ExportSheet::preset-tree").1.height
+    };
+    let before = space();
+    {
+        let mut st = state.borrow_mut();
+        give_edits(&mut st);
+        for name in ["First", "Second"] {
+            let set = entry(&st, &[0], Some(name), "Full");
+            add(&mut st, &app, set);
+        }
+    }
+    let after = space();
+    assert_eq!(app.get_export_queue_sets(), 2);
+    assert!((before - after).abs() < 2.0, "{before} vs {after}");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn a_late_folder_check_cannot_export_after_cancel_or_an_edit() {
+    use crate::testing::{click_id, settle};
+    let (dir, files) = shoot("tree-late", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.clone());
+        give_edits(&mut st);
+    }
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
+    app.invoke_export_preset_saved("Small print".into());
+    app.invoke_export_tree_toggle("Small print".into(), false);
+    app.set_export_open(true);
+    let press = || {
+        settle(&app);
+        deliver::HELD.set(Some(Vec::new()));
+        click_id(&app, "ExportSheet::export-button");
+        settle(&app);
+        assert!(app.get_export_open());
+        deliver::HELD.take().unwrap().pop().unwrap()
+    };
+    let canceled = press();
+    click_id(&app, "ExportSheet::cancel-button");
+    settle(&app);
+    assert!(!app.get_export_open());
+    app.set_export_open(true);
+    settle(&app);
+    canceled(&app);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_open());
+
+    let changed = press();
+    app.set_export_quality(78.0);
+    app.invoke_export_sheet_changed();
+    deliver::say_on_the_way(&mut state.borrow_mut(), &app, LOOKING.into());
+    changed(&app);
+    assert_eq!(app.get_status(), LOOKING);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_open());
+
+    let unchecked = press();
+    app.invoke_export_tree_clear();
+    unchecked(&app);
+    assert!(state.borrow().work.export_queue.is_empty());
+    assert!(app.get_export_open());
+    app.invoke_export_tree_toggle("Small print".into(), false);
+
+    // A new folder supersedes even a press still waiting for sidecars.
+    let turn = app.get_export_sheet_turn();
+    let other = dir.join("other");
+    std::fs::create_dir(&other).unwrap();
+    deliver::CHOSEN.with(|c| *c.borrow_mut() = Some(Some(other.clone())));
+    app.invoke_export_folder_choose();
+    assert_eq!(
+        state.borrow().work.export_last_folder.as_ref(),
+        Some(&other)
+    );
+    assert!(super::super::export_tree::superseded(&app, Some(turn)));
+
+    let accepted = press();
+    accepted(&app);
+    assert!(!app.get_export_open());
+    assert_eq!(state.borrow().work.export_queue.len(), 1);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+#[test]
+fn browsing_presets_does_not_cancel_a_pending_export() {
+    use crate::testing::{click_id, settle};
+
+    let (dir, files) = shoot("tree-browse", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.work.export_last_folder = Some(dir.clone());
+        give_edits(&mut st);
+    }
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
+    app.set_export_quality(60.0);
+    app.invoke_export_preset_saved("Small proof".into());
+    app.set_export_quality(90.0);
+    app.invoke_export_preset_saved("Large print".into());
+    app.invoke_export_tree_toggle("Large print".into(), false);
+    app.invoke_export_tree_group("Clients".into());
+    app.set_export_quality(75.0);
+    app.invoke_export_sheet_changed();
+    app.set_export_open(true);
+    settle(&app);
+
+    deliver::HELD.set(Some(Vec::new()));
+    click_id(&app, "ExportSheet::export-button");
+    settle(&app);
+    let answer = deliver::HELD.take().unwrap().pop().unwrap();
+    let turn = app.get_export_sheet_turn();
+    app.invoke_export_tree_fold("Clients".into());
+    settle(&app);
+    assert_eq!(app.get_export_sheet_turn(), turn, "folding the group");
+    app.invoke_export_preset_chosen("Small proof".into());
+    settle(&app);
+    assert_eq!(app.get_export_quality(), 60.0);
+    assert_eq!(
+        app.get_export_sheet_turn(),
+        turn,
+        "inspecting another preset"
+    );
+    answer(&app);
+    assert!(!app.get_export_open());
+    let st = state.borrow();
+    assert!(st.work.queue_run.is_some());
+    assert_eq!(st.work.export_queue.len(), 1);
+    let queued = &st.work.export_queue[0];
+    assert_eq!(queued.preset.as_deref(), Some("Large print"));
+    assert_eq!(queued.sheet.quality, 75.0);
+    crate::testing::remove_dir_retry(&dir);
+}

@@ -519,8 +519,7 @@ impl PendingBatch {
                 // Numbering a file can put it in a later preset's path.
                 // Keep the original per-frame answers and ask no second time.
                 if let Err(why) = self.conflicts(st, true) {
-                    app.set_export_tree_problem(why.into());
-                    app.set_export_open(true);
+                    blocked(st, app, true, why);
                     return;
                 }
             }
@@ -561,6 +560,7 @@ impl PendingBatch {
 }
 
 struct Batch {
+    turn: Option<i32>,
     presets: Vec<crate::sheet::ExportPreset>,
     run: bool,
 }
@@ -572,7 +572,8 @@ fn queue_pressed(
     frames: &[usize],
     batch: Option<Batch>,
 ) {
-    if state.borrow().work.export_choosing {
+    let turn = batch.as_ref().and_then(|b| b.turn);
+    if super::export_tree::superseded(app, turn) || state.borrow().work.export_choosing {
         return;
     }
     let Some((_, _, frames, _)) = pressed_frames(state, app, pressed, frames) else {
@@ -609,10 +610,11 @@ fn queue_pressed(
             Err(why) => {
                 if checked {
                     let name = preset.unwrap_or_else(|| crate::i18n::text("Custom"));
-                    app.set_export_tree_problem(format!("{name} — {why}").into());
+                    blocked(&mut st, app, immediate, format!("{name} — {why}"));
+                } else {
+                    app.set_status(tr!("not queued: {why}", why = why).into());
+                    app.set_export_open(true);
                 }
-                app.set_status(tr!("not queued: {why}", why = why).into());
-                app.set_export_open(true);
                 return;
             }
         }
@@ -627,8 +629,7 @@ fn queue_pressed(
             app,
             folder,
             frames,
-            false,
-            false,
+            deliver::FolderOrigin::Checked(turn),
             move |st, app, frames, folder| {
                 for plan in &mut plans {
                     if plan.folder.is_some() {
@@ -640,6 +641,21 @@ fn queue_pressed(
         );
     } else {
         submit_plans(&mut st, app, frames, plans, checked, immediate);
+    }
+}
+
+fn blocked(st: &mut State, app: &App, run: bool, why: String) {
+    let message = if run {
+        deliver::way_done(st, app);
+        tr!("Export blocked. {why}", why = why)
+    } else {
+        tr!("Nothing added to the queue. {why}", why = why)
+    };
+    app.set_export_tree_problem(message.into());
+    if app.get_export_open() {
+        app.set_export_retry_expanded(false);
+    } else {
+        app.set_export_open(true);
     }
 }
 
@@ -661,8 +677,7 @@ fn submit_plans(
         app.set_export_tree_problem(Default::default());
         match batch.conflicts(st, false) {
             Err(why) => {
-                app.set_export_tree_problem(why.into());
-                app.set_export_open(true);
+                blocked(st, app, immediate, why);
                 return;
             }
             Ok(there) if !there.is_empty() => {
@@ -672,6 +687,7 @@ fn submit_plans(
             }
             Ok(_) => {}
         }
+        app.set_export_open(false);
     }
     batch.submit(st, app, false);
 }
@@ -1361,7 +1377,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 work.export_tree.batch(&work.export_presets)
             };
             if !presets.is_empty() {
-                request(Some(Batch { presets, run }));
+                super::export_tree::changed(&app);
+                let turn = app.get_export_open().then(|| app.get_export_sheet_turn());
+                request(Some(Batch { turn, presets, run }));
             }
         });
     }

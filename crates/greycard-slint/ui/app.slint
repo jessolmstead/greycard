@@ -4013,6 +4013,8 @@ export component App inherits Window {
     in-out property <bool> export-preset-edited: false;
     in property <[ExportTreeRow]> export-tree-rows;
     in property <string> export-tree-problem;
+    in-out property <bool> export-retry-expanded;
+    in-out property <int> export-sheet-turn;
     in property <int> export-tree-count;
     in property <ExportTreeRow> export-custom-row;
     in property <[string]> export-tree-groups;
@@ -10636,7 +10638,10 @@ export component App inherits Window {
         export-name-example(a, b, c, d, e, f, g, h, i) => { return root.export-name-example(a, b, c, d, e, f, g, h, i); }
         export-name-refused(a) => { return root.export-name-refused(a); }
         export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
-        sheet-opened => { root.export-sheet-opened(); }
+        sheet-opened => {
+            root.export-sheet-turn += 1;
+            root.export-sheet-opened();
+        }
         output-sharpened: root.export-output-sharpened;
         export-metadata <=> root.export-metadata;
         export-mark <=> root.export-mark;
@@ -10653,6 +10658,7 @@ export component App inherits Window {
         export-mark-choose => { root.export-mark-choose(); }
         export-tree-rows: root.export-tree-rows;
         export-tree-problem: root.export-tree-problem;
+        retry-expanded <=> root.export-retry-expanded;
         export-tree-count: root.export-tree-count;
         export-custom-row: root.export-custom-row;
         export-tree-groups: root.export-tree-groups;
