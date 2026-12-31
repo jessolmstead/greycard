@@ -9434,14 +9434,23 @@ fn the_mask_and_its_shape_each_have_an_invert_button() {
         crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     };
     let said = |label: &str, on: bool| Some((label.to_string(), on));
-    assert_eq!(button(MASK), said("Invert mask", false));
-    assert_eq!(button(SHAPE), said("Invert Color mask", false));
+    assert_eq!(button(MASK), said(&crate::tr!("Invert mask"), false));
+    assert_eq!(
+        button(SHAPE),
+        said(&crate::tr!("Invert {} mask", crate::tr!("Color")), false)
+    );
     click(SHAPE);
     assert_eq!(inverts(&state), (vec![false], vec![false, false, true]));
-    assert_eq!(button(SHAPE), said("Invert Color mask", true));
-    assert_eq!(button(MASK), said("Invert mask", false));
+    assert_eq!(
+        button(SHAPE),
+        said(&crate::tr!("Invert {} mask", crate::tr!("Color")), true)
+    );
+    assert_eq!(button(MASK), said(&crate::tr!("Invert mask"), false));
     crate::testing::press_ctrl(&app, "i");
-    assert_eq!(button(SHAPE), said("Invert Color mask", false));
+    assert_eq!(
+        button(SHAPE),
+        said(&crate::tr!("Invert {} mask", crate::tr!("Color")), false)
+    );
 
     let folded = app.get_collapsed_mask();
     click(MASK);
@@ -9452,14 +9461,14 @@ fn the_mask_and_its_shape_each_have_an_invert_button() {
     let mask = &edit.adjustments[0].mask;
     assert!(mask.invert);
     assert!(mask.components.iter().all(|c| !c.invert), "no shape's");
-    assert_eq!(button(MASK), said("Invert mask", true));
+    assert_eq!(button(MASK), said(&crate::tr!("Invert mask"), true));
     assert_eq!(app.get_collapsed_mask(), folded);
 
     // The mask itself chosen: no shape's card.
     app.invoke_target_changed(1);
     assert_eq!(button(SHAPE), None);
     crate::testing::press_ctrl(&app, "i");
-    assert_eq!(button(MASK), said("Invert mask", false));
+    assert_eq!(button(MASK), said(&crate::tr!("Invert mask"), false));
     // Unless it has only the one, a kind with nothing else to set.
     {
         let mut st = state.borrow_mut();
@@ -9468,7 +9477,10 @@ fn the_mask_and_its_shape_each_have_an_invert_button() {
         shapes[0].shape = Shape::Subject {};
     }
     app.invoke_target_changed(1);
-    assert_eq!(button(SHAPE), said("Invert Subject mask", false));
+    assert_eq!(
+        button(SHAPE),
+        said(&crate::tr!("Invert {} mask", crate::tr!("Subject")), false)
+    );
     click(SHAPE);
     assert_eq!(inverts(&state), (vec![false], vec![true]));
 }
