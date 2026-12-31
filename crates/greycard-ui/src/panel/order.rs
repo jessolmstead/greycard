@@ -146,6 +146,53 @@ fn view(name: &str) -> Option<&'static View> {
     VIEWS.iter().find(|v| v.name == name)
 }
 
+// Favorites is a selection, not a view to fill in with `reconcile`.
+// Grain belongs here through Effects, never through the mask controls.
+fn can_favorite(section: &str) -> bool {
+    VIEWS.iter().any(|v| {
+        let eligible = match v.name {
+            "develop" => !matches!(section, "mask" | "grain"),
+            "effects" | "film" => true,
+            _ => false,
+        };
+        eligible && v.first.contains(&section)
+    })
+}
+
+pub(crate) fn show_favorites(app: &App, saved: &[String]) {
+    let mut order = Vec::new();
+    for name in saved {
+        if can_favorite(name) && !order.contains(name) {
+            order.push(name.clone());
+        }
+    }
+    app.set_favorites_order(model_for(&order));
+}
+
+pub(crate) fn favorites(app: &App) -> Vec<String> {
+    names(&app.get_favorites_order())
+}
+
+pub(crate) fn is_favorite(app: &App, section: &str) -> bool {
+    app.get_favorites_order()
+        .iter()
+        .any(|n| n.as_str() == section)
+}
+
+fn keep_favorites(app: &App, order: Vec<String>, dragged: Option<&str>) {
+    // Replace the model on membership changes, so the stars on the
+    // source tab see a new value too. A drag keeps the other rows alive.
+    let held = app.get_favorites_order();
+    if dragged.is_some()
+        && let Some(rows) = held.as_any().downcast_ref::<VecModel<SharedString>>()
+    {
+        morph(rows, &order, dragged);
+    } else {
+        app.set_favorites_order(model_for(&order));
+    }
+    crate::settings::Settings::change(|settings| settings.favorite_sections = order);
+}
+
 /// A saved order made whole against the first: the names it keeps that
 /// the view still has, once each and in its order; and a name it does
 /// not have, a section new since it was saved, put after its nearest
@@ -184,6 +231,11 @@ pub(crate) fn destination(len: usize, from: usize, slot: usize) -> Option<usize>
 
 fn names(model: &ModelRc<SharedString>) -> Vec<String> {
     model.iter().map(|n| n.to_string()).collect()
+}
+
+fn model_for(order: &[String]) -> ModelRc<SharedString> {
+    let rows: Vec<SharedString> = order.iter().map(SharedString::from).collect();
+    ModelRc::new(VecModel::from(rows))
 }
 
 fn pane(name: &str) -> impl Iterator<Item = &'static View> + '_ {
@@ -306,10 +358,7 @@ fn put(app: &App, view: &View, order: &[String], fresh: bool, dragged: Option<&s
     let held = (view.get)(app);
     match held.as_any().downcast_ref::<VecModel<SharedString>>() {
         Some(rows) if !fresh => morph(rows, &model, dragged),
-        _ => {
-            let model: Vec<SharedString> = model.iter().map(SharedString::from).collect();
-            (view.set)(app, ModelRc::new(VecModel::from(model)));
-        }
+        _ => (view.set)(app, model_for(&model)),
     }
 }
 
@@ -329,8 +378,7 @@ pub(crate) fn show(app: &App, saved: &BTreeMap<String, Vec<String>>) {
                 )
             })
             .collect();
-        let model: Vec<SharedString> = pane_order(&orders).iter().map(SharedString::from).collect();
-        (views[0].set)(app, ModelRc::new(VecModel::from(model)));
+        (views[0].set)(app, model_for(&pane_order(&orders)));
     }
     app.set_section_order_moved(!read(app).is_empty());
 }
@@ -362,6 +410,16 @@ fn keep(app: &App) {
 pub(crate) fn moved(app: &App, name: &str, from: usize, slot: usize, next: usize) -> bool {
     if slot == next || slot == from {
         return false;
+    }
+    if name == "favorites" {
+        let mut order = favorites(app);
+        let Some(to) = destination(order.len(), from, slot) else {
+            return false;
+        };
+        let section = order.remove(from);
+        order.insert(to, section.clone());
+        keep_favorites(app, order, Some(&section));
+        return true;
     }
     let Some(view) = view(name) else {
         return false;
@@ -401,7 +459,8 @@ pub(crate) fn moved(app: &App, name: &str, from: usize, slot: usize, next: usize
     true
 }
 
-/// Every view back in its first order.
+/// Every fixed view back in its first order. Favorites has no factory
+/// order, so both the selection and its order stay as chosen.
 pub(crate) fn reset(app: &App) {
     for view in VIEWS {
         if order_now(app, view) != view.first {
@@ -413,6 +472,27 @@ pub(crate) fn reset(app: &App) {
 }
 
 pub(crate) fn install(app: &App) {
+    let weak = app.as_weak();
+    app.on_is_favorite(move |section| {
+        weak.upgrade()
+            .is_some_and(|app| is_favorite(&app, &section))
+    });
+    let weak = app.as_weak();
+    app.on_toggle_favorite(move |section| {
+        let Some(app) = weak.upgrade() else { return };
+        if !can_favorite(&section) {
+            return;
+        }
+        let mut order = favorites(&app);
+        if let Some(at) = order.iter().position(|n| n == section.as_str()) {
+            order.remove(at);
+            keep_favorites(&app, order, None);
+            crate::panel::viewport::favorite_removed(&app, &section);
+            return;
+        }
+        order.push(section.to_string());
+        keep_favorites(&app, order, None);
+    });
     let weak = app.as_weak();
     app.on_section_moved(move |view, from, slot, next| {
         let Some(app) = weak.upgrade() else { return };
