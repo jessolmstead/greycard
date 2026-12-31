@@ -67,15 +67,17 @@ Use the arrow keys to navigate the menu, Enter to activate a row, Right to open
 |---|---|---|---|
 | **Format** | **JPEG**, **PNG**, **TIFF 8-bit**, **TIFF 16-bit**, **WebP**, **JPEG XL** | JPEG | JPEG for sharing. PNG is lossless. TIFF 16-bit keeps the most tonal detail, for printing or further work in another editor. TIFF 8-bit is the same file with 8-bit samples, dithered as a PNG is. WebP is lossless too, and smaller than a PNG; it takes no side longer than 16383 px. JPEG XL up to a **Quality** of 95 is about half the size of the JPEG and keeps detail much as it does, but smooths fine color noise more; at 98 and 99 it keeps more and saves less, and at 100 it is lossless at 16 bits; fewer programs open one. |
 | **Quality** | 50 to 100 | 92 | JPEG and JPEG XL only. Higher is a larger file with fewer artifacts. A JPEG XL at 100 is lossless, and much larger than at 99. |
-| **Long edge** | **Full**, **4096**, **2048**, **1024**, **Custom** | Full | The size of the picture's longer side, in pixels. An export is never made larger than the picture. |
+| **Long edge** | **Full**, **4096**, **2048**, **1024**, **Custom** | Full | The size of the picture's longer side, in pixels. A number larger than the picture leaves it as it is; **Enlarge** makes it larger. |
+| **Enlarge** | **Off**, **1.25x**, **1.5x**, **2x** | Off | Shown with **Full**. Makes the export that much larger on each side, for a large print, and the menu shows the size that comes out. It spreads the picture's pixels over more of them and adds no detail. An enlarged export over 200 megapixels is refused, and so is a WebP over 16383 pixels on a side. |
 | **Pixels** | a number | 1600 | Shown with **Custom**. The menu shows the size that comes out, such as 1600 × 1067. |
-| **Sharpen** | **Off**, **Low**, **Standard**, **High** | Standard | Sharpens the picture after it is made smaller, since shrinking softens it. It does nothing at **Full** size, and the label is dimmed then. A frame whose edit has an [Output sharpen](develop.md#output-sharpen) takes that instead, and the menu says so. |
+| **Sharpen** | **Off**, **Low**, **Standard**, **High** | Standard | Sharpens the picture after it is made smaller or enlarged, since both soften it. It does nothing at **Full** size with **Enlarge** off, and the label is dimmed then. A frame whose edit has an [Output sharpen](develop.md#output-sharpen) takes that instead, and the menu says so. |
 | **Color profile** | **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB**, **ProPhoto RGB**, **Gray Gamma 2.2**, or a profile from **Add color profile from a file...** | sRGB | sRGB for the web and most screens. Display P3 for recent phones and Macs. Rec.2020 for the widest color. Adobe RGB for a print lab or a workflow that asks for it; it has its own gamma, and the file's profile says so. ProPhoto RGB for a workflow that works in it. **Add color profile from a file...** exports to an RGB matrix ICC profile you load; see [A profile from a file](#a-profile-from-a-file). Gray Gamma 2.2 writes one grey channel; see [Grey](#grey). |
 | **Embed profile** | on or off | on | Writes the color profile into the file, so other programs show its colors correctly. Leave it on. Outside sRGB, and in a JPEG XL, the color is always written, and the switch shows on and greyed. |
 | **Metadata** | **All**, **No edit**, **None** | All | What the file says about where it came from. See below. |
 | **Subfolder** | a folder name | empty | A folder to put the files in, inside the **Output folder**. See [Into a subfolder](#into-a-subfolder). |
 | **Name** | a pattern | `{name}` | What each file is called. See [The file's name](#the-files-name). |
 | **If it exists** | **Increment**, **Overwrite**, **Overwrite if changed**, **Skip** | Increment | What happens when a file of that name is already there. See [When a file is already there](#when-a-file-is-already-there). |
+| **Reveal in file manager when done** | on or off | off | Shows what was written in your file manager as the export finishes. It is kept for every export, and is not part of a preset. |
 | **Watermark** | **Off**, **Text**, **PNG** | Off | A mark laid over the picture. See [Watermark](#watermark). |
 | **Border** | **Off**, four colors, **Picture average** | Off | A band of color around the picture. See [Border](#border). |
 | **Output folder** | **Choose...** | the last folder chosen | Where **Export** writes, at the foot of the menu. See [Where the files go](#where-the-files-go). |
@@ -108,9 +110,8 @@ A WebP has no greyscale form, so it is written as grey in sRGB.
 
 The picture on screen keeps its color; only the file is grey.
 
-**Edit in** writes sRGB, in color, when a grey space is chosen. greycard
-itself does not read a grey profile yet, so a grey export opened in it
-shows shifted tones.
+**Edit in** writes sRGB, in color, when a grey space is chosen. A grey
+export opened in greycard shows the tones it was exported with.
 
 ### Metadata
 
@@ -283,6 +284,7 @@ pattern, text with these tokens in it:
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
 | `{title}` | the frame's **Title** from METADATA, or the original file name for a frame without one |
+| `{folder}` | the frame's folder under its [library root](library.md#roots-your-library), such as `Travel/2024/Corsica`; nothing for a frame in the root itself, and a `-`, `_`, space, `.`, or `/` beside it goes too |
 
 So `Trip {date} {seq}` names a set of twelve `Trip 2026-10-31 01.jpg`
 to `Trip 2026-10-31 12.jpg`. The day is the capture time with any
@@ -316,10 +318,21 @@ A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,
 and `{date:%Y}/{camera}/{name}` writes
 `2026/Canon EOS R5/IMG_0001.jpg`. The line under the field shows the
-path. The folders are made as the files are written. Only a `/` you
-type makes one: a `/` inside
+path. The folders are made as the files are written. Except for
+`{folder}`, only a `/` you type makes one: a `/` inside
 what a token becomes, as in `{date:%Y/%m}`, is written `_`. A pattern
 cannot lead out of the destination.
+
+`{folder}/{name}` makes your library's folders again in the **Output
+folder**. With `~/Pictures` a library root,
+`~/Pictures/Travel/2024/Corsica/IMG_0001.ARW` exported to
+`/mnt/backup/Photos` is
+`/mnt/backup/Photos/Travel/2024/Corsica/IMG_0001.jpg`. Keep the `/` after
+it: in the file's own name the levels are joined with `_`, so
+`{folder}-{name}` writes `Travel_2024_Corsica-IMG_0001.jpg`. A frame that
+is under no library root has the name of the folder it is in. Frames of
+two roots go into one tree, so folders of the same path in both are one
+folder there.
 
 Two frames of one name, such as a raw and its camera JPEG, or two the
 pattern names alike, are told apart with `-1` on the second
@@ -429,7 +442,14 @@ card, with a bar, its count and a **Stop** that does the same.
 Each export is also a job on the jobs list, at the right of the top
 bar: its frames and where they go, how far it has got, and a square
 that stops it as Esc does. An export where a frame did not
-go stays on the list, in red, until its **×** dismisses it.
+go stays on the list, in red, until its **×** dismisses it or you quit.
+Its row names each frame that failed and says why.
+
+When it is over, the folder button on the card shows what it wrote in
+your file manager: the file itself, or the folder of several (the first
+one's, if they went to more than one). Turn on **Reveal in file manager
+when done** in the Export menu to have every export do so by itself,
+unless you stopped it.
 
 If an edit uses something this computer has not got, such as a
 Subject mask whose model is not downloaded, the file is still written
@@ -469,7 +489,8 @@ When it runs:
   stays queued and is named in the status line.
 - A destination folder or a watermark PNG that is not there stops the
   queue, with the reason. Nothing in it is lost.
-- A frame that fails leaves the queue. The status line names it.
+- A frame that fails leaves the queue. The jobs list names it and
+  says why.
 - It does not ask before replacing files: each batch uses the **If it
   exists** choice it was queued with.
 
@@ -621,7 +642,8 @@ the camera wrote; with neither set, the camera's stay as they were.
 A creator or a copyright that another program, such as Lightroom, wrote
 into the frame's `.xmp` goes over yours in Settings for that frame, and
 the two flags go over both. The copyright status, the usage terms and their web page,
-and the creator's e-mail and website from there go into the XMP too.
+the creator's e-mail, website, phone, and address, and whether the
+picture may be used for data mining go from there into the XMP too.
 Under **Metadata: None** nothing is written, yours included, even
 with the flags; the run says so.
 

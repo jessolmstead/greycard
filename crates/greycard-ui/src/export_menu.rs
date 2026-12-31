@@ -100,8 +100,13 @@ fn format_said(settings: &Settings) -> String {
     }
 }
 
-/// Long-edge label (e.g. "2048 px"), or `None` for original size.
+/// Size label where the sheet asks for one ("2048 px", or "Enlarged
+/// 2x"), or `None` for original size.
 fn edge_said(settings: &Settings) -> Option<String> {
+    if settings.enlarges() {
+        // Export menu: an export made larger than the picture, by 1.25x, 1.5x, or 2x
+        return Some(tr!("Enlarged {}", settings.enlarge.name()));
+    }
     settings.long_edge.map(|n| tr!("{n} px", n = n))
 }
 
@@ -174,6 +179,11 @@ mod tests {
     fn quick_exports_match_defaults_at_two_sizes() {
         assert_eq!(line(&small()), "JPEG, quality 92 · 2048 px");
         assert_eq!(line(&full()), "JPEG, quality 92 · Full size");
+        let large = Sheet {
+            enlarge: "2x".into(),
+            ..full()
+        };
+        assert_eq!(line(&large), "JPEG, quality 92 · Enlarged 2x");
         let jxl = Sheet {
             format: "JPEG XL".into(),
             ..full()
@@ -186,6 +196,25 @@ mod tests {
                 ..full()
             }
         );
+    }
+
+    /// The size line names an enlarged export in the window's
+    /// language.
+    #[test]
+    fn an_enlarged_export_reads_in_the_window_language() {
+        struct Hold;
+        impl Drop for Hold {
+            fn drop(&mut self) {
+                crate::i18n::select_on_this_thread(None);
+            }
+        }
+        let _hold = Hold;
+        crate::i18n::select_on_this_thread(Some("zh_TW"));
+        let large = Sheet {
+            enlarge: "2x".into(),
+            ..full()
+        };
+        assert_eq!(line(&large), "JPEG，品質 92 · 放大 2x");
     }
 
     #[test]

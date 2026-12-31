@@ -765,8 +765,12 @@ impl NeutralMiss {
 /// The white balance the picture on the GPU was developed at, when
 /// that picture is the open frame's own develop; `Waiting` in the
 /// moment between choosing a frame and its develop landing, when the
-/// texture and the base are still the last frame's.
-fn own_white(st: &State) -> Result<WhiteBase, NeutralMiss> {
+/// texture and the base are still the last frame's, and while the
+/// profile it was developed through is being read here.
+fn own_white(st: &mut State) -> Result<WhiteBase, NeutralMiss> {
+    if !crate::panel::color::profile_in_hand(st) {
+        return Err(NeutralMiss::Waiting);
+    }
     own_develop(st)
         .and(st.develop.base_white)
         .ok_or(NeutralMiss::Waiting)
@@ -783,7 +787,7 @@ pub(crate) fn white_from_neutral(
     app: &App,
     px: [f32; 3],
 ) -> Result<(), NeutralMiss> {
-    let base = own_white(&st)?;
+    let base = own_white(&mut st)?;
     if let Some((own, shown)) = base.picture {
         if open_is_picture(&st) {
             return picture_from_neutral(st, app, px, own, shown);
@@ -947,7 +951,7 @@ fn auto_white_grid(st: &State) -> Option<(Vec<[f32; 3]>, usize)> {
 /// set the way the Neutral dropper sets the one it is shown.
 pub(crate) fn auto_white(mut st: crate::shared::HeldMut<'_>, app: &App) {
     let found = (|| {
-        let base = own_white(&st)?;
+        let base = own_white(&mut st)?;
         if let Some((own, shown)) = base.picture {
             return auto_picture(&st, base.clip, own, shown);
         }
@@ -2943,13 +2947,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_proofing(true);
             });
         });
-        // The monitor's profile: a change is a table and a frame, and on
-        // a Mac the interface's re-encoding before that frame's clear.
+        // The monitor's profile, chosen here or by the window moving to
+        // another monitor: a change is a table and a frame, and on a
+        // Mac the interface's re-encoding before that frame's clear.
         let app_weak = app.as_weak();
-        #[cfg(target_os = "macos")]
         let state_here = state.clone();
         app.on_display_changed(move || {
             if let Some(app) = app_weak.upgrade() {
+                // Borrowed already only inside a frame or another
+                // callback, which reads the choice for itself.
+                if let Ok(mut st) = state_here.try_borrow_mut() {
+                    crate::panel::startup::follow_monitor(&app, &mut st.develop.monitors);
+                }
                 #[cfg(target_os = "macos")]
                 crate::layer_space::prepare(&app, &state_here.borrow().develop.monitors);
                 app.window().request_redraw();
@@ -3067,7 +3076,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if picking == "White" && crate::panel::color::white_refused(&st, &app) {
                 return;
             }
-            if !dropper_reads_develop(&st) || !dropper_develop_current(&st, picking.as_str()) {
+            if !dropper_reads_develop(&st)
+                || !dropper_develop_current(&st, picking.as_str())
+                || !crate::panel::color::profile_in_hand(&mut st)
+            {
                 crate::panel::deliver::show_hint(&app, &mut st, &waiting_said(picking.as_str()));
                 return;
             }
@@ -3290,7 +3302,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let hand = app.get_wheel_hand();
             let mut st = state.borrow_mut();
-            if hand < 0 || !dropper_reads_develop(&st) {
+            if hand < 0
+                || !dropper_reads_develop(&st)
+                || !crate::panel::color::profile_in_hand(&mut st)
+            {
                 return;
             }
             let reach = sample_reach(app.get_range_sample());

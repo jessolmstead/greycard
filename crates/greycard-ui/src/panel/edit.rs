@@ -774,6 +774,10 @@ pub(crate) fn record_panel(st: &mut State, app: &App) -> bool {
     {
         brush = line.keep_brush_settings(&edit);
         recorded = line.record(edit);
+        // On record, so the next change owes nothing for it: after a
+        // second move and undo the line stands where it did, and the
+        // move undone would read as the panel's own still.
+        st.develop.moving = None;
     }
     // A step owed recorded first is news too.
     let news = recorded || spot(st, c) != at;
@@ -1512,8 +1516,8 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         if !name.trim().is_empty() {
             a.name = name.trim().to_string();
         }
-        let which = app.get_component().max(0) as usize;
-        if let Some(c) = a.mask.components.get_mut(which) {
+        let which = crate::panel::mask::chosen_row(app, &a.mask);
+        if let Some(c) = which.and_then(|which| a.mask.components.get_mut(which)) {
             match &mut c.shape {
                 Shape::Radial { feather, .. } => {
                     *feather = app.get_mask_feather().clamp(0.0, 1.0);
@@ -2459,5 +2463,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod fill_open_tests;
 #[cfg(test)]
 mod fill_tests;

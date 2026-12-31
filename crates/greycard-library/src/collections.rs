@@ -237,6 +237,17 @@ impl Collection {
         self.refs.iter().any(|r| r.pair() == pair)
     }
 
+    /// How many of the frames `pairs` are in it, a frame named twice in
+    /// the file counted once. One look through the collection, not a
+    /// scan of it for each frame asked about.
+    pub fn count_of(&self, pairs: &HashSet<Pair<'_>>) -> usize {
+        self.refs
+            .iter()
+            .filter_map(|r| pairs.get(&r.pair()))
+            .collect::<HashSet<_>>()
+            .len()
+    }
+
     /// Frames added, each by its hash, the path it is at and its
     /// version: a frame not in the collection goes at the end, in the
     /// order given; one that is moves its hint to this path, and keeps
@@ -307,7 +318,7 @@ impl Collection {
     /// The references of these frames taken out; how many frames were,
     /// a frame named twice in the file counted once.
     pub fn remove(&mut self, pairs: &HashSet<Pair<'_>>) -> usize {
-        let n = pairs.iter().filter(|&&p| self.has(p)).count();
+        let n = self.count_of(pairs);
         self.refs.retain(|r| !pairs.contains(&r.pair()));
         n
     }
@@ -502,29 +513,13 @@ pub fn file_of(dir: &Path, id: &str, smart: bool) -> PathBuf {
     dir.join(format!("{id}{end}"))
 }
 
-/// Write `text` to `path` through a part file beside it, renamed over
-/// it, so a crash mid-write never leaves half a file. The part file
-/// carries the process's id and a count of its own, so two editors, or
-/// two writes of one (a late one and its retry), never write the same
-/// one.
+/// Write `text` to `path` whole ([`greycard_edit::replace_synced`]),
+/// its folder made if it is not there yet.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir)?;
     }
-    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // Named from the file's whole name, so `recent.txt`'s is
-    // `recent.txt.<pid>-<n>.part` and a `.json` file's is as it was.
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let part = path.with_file_name(format!("{name}.{}-{n}.part", std::process::id()));
-    // On the disk before it takes the old one's name: a crash before
-    // the filesystem flushes could otherwise keep the rename and lose
-    // the data, an empty file in place of the one there was. The part
-    // file is removed if the write fails.
-    greycard_edit::write_synced(&part, text.as_bytes())?;
-    std::fs::rename(&part, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&part);
-    })
+    greycard_edit::replace_synced(path, text.as_bytes())
 }
 
 /// The collections of a folder as read: each one, and each file's
@@ -769,6 +764,92 @@ mod tests {
         let took = started.elapsed();
         assert!(took < std::time::Duration::from_secs(5), "{took:?}");
         assert_eq!(c.refs.len(), 50_000);
+    }
+
+    /// Frames are counted and taken out as a scan of the collection for
+    /// each would: one named twice in the file counted once and both its
+    /// places gone, one not in it not counted, and two versions of one
+    /// picture told apart.
+    #[test]
+    fn frames_taken_out_are_counted_once_each() {
+        let mut c = Collection::new("Set/Picks");
+        c.refs = [
+            ("a", None),
+            ("b", None),
+            ("a", None),
+            ("a", Some("v")),
+            ("c", None),
+        ]
+        .map(|(hash, version)| Reference {
+            hash: hash.into(),
+            hint: format!("/p/{hash}.CR3"),
+            version: version.map(str::to_string),
+        })
+        .to_vec();
+        let out: HashSet<Pair<'_>> = [("a", None), ("c", None), ("c", Some("v")), ("z", None)]
+            .into_iter()
+            .collect();
+        assert_eq!(c.count_of(&out), out.iter().filter(|&&p| c.has(p)).count());
+        assert_eq!(c.count_of(&HashSet::new()), 0);
+        assert_eq!(c.remove(&out), 2);
+        let left: Vec<Pair<'_>> = c.refs.iter().map(Reference::pair).collect();
+        assert_eq!(left, [("b", None), ("a", Some("v"))]);
+        assert_eq!(c.count_of(&out), 0);
+    }
+
+    /// Taking a large selection out of a large collection looks through
+    /// it a fixed number of times, not once for each frame.
+    #[test]
+    fn many_frames_taken_out_cost_no_scan_each() {
+        let mut c = Collection::new("Set/Large");
+        c.refs = (0..60_000)
+            .map(|n| Reference {
+                hash: format!("{n:064}"),
+                hint: format!("p/{n}.CR3"),
+                version: None,
+            })
+            .collect();
+        let hashes: Vec<String> = (0..60_000).map(|n| format!("{n:064}")).collect();
+        let out: HashSet<Pair<'_>> = hashes.iter().map(|h| (h.as_str(), None)).collect();
+        let started = std::time::Instant::now();
+        assert_eq!(c.remove(&out), 60_000);
+        let took = started.elapsed();
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
+        assert!(c.refs.is_empty());
+    }
+
+    /// A write a full disk cuts short leaves the file that was there: a
+    /// collection's, a smart one's, and the recent list; and a temporary
+    /// file a killed write left in the folder is no collection.
+    #[test]
+    fn a_failed_write_leaves_the_folder_as_it_was() {
+        let dir = crate::index::tests::scratch("collections-write-fails");
+        let mut c = Collection::new("Picks");
+        let mut s = Smart::new("Best", Default::default(), None);
+        c.write(&dir).unwrap();
+        s.write(&dir).unwrap();
+        write_recent(&dir, &["a".into()]).unwrap();
+        c.name = "Other".into();
+        s.name = "Other".into();
+        greycard_edit::fail_next_write(true);
+        assert!(c.write(&dir).is_err());
+        greycard_edit::fail_next_write(true);
+        assert!(s.write(&dir).is_err());
+        greycard_edit::fail_next_write(true);
+        assert!(write_recent(&dir, &["b".into()]).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+
+        for (id, end) in [(&c.id, PLAIN_END), (&s.id, SMART_END)] {
+            let kept = std::fs::read(dir.join(format!("{id}{end}"))).unwrap();
+            std::fs::write(dir.join(format!(".~{id}{end}.4242-0.tmp")), kept).unwrap();
+        }
+        let read = read_folder(&dir, VERSION);
+        let names: Vec<_> = read.list.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["Picks"]);
+        let names: Vec<_> = read.smart.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["Best"]);
+        assert_eq!(read_recent(&dir), ["a"]);
+        greycard_core::testing::remove_dir_retry(&dir);
     }
 
     /// A pipe in the place of a collection's file, or a file past the size

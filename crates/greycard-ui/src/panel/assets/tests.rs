@@ -664,6 +664,40 @@ fn an_import_report_takes_the_status_line_only_when_it_fits() {
     }
 }
 
+/// The shipped presets show in the window's language; a preset of
+/// the user's own keeps the name it was saved with, and every shipped
+/// preset has a translated name.
+#[test]
+fn shipped_presets_show_in_the_window_language() {
+    struct Hold;
+    impl Drop for Hold {
+        fn drop(&mut self) {
+            crate::i18n::select_on_this_thread(None);
+        }
+    }
+    let _hold = Hold;
+    for (tag, names) in [
+        ("zh_CN", ["柔和反转片", "红滤镜黑白", "暖调负片"]),
+        ("zh_TW", ["柔和正片", "紅濾鏡黑白", "暖調負片"]),
+        ("zh_HK", ["柔和正片", "紅濾鏡黑白", "暖調負片"]),
+    ] {
+        crate::i18n::select_on_this_thread(Some(tag));
+        assert_eq!(preset_shown("Muted Slide"), names[0], "{tag}");
+        assert_eq!(preset_shown("Red-Filter Mono"), names[1], "{tag}");
+        assert_eq!(preset_shown("Warm Negative"), names[2], "{tag}");
+        assert_eq!(preset_shown("My Preset"), "My Preset", "{tag}");
+        for (stem, text) in greycard_edit::preset::SHIPPED {
+            let preset = greycard_edit::preset::Preset::from_json(text)
+                .unwrap_or_else(|e| panic!("{stem}: {e}"));
+            assert_ne!(
+                preset_shown(&preset.name),
+                preset.name,
+                "{tag}: {stem} has no translated name"
+            );
+        }
+    }
+}
+
 /// A bin asks and removes nothing; the Remove that names the
 /// preset removes it. A shipped one removed is then missing in the
 /// settings, and their Restore puts it back.
@@ -800,6 +834,10 @@ fn a_later_list_of_lens_profiles_is_shown_for_the_frame_open() {
             .map(|s| s.to_string())
             .collect()
     };
+    // NOISE works on a picture but for its learned tiers.
+    assert_eq!(app.get_learned_unavailable(), "learned: raw only");
+    crate::panel::deliver::show_learned_unavailable(&app);
+    assert_eq!(app.get_learned_unavailable(), "learned: raw only");
     assert_eq!(labels(&app), [FROM_THE_FILE]);
     let row = |label: &str| {
         LensOption::new(
@@ -2533,6 +2571,7 @@ fn the_look_list_sets_a_fitted_look_aside_under_the_profiles_curve() {
     app.invoke_camera_profile_picked();
     app.set_display_curve("Per channel".into());
     let entry = |name: &str, variant: Option<DisplayCurve>, curve: Option<&str>| Entry {
+        place: Default::default(),
         name: name.into(),
         variant,
         path: std::path::PathBuf::from(format!("/nowhere/{name}.cube")),
@@ -2920,6 +2959,7 @@ fn a_screen_reader_presses_a_look_row_as_a_click_does() {
     app.set_collapsed_camera(true);
     app.set_collapsed_look(false);
     let entry = |name: &str| Entry {
+        place: Default::default(),
         name: name.into(),
         variant: None,
         path: std::path::PathBuf::from(format!("/nowhere/{name}.cube")),
@@ -2970,6 +3010,7 @@ fn the_no_look_row_says_none_in_the_window_language() {
     let word = crate::i18n::text(&english);
     assert_ne!(word, english.as_str(), "French has a word for no look");
     let entry = |name: &str| Entry {
+        place: Default::default(),
         name: name.into(),
         variant: None,
         path: std::path::PathBuf::from(format!("/nowhere/{name}.cube")),
@@ -3634,4 +3675,359 @@ fn the_switch_on_a_dng_with_only_a_curve_uses_own_tone_curve() {
     app.invoke_camera_profile_picked();
     assert!(state.borrow().develop.edit.camera.profile.is_embedded());
     assert!(state.borrow().develop.edit.own_tone_curve);
+}
+
+use crate::testing::LooksHere;
+
+fn look_names(app: &App) -> Vec<String> {
+    app.get_look_rows()
+        .iter()
+        .map(|r| r.name.to_string())
+        .collect()
+}
+
+/// LOOK opening walks nothing on the window's thread, for the list or
+/// for what the keys are made under: the listing held
+/// stays on show, and a table added by hand, or the folder gone, is
+/// shown once the walk asked is done, with no restart. Before the first
+/// walk is done nothing is called missing and the folder is not said to
+/// be empty.
+#[test]
+fn look_opens_without_a_walk_and_shows_what_changed() {
+    use greycard_edit::look::{LookLut, LutChoice, NONE};
+    let (app, state, _worker) = profile_window();
+    let here = LooksHere::new("open");
+    here.put("One");
+    let walks = greycard_edit_io::looks::walks_here();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("One".into()),
+            strength: 1.0,
+        };
+        st.develop.looks_kept.awaiting = true;
+        show_looks(&st, &st.develop.edit.look_lut, &app);
+    }
+    let row = app.get_look_rows().row_data(1).expect("the chosen look");
+    assert_eq!(row.label, "One", "not called missing");
+    assert_eq!(app.get_look_warning(), "");
+    assert_eq!(app.get_look_note(), "");
+
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One"]);
+    assert_ne!(app.get_look_note(), "", "the table described");
+
+    // Added by hand: on show already is the list held, then the new.
+    here.put("Two");
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    assert!(look_names(&app).contains(&"One".to_string()));
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One", "Two"]);
+
+    // Nothing changed: the chosen table is not asked for again.
+    let key = (
+        state.borrow().develop.edit.look_lut.clone(),
+        greycard_edit::DisplayCurve::Channels,
+    );
+    state.borrow_mut().develop.look_for = Some(key);
+    looks_came(&mut state.borrow_mut(), &app);
+    assert!(state.borrow().develop.look_for.is_some());
+
+    // The folder gone: the look is missing, and the folder named.
+    greycard_core::testing::rename_retry(here.dir(), here.0.join("away"));
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One"]);
+    assert_ne!(app.get_look_warning(), "");
+    assert!(state.borrow().develop.look_for.is_none(), "asked again");
+    assert_eq!(
+        greycard_edit_io::looks::walks_here(),
+        walks,
+        "no walk on this thread"
+    );
+}
+
+/// A look the edit names that is not in the folder: not called missing
+/// while the first walk is out, and called so once it is done, the edit
+/// left as it was.
+#[test]
+fn a_look_not_there_is_missing_once_the_walk_is_done() {
+    use greycard_edit::look::{LookLut, LutChoice, NONE};
+    let (app, state, _worker) = profile_window();
+    let here = LooksHere::new("ghost");
+    let edit = {
+        let mut st = state.borrow_mut();
+        st.develop.edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Ghost".into()),
+            strength: 1.0,
+        };
+        st.develop.looks_kept.awaiting = true;
+        show_looks(&st, &st.develop.edit.look_lut, &app);
+        st.develop.edit.clone()
+    };
+    let label = || app.get_look_rows().row_data(1).unwrap().label.to_string();
+    assert_eq!(label(), "Ghost");
+    assert_eq!(app.get_look_warning(), "");
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "Ghost"]);
+    assert_eq!(label(), "Ghost (missing)");
+    assert_ne!(app.get_look_warning(), "");
+    assert_eq!(state.borrow().develop.edit, edit);
+}
+
+/// A table added by hand and first found by the walk the Delete or
+/// Rename sheet asks for is in the list too, and nothing is walked here
+/// for it.
+#[test]
+fn a_look_a_sheet_finds_is_listed() {
+    use greycard_edit::look::{LookLut, LutChoice, NONE};
+    let (app, state, _worker) = profile_window();
+    let here = LooksHere::new("sheet");
+    here.put("One");
+    state.borrow_mut().develop.edit.look_lut = LookLut {
+        enabled: true,
+        lut: LutChoice::Named("One".into()),
+        strength: 1.0,
+    };
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One"]);
+
+    let touches = greycard_edit_io::disk::touches_here();
+    here.put("Two");
+    let asked = std::time::Instant::now();
+    crate::panel::look_remove::ask(&mut state.borrow_mut(), &app);
+    assert!(app.get_look_remove_open(), "over the listing held");
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One", "Two"]);
+    assert_eq!(app.get_look_name(), "One");
+    app.invoke_look_remove_answered(0);
+
+    here.put("Three");
+    let asked = std::time::Instant::now();
+    crate::panel::look_rename::ask(&mut state.borrow_mut(), &app);
+    assert!(app.get_look_rename_open(), "over the listing held");
+    here.come(&state, &app, asked);
+    assert_eq!(look_names(&app), [NONE, "One", "Three", "Two"]);
+    assert_eq!(greycard_edit_io::disk::touches_here(), touches);
+}
+
+/// Delete pressed for a look the listing has no file of: nothing is said
+/// until a walk begun since is done, then the sheet is up if the look is
+/// there and the status line says it is not if it is not. One whose walk
+/// took too long does not come up over what the user has gone on to.
+#[test]
+fn a_look_not_listed_is_answered_by_a_walk() {
+    use greycard_edit::look::{LookLut, LutChoice};
+    let (app, state, _worker) = profile_window();
+    let here = LooksHere::new("not-listed");
+    let choose = |name: &str| {
+        let mut st = state.borrow_mut();
+        st.develop.edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named(name.into()),
+            strength: 1.0,
+        };
+        show_looks(&st, &st.develop.edit.look_lut, &app);
+    };
+    let asked = std::time::Instant::now();
+    app.invoke_looks_wanted();
+    here.come(&state, &app, asked);
+
+    choose("Late");
+    app.set_status("".into());
+    let stall = greycard_edit_io::looks::stall::walks_of(&here.dir());
+    let asked = std::time::Instant::now();
+    crate::panel::look_remove::ask(&mut state.borrow_mut(), &app);
+    // A walk from before it was asked has nothing to say of it.
+    looks_came(&mut state.borrow_mut(), &app);
+    assert!(!app.get_look_remove_open());
+    assert_eq!(app.get_status(), "");
+    here.put("Late");
+    drop(stall);
+    here.come(&state, &app, asked);
+    assert!(app.get_look_remove_open());
+    app.invoke_look_remove_answered(0);
+
+    choose("Ghost");
+    let asked = std::time::Instant::now();
+    crate::panel::look_rename::ask(&mut state.borrow_mut(), &app);
+    assert_eq!(app.get_status(), "");
+    here.come(&state, &app, asked);
+    assert!(!app.get_look_rename_open());
+    assert_eq!(
+        app.get_status(),
+        "Ghost has no file in the look folder to rename"
+    );
+
+    choose("Late");
+    state.borrow_mut().develop.looks_kept.asked = Some(SheetAsked {
+        sheet: LookSheet::Rename,
+        name: "Late".into(),
+        at: std::time::Instant::now() - SHEET_WAITS,
+    });
+    looks_came(&mut state.borrow_mut(), &app);
+    assert!(!app.get_look_rename_open());
+}
+
+/// The window's thread as LOOK opens, against the steps it made there
+/// before (the walk, the list put up, and what the keys are made under
+/// walked again): run by hand, `--ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn measure_look_opening() {
+    let (app, state, worker) = profile_window();
+    crate::WORKER.with(|w| *w.borrow_mut() = Some(worker.clone()));
+    for n in [0, 100, 5000] {
+        let here = LooksHere::new(&format!("bench-{n}"));
+        for i in 0..n {
+            here.put(&format!("Maker {}/Look {i}", i % 50));
+        }
+        worker
+            .edited()
+            .set_dirs(here.dir(), here.0.join("profiles"));
+        // The headers read, as the start has them, and settled.
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let asked = std::time::Instant::now();
+        app.invoke_looks_wanted();
+        here.come(&state, &app, asked);
+        let median = |step: &mut dyn FnMut()| {
+            let mut took: Vec<_> = (0..15)
+                .map(|_| {
+                    // Any walk asked is over: each asks its own thread.
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    let t = std::time::Instant::now();
+                    step();
+                    t.elapsed()
+                })
+                .collect();
+            took.sort();
+            took[7]
+        };
+        let before = median(&mut || {
+            let mut st = state.borrow_mut();
+            st.develop.looks = greycard_edit_io::looks::list_in(&here.dir());
+            st.develop.look_for = None;
+            show_looks_again(&st, &app);
+            worker.edited().files_moved();
+        });
+        let after = median(&mut || app.invoke_looks_wanted());
+        let shown = median(&mut || {
+            let mut st = state.borrow_mut();
+            st.develop.looks_kept.from = 0;
+            looks_came(&mut st, &app);
+        });
+        println!(
+            "{n} looks: before {before:.2?}, after {after:.2?}, a changed list shown {shown:.2?}"
+        );
+    }
+    crate::WORKER.with(|w| *w.borrow_mut() = None);
+}
+
+/// The window's thread as the look sheets open and as a frame's save is
+/// told, against the steps made there before: run by hand, `--ignored
+/// --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn measure_the_look_sheets_and_a_save() {
+    use greycard_edit::look::{LookLut, LutChoice};
+    let (app, state, worker) = profile_window();
+    let median = |step: &mut dyn FnMut()| {
+        let mut took: Vec<_> = (0..15)
+            .map(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                let t = std::time::Instant::now();
+                step();
+                t.elapsed()
+            })
+            .collect();
+        took.sort();
+        took[7]
+    };
+    for n in [100, 5000] {
+        let here = LooksHere::new(&format!("bench-sheets-{n}"));
+        for i in 0..n {
+            here.put(&format!("Maker {}/Look {i}", i % 50));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        state.borrow_mut().develop.edit.look_lut = LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Maker 1/Look 1".into()),
+            strength: 1.0,
+        };
+        let asked = std::time::Instant::now();
+        app.invoke_looks_wanted();
+        here.come(&state, &app, asked);
+        let dir = here.dir();
+        let walk = median(&mut || {
+            greycard_edit_io::looks::refresh_in(&dir);
+        });
+        let twice = median(&mut || {
+            // Rename pressed: the folder walked, and its folder read.
+            greycard_edit_io::looks::walk_in(&dir);
+            let _ = std::fs::read_dir(dir.join("Maker 1")).unwrap().count();
+        });
+        let delete = median(&mut || {
+            crate::panel::look_remove::ask(&mut state.borrow_mut(), &app);
+            assert!(app.get_look_remove_open());
+            app.invoke_look_remove_answered(0);
+        });
+        let rename = median(&mut || {
+            crate::panel::look_rename::ask(&mut state.borrow_mut(), &app);
+            assert!(app.get_look_rename_open());
+            app.invoke_look_rename_answered(false);
+        });
+        let landed = median(&mut || {
+            looks_changed(&mut state.borrow_mut(), &app, &dir, &[], &[]);
+        });
+        let existing = median(&mut || {
+            greycard_engine::camera_match::existing_in(&dir);
+        });
+        println!(
+            "{n} looks: the walk each made {walk:.2?}, as Rename was pressed {twice:.2?}, the \
+             match sheet's at each show {existing:.2?}; now Delete opens in {delete:.2?}, Rename \
+             in {rename:.2?}, either's end {landed:.2?}, the match sheet 0 (the map held)"
+        );
+    }
+    let here = LooksHere::new("bench-key");
+    let text =
+        "LUT_3D_SIZE 64\n".to_string() + &"0.123456 0.234567 0.345678\n".repeat(64 * 64 * 64);
+    let table = here.dir().join("Large.cube");
+    std::fs::write(&table, &text).unwrap();
+    worker
+        .edited()
+        .set_dirs(here.dir(), here.0.join("profiles"));
+    let edit = greycard_edit::Edit {
+        look_lut: LookLut {
+            enabled: true,
+            lut: LutChoice::Named("Large".into()),
+            strength: 1.0,
+        },
+        ..Default::default()
+    };
+    let raw = Path::new("not-there/a.NEF");
+    let hashed = median(&mut || {
+        worker.edited().key_of(raw, &edit);
+    });
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let stat = median(&mut || {
+        worker.edited().key_of(raw, &edit);
+    });
+    let kept = median(&mut || {
+        worker.edited().key_known(raw, &edit).unwrap();
+    });
+    println!(
+        "a save's key, a table of {} MB: written within two seconds {hashed:.2?}, else {stat:.2?}; \
+         now {kept:.2?}",
+        text.len() / 1_000_000
+    );
 }

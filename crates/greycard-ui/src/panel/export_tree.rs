@@ -127,8 +127,14 @@ impl Tree {
     fn preset_row(&self, p: &ExportPreset) -> ExportTreeRow {
         let draft = self.draft(&p.name);
         let sheet = draft.unwrap_or(&p.sheet);
-        let size = crate::export::long_edge(&sheet.size, &sheet.custom)
-            .map_or_else(|| crate::i18n::text("Full"), |px| format!("{px} px"));
+        let settings = sheet.settings();
+        let size = if settings.enlarges() {
+            settings.enlarge.name().to_owned()
+        } else {
+            settings
+                .long_edge
+                .map_or_else(|| crate::i18n::text("Full"), |px| format!("{px} px"))
+        };
         let detail = if matches!(sheet.format.as_str(), "JPEG" | "JPEG XL") {
             format!(
                 "{} · {size} · {} {:.0}",

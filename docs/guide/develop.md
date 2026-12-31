@@ -229,7 +229,9 @@ On a raw, the arrow at the right of **Auto** (or a right-click on it)
 opens the presets: **Daylight**, **Cloudy**, **Shade**, **Tungsten**,
 **Fluorescent**, and **Flash**. Each sets **Temperature** and
 **Tint** to that light and turns **As shot** off, one step in the
-history, as **Auto** is. They are the same light on every camera:
+history, as **Auto** is. On a Canon raw whose file keeps the
+camera's own presets, they are the camera's, as its menu has them. On
+any other raw, they are the same light on every camera:
 
 | Preset | Temperature | Tint |
 |---|---|---|
@@ -556,9 +558,11 @@ greys take the tint's hue.
 
 ## Noise
 
-Raw only. The row along the top chooses the noise reduction: **Off**
-(the default), **Profiled**, or **Learned**. Below it are the chosen
-one's controls alone.
+The row along the top chooses the noise reduction: **Off** (the
+default), **Profiled**, or **Learned**. Below it are the chosen one's
+controls alone. On a JPEG, TIFF, PNG, or JPEG XL only **Profiled**
+runs: **Learned** needs a raw, and the section says "learned: raw
+only".
 
 On a Fujifilm X-Trans raw the tiers run networks made for that
 sensor, each a download of its own the first time.
@@ -618,6 +622,11 @@ no effect.
 **Profiled** shows **Strength** alone, from 0.1 to 3. A new edit starts
 at 1; one made before 0.15.0 keeps the Strength it had. It is quicker
 than the learned denoiser.
+
+On a raw the noise is measured on the sensor's data. A JPEG or a TIFF
+has already been through a camera's or an editor's own processing, so
+the noise is measured on the picture as it is. Fine texture all over
+the frame can read as noise there: lower **Strength** if it softens.
 
 ## Lens
 
@@ -793,7 +802,7 @@ do not fringe.
 | Slider | Range | What it does |
 |---|---|---|
 | **Amount** | 0 to 200% | How strongly edges are sharpened. |
-| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller is sharpened at the same radius as the full frame. |
+| **Radius** | 0.5 to 3 | The width of the edges it acts on, in pixels of the picture made: an export made smaller or enlarged is sharpened at the same radius as the full frame. |
 | **Threshold** | 0 to 10% | Differences below it are mostly left alone, so smooth skin, sky, and noise stay smooth. Raise it if grain sharpens. |
 
 **Show mask** paints in red where the sharpening acts, as SHARPEN's
@@ -809,8 +818,8 @@ picture's until you move it, and a double-click gives the picture's
 back; they act above zero and are off below it.
 Below zero it takes the picture's sharpening away under the mask
 (−100 is none); above zero it adds, and works with the picture's own
-at zero. An export made smaller skips the Export menu's **Sharpen**
-for a frame with an Output sharpen, the picture's or a mask's, so the
+at zero. An export made smaller or enlarged skips the Export menu's
+**Sharpen** for a frame with an Output sharpen, the picture's or a mask's, so the
 two do not stack.
 
 ## Soft proof and monitor
@@ -864,8 +873,8 @@ section lists only the methods made for it:
   the picture has detail and a soft fill where it is flat, so a sky or
   a wall keeps fine, even grain instead of short colored streaks along
   the rows and columns. Edges are as sharp as markesteijn-3's.
-- **markesteijn-3** makes three passes and keeps the most detail, the
-  streaks in flat noise with it.
+- **markesteijn-3** makes three passes and keeps more detail than
+  markesteijn-1, but leaves the streaks in flat noise.
 - **markesteijn-1** makes one pass and takes about half the time.
 - **mimizan** separates brightness and color as signals instead of
   filling in missing colors, using a model it fits to each frame. It
@@ -1061,6 +1070,11 @@ Turn on the switch at the title, then choose:
   the lens. It changes how the film sees the scene, so a red one darkens
   a blue sky on black and white film, and a neutral grey keeps its
   exposure. On a color film it tints the picture.
+- **Format**, the size of film the picture is taken as: **35 mm**, three
+  sizes of 120, **4 × 5**, and **8 × 10**. On larger film the same grain
+  and glow cover less of the picture, so it is sharper and smoother. On
+  a picture over 10000 pixels on its long side, such as a panorama, Film
+  starts at a larger one by itself; you can change it.
 - **Exposure**, −3 to +3 EV: a brighter or a darker print.
 - **Halation** (0 to 200%, default 100%): the red glow around bright
   light, and the slight softness of light scattered in the film. Some

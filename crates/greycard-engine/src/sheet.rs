@@ -38,6 +38,10 @@ pub struct Sheet {
     /// The long edge typed for a custom size, as typed.
     #[serde(rename = "export_custom")]
     pub custom: String,
+    /// One of `export::Enlarge::name`: how much larger than the picture
+    /// a Full export is made.
+    #[serde(rename = "export_enlarge")]
+    pub enlarge: String,
     #[serde(rename = "export_space")]
     pub space: String,
     #[serde(rename = "export_embed")]
@@ -106,6 +110,7 @@ impl Default for Sheet {
             quality: 92.0,
             size: "Full".into(),
             custom: "1600".into(),
+            enlarge: export::Enlarge::default().name().into(),
             space: Space::Srgb.name().into(),
             embed: true,
             sharpen: Sharpen::default().name().into(),
@@ -153,6 +158,12 @@ impl Sheet {
             format: export::Format::from_name(&self.format).unwrap_or(defaults.format),
             quality: self.quality.round().clamp(1.0, 100.0) as u8,
             long_edge: export::long_edge(&self.size, &self.custom),
+            // Only the picture's own size is enlarged: a typed number
+            // that is no size is left as it is.
+            enlarge: (self.size == export::FULL)
+                .then(|| export::Enlarge::from_name(&self.enlarge))
+                .flatten()
+                .unwrap_or_default(),
             space: export::Output::from_key(&self.space).unwrap_or(defaults.space),
             embed_profile: self.embed,
             sharpen: Sharpen::from_name(&self.sharpen).unwrap_or(defaults.sharpen),
@@ -289,7 +300,7 @@ impl Sheet {
     }
 
     /// The choices that make a difference, and only those: a custom
-    /// edge under a named size, a quality for a lossless format and a
+    /// edge under a named size, an enlarging under any but Full, a quality for a lossless format and a
     /// watermark's settings with the watermark off change nothing, and
     /// the sliders are compared at the step they show.
     fn normalized(&self) -> Sheet {
@@ -301,6 +312,9 @@ impl Sheet {
         }
         if s.size != export::CUSTOM {
             s.custom.clear();
+        }
+        if s.size != export::FULL {
+            s.enlarge = Sheet::default().enlarge;
         }
         s.custom = s.custom.trim().to_string();
         s.place = s.place().into();
@@ -467,6 +481,27 @@ mod tests {
             mark_opacity: 50.0,
             ..Sheet::default()
         }
+    }
+
+    /// Enlarge is the Full size's alone, and a sheet kept from before it
+    /// enlarges nothing.
+    #[test]
+    fn a_sheet_enlarges_at_full_size_alone() {
+        let of = |size: &str, custom: &str, enlarge: &str| {
+            Sheet {
+                size: size.into(),
+                custom: custom.into(),
+                enlarge: enlarge.into(),
+                ..Sheet::default()
+            }
+            .settings()
+        };
+        assert_eq!(of("Full", "1600", "2x").enlarge, export::Enlarge::X200);
+        assert!(!of("2048", "1600", "2x").enlarges());
+        assert!(!of("Custom", "no size", "2x").enlarges());
+        assert!(!of("Full", "1600", "9x").enlarges());
+        let old: Sheet = serde_json::from_str(r#"{"export_size": "Full"}"#).unwrap();
+        assert!(!old.settings().enlarges());
     }
 
     #[test]
@@ -811,6 +846,18 @@ mod tests {
             mark_size: 3.0,
             ..off.clone()
         }));
+        // An enlarging under a size it is not read at; at Full it is.
+        let twice = |size: &str| Sheet {
+            size: size.into(),
+            enlarge: export::Enlarge::X200.name().into(),
+            ..a.clone()
+        };
+        let plain = |size: &str| Sheet {
+            enlarge: export::Enlarge::Off.name().into(),
+            ..twice(size)
+        };
+        assert!(plain("2048").same(&twice("2048")));
+        assert!(!plain(export::FULL).same(&twice(export::FULL)));
         // What does change the file.
         assert!(!a.same(&Sheet {
             quality: 86.0,

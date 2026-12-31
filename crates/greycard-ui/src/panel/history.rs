@@ -57,7 +57,7 @@ pub(crate) fn show_history(st: &State, app: &App) {
         .into_iter()
         .map(|row| match row {
             Row::State(i) => HistoryRow {
-                name: state_name(sidecar, i).into(),
+                name: shown_history_label(&state_name(sidecar, i)).into(),
                 exported: false,
                 time: Default::default(),
                 undone: i > position,
@@ -93,6 +93,32 @@ pub(crate) fn show_history(st: &State, app: &App) {
     app.set_snapshot_names(names(
         sidecar.snapshots.iter().map(|s| s.name.clone()).collect(),
     ));
+}
+
+/// A history label with a preset's name in the window's language.
+/// The sidecar keeps the English label it recorded, so a language
+/// change reads old steps in the new language too.
+fn shown_history_label(label: &str) -> String {
+    if let Some(name) = label.strip_prefix("Preset: ") {
+        return tr!(
+            // History: a preset laid over the frame on its own
+            "Preset: {name}",
+            name = crate::panel::assets::preset_shown(name)
+        );
+    }
+    if let Some(rest) = label.strip_prefix("Preset ×")
+        && let Some((frames, name)) = rest.split_once(": ")
+        && !frames.is_empty()
+        && frames.bytes().all(|b| b.is_ascii_digit())
+    {
+        return tr!(
+            // History: a preset laid over a selected set of frames
+            "Preset ×{frames}: {name}",
+            frames = frames,
+            name = crate::panel::assets::preset_shown(name)
+        );
+    }
+    label.to_string()
 }
 
 /// What the history's row for the state at `i` says: the words the
@@ -721,7 +747,10 @@ fn mark_to_step(
         }?;
         return Some((None, order));
     };
-    let reach = st.culling.tags.reach(back, file)?;
+    let kept_at = (st.current)
+        .and_then(|c| crate::stacks::hint_of_file(st, st.file_of(c)))
+        .unwrap_or_default();
+    let reach = st.culling.tags.reach_kept(back, file, &kept_at)?;
     let (order, _) = st.culling.tags.at(back, reach.at)?;
     Some((Some(reach), order))
 }
@@ -754,7 +783,7 @@ fn step_last(st: &mut State, app: &App, worker: &Worker, back: bool) -> Option<u
         record_panel(st, app);
     }
     if let Some(at) = marks_first(st, app, back) {
-        return crate::panel::browser::step_tags_at(st, app, back, at);
+        return crate::panel::browser::step_tags_at(st, app, worker, back, at);
     }
     step_edit(st, app, worker, back);
     None
@@ -792,7 +821,7 @@ fn step_held(state: &Rc<Shared>, app: &App, worker: &Worker, back: bool) {
         if st.current.is_none() {
             return;
         }
-        let next = crate::panel::browser::step_tags(&mut st, app, back);
+        let next = crate::panel::browser::step_tags(&mut st, app, worker, back);
         drop(st);
         if let Some(row) = next {
             app.invoke_select(row as i32);
@@ -940,9 +969,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     } else {
                         crate::rows::Request::Redo
                     },
-                    Box::new(move |state, app, _, _| {
-                        let next =
-                            crate::panel::browser::step_tags(&mut state.borrow_mut(), app, back);
+                    Box::new(move |state, app, worker, _| {
+                        let next = crate::panel::browser::step_tags(
+                            &mut state.borrow_mut(),
+                            app,
+                            worker,
+                            back,
+                        );
                         if let Some(row) = next {
                             app.invoke_select(row as i32);
                         }

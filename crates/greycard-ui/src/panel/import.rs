@@ -17,6 +17,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use crate::files::tilde;
 use crate::import::{self, Choice, Job, Kinds, Options, Report, Scan};
 use crate::naming::Fields;
+use crate::panel::assets::preset_shown;
 use crate::panel::browser::open_folder;
 use crate::worker::Worker;
 use crate::{App, MatchGroup, STATE, Shared, State, WORKER, chooser, settings, tr};
@@ -280,6 +281,28 @@ fn named<'a>(st: &'a State, name: &str) -> Option<&'a preset::Entry> {
         .find(|e| preset::shown_name(&e.preset.name) == wanted)
 }
 
+/// The preset called `old` is called `new` now: the one the sheet
+/// remembers, here and in the settings, when it is that one.
+pub(crate) fn preset_renamed(st: &State, app: &App, old: &str, new: &str) {
+    let was = |name: &str| !name.is_empty() && preset::same_name(name, old);
+    if was(&app.get_import_preset()) {
+        app.set_import_preset(new.into());
+    }
+    let Some(file) = st
+        .window
+        .settings_file
+        .as_ref()
+        .filter(|_| !st.window.batch)
+    else {
+        return;
+    };
+    settings::Settings::change_at(file, |kept| {
+        if was(&kept.import.preset) {
+            kept.import.preset = new.to_string();
+        }
+    });
+}
+
 /// The options the sheet makes, when it makes any.
 fn options(st: &State, app: &App) -> Option<Options> {
     let preset_name = app.get_import_preset();
@@ -386,7 +409,7 @@ pub(crate) fn chose(st: &mut State, app: &App) {
         let weak = app.as_weak();
         std::thread::spawn(move || {
             let fields = Fields {
-                folder: import::folder_under(&source, &file),
+                folder: crate::naming::folder_under(&source, &file),
                 ..import::fields_of(&file, 1)
             };
             let _ = weak.upgrade_in_event_loop(move |app| {
@@ -675,7 +698,7 @@ fn read_source(st: &mut State, app: &App, source: PathBuf) {
             let first = taken.items.first().map(|item| {
                 let read = import::read_frame(&item.file);
                 let fields = Fields {
-                    folder: import::folder_under(&source, &item.file),
+                    folder: crate::naming::folder_under(&source, &item.file),
                     ..read.0.clone()
                 };
                 (item.file.clone(), fields, read)
@@ -863,16 +886,23 @@ pub(crate) fn ask(st: &mut State, app: &App) {
                 .into()
         });
     }
-    let names = st
+    let names: Vec<slint::SharedString> = st
         .develop
         .presets
         .iter()
-        .map(|e| slint::SharedString::from(e.preset.name.as_str()));
-    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
-        .chain(names.clone())
+        .map(|e| slint::SharedString::from(e.preset.name.as_str()))
         .collect();
-    let labels: Vec<slint::SharedString> =
-        std::iter::once(no_preset().into()).chain(names).collect();
+    let keys: Vec<slint::SharedString> = std::iter::once(slint::SharedString::new())
+        .chain(names.iter().cloned())
+        .collect();
+    let labels: Vec<slint::SharedString> = std::iter::once(no_preset().into())
+        .chain(
+            st.develop
+                .presets
+                .iter()
+                .map(|e| slint::SharedString::from(preset_shown(&e.preset.name))),
+        )
+        .collect();
     let index = keys
         .iter()
         .position(|k| *k == app.get_import_preset())
