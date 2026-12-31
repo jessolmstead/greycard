@@ -43,6 +43,7 @@ const BRIGHTEN_BRUSH: &str = "midtones-plus";
 const QUICK_BRUSH_SIZE: f32 = 0.05;
 const QUICK_BRUSH_FEATHER: f32 = 0.5;
 const QUICK_BRUSH_OPACITY: f32 = 1.0;
+const QUICK_BRUSH_FLOW: f32 = 0.03;
 const QUICK_BRUSH_OPERATION: Op = Op::Add;
 const QUICK_BRUSH_MIDTONES_MINUS: f32 = -2.0;
 const QUICK_BRUSH_MIDTONES_PLUS: f32 = 2.0;
@@ -63,12 +64,26 @@ pub(crate) fn discard_empty_brush(edit: &mut Edit) -> Option<usize> {
 
 /// Put a named brush's next-stroke settings back on the panel.
 pub(crate) fn show_brush(app: &App, brush: &QuickBrush) {
+    if !app.get_quick_brush_active() {
+        app.set_ordinary_brush_dab_flow(app.get_brush_dab_flow());
+    }
+    app.set_quick_brush_active(true);
+    app.set_brush_dab_flow_default(QUICK_BRUSH_FLOW);
     app.set_brush_restoring(true);
     app.set_brush_size(brush.radius);
     app.set_brush_feather(brush.feather);
     app.set_brush_flow(brush.opacity);
+    app.set_brush_dab_flow(brush.dab_flow);
     app.set_brush_op(brush.op.name().into());
     app.set_brush_restoring(false);
+}
+
+fn show_ordinary_brush(app: &App) {
+    if app.get_quick_brush_active() {
+        app.set_quick_brush_active(false);
+        app.set_brush_dab_flow_default(1.0);
+        app.set_brush_dab_flow(app.get_ordinary_brush_dab_flow());
+    }
 }
 
 /// The ellipse a round shape's two radii make as the view shows them:
@@ -510,6 +525,12 @@ pub(crate) fn stroke_from(app: &App, at: (f32, f32)) -> Stroke {
         app.get_brush_feather().clamp(0.0, 1.0),
         app.get_brush_flow().clamp(0.0, 1.0),
     );
+    if matches!(stroke.op, Op::Add | Op::Subtract) {
+        // At 100% there is nothing to build up, and none is kept.
+        // To the percent the panel shows, so what reads 100% is.
+        let flow = (app.get_brush_dab_flow().clamp(0.01, 1.0) * 100.0).round() / 100.0;
+        stroke.dab_flow = (flow < 1.0).then_some(flow);
+    }
     stroke.points.push([at.0, at.1]);
     stroke
 }
@@ -999,6 +1020,10 @@ pub(crate) fn bake_locals(
                         return None;
                     };
                     live.insert((a.id, i));
+                    // The view can draw before the picture's size is known.
+                    if aspect == 0.0 {
+                        return None;
+                    }
                     let raster = rasters
                         .entry((a.id, i))
                         .and_modify(|r| {
@@ -2427,7 +2452,7 @@ fn touched(raster: RasterRef) -> RasterRef {
         static KEPT: std::cell::RefCell<Option<(RasterRef, RasterRef)>> =
             const { std::cell::RefCell::new(None) };
     }
-    if raster.0.cut().is_none() {
+    if raster.0.cut().is_none() && raster.0.flow_lines().is_none() {
         return raster;
     }
     KEPT.with(|kept| {
@@ -2437,13 +2462,30 @@ fn touched(raster: RasterRef) -> RasterRef {
         {
             return both.clone();
         }
-        let data = raster
-            .0
-            .data()
-            .iter()
-            .zip(raster.0.cut().unwrap_or_default())
-            .map(|(&paint, &cut)| paint.max(cut))
-            .collect();
+        let data = if let Some(lines) = raster.0.flow_lines() {
+            raster
+                .0
+                .data()
+                .iter()
+                .enumerate()
+                .map(|(i, &paint)| {
+                    let at_one = lines
+                        .iter()
+                        .map(|line| line[i][0] + line[i][1])
+                        .fold(1.0, f32::min);
+                    let cut = ((1.0 - at_one).clamp(0.0, 1.0) * 255.0).round() as u8;
+                    paint.max(cut)
+                })
+                .collect()
+        } else {
+            raster
+                .0
+                .data()
+                .iter()
+                .zip(raster.0.cut().expect("a cut raster"))
+                .map(|(&paint, &cut)| paint.max(cut))
+                .collect()
+        };
         let both = RasterRef(Arc::new(Raster::from_data(
             raster.0.aspect,
             raster.0.width,
@@ -2568,13 +2610,20 @@ fn continue_shape(state: &Shared, app: &App) {
     let Some(index) = st.develop.target else {
         return;
     };
-    let Some((id, c, kind, mode)) = st.develop.edit.adjustments.get(index).and_then(|a| {
-        let c = chosen_row(app, &a.mask)?;
-        let part = a.mask.components.get(c)?;
-        Some((a.id, c, part.shape.name(), part.mode))
-    }) else {
+    let Some((id, c, kind, mode, ordinary)) =
+        st.develop.edit.adjustments.get(index).and_then(|a| {
+            let c = chosen_row(app, &a.mask)?;
+            let part = a.mask.components.get(c)?;
+            let ordinary = a.quick_brush.is_none();
+            Some((a.id, c, part.shape.name(), part.mode, ordinary))
+        })
+    else {
         return;
     };
+    // As a brush newly added: a Quick Brush mask's copy is an ordinary one.
+    if kind == "Brush" && ordinary {
+        show_ordinary_brush(app);
+    }
     let hint = match kind {
         "Brush" | "Object" => placing_hint(kind),
         // No clicks on a frame with no sky found, and only right-clicks
@@ -2729,6 +2778,7 @@ fn activate_quick_brush(app: &App, state: &Shared, id: &str) {
         radius: QUICK_BRUSH_SIZE,
         feather: QUICK_BRUSH_FEATHER,
         opacity: QUICK_BRUSH_OPACITY,
+        dab_flow: QUICK_BRUSH_FLOW,
         op: QUICK_BRUSH_OPERATION,
         fresh: true,
     };
@@ -2937,8 +2987,12 @@ fn select_mask(state: &Shared, app: &App, i: i32, by_user: bool) {
     if develop {
         app.invoke_develop_changed();
     }
+    // The mask's own Flow, whoever selected it: a Quick Brush's does not
+    // carry over to an ordinary mask on the next frame.
     if let Some((brush, _)) = &brush {
         show_brush(app, brush);
+    } else {
+        show_ordinary_brush(app);
     }
     if !by_user {
         app.window().request_redraw();
@@ -3074,6 +3128,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 if st.develop.target.is_some() {
                     let edit = read_edit(&app, &st.develop.edit, st.develop.target);
                     st.develop.edit = edit;
+                    show_ordinary_brush(&app);
                     if discard_empty_brush(&mut st.develop.edit).is_some() {
                         st.develop.fresh_mask = None;
                     }
@@ -3127,6 +3182,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             let edit = read_edit(&app, &st.develop.edit, st.develop.target);
             st.develop.edit = edit;
+            show_ordinary_brush(&app);
             if discard_empty_brush(&mut st.develop.edit).is_some() {
                 st.develop.fresh_mask = None;
             }
@@ -3174,6 +3230,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(index) = st.develop.target else {
                 return;
             };
+            if kind == "Brush"
+                && st
+                    .develop
+                    .edit
+                    .adjustments
+                    .get(index)
+                    .is_some_and(|a| a.quick_brush.is_none())
+            {
+                show_ordinary_brush(&app);
+            }
             offer_again(&mut st, kind.as_str());
             // A mask's first shape always adds, since there is nothing
             // before it to subtract from or intersect with.

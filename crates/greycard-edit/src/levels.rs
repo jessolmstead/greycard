@@ -85,6 +85,10 @@ pub const DESQUEEZE_LEVEL: u32 = 47;
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
 
+/// The level of accumulating brush flow: a named number, settled at
+/// landing.
+pub const BRUSH_FLOW_LEVEL: u32 = 43;
+
 /// The file level of the creator's phone and address and of the data
 /// mining, in the same credit ([`FILE_LEVELS`]): a named number, settled
 /// at landing.
@@ -365,10 +369,28 @@ pub const LEVELS: &[Level] = &[
                     .any(|a| a.look.grading.harmony.is_some())
         },
     },
+    // 2026-12-21: a stroke that builds up by its Flow, or a Quick Brush
+    // whose next stroke will. A build before it would paint the stroke
+    // at its whole Opacity, and drop both on a write.
+    Level {
+        level: BRUSH_FLOW_LEVEL,
+        name: "brush.dab_flow",
+        holds: |e| {
+            e.adjustments.iter().any(|a| {
+                a.quick_brush.as_ref().is_some_and(|b| b.dab_flow != 1.0)
+                    || a.mask.components.iter().any(|c| match &c.shape {
+                        crate::mask::Shape::Brush { strokes } => {
+                            strokes.iter().any(|s| s.building_flow().is_some())
+                        }
+                        _ => false,
+                    })
+            })
+        },
+    },
     // 2026-12-28: a film format other than 35 mm, the film on or off. An
     // earlier build prints the frame as 35 mm and would drop it. 35 mm
-    // is what it reads, and holds nothing. 43 and 44 are promised
-    // (`PROMISED`, in the tests).
+    // is what it reads, and holds nothing. 44 is promised (`PROMISED`,
+    // in the tests).
     Level {
         level: FILM_FORMAT_LEVEL,
         name: "film.format",
@@ -511,7 +533,43 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[43, 44];
+    const PROMISED: &[u32] = &[44];
+
+    #[test]
+    fn flow_strokes_and_quick_brush_settings_raise_the_floor() {
+        use crate::brush::{QuickBrush, Stroke};
+        use crate::mask::{Component, Shape};
+        let mut edit = Edit::default();
+        let mut adjustment = crate::Adjustment::default();
+        adjustment.mask.components.push(Component {
+            shape: Shape::Brush {
+                strokes: vec![Stroke {
+                    dab_flow: Some(0.99),
+                    ..Stroke::default()
+                }],
+            },
+            ..Component::default()
+        });
+        edit.adjustments.push(adjustment);
+        assert_eq!(write_floor([&edit]), BRUSH_FLOW_LEVEL);
+        let Shape::Brush { strokes } = &mut edit.adjustments[0].mask.components[0].shape else {
+            unreachable!();
+        };
+        strokes[0].dab_flow = Some(1.0);
+        assert_eq!(write_floor([&edit]), VERSION, "a Flow of 100% is none");
+        let Shape::Brush { strokes } = &mut edit.adjustments[0].mask.components[0].shape else {
+            unreachable!();
+        };
+        strokes[0].dab_flow = None;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.adjustments[0].quick_brush = Some(QuickBrush {
+            dab_flow: 0.1,
+            ..QuickBrush::default()
+        });
+        assert_eq!(write_floor([&edit]), BRUSH_FLOW_LEVEL);
+        edit.adjustments[0].quick_brush.as_mut().unwrap().dab_flow = 1.0;
+        assert_eq!(write_floor([&edit]), QUICK_BRUSH_LEVEL);
+    }
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and

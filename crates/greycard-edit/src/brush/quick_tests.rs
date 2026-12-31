@@ -55,6 +55,7 @@ fn settings_alone_are_no_step_and_are_written_under_the_state() {
         radius: 0.2,
         feather: 0.3,
         opacity: 0.7,
+        dab_flow: 0.4,
         op: Op::Subtract,
         fresh: false,
     };

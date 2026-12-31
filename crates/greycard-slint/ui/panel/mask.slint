@@ -1192,6 +1192,8 @@ export component AdjustmentsSection inherits Section {
     in-out property <float> brush-size;
     in-out property <float> brush-feather;
     in-out property <float> brush-flow;
+    in-out property <float> brush-dab-flow;
+    in property <float> brush-dab-flow-default: 1;
     in-out property <string> brush-op;
     // A person picked for a People shape that a paste or a sync took
     // to other frames as well: the offer's words ("Use this person on
@@ -1618,6 +1620,18 @@ export component AdjustmentsSection inherits Section {
                     value <=> root.brush-flow;
                     scale: 100;
                     text: round(root.brush-flow * 100) + "%";
+                    changed(v) => { }
+                }
+                brush-dab-flow-slider := EditSlider {
+                    label: @tr("Flow");
+                    minimum: 0.01;
+                    maximum: 1;
+                    default: root.brush-dab-flow-default;
+                    step: 0.01;
+                    steps: Steps.percent;
+                    value <=> root.brush-dab-flow;
+                    scale: 100;
+                    text: round(root.brush-dab-flow * 100) + "%";
                     changed(v) => { }
                 }
                 Segmented {

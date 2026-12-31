@@ -211,7 +211,9 @@ These are starting points to investigate, not decisions:
 The existing adjustment holds both the local look and the mask; the
 existing brush records each stroke's properties. Activating a brush
 reuses mask selection, shape placement, and the mask's own sliders,
-with no new rendering operation.
+with no new rendering operation. Flow is shared by ordinary and Quick
+Brushes; its stroke accumulation and compatibility are described in
+[Brush Flow](brush-flow.md).
 
 The current brush controls live in the window and set the next stroke.
 The last-used values therefore need to be recorded separately from
@@ -246,11 +248,6 @@ focus and view guards.
 - Which further built-in brushes and greycard-local tool settings are useful,
   and how should the management interface, toolbar, icons, and shortcuts
   work?
-- In C1 there is a concept of a flow settings which allows a user to gradually
-  build up the effect of a brush. greycard appears to have something similar
-  with it's opacity setting, but the user would have to lift a brush and then
-  brush again to get the same effect, which is not the same as how someone
-  would e.g. use a charcoal to create a painting.
 
 ## Checks
 

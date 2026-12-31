@@ -1355,6 +1355,69 @@ fn a_brushs_cut_is_the_cpus() {
     }
 }
 
+#[test]
+fn a_flow_brush_is_the_same_on_cpu_and_gpu() {
+    use greycard_edit::brush::{Op, Raster, Stroke};
+    let image = field();
+    let aspect = image.height as f32 / image.width as f32;
+    let mut add = Stroke::new(Op::Add, 0.08, 0.6, 0.3);
+    add.dab_flow = Some(0.15);
+    add.points = vec![[0.2, 0.2], [0.6, 0.4], [0.3, 0.3]];
+    let mut subtract = Stroke::new(Op::Subtract, 0.06, 0.4, 0.2);
+    subtract.dab_flow = Some(0.3);
+    subtract.points = vec![[0.35, 0.25], [0.5, 0.4]];
+    let mut lift = Stroke::new(Op::Lift, 0.06, 0.3, 0.5);
+    lift.points = vec![[0.4, 0.3]];
+    let strokes = vec![add.clone(), subtract, lift, add];
+    let brush = RasterRef(Arc::new(Raster::of(&strokes, aspect)));
+    let mut local = local_of(vec![
+        (
+            Shape::Linear {
+                from: [0.0, 0.0],
+                to: [1.0, 0.6],
+                curvature: 0.4,
+            },
+            Mode::Add,
+        ),
+        (Shape::Brush { strokes }, Mode::Add),
+    ]);
+    local.rasters = vec![None, Some(brush)];
+    let packed = super::locals::locals_gpu(std::slice::from_ref(&local), 8192, None);
+    assert_eq!(packed.rasters.len(), 7);
+    let Some((device, queue)) = device("the Flow brush's GPU check") else {
+        return;
+    };
+    let (worst, mean) = gpu_against_cpu(&device, &queue, &image, &[local], 0.0, true);
+    assert!(worst <= 3.0 / 255.0, "max {worst}");
+    assert!(mean <= 0.5 / 255.0, "mean {mean}");
+}
+
+#[test]
+fn a_flow_brush_and_fill_frame_coexist_on_cpu_and_gpu() {
+    use greycard_edit::brush::{Op, Raster, Stroke};
+    let image = field();
+    let aspect = image.height as f32 / image.width as f32;
+    let mut stroke = Stroke::new(Op::Subtract, 0.08, 0.4, 0.8);
+    stroke.dab_flow = Some(0.5);
+    stroke.points = vec![[0.5, aspect / 2.0]];
+    let strokes = vec![stroke];
+    let brush = RasterRef(Arc::new(Raster::of(&strokes, aspect)));
+    let mut local = local_of(vec![
+        (Shape::FillFrame {}, Mode::Add),
+        (Shape::Brush { strokes }, Mode::Add),
+    ]);
+    local.rasters = vec![None, Some(brush)];
+    assert_eq!(local.weight_sampled(0.0, 0.0, None), 1.0);
+    assert!(local.weight_sampled(0.5, aspect / 2.0, None) < 1.0);
+    let Some((device, queue)) = device("the Flow brush and fill frame GPU check") else {
+        return;
+    };
+    let (worst, mean) = gpu_against_cpu(&device, &queue, &image, &[local], 0.0, true);
+    eprintln!("Flow and fill frame, GPU against CPU: max {worst:.4}, mean {mean:.5}");
+    assert!(worst <= 3.0 / 255.0, "max {worst}");
+    assert!(mean <= 0.5 / 255.0, "mean {mean}");
+}
+
 /// The shader's linear gradient eases out of both ends as `Shape::at`
 /// does (issue 182), across the frame, down it, and at a slant: a
 /// straight ramp is ten levels and more out of the eased one over
