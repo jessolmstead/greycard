@@ -5052,6 +5052,83 @@ fn a_pasted_desqueeze_keeps_a_frames_own_crop_to_its_ratio() {
     }
 }
 
+/// The whole Lens section and its vignetting part alone, as the sheets
+/// name them.
+const VIGNETTING_CARRIED_BY: [&str; 2] = ["lens", "lens.vignetting"];
+
+/// Two frames, the open one with half its profile's vignetting and a
+/// distortion set by hand.
+fn half_the_vignetting() -> (App, Rc<Shared>, Rc<Worker>) {
+    let (app, state, worker) = two_frames();
+    app.set_lens_vignetting_amount(0.5);
+    app.set_lens_manual(0.1);
+    (app, state, worker)
+}
+
+/// The lens frames 1 and 2 were given by what `key` names: the amount,
+/// and the distortion only with the whole section.
+fn assert_half_the_vignetting(app: &App, state: &Rc<Shared>, key: &str) {
+    let manual = if key == "lens" { 0.1 } else { 0.0 };
+    let want = greycard_edit::Lens {
+        vignetting_amount: 0.5,
+        manual,
+        ..Default::default()
+    };
+    for f in [1, 2] {
+        let got = state.borrow().sidecars[f].current().lens.clone();
+        assert_eq!(got, want, "{key}, frame {f}");
+    }
+    assert_eq!(app.get_lens_vignetting_amount(), 0.5, "{key}, the panel");
+}
+
+/// A paste of the Lens section, and of its vignetting alone, carries the
+/// vignetting's amount, onto the open frame and one beside it.
+#[test]
+fn a_paste_carries_the_vignettings_amount() {
+    for key in VIGNETTING_CARRIED_BY {
+        let (app, state, _worker) = half_the_vignetting();
+        app.invoke_copy_asked();
+        app.invoke_select(2);
+        assert_eq!(app.get_lens_vignetting_amount(), 1.0);
+        state.borrow_mut().views.picked = vec![1, 2];
+        app.invoke_paste_asked();
+        press_id(&app, "CarryList::uncheck-all");
+        tick(&app, key);
+        app.invoke_sync_applied();
+        assert_half_the_vignetting(&app, &state, key);
+    }
+}
+
+/// A preset of the Lens section, and of its vignetting alone, writes the
+/// amount to its file, and laid on from there gives it to each frame.
+#[test]
+fn a_preset_carries_the_vignettings_amount_through_its_file() {
+    for key in VIGNETTING_CARRIED_BY {
+        let (app, state, _worker) = half_the_vignetting();
+        let dir = crate::testing::scratch_dir("preset-vignetting");
+        state.borrow_mut().develop.preset_store = Some(preset::Store::at(dir.to_path_buf()));
+        app.invoke_preset_save_open();
+        press_id(&app, "CarryList::uncheck-all");
+        tick(&app, key);
+        app.set_preset_name("Half".into());
+        app.invoke_preset_saved();
+        // As another start of the window reads it.
+        let read = preset::Store::at(dir.to_path_buf())
+            .find("Half")
+            .expect("saved");
+        let written = std::fs::read_to_string(&read.path).unwrap();
+        assert!(written.contains("vignetting_amount"), "{written}");
+        state.borrow_mut().develop.presets = vec![read];
+        app.invoke_select(2);
+        assert_eq!(app.get_lens_vignetting_amount(), 1.0);
+        state.borrow_mut().views.picked = vec![1, 2];
+        app.invoke_preset_applied(0);
+        assert_half_the_vignetting(&app, &state, key);
+        drop(app);
+        crate::testing::remove_dir_retry(&dir);
+    }
+}
+
 /// A frame whose stance cannot be read (no file here) takes the rest
 /// of a paste and not the crop: a crop is never laid as fractions
 /// that may not fit its aspect.

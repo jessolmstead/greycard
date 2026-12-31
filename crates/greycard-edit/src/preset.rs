@@ -751,7 +751,10 @@ impl Part {
                 o.lens.chosen = f.lens.chosen.clone();
                 o.lens.distortion = f.lens.distortion;
             }
-            LensVignetting => o.lens.vignetting = f.lens.vignetting,
+            LensVignetting => {
+                o.lens.vignetting = f.lens.vignetting;
+                o.lens.vignetting_amount = f.lens.vignetting_amount;
+            }
             LensChromaticAberration => {
                 o.lens.chromatic_aberration = f.lens.chromatic_aberration;
                 // A source with its switch off and no mode asks for no
@@ -2346,6 +2349,17 @@ mod tests {
         assert!(onto.lens.chosen.is_from_file());
     }
 
+    /// The profile's vignetting goes with its amount.
+    #[test]
+    fn the_vignetting_travels_with_its_amount() {
+        let mut from = Edit::default();
+        from.lens.vignetting_amount = 0.5;
+        let mut onto = Edit::default();
+        assert!(!Part::LensVignetting.same(&from, &onto));
+        Part::LensVignetting.copy(&from, &mut onto);
+        assert_eq!(onto, from);
+    }
+
     /// The aberration's mode goes with either half of it, and neither
     /// half from an edit with no mode starts an automatic correction
     /// that was off, unless its switch asks for one.
@@ -3114,6 +3128,7 @@ mod tests {
         from.grading.balance = 0.4;
         from.lens.profile = !from.lens.profile;
         from.lens.vignetting = !from.lens.vignetting;
+        from.lens.vignetting_amount = 0.5;
         from.lens.chromatic_aberration = !from.lens.chromatic_aberration;
         from.lens.ca_red = 0.001;
         from.lens.manual = -0.02;

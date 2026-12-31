@@ -56,6 +56,7 @@ fn moved() -> Edit {
     e.noise.strength += 0.5;
     e.noise.learned_strength = 0.25;
     e.lens.enabled = !e.lens.enabled;
+    e.lens.vignetting_amount = 0.5;
     e.sharpen.enabled = !e.sharpen.enabled;
     e.output_sharpen.enabled = !e.output_sharpen.enabled;
     e.vignette.amount = -0.4;

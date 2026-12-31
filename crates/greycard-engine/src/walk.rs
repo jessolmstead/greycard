@@ -4980,7 +4980,7 @@ pub(crate) mod tests {
     /// A device of the tests' own, none where there is no adapter;
     /// under CI (GREYCARD_REQUIRE_GPU) a missing one fails the test
     /// rather than pass it.
-    fn device() -> Option<Option<greycard_gpu::Context>> {
+    pub(crate) fn device() -> Option<Option<greycard_gpu::Context>> {
         match greycard_gpu::Context::own() {
             Ok(ctx) => Some(Some(ctx)),
             Err(e) => {

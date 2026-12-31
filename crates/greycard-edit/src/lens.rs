@@ -10,7 +10,7 @@
 
 use greycard_core::develop::defringe::{self, DefringeOptions, HueWindow};
 use greycard_core::develop::lens::{ChromaticAberration, Distortion, LensCorrection, Scale};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Which lens the profile is of.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -102,6 +102,13 @@ pub struct Lens {
     pub distortion: bool,
     pub chromatic_aberration: bool,
     pub vignetting: bool,
+    /// How much of the profile's vignetting is corrected, zero for none
+    /// to [`FULL_VIGNETTING`]. A file's own correction, a DNG's gain
+    /// maps, is not scaled. Not written at full, so a sidecar from
+    /// before it writes back as it was, and keeps its develop key.
+    #[serde(skip_serializing_if = "full_vignetting")]
+    #[serde(deserialize_with = "read_vignetting")]
+    pub vignetting_amount: f32,
     /// A distortion set by hand, on top of the profile's: `poly3`'s
     /// `k1`, negative for a picture that bows out, zero for none.
     pub manual: f32,
@@ -155,6 +162,7 @@ impl Default for Lens {
             distortion: true,
             chromatic_aberration: true,
             vignetting: true,
+            vignetting_amount: FULL_VIGNETTING,
             manual: 0.0,
             ca_red: 0.0,
             ca_blue: 0.0,
@@ -200,6 +208,28 @@ impl FileCorrects {
     }
 }
 
+/// The whole of the profile's vignetting correction.
+pub const FULL_VIGNETTING: f32 = 1.0;
+
+fn full_vignetting(v: &f32) -> bool {
+    *v == FULL_VIGNETTING
+}
+
+/// A vignetting amount as it is developed: held to its ends, none of it
+/// when it is not a number, and full from where the panel rounds it to
+/// 100%, since steps of a hundredth up to one end just short of it.
+pub fn held_vignetting(v: f32) -> f32 {
+    if (v * 100.0).round() >= FULL_VIGNETTING * 100.0 {
+        FULL_VIGNETTING
+    } else {
+        v.max(0.0)
+    }
+}
+
+fn read_vignetting<'de, D: Deserializer<'de>>(d: D) -> Result<f32, D::Error> {
+    Ok(held_vignetting(f32::deserialize(d)?))
+}
+
 /// The largest manual distortion either way.
 pub const MAX_MANUAL: f32 = 0.5;
 /// The largest manual chromatic aberration either way: a percent of
@@ -219,6 +249,15 @@ impl Lens {
     /// Whether the profile's lateral aberration is to run.
     fn profile_ca(&self) -> bool {
         self.chromatic_aberration && self.measures_ca()
+    }
+
+    /// How much of the profile's vignetting is to be corrected.
+    fn profile_vignetting(&self) -> f32 {
+        if self.vignetting {
+            held_vignetting(self.vignetting_amount)
+        } else {
+            0.0
+        }
     }
 
     /// The section as it applies over a file that corrects its own lens
@@ -266,7 +305,9 @@ impl Lens {
 
     /// Whether the edit wants anything of a profile.
     pub fn wants_profile(&self) -> bool {
-        self.enabled && self.profile && (self.distortion || self.profile_ca() || self.vignetting)
+        self.enabled
+            && self.profile
+            && (self.distortion || self.profile_ca() || self.profile_vignetting() > 0.0)
     }
 
     /// Whether the edit moves or shades a pixel at all, given whether
@@ -344,9 +385,11 @@ impl Lens {
             if !self.profile_ca() {
                 p.chromatic_aberration = None;
             }
-            if !self.vignetting {
-                p.vignetting = None;
-            }
+            let amount = self.profile_vignetting();
+            p.vignetting = p
+                .vignetting
+                .filter(|_| amount > 0.0)
+                .map(|v| v.scaled(amount));
             p.scale = scale;
             if self.manual != 0.0 && p.distortion.is_none() {
                 p.distortion = Some(Distortion::Poly3 { k1: self.manual });
@@ -470,6 +513,123 @@ mod tests {
         };
         assert_eq!(picked.over_file(both), picked);
         assert_eq!(picked.over_file(shaded), picked);
+    }
+
+    /// The amount scales the profile's vignetting alone: at full it is
+    /// the profile's to the bit, at zero the section is as with the
+    /// vignetting off, and at half the corner is between the two. Past
+    /// either end it is held there.
+    #[test]
+    fn the_amount_scales_the_profiles_vignetting() {
+        use greycard_core::develop::lens::correct;
+        use greycard_core::image::WorkingImage;
+        let profile = LensCorrection {
+            distortion: Some(Distortion::Poly3 { k1: 0.02 }),
+            vignetting: Some(Vignetting {
+                k: [-0.5, 0.1, -0.05],
+            }),
+            ..Default::default()
+        };
+        let at = |vignetting_amount| Lens {
+            vignetting_amount,
+            ..Lens::default()
+        };
+        let off = Lens {
+            vignetting: false,
+            ..Lens::default()
+        };
+        assert_eq!(Lens::default(), at(FULL_VIGNETTING));
+        assert_eq!(at(1.0).corrections(Some(profile)), [profile]);
+        assert_eq!(at(3.0).corrections(Some(profile)), [profile]);
+        for none in [0.0, -1.0, f32::NAN] {
+            assert_eq!(
+                at(none).corrections(Some(profile)),
+                off.corrections(Some(profile)),
+                "{none}"
+            );
+        }
+        let half = at(0.5).corrections(Some(profile));
+        assert_eq!(half[0].distortion, profile.distortion);
+
+        // Alone, it asks for no profile at zero.
+        let alone = |vignetting_amount| Lens {
+            distortion: false,
+            chromatic_aberration: false,
+            ..at(vignetting_amount)
+        };
+        assert!(alone(0.5).wants_profile() && !alone(0.0).wants_profile());
+        assert!(alone(0.0).is_identity(true));
+
+        let (w, h) = (30, 20);
+        let grey = WorkingImage::from_data(w, h, vec![0.2; w * h * 3]).unwrap();
+        let corner = |amount| {
+            let c = alone(amount).corrections(Some(profile));
+            c.first().map_or(0.2, |c| correct(&grey, c).0.data[0])
+        };
+        let (none, half, full) = (corner(0.0), corner(0.5), corner(1.0));
+        assert_eq!(none, 0.2);
+        assert!(none < half && half < full, "{none} {half} {full}");
+        // The light the model says is missing, halved.
+        assert!((0.2 / half - (1.0 + 0.2 / full) / 2.0).abs() < 1e-5);
+    }
+
+    /// The file's own shading stands the profile's vignetting down, and
+    /// the amount with it.
+    #[test]
+    fn a_files_own_shading_takes_no_amount() {
+        let profile = LensCorrection {
+            vignetting: Some(Vignetting {
+                k: [-0.5, 0.0, 0.0],
+            }),
+            ..Default::default()
+        };
+        let half = Lens {
+            vignetting_amount: 0.5,
+            ..Lens::default()
+        };
+        let shaded = FileCorrects {
+            vignetting: true,
+            ..Default::default()
+        };
+        assert!(half.over_file(shaded).corrections(Some(profile)).is_empty());
+        assert_eq!(half.over_file(shaded).vignetting_amount, 0.5);
+    }
+
+    /// At full the amount is not written, and a section without it
+    /// reads as full; away from it, it is written and read back.
+    #[test]
+    fn the_vignetting_amount_is_written_only_off_full() {
+        let json = serde_json::to_string(&Lens::default()).unwrap();
+        assert!(!json.contains("vignetting_amount"), "{json}");
+        assert_eq!(
+            serde_json::from_str::<Lens>(&json).unwrap(),
+            Lens::default()
+        );
+        let half = Lens {
+            vignetting_amount: 0.5,
+            ..Lens::default()
+        };
+        let json = serde_json::to_string(&half).unwrap();
+        assert!(json.contains("\"vignetting_amount\":0.5"), "{json}");
+        assert_eq!(serde_json::from_str::<Lens>(&json).unwrap(), half);
+    }
+
+    /// An amount is read as the one it develops as: held to its ends,
+    /// and full where it would be shown as 100%, so nothing is written.
+    #[test]
+    fn a_vignetting_amount_is_read_as_it_develops() {
+        for (written, read) in [
+            ("0.99999988", FULL_VIGNETTING),
+            ("0.996", FULL_VIGNETTING),
+            ("3", FULL_VIGNETTING),
+            ("0.99", 0.99),
+            ("-1", 0.0),
+        ] {
+            let json = format!("{{\"vignetting_amount\":{written}}}");
+            let lens: Lens = serde_json::from_str(&json).unwrap();
+            assert_eq!(lens.vignetting_amount, read, "{written}");
+        }
+        assert_eq!(held_vignetting(f32::NAN), 0.0);
     }
 
     /// Over a mosaic whose aberration the develop measures, the

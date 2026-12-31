@@ -108,7 +108,7 @@ selects `edit.light.exposure`. The color-curve parts `red-green` and
 | Part | Fields under `edit.lens` |
 |---|---|
 | `lens.profile` | `profile`, `chosen`, `distortion` |
-| `lens.vignetting` | `vignetting` |
+| `lens.vignetting` | `vignetting`, `vignetting_amount` |
 | `lens.profile-chromatic-aberration` | `chromatic_aberration`, `ca_mode` |
 | `lens.manual-chromatic-aberration` | `ca_red`, `ca_blue`, `ca_mode` |
 | `lens.distortion` | `manual` |
@@ -173,6 +173,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `sharpen.iterations` | `20` when omitted; a new edit starts at `10` and writes it | 5 to 50 |
 | `output_sharpen.amount`, `radius`, `threshold` | `0`, `1`, `0.01` | 0 to 2; 0.5 to 3 pixels; 0 to 0.1 |
 | `lens.manual`, `ca_red`, `ca_blue` | `0` each | Manual -0.5 to 0.5; CA -0.01 to 0.01 |
+| `lens.vignetting_amount` | `1` | 0 to 1 |
 | `lens.ca_mode` | left out | `auto` or `manual` |
 | `lens.chosen` | `from_file` | A database lens or LCP can be selected by name |
 | `lens.auto_scale`, `scale` | `true`, `1` | Scale 0.5 to 2 |
@@ -252,8 +253,9 @@ with; this build renders it using its own current rendering.
 
 | Key | Contents |
 |---|---|
-| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `manual`, `ca_red`, `ca_blue`, `ca_mode`, `auto_scale`, `scale`, and the `defringe` fields below. |
+| `lens` | `enabled`, `profile`, `chosen`, `distortion`, `chromatic_aberration`, `vignetting`, `vignetting_amount`, `manual`, `ca_red`, `ca_blue`, `ca_mode`, `auto_scale`, `scale`, and the `defringe` fields below. |
 | `lens.chosen` | `from_file`, or an object such as `{"database":"lens name"}` or `{"lcp":"profile.lcp"}`. |
+| `lens.vignetting_amount` | How much of the profile's vignetting is corrected, from `0` for none to `1` for all of it. It does not scale a file's own correction. |
 | `lens.manual` | Manual distortion's polynomial coefficient; `ca_red` and `ca_blue` are radial scale changes relative to green. `scale` is magnification when `auto_scale` is off. |
 | `lens.ca_mode` | `auto` or `manual`: which corrections of the lateral chromatic aberration run. `auto` is the one measured on a raw, or else the profile's, with `ca_red` and `ca_blue` on top; `manual` is `ca_red` and `ca_blue` alone, and no correction when both are `0`. Left out is the same as `auto`, and is what the editor writes for it. |
 | `lens.defringe` | Boolean. Its settings are `defringe_radius`, `defringe_threshold`, and `defringe_purple_center`, `defringe_purple_width`, `defringe_purple_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_green_amount`. Centers and widths are Oklab hue degrees. |
@@ -589,7 +591,7 @@ the mask, or the picture.
 | `grading.shadows` | `hue`, `saturation` |
 | `grain` | `amount`, `enabled`, `kind`, `roughness`, `size` |
 | `geometry` | `desqueeze` |
-| `lens` | `auto_scale`, `ca_blue`, `ca_mode`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting` |
+| `lens` | `auto_scale`, `ca_blue`, `ca_mode`, `ca_red`, `chosen`, `chromatic_aberration`, `defringe`, `defringe_green_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_purple_amount`, `defringe_purple_center`, `defringe_purple_width`, `defringe_radius`, `defringe_threshold`, `distortion`, `enabled`, `manual`, `profile`, `scale`, `vignetting`, `vignetting_amount` |
 | `lens.chosen` | `database`, `lcp` |
 | `lens_blur` | `amount`, `boost`, `enabled`, `focus`, `range`, `shape` |
 | `light` | `enabled`, `exposure`, `tone` |

@@ -90,6 +90,10 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of an amount of the lens profile's vignetting correction: a
+/// named number, settled at landing.
+pub const LENS_VIGNETTING_LEVEL: u32 = 48;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -381,6 +385,14 @@ pub const LEVELS: &[Level] = &[
         level: DESQUEEZE_LEVEL,
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
+    },
+    // 2026-12-29: the lens profile's vignetting corrected in part, with
+    // the vignetting on or off. An earlier build corrects the whole of
+    // it and would drop the amount. At full it holds nothing.
+    Level {
+        level: LENS_VIGNETTING_LEVEL,
+        name: "Lens::vignetting_amount",
+        holds: |e| e.lens.vignetting_amount != crate::lens::FULL_VIGNETTING,
     },
 ];
 
@@ -882,6 +894,21 @@ mod tests {
         assert!(json.contains("\"desqueeze\":1.33"), "{json}");
         let back: Edit = serde_json::from_str(&json).unwrap();
         assert_eq!(back.geometry, edit.geometry);
+    }
+
+    /// A lens vignetting amount below full holds its level, with the
+    /// vignetting on or off; at full it holds nothing.
+    #[test]
+    fn a_lens_vignetting_amount_holds_its_level() {
+        let mut edit = Edit::default();
+        edit.lens.vignetting = false;
+        assert_eq!(write_floor([&edit]), VERSION);
+        edit.lens.vignetting_amount = 0.5;
+        assert_eq!(write_floor([&edit]), LENS_VIGNETTING_LEVEL);
+        edit.lens.vignetting = true;
+        assert_eq!(write_floor([&edit]), LENS_VIGNETTING_LEVEL);
+        edit.lens.vignetting_amount = crate::lens::FULL_VIGNETTING;
+        assert_eq!(write_floor([&edit]), VERSION);
     }
 
     /// A harmony over the grading's wheels holds its level, the

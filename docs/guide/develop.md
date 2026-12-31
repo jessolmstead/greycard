@@ -717,7 +717,10 @@ meanwhile, and reads **Manual** while it is off.
 - **Vignetting** brightens the darkened corners: **Auto** from the
   profile, or from the file where it corrects its own, as many phone
   and drone DNGs do; **Off** leaves the corners as shot, the file's own
-  correction too. It has no amount to set.
+  correction too. Under **Auto**, **Amount** sets how much of the
+  profile's correction is applied, from 0% to 100%, the default;
+  double-click it to put it back at 100%. It is hidden where the
+  file's own correction runs instead, which has no amount to set.
 - **Chromatic aberration** removes the colored edges toward the
   corners. On a raw **Auto** measures them on the frame itself, with a
   profile or without; on a JPEG, a TIFF, or a linear DNG it is the

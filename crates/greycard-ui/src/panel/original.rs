@@ -207,7 +207,7 @@ pub(crate) fn shown(st: &State) -> Option<&Edit> {
 /// straighten, and aspect, and the lens's drawing of the picture (the
 /// distortion, by the profile and by hand, the scale, and the lens
 /// chosen), so the picture stands where the edit's does. The lens's
-/// vignetting and CA are the Original's own.
+/// vignetting, its amount too, and CA are the Original's own.
 pub(crate) fn under_geometry(mut original: Edit, edit: &Edit) -> Edit {
     original.geometry = edit.geometry.clone();
     // Its corners past the picture's edge are empty: a fill is the edit's.
@@ -957,6 +957,7 @@ mod tests {
         edit.lens.auto_scale = false;
         edit.lens.scale = 1.1;
         edit.lens.vignetting = false;
+        edit.lens.vignetting_amount = 0.5;
         edit.lens.chromatic_aberration = false;
         let original = under_geometry(Edit::default(), &edit);
         assert!(!original.lens.distortion);
@@ -964,6 +965,7 @@ mod tests {
         assert!(!original.lens.auto_scale);
         assert_eq!(original.lens.scale, 1.1);
         assert!(original.lens.vignetting && original.lens.chromatic_aberration);
+        assert_eq!(original.lens.vignetting_amount, 1.0);
         // The section off draws nothing of the lens.
         edit.lens.enabled = false;
         let original = under_geometry(Edit::default(), &edit);

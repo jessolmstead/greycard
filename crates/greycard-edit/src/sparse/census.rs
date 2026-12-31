@@ -66,7 +66,8 @@ use crate::{
     harmony::{Harmony, Rule},
     levels::{
         CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
-        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        HARMONY_LEVEL, LENS_VIGNETTING_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
+        QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -184,6 +185,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
     ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
     ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
+    ("lens.vignetting_amount", LENS_VIGNETTING_LEVEL, "1.0"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -821,6 +823,7 @@ fn lens_tree(l: &Lens) -> Value {
         distortion,
         chromatic_aberration,
         vignetting,
+        vignetting_amount,
         manual,
         ca_red,
         ca_blue,
@@ -1317,6 +1320,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
     e.lens.ca_mode = Some(LensMode::Manual);
+    e.lens.vignetting_amount = 0.5;
     e.look_lut.lut = LutChoice::Named("A look".into());
     e.highlight_fill = Some("hl-1".into());
     e.hot_pixels = HotPixels::Aggressive;
@@ -2354,6 +2358,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
         e.lens.ca_mode = None;
+        e.lens.vignetting_amount = crate::lens::FULL_VIGNETTING;
         for a in &mut e.adjustments {
             a.quick_brush = None;
         }

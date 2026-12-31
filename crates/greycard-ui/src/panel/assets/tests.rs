@@ -1190,6 +1190,7 @@ fn show_edit_lens(app: &App, lens: greycard_edit::Lens) {
     app.set_lens_distortion(lens.distortion);
     app.set_lens_ca(lens.chromatic_aberration);
     app.set_lens_vignetting(lens.vignetting);
+    app.set_lens_vignetting_amount(lens.vignetting_amount);
     app.set_lens_manual(lens.manual);
     app.set_lens_ca_red(lens.ca_red);
     app.set_lens_ca_blue(lens.ca_blue);
@@ -1524,6 +1525,75 @@ fn a_files_own_shading_can_be_turned_off() {
         "the file's own needs no profile"
     );
     assert_eq!(asked.get(), 2);
+}
+
+/// The vignetting's Amount shows only where the profile's correction
+/// runs: not under Off, with the profile off, on a profile without the
+/// data, or over a file's own shading, unless a lens is picked by hand.
+/// Its value is kept through each, and a double-click puts it at full.
+#[test]
+fn the_vignettings_amount_shows_where_the_profile_corrects_it() {
+    use greycard_edit::{Lens, lens::FULL_VIGNETTING};
+    use greycard_engine::lens::Carries;
+    const SLIDER: &str = "vignetting-slider";
+    let app = lens_modes_window(Carries::ALL);
+    assert!(lens_draws(&app, SLIDER));
+    assert_eq!(lens_read(&app).vignetting_amount, FULL_VIGNETTING);
+    let half = Lens {
+        vignetting_amount: 0.5,
+        ..Lens::default()
+    };
+    show_edit_lens(&app, half.clone());
+    let hidden = |why: &str| {
+        crate::testing::settle(&app);
+        assert!(!lens_draws(&app, SLIDER), "{why}");
+        assert_eq!(lens_read(&app).vignetting_amount, 0.5, "{why}");
+    };
+    pick_lens_mode(&app, "vignetting", "off");
+    hidden("off");
+    pick_lens_mode(&app, "vignetting", "auto");
+    assert!(lens_draws(&app, SLIDER));
+    app.set_lens_profile_on(false);
+    hidden("the profile off");
+    app.set_lens_profile_on(true);
+    show_found(
+        &app,
+        Carries {
+            vignetting: false,
+            ..Carries::ALL
+        },
+    );
+    hidden("no data");
+    show_found(&app, Carries::ALL);
+    app.set_lens_file_shading(true);
+    hidden("the file's own");
+    app.set_lens_choice("database:A lens".into());
+    crate::testing::settle(&app);
+    assert!(lens_draws(&app, SLIDER), "picked by hand");
+    app.set_lens_file_shading(false);
+    app.set_lens_choice("".into());
+
+    let id = format!("LensSection::{SLIDER}");
+    crate::testing::by_id(&app, &id);
+    crate::testing::settle(&app);
+    let slider = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, &id)
+        .next()
+        .expect("the slider");
+    let (at, size) = (slider.absolute_position(), slider.size());
+    for _ in 0..2 {
+        crate::testing::click(&app, at.x + 30.0, at.y + size.height / 2.0);
+    }
+    crate::testing::settle(&app);
+    assert_eq!(lens_read(&app), Lens::default());
+
+    // Stepped up from 90%, which in floats ends just short of one.
+    app.set_lens_vignetting_amount(0.9);
+    for _ in 0..10 {
+        crate::testing::press(&app, slint::platform::Key::RightArrow);
+    }
+    let shown = app.get_lens_vignetting_amount();
+    assert!(shown < FULL_VIGNETTING && shown > 0.999, "{shown}");
+    assert_eq!(lens_read(&app), Lens::default());
 }
 
 /// A correction the profile has no data of reads Off, or Manual where

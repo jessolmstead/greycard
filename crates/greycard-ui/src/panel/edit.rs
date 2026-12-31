@@ -1642,6 +1642,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
         distortion: app.get_lens_distortion(),
         chromatic_aberration: app.get_lens_ca(),
         vignetting: app.get_lens_vignetting(),
+        vignetting_amount: greycard_edit::lens::held_vignetting(app.get_lens_vignetting_amount()),
         manual: app.get_lens_manual(),
         ca_red: app.get_lens_ca_red(),
         ca_blue: app.get_lens_ca_blue(),
@@ -1971,6 +1972,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_lens_distortion(edit.lens.distortion);
     app.set_lens_ca(edit.lens.chromatic_aberration);
     app.set_lens_vignetting(edit.lens.vignetting);
+    app.set_lens_vignetting_amount(edit.lens.vignetting_amount);
     app.set_lens_manual(edit.lens.manual);
     app.set_lens_ca_red(edit.lens.ca_red);
     app.set_lens_ca_blue(edit.lens.ca_blue);

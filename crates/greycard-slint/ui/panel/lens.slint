@@ -89,6 +89,7 @@ export component LensSection inherits Section {
     // there, whatever the profile has, and Off leaves it as shot.
     in property <bool> lens-file-shading;
     in-out property <bool> lens-vignetting;
+    in-out property <float> lens-vignetting-amount;
     // Which corrections the profile has for the frame.
     in property <bool> lens-has-distortion: true;
     in property <bool> lens-has-ca: true;
@@ -467,6 +468,22 @@ export component LensSection inherits Section {
             root.lens-vignetting = mode == "auto";
             root.develop-changed();
         }
+    }
+    // Only over the profile's correction. The file's own shading stands
+    // that down unless a lens is picked by hand (`Lens::over_file`), and
+    // is not scaled.
+    if root.lens-vignetting && root.profile-applies && root.lens-has-vignetting
+        && !(root.lens-file-shading && root.lens-choice == ""): vignetting-slider := EditSlider {
+        label: @tr("Amount");
+        minimum: 0;
+        maximum: 1;
+        default: 1;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.lens-vignetting-amount;
+        scale: 100;
+        text: round(root.lens-vignetting-amount * 100) + "%";
+        changed(v) => { root.develop-changed(); }
     }
     ca-row := ModeRow {
         label: @tr("Chromatic aberration");

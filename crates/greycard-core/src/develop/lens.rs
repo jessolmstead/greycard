@@ -214,6 +214,15 @@ impl Vignetting {
     pub fn is_identity(&self) -> bool {
         self.k == [0.0; 3]
     }
+
+    /// This fall-off taken only `amount` of the way from none:
+    /// `1 + (falloff - 1) amount`, the same polynomial with every
+    /// coefficient times `amount`, at one itself to the bit.
+    pub fn scaled(self, amount: f32) -> Self {
+        Self {
+            k: self.k.map(|k| k * amount),
+        }
+    }
 }
 
 /// How much of the corrected picture to show.

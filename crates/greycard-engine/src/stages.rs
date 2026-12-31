@@ -4199,6 +4199,79 @@ mod tests {
         assert!(c.distortion.is_some() && c.vignetting.is_some());
     }
 
+    /// The vignetting's amount goes from the edit through the list to the
+    /// picture, the reference's and the device's alike: at 100% it is the
+    /// profile's own correction, at 0% the vignetting off, and at 50% half
+    /// the light the profile says is missing.
+    #[test]
+    fn the_vignettings_amount_reaches_the_picture_on_both_places() {
+        use greycard_core::develop::lens::{Vignetting, correct};
+        use greycard_core::image::WorkingImage;
+        let (db, shot) = rf50();
+        let mut facts = raw(0);
+        facts.identity.shot = shot;
+        let correction = |edit: &Edit| {
+            stages(edit, &Purpose::Viewport, &facts, Some(&db))
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Lens(c) => Some(c[0]),
+                    _ => None,
+                })
+                .expect("the distortion stays")
+        };
+        let at = |amount| {
+            let mut edit = Edit::default();
+            edit.lens.vignetting_amount = amount;
+            correction(&edit)
+        };
+        let mut off = Edit::default();
+        off.lens.vignetting = false;
+        let off = correction(&off);
+        let [none, half, full] = [0.0, 0.5, 1.0].map(at);
+        // The profile's own numbers (`rf50`), unscaled.
+        let profile = LensCorrection {
+            vignetting: Some(Vignetting {
+                k: [-0.5, 0.0, 0.0],
+            }),
+            ..off
+        };
+        assert_eq!((none, full), (off, profile));
+
+        let (w, h) = (150, 100);
+        let grey = WorkingImage::from_data(w, h, vec![0.2; w * h * 3]).unwrap();
+        let halfway = |of: &dyn Fn(&LensCorrection) -> WorkingImage, place: &str| {
+            let [none, half, full] = [&none, &half, &full].map(of);
+            assert!(none == of(&off), "{place}: 0% is Off");
+            assert!(full == of(&profile), "{place}: 100% is the profile's");
+            // The corner, where the most light is missing.
+            let [none, half, full] = [none, half, full].map(|i| i.data[0]);
+            assert!(none < half && half < full, "{place}: {none} {half} {full}");
+            let missing = |v: f32| 1.0 - none / v;
+            let (half, full) = (missing(half), missing(full));
+            assert!((half - full / 2.0).abs() < 1e-3, "{place}: {half} {full}");
+        };
+        let reference = |c: &LensCorrection| correct(&grey, c).0;
+        halfway(&reference, "the CPU");
+
+        let Some(Some(gpu)) = crate::walk::tests::device() else {
+            return;
+        };
+        let device = |c: &LensCorrection| gpu.correct_lens(&grey, c).expect("on the device").0;
+        halfway(&device, "the GPU");
+        for (what, c) in [("0%", none), ("50%", half), ("100%", full)] {
+            let (cpu, gpu) = (reference(&c), device(&c));
+            let apart = |(a, b): (&f32, &f32)| (a - b).abs();
+            let worst = cpu
+                .data
+                .iter()
+                .zip(&gpu.data)
+                .map(apart)
+                .fold(0.0, f32::max);
+            // The bound `greycard-gpu/tests/lens.rs` holds a resample to.
+            assert!(worst <= 1e-4, "{what}: {worst} apart");
+        }
+    }
+
     /// A monochrome raw's three channels are one: its profile's lateral
     /// aberration and one set by hand stand down, and the rest of the
     /// profile runs.
