@@ -375,6 +375,7 @@ impl PendingBatch {
         };
         let sources = deliver::set_sources(&self.frames);
         let mut taken = std::collections::HashMap::<String, &str>::new();
+        let custom = crate::i18n::text("Custom");
         let mut there = Vec::new();
         let key = |path: &Path| {
             let resolved =
@@ -405,7 +406,7 @@ impl PendingBatch {
                 &|i| deliver::known(st, &self.frames[i].0, self.frames[i].4.as_ref()),
                 |p| taken.contains_key(&key(p)),
             );
-            let name = plan.preset.as_deref().unwrap_or_default();
+            let name = plan.preset.as_deref().unwrap_or(&custom);
             // The worker can move an unconfirmed output beside a stranger.
             // It skips every name planned for this set when numbering it.
             let planned: std::collections::HashSet<_> = outs
@@ -533,7 +534,12 @@ fn queue_pressed(
         Some(b) => b
             .presets
             .into_iter()
-            .map(|p| (p.sheet, Some(p.name)))
+            .map(|p| {
+                (
+                    p.sheet,
+                    (!crate::sheet::reserved(&p.name)).then_some(p.name),
+                )
+            })
             .collect(),
         None => vec![(read_sheet(app), preset_in_use(app))],
     };
@@ -547,7 +553,8 @@ fn queue_pressed(
         match Plan::new(&st, sheet, preset.clone()) {
             Ok(plan) => plans.push(plan),
             Err(why) => {
-                if let Some(name) = preset.filter(|_| checked) {
+                if checked {
+                    let name = preset.unwrap_or_else(|| crate::i18n::text("Custom"));
                     app.set_export_tree_problem(format!("{name} — {why}").into());
                 }
                 app.set_status(tr!("not queued: {why}", why = why).into());
@@ -1289,10 +1296,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         };
         let single = request.clone();
         app.on_export_queue_add(move || single(None));
+        let weak = app.as_weak();
         app.on_export_checked(move |run| {
+            let Some(app) = weak.upgrade() else { return };
             let presets = {
-                let st = tree_state.borrow();
-                st.work.export_tree.batch(&st.work.export_presets)
+                let mut st = tree_state.borrow_mut();
+                let work = &mut st.work;
+                work.export_tree.remember(&app, &work.export_presets);
+                work.export_tree.batch(&work.export_presets)
             };
             if !presets.is_empty() {
                 request(Some(Batch { presets, run }));

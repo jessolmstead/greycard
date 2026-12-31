@@ -1653,7 +1653,7 @@ fn checked_presets_queue_each_selected_frame_and_keep_groups_when_folded() {
     app.invoke_export_tree_toggle("Small".into(), false);
     app.invoke_export_tree_group("".into());
     app.invoke_export_preset_chosen("Large".into());
-    app.invoke_export_preset_deleted();
+    app.invoke_export_preset_deleted(app.get_export_preset());
     assert!(
         crate::settings::Settings::load_from(&path)
             .export_groups
@@ -1844,7 +1844,11 @@ fn immediate_checked_export_leaves_previous_queue_alone() {
         app.invoke_export_preset_saved(name.into());
         app.invoke_export_tree_toggle(name.into(), false);
     }
+    let saved = app.get_export_quality();
+    app.set_export_quality(73.0);
     app.invoke_export_checked(true);
+    assert_eq!(state.borrow().work.export_queue[2].sheet.quality, 73.0);
+    assert_eq!(state.borrow().work.export_presets[1].sheet.quality, saved);
     for name in ["Web", "Print"] {
         assert_eq!(
             state
@@ -1887,17 +1891,17 @@ fn a_running_queue_can_take_checked_presets_without_starting_another_export() {
     // A run starts with the sheet already open.
     app.set_export_open(true);
     app.invoke_export_queue_run();
-    let check_buttons = || {
+    let check_buttons = |ready| {
         settle(&app);
         let enabled = |id| all_by_id(&app, id)[0].accessible_enabled();
         assert_eq!(enabled("ExportSheet::export-button"), Some(false));
-        assert_eq!(enabled("ExportSheet::queue-add-button"), Some(true));
+        assert_eq!(enabled("ExportSheet::queue-add-button"), Some(ready));
     };
-    check_buttons();
+    check_buttons(false);
     for name in ["Web", "Print"] {
         app.invoke_export_tree_toggle(name.into(), false);
     }
-    check_buttons();
+    check_buttons(true);
     app.invoke_export_checked(true);
     assert_eq!(state.borrow().work.export_queue.len(), 1);
     click_id(&app, "ExportSheet::queue-add-button");
@@ -2177,4 +2181,31 @@ fn space_toggles_the_checkbox_then_folds_and_reopens_the_focused_group() {
     press(&app, Key::Tab);
     press(&app, " ");
     assert_eq!(app.get_export_tree_count(), 1);
+}
+
+#[test]
+fn checked_custom_and_folded_drafts_queue_exactly_as_edited_without_saving() {
+    let (dir, files) = shoot("tree-drafts", 1);
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    state.borrow_mut().current = Some(0);
+    app.set_export_quality(90.0);
+    app.invoke_export_preset_saved("Small".into());
+    app.invoke_export_preset_saved("Large".into());
+    app.invoke_export_tree_toggle("Large".into(), false);
+    app.invoke_export_tree_move("Large".into(), "Proofs".into());
+    app.set_export_quality(75.0);
+    app.invoke_export_preset_chosen(crate::sheet::NO_PRESET.into());
+    app.invoke_export_tree_fold("Proofs".into());
+    app.invoke_export_tree_toggle(crate::sheet::NO_PRESET.into(), false);
+    app.set_export_quality(62.0);
+    app.invoke_export_checked(false);
+    let st = state.borrow();
+    let entries = &st.work.export_queue;
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].preset, None);
+    assert_eq!(entries[0].sheet.quality, 62.0);
+    assert_eq!(entries[1].sheet.quality, 75.0);
+    assert_eq!(st.work.export_presets[1].sheet.quality, 90.0);
+    crate::testing::remove_dir_retry(&dir);
 }

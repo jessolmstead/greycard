@@ -5,13 +5,15 @@ use std::rc::Rc;
 
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::sheet::{self, ExportPreset};
+use crate::sheet::{self, ExportPreset, NO_PRESET, Sheet};
 use crate::{App, ExportTreeRow, Shared, State};
 
 #[derive(Default)]
 pub(crate) struct Tree {
     pub(crate) groups: BTreeMap<String, String>,
     checked: HashSet<String>,
+    // Only for this session. The reserved key holds the one-off Custom sheet.
+    drafts: BTreeMap<String, Sheet>,
     collapsed: HashSet<String>,
 }
 
@@ -41,7 +43,7 @@ impl Tree {
         }
     }
 
-    fn move_checked(&mut self, name: &str) {
+    fn move_to(&mut self, target: Option<&str>, name: &str) {
         if !name.is_empty() && name.trim().is_empty() {
             return;
         }
@@ -53,12 +55,22 @@ impl Tree {
             .cloned()
             .unwrap_or_else(|| name.to_owned());
         self.collapsed.remove(&name);
-        for key in &self.checked {
+        let mut assign = |key: &String| {
             if name.is_empty() {
                 self.groups.remove(key);
             } else {
                 self.groups.insert(key.clone(), name.clone());
             }
+        };
+        if let Some(target) = target {
+            if !sheet::reserved(target) {
+                assign(&target.to_ascii_lowercase());
+            }
+        } else {
+            self.checked
+                .iter()
+                .filter(|key| !sheet::reserved(key))
+                .for_each(assign);
         }
     }
 
@@ -76,12 +88,65 @@ impl Tree {
         rows
     }
 
+    pub(super) fn remember(&mut self, app: &App, presets: &[ExportPreset]) {
+        let name = super::deliver::chosen_preset(app).unwrap_or_else(|| NO_PRESET.into());
+        let current = super::deliver::read_sheet(app);
+        if sheet::find(presets, &name).is_some_and(|p| p.sheet.same(&current)) {
+            self.forget(&name);
+        } else {
+            self.drafts.insert(name.to_ascii_lowercase(), current);
+        }
+    }
+
+    pub(super) fn forget(&mut self, name: &str) {
+        self.drafts.remove(&name.to_ascii_lowercase());
+    }
+
+    pub(super) fn draft(&self, name: &str) -> Option<&Sheet> {
+        self.drafts.get(&name.to_ascii_lowercase())
+    }
+
+    fn custom(&self) -> ExportPreset {
+        ExportPreset {
+            name: NO_PRESET.into(),
+            sheet: self.draft(NO_PRESET).cloned().unwrap_or_default(),
+        }
+    }
+
     pub(super) fn batch(&self, presets: &[ExportPreset]) -> Vec<ExportPreset> {
-        self.ordered(presets)
-            .into_iter()
+        std::iter::once(&self.custom())
+            .chain(self.ordered(presets))
             .filter(|p| self.selected(p))
-            .cloned()
+            .map(|p| ExportPreset {
+                name: p.name.clone(),
+                sheet: self.draft(&p.name).unwrap_or(&p.sheet).clone(),
+            })
             .collect()
+    }
+
+    fn preset_row(&self, p: &ExportPreset) -> ExportTreeRow {
+        let draft = self.draft(&p.name);
+        let sheet = draft.unwrap_or(&p.sheet);
+        let size = crate::export::long_edge(&sheet.size, &sheet.custom)
+            .map_or_else(|| crate::i18n::text("Full"), |px| format!("{px} px"));
+        let detail = if matches!(sheet.format.as_str(), "JPEG" | "JPEG XL") {
+            format!(
+                "{} · {size} · {} {:.0}",
+                sheet.format,
+                crate::i18n::text("Quality"),
+                sheet.quality
+            )
+        } else {
+            format!("{} · {size}", sheet.format)
+        };
+        ExportTreeRow {
+            name: p.name.as_str().into(),
+            edited: !sheet::reserved(&p.name) && draft.is_some(),
+            nested: self.group(&p.name).is_some(),
+            state: if self.selected(p) { 2 } else { 0 },
+            detail: detail.into(),
+            ..Default::default()
+        }
     }
 
     fn rows(&mut self, presets: &[ExportPreset]) -> Vec<ExportTreeRow> {
@@ -90,7 +155,8 @@ impl Tree {
             .filter(|p| !sheet::reserved(&p.name))
             .map(|p| p.name.to_ascii_lowercase())
             .collect();
-        self.checked.retain(|k| keys.contains(k));
+        self.checked
+            .retain(|k| keys.contains(k) || (!keys.is_empty() && sheet::reserved(k)));
         self.groups.retain(|k, g| keys.contains(k) && !g.is_empty());
         // Older settings can contain several spellings of a single group.
         let mut spellings = BTreeMap::new();
@@ -126,33 +192,53 @@ impl Tree {
                 }
             }
             for p in part {
-                let size = crate::export::long_edge(&p.sheet.size, &p.sheet.custom)
-                    .map_or_else(|| crate::i18n::text("Full"), |px| format!("{px} px"));
-                rows.push(ExportTreeRow {
-                    name: p.name.as_str().into(),
-                    nested: group.is_some(),
-                    state: if self.selected(p) { 2 } else { 0 },
-                    detail: format!("{} · {size}", p.sheet.format).into(),
-                    ..Default::default()
-                });
+                rows.push(self.preset_row(p));
             }
         }
         rows
     }
 }
 
-// Checked children of a folded group are absent from the displayed rows.
-pub(super) fn show_checked(tree: &Tree, app: &App) {
-    app.set_export_preset_checked(
-        tree.checked
-            .contains(&app.get_export_preset().to_ascii_lowercase()),
-    );
+// A slider can change on every pointer move. Only the active row's
+// summary and edit mark can change, even if its group is folded.
+pub(super) fn edited(st: &mut State, app: &App) {
+    let work = &mut st.work;
+    let tree = &mut work.export_tree;
+    tree.remember(app, &work.export_presets);
+    app.set_export_tree_problem(Default::default());
+    let Some(p) = sheet::find(&work.export_presets, &app.get_export_preset()) else {
+        app.set_export_custom_row(tree.preset_row(&tree.custom()));
+        return;
+    };
+    let shown = app.get_export_tree_rows();
+    if let Some(i) = shown
+        .iter()
+        .position(|row| !row.group && row.name == p.name.as_str())
+    {
+        let row = tree.preset_row(p);
+        if shown.row_data(i).as_ref() != Some(&row) {
+            shown.set_row_data(i, row);
+        }
+    }
 }
 
 pub(super) fn refresh(st: &mut State, app: &App) {
     let work = &mut st.work;
+    work.export_tree.remember(app, &work.export_presets);
     let rows = work.export_tree.rows(&work.export_presets);
-    show_checked(&work.export_tree, app);
+    let groups: Vec<_> = rows
+        .iter()
+        .filter(|row| row.group)
+        .map(|row| row.name.clone())
+        .collect();
+    if app
+        .get_export_tree_groups()
+        .iter()
+        .ne(groups.iter().cloned())
+    {
+        app.set_export_tree_groups(ModelRc::new(VecModel::from(groups)));
+    }
+    app.set_export_custom_row(work.export_tree.preset_row(&work.export_tree.custom()));
     app.set_export_tree_problem(Default::default());
     app.set_export_tree_count(work.export_tree.checked.len() as i32);
     // Replacing the model destroys the focused group header when it folds.
@@ -200,6 +286,8 @@ pub(super) fn install(app: &App, state: &Rc<Shared>) {
         )
     });
     let group = update.clone();
-    app.on_export_tree_group(move |name| group(&|t| t.move_checked(&name), true));
+    app.on_export_tree_group(move |name| group(&|t| t.move_to(None, &name), true));
+    let single = update.clone();
+    app.on_export_tree_move(move |target, name| single(&|t| t.move_to(Some(&target), &name), true));
     app.on_export_tree_clear(move || update(&|t| t.checked.clear(), false));
 }

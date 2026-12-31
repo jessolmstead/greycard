@@ -3879,18 +3879,16 @@ export component App inherits Window {
     in-out property <string> export-border-color: "White";
     /// Ask the desktop for the watermark's PNG.
     callback export-mark-choose();
-    /// The export presets by name, the one chosen (empty for none)
-    /// and whether the sheet has moved from it since; the picker's
-    /// words for them, and the place of the one chosen.
-    in-out property <[string]> export-presets: [];
-    in property <[string]> export-preset-labels: [];
-    in-out property <int> export-preset-index: 0;
+    /// The row open for editing, independent of the checked outputs.
     in-out property <string> export-preset: "";
     in-out property <bool> export-preset-edited: false;
     in property <[ExportTreeRow]> export-tree-rows;
     in property <string> export-tree-problem;
     in property <int> export-tree-count;
-    in property <bool> export-preset-checked;
+    in property <ExportTreeRow> export-custom-row;
+    in property <[string]> export-tree-groups;
+    callback export-tree-move(string, string);
+    callback export-preset-revert();
     callback export-tree-toggle(string, bool);
     callback export-tree-fold(string);
     callback export-tree-group(string);
@@ -3898,7 +3896,7 @@ export component App inherits Window {
     callback export-checked(bool);
     callback export-preset-chosen(string);
     callback export-preset-saved(string);
-    callback export-preset-deleted();
+    callback export-preset-deleted(string);
     pure callback export-preset-exists(string) -> bool;
     /// Any of the sheet's choices moved.
     callback export-sheet-changed();
@@ -10376,20 +10374,21 @@ export component App inherits Window {
         export-tree-rows: root.export-tree-rows;
         export-tree-problem: root.export-tree-problem;
         export-tree-count: root.export-tree-count;
-        export-preset-checked: root.export-preset-checked;
+        export-custom-row: root.export-custom-row;
+        export-tree-groups: root.export-tree-groups;
+        ctrl-click-menu: root.ctrl-click-menu;
+        export-tree-move(n,g) => { root.export-tree-move(n,g); }
+        export-preset-revert => { root.export-preset-revert(); }
         export-tree-toggle(n,g) => { root.export-tree-toggle(n,g); }
         export-tree-fold(n) => { root.export-tree-fold(n); }
         export-tree-group(n) => { root.export-tree-group(n); }
         export-tree-clear => { root.export-tree-clear(); }
         export-checked(run) => { root.export-checked(run); }
-        export-presets <=> root.export-presets;
-        export-preset-labels: root.export-preset-labels;
-        export-preset-index <=> root.export-preset-index;
         export-preset <=> root.export-preset;
         export-preset-edited <=> root.export-preset-edited;
         export-preset-chosen(n) => { root.export-preset-chosen(n); }
         export-preset-saved(n) => { root.export-preset-saved(n); }
-        export-preset-deleted => { root.export-preset-deleted(); }
+        export-preset-deleted(n) => { root.export-preset-deleted(n); }
         export-preset-exists(n) => { return root.export-preset-exists(n); }
         keys-back: root.export-keys-back;
         key-passed: root.export-key-passed;

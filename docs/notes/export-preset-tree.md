@@ -1,9 +1,15 @@
 # Select export presets by group
 
-A shoot can need several sizes and formats together. Checking a preset
-includes its saved settings in the batch. Selecting its name loads it
-on the sheet without changing the checks. When no preset is checked,
-Export and Add to queue use the current sheet as before.
+A shoot can need several sizes and formats together. With no saved presets,
+the sheet opens directly to the settings. Otherwise it opens to the
+tree. A row's name opens the editor independently of its checkbox.
+Only checked rows go to Export or Add to queue.
+
+The reserved key for no preset identifies Custom. It can be checked
+alongside named presets but cannot be grouped. Keep temporary edits by
+preset while switching rows. Snapshot them at submission, before the
+sidecars are requested. Saving updates a preset, and reverting clears
+its draft. The last sheet is still remembered separately.
 
 The tree groups saved presets by name, using the same ASCII case
 comparison as Save as. A preset has at most one group. Moving the last

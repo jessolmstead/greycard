@@ -1,5 +1,7 @@
 // A checkbox includes a saved preset. Its name opens it for editing.
-import { Theme } from "../theme.slint";
+import { IconButton } from "../kit/button.slint";
+import { PopMenu, PopItem, PopSub } from "../kit/menu.slint";
+import { Theme, MenuFit } from "../theme.slint";
 import { ButtonKeys, PanelButton, ScrollPane, TextField } from "../controls.slint";
 import { Check } from "carry-list.slint";
 import { ExportTreeRow } from "../structs.slint";
@@ -7,10 +9,29 @@ import { ExportTreeRow } from "../structs.slint";
 export component ExportTree inherits Rectangle {
     in property <[ExportTreeRow]> rows;
     in property <string> problem;
+    in property <[string]> groups;
+    in property <bool> ctrl-click-menu;
     in property <int> count;
-    in property <int> frames;
+    in property <ExportTreeRow> custom;
+    callback create();
+    callback remove(string);
+    callback move(string, string);
+    in-out property <bool> grouping;
+    property <string> target;
+    function organize(name: string) {
+        root.target = name;
+        root.group-name = "";
+        root.grouping = true;
+    }
+    function accept-group() {
+        if root.group-name != "" {
+            if root.target == "" { root.group(root.group-name); }
+            else { root.move(root.target, root.group-name); }
+            root.grouping = false;
+        }
+    }
     in property <string> active;
-    in property <bool> edited;
+    property <bool> saved-checked: root.count > (root.custom.state == 0 ? 0 : 1);
     callback toggle(string, bool);
     callback fold(string);
     callback inspect(string);
@@ -19,6 +40,16 @@ export component ExportTree inherits Rectangle {
     property <string> group-name;
 
     background: Theme.base;
+    add := PopMenu {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        PopItem { text: @tr("New preset..."); activated => { root.create(); } }
+        PopItem { text: @tr("Move checked to group..."); enabled: root.saved-checked; activated => { root.organize(""); } }
+        PopItem { text: @tr("Ungroup checked"); enabled: root.saved-checked; activated => { root.group(""); } }
+    }
+
     VerticalLayout {
         padding: Theme.space-3;
         spacing: Theme.space-2;
@@ -32,17 +63,31 @@ export component ExportTree inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 1;
             }
+            IconButton {
+                icon: @image-url("../icons/plus.svg");
+                label: @tr("Add preset or group");
+                focusable: true;
+                clicked => { add.open(self.absolute-position.x - root.absolute-position.x, self.absolute-position.y - root.absolute-position.y + self.height); }
+            }
             PanelButton {
                 text: @tr("Uncheck all");
+                quiet: true;
                 enabled: root.count > 0;
                 clicked => { root.clear(); }
             }
         }
-        Text {
-            text: @tr("Check presets to export. Click a name to see its settings.");
-            font-size: Theme.font-sm;
-            color: Theme.text-secondary;
-            wrap: word-wrap;
+        if root.grouping: HorizontalLayout {
+            spacing: Theme.space-1;
+            TextField {
+                name: @tr("Group name");
+                placeholder-text: @tr("Group name");
+                text <=> root.group-name;
+                horizontal-stretch: 1;
+                init => { self.focus(); }
+                accepted(t) => { root.accept-group(); }
+            }
+            PanelButton { text: @tr("Move"); enabled: root.group-name != ""; clicked => { root.accept-group(); } }
+            PanelButton { text: @tr("Cancel"); clicked => { root.grouping = false; } }
         }
         ScrollPane {
             vertical-stretch: 1;
@@ -50,46 +95,57 @@ export component ExportTree inherits Rectangle {
                 alignment: start;
                 spacing: 2px;
                 padding-top: 4px;
-                for row in root.rows: Rectangle {
-                    height: row.group ? 32px : 44px;
+                for i in root.rows.length + 1: item := Rectangle {
+                    property <ExportTreeRow> entry: i == 0 ? root.custom : root.rows[i - 1];
+                    property <string> title: i == 0 ? @tr("Custom") : item.entry.name;
+                    function activate() {
+                        if item.entry.group { root.fold(item.entry.name); }
+                        else { root.inspect(item.entry.name); }
+                    }
+                    height: item.entry.group ? 32px : 44px;
                     border-radius: Theme.radius-sm;
-                    background: !row.group && root.active == row.name ? Theme.selection
-                        : hit.has-hover ? Theme.hover : row.group ? Theme.surface : transparent;
+                    background: !item.entry.group && root.active == item.entry.name ? Theme.selection
+                        : hit.has-hover ? Theme.hover : item.entry.group ? Theme.surface : transparent;
                     HorizontalLayout {
-                        padding-left: row.nested ? 22px : 4px;
+                        padding-left: item.entry.nested ? 22px : 4px;
                         padding-right: Theme.space-1 + Theme.scrollbar-band;
                         spacing: 5px;
                         Check {
                             width: 21px;
-                            state: row.state;
-                            a11y: row.name;
-                            heading: row.group;
-                            toggled => { root.toggle(row.name, row.group); }
+                            state: item.entry.state;
+                            a11y: item.title;
+                            heading: item.entry.group;
+                            toggled => { root.toggle(item.entry.name, item.entry.group); }
                         }
-                        Rectangle {
+                        name-button := Rectangle {
+                            accessible-id: (item.entry.group ? "group/" : "preset/") + item.entry.name;
                             horizontal-stretch: 1;
                             border-width: name-focus.has-focus ? 1px : 0px;
                             border-color: Theme.focus-ring;
                             border-radius: Theme.radius-sm;
                             accessible-role: button;
-                            accessible-expandable: row.group;
-                            accessible-expanded: row.group && !row.collapsed;
+                            accessible-expandable: item.entry.group;
+                            accessible-expanded: item.entry.group && !item.entry.collapsed;
                             name-focus := FocusScope {
                                 key-pressed(e) => {
                                     if (e.text == " " || e.text == Key.Return) {
-                                        if (!e.repeat) { hit.clicked(); }
+                                        if (!e.repeat) { item.activate(); }
+                                        return accept;
+                                    }
+                                    if i > 0 && !item.entry.group && e.modifiers.shift && e.text == Key.F10 {
+                                        actions.open(0px, self.height);
                                         return accept;
                                     }
                                     return ButtonKeys.pass(e) ? accept : reject;
                                 }
                             }
-                            accessible-label: row.name;
-                            accessible-action-default => { hit.clicked(); }
+                            accessible-label: item.title;
+                            accessible-action-default => { item.activate(); }
                             HorizontalLayout {
                                 spacing: 4px;
-                                if row.group: Image {
+                                if item.entry.group: Image {
                                     width: 13px;
-                                    source: row.collapsed ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-down.svg");
+                                    source: item.entry.collapsed ? @image-url("../icons/chevron-right.svg") : @image-url("../icons/chevron-down.svg");
                                     colorize: Theme.text-secondary;
                                 }
                                 VerticalLayout {
@@ -97,39 +153,69 @@ export component ExportTree inherits Rectangle {
                                     HorizontalLayout {
                                         spacing: 4px;
                                         Text {
-                                            text: row.name;
+                                            text: item.title;
                                             overflow: elide;
                                             horizontal-stretch: 1;
                                             font-size: Theme.font-sm;
-                                            color: !row.group && root.active == row.name ? Theme.accent-text : Theme.text;
-                                            font-weight: row.group ? Theme.weight-medium : Theme.weight-regular;
+                                            color: !item.entry.group && root.active == item.entry.name ? Theme.accent-text : Theme.text;
+                                            font-weight: item.entry.group ? Theme.weight-medium : Theme.weight-regular;
                                         }
-                                        if !row.group && root.active == row.name && root.edited: edited-mark := Text {
+                                        if item.entry.edited: edited-mark := Text {
                                             text: @tr("(edited)");
                                             color: Theme.warn-yellow;
                                             font-size: Theme.font-sm;
                                             font-weight: Theme.weight-medium;
                                         }
                                     }
-                                    if !row.group: Text {
-                                        text: row.detail;
+                                    if !item.entry.group: Text {
+                                        text: item.entry.detail;
                                         overflow: elide;
                                         color: Theme.text-secondary;
                                         font-size: Theme.font-sm;
                                     }
                                 }
-                                if row.group: Text {
-                                    text: row.detail;
+                                if !item.entry.group: Image {
+                                    width: 15px;
+                                    source: @image-url("../icons/pencil.svg");
+                                    colorize: root.active == item.entry.name ? Theme.accent-text : Theme.text-secondary;
+                                }
+                                if item.entry.group: Text {
+                                    text: item.entry.detail;
                                     color: Theme.text-secondary;
                                     font-size: Theme.font-sm;
                                     vertical-alignment: center;
                                 }
                             }
+                            actions := PopMenu {
+                                x: 0px;
+                                y: 0px;
+                                width: 0px;
+                                height: 0px;
+                                PopSub {
+                                    text: @tr("Move to group");
+                                    for gi in min(root.groups.length, MenuFit.rows(1)): PopItem {
+                                        text: root.groups[gi];
+                                        activated => { root.move(item.entry.name, root.groups[gi]); }
+                                    }
+                                    PopItem { text: @tr("New group..."); activated => { root.organize(item.entry.name); } }
+                                }
+                                if item.entry.nested: PopItem { text: @tr("Ungroup"); activated => { root.move(item.entry.name, ""); } }
+                                PopItem { text: @tr("Delete"); activated => { root.remove(item.entry.name); } }
+                            }
                             hit := TouchArea {
+                                property <bool> context;
+                                pointer-event(e) => {
+                                    if e.kind == PointerEventKind.down {
+                                        self.context = e.button == PointerEventButton.right
+                                            || (root.ctrl-click-menu && e.button == PointerEventButton.left && e.modifiers.meta);
+                                    }
+                                    if i > 0 && !item.entry.group && self.context && e.kind == PointerEventKind.down {
+                                        actions.open(self.mouse-x, self.mouse-y);
+                                    }
+                                }
                                 mouse-cursor: MouseCursor.pointer;
                                 clicked => {
-                                    if row.group { root.fold(row.name); }
-                                    else { root.inspect(row.name); }
+                                    if !self.context { item.activate(); }
                                 }
                             }
                         }
@@ -142,33 +228,6 @@ export component ExportTree inherits Rectangle {
             color: Theme.text;
             font-size: Theme.font-sm;
             wrap: word-wrap;
-        }
-        Text {
-            text: root.count == 0 ? @tr("Using current settings")
-                : @tr("{n} preset" | "{n} presets" % root.count) + " × "
-                + @tr("{n} frame" | "{n} frames" % root.frames) + " = "
-                + @tr("{n} file" | "{n} files" % (root.count * root.frames));
-            font-size: Theme.font-sm;
-            color: root.count > 0 ? Theme.accent-text : Theme.text-secondary;
-            wrap: word-wrap;
-        }
-        Rectangle { height: 1px; background: Theme.border; }
-        TextField {
-            enabled: root.count > 0;
-            name: @tr("Group name");
-            placeholder-text: @tr("Group name");
-            text <=> root.group-name;
-            accepted(t) => { if (root.count > 0 && t != "") { root.group(t); root.group-name = ""; } }
-        }
-        PanelButton {
-            text: @tr("Move checked to group");
-            enabled: root.count > 0 && root.group-name != "";
-            clicked => { root.group(root.group-name); root.group-name = ""; }
-        }
-        PanelButton {
-            text: @tr("Ungroup checked");
-            enabled: root.count > 0;
-            clicked => { root.group(""); }
         }
     }
 }

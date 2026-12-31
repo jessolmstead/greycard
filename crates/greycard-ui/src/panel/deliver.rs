@@ -258,8 +258,7 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     show_embed(app);
 }
 
-/// The picker's word for no preset. A preset cannot take it as a
-/// name, in any case.
+/// Internal key for Custom, reserved in older settings too.
 pub(crate) const NO_PRESET: &str = sheet::NO_PRESET;
 
 /// The preset the panel has chosen, none for `NO_PRESET`.
@@ -275,32 +274,10 @@ pub(crate) fn preset_in_use(app: &App) -> Option<String> {
     chosen_preset(app).filter(|_| !app.get_export_preset_edited())
 }
 
-/// The picker's entries and the one chosen, and whether the sheet has
-/// moved from it: the presets as `presets` has them.
+/// The editor's active row is independent of the checked output set.
 pub(crate) fn show_presets_picker(app: &App, presets: &[ExportPreset], chosen: Option<&str>) {
-    // A preset an older file named "none" in some case is never listed:
-    // choosing it would read as the picker's None, and no lookup finds
-    // it, so it could not be deleted either.
-    let names: Vec<slint::SharedString> = std::iter::once(NO_PRESET.into())
-        .chain(
-            presets
-                .iter()
-                .filter(|p| !sheet::reserved(&p.name))
-                .map(|p| p.name.as_str().into()),
-        )
-        .collect();
-    // The picker shows no preset's word in the window's language (the
-    // plain entry, marked for the catalog in `filter`) and the names as
-    // they are; it chooses by place, so the key is never the word.
-    let labels: Vec<slint::SharedString> = std::iter::once(crate::i18n::text(NO_PRESET).into())
-        .chain(names.iter().skip(1).cloned())
-        .collect();
     let chosen = chosen.and_then(|n| sheet::find(presets, n));
     let key = chosen.map_or(NO_PRESET, |p| p.name.as_str());
-    let index = names.iter().position(|n| n == key).unwrap_or(0);
-    app.set_export_presets(ModelRc::new(VecModel::from(names)));
-    app.set_export_preset_labels(ModelRc::new(VecModel::from(labels)));
-    app.set_export_preset_index(index as i32);
     app.set_export_preset(key.into());
     show_edited(app, presets);
 }
@@ -3571,28 +3548,48 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_export_sheet_changed(move || {
             if let Some(app) = app_weak.upgrade() {
                 show_embed(&app);
-                show_edited(&app, &state.borrow().work.export_presets);
+                let mut st = state.borrow_mut();
+                show_edited(&app, &st.work.export_presets);
+                super::export_tree::edited(&mut st, &app);
             }
         });
     }
     super::export_tree::install(app, state);
-    // A preset chosen fills the sheet; None leaves it as it is.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_export_preset_chosen(move |name| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let st = state.borrow();
-            if let Some(p) = sheet::find(&st.work.export_presets, &name) {
-                show_sheet(&app, &p.sheet);
-                // A profile file the preset names is on show with it.
-                crate::panel::export_profiles::show(&st, &app);
-                app.set_status(tr!("export preset {name}", name = p.name).into());
-            }
+            let mut st = state.borrow_mut();
+            let work = &mut st.work;
+            work.export_tree.remember(&app, &work.export_presets);
+            let selected = work
+                .export_tree
+                .draft(&name)
+                .or_else(|| sheet::find(&work.export_presets, &name).map(|p| &p.sheet))
+                .cloned()
+                .unwrap_or_default();
+            show_sheet(&app, &selected);
+            crate::panel::export_profiles::show(&st, &app);
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
-            super::export_tree::show_checked(&st.work.export_tree, &app);
+            super::export_tree::refresh(&mut st, &app);
             keep_presets(&st, &app);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_export_preset_revert(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if let Some(p) = sheet::find(&st.work.export_presets, &app.get_export_preset()) {
+                show_sheet(&app, &p.sheet);
+                crate::panel::export_profiles::show(&st, &app);
+                show_edited(&app, &st.work.export_presets);
+                super::export_tree::edited(&mut st, &app);
+            }
         });
     }
     // Save as: the sheet under a name, over one of that name.
@@ -3631,19 +3628,23 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             sheet::exists(&state.borrow().work.export_presets, &name)
         });
     }
-    // Delete the preset chosen; the sheet keeps its choices.
+    // The context menu may belong to a different row from the editor.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_export_preset_deleted(move || {
+        app.on_export_preset_deleted(move |name| {
             let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let Some(name) = chosen_preset(&app) else {
                 return;
             };
             let mut st = state.borrow_mut();
             if sheet::delete(&mut st.work.export_presets, &name) {
-                show_presets_picker(&app, &st.work.export_presets, None);
+                st.work.export_tree.forget(&name);
+                if app.get_export_preset() == name {
+                    if let Some(custom) = st.work.export_tree.draft(NO_PRESET) {
+                        show_sheet(&app, custom);
+                        crate::panel::export_profiles::show(&st, &app);
+                    }
+                    show_presets_picker(&app, &st.work.export_presets, None);
+                }
                 super::export_tree::refresh(&mut st, &app);
                 keep_presets(&st, &app);
                 let said = tr!("export preset {name} deleted", name = name);
