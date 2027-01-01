@@ -451,6 +451,11 @@ struct Image<'a> {
 }
 
 impl Image<'_> {
+    // A tile starts on an even row and column of a checked 2x2 Bayer pattern.
+    fn tile_color(&self, row: usize, col: usize) -> CfaColor {
+        self.pattern.colors[2 * (row & 1) + (col & 1)]
+    }
+
     fn at(&self, row: isize, col: isize) -> f32 {
         self.samples[reflect(row, self.height) * self.width + reflect(col, self.width)]
     }
@@ -652,8 +657,7 @@ impl Scratch {
                 self.g[rr * TS + cc] = v;
             }
         }
-        let is_green =
-            |rr: usize, cc: usize| image.pattern.color_at(rr & 1, cc & 1) == CfaColor::Green;
+        let is_green = |rr: usize, cc: usize| image.tile_color(rr, cc) == CfaColor::Green;
         let cfa = &self.cfa;
         let at = |i: usize, o: isize| cfa[(i as isize + o) as usize];
         let (width, height) = (image.width as isize, image.height as isize);
@@ -709,9 +713,8 @@ impl Scratch {
     fn coefficients(&mut self, image: &Image<'_>, top: isize, left: isize) -> Coefficients {
         let (rr1, cc1) = self.load(image, top, left);
         let ts = TS as isize;
-        let is_green =
-            |rr: usize, cc: usize| image.pattern.color_at(rr & 1, cc & 1) == CfaColor::Green;
-        let color_index = |rr: usize, cc: usize| match image.pattern.color_at(rr & 1, cc & 1) {
+        let is_green = |rr: usize, cc: usize| image.tile_color(rr, cc) == CfaColor::Green;
+        let color_index = |rr: usize, cc: usize| match image.tile_color(rr, cc) {
             CfaColor::Red => 0,
             _ => 1,
         };
@@ -797,9 +800,8 @@ impl Scratch {
     ) -> TileOut {
         let (rr1, cc1) = self.load(image, top, left);
         let ts = TS as isize;
-        let is_green =
-            |rr: usize, cc: usize| image.pattern.color_at(rr & 1, cc & 1) == CfaColor::Green;
-        let color_index = |rr: usize, cc: usize| match image.pattern.color_at(rr & 1, cc & 1) {
+        let is_green = |rr: usize, cc: usize| image.tile_color(rr, cc) == CfaColor::Green;
+        let color_index = |rr: usize, cc: usize| match image.tile_color(rr, cc) {
             CfaColor::Red => 0,
             _ => 1,
         };
@@ -1871,6 +1873,27 @@ fn median9(mut p: [f32; 9]) -> f32 {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn tile_colors_match_all_four_bayer_layouts() {
+        let samples = vec![0.0; TS * TS];
+        for dy in 0..2 {
+            for dx in 0..2 {
+                let pattern = CfaPattern::rggb().shifted(dx, dy);
+                let image = Image {
+                    samples: &samples,
+                    width: TS,
+                    height: TS,
+                    pattern: &pattern,
+                };
+                for row in 0..TS {
+                    for col in 0..TS {
+                        assert_eq!(image.tile_color(row, col), pattern.color_at(row, col));
+                    }
+                }
+            }
+        }
+    }
 
     /// A smooth random texture with plenty of edges: sums of a few sine
     /// gratings at different angles and frequencies, in 0.2..0.8.
