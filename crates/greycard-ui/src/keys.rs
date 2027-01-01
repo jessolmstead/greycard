@@ -599,6 +599,55 @@ pub(crate) const TABLE: &[Group] = &[
             ),
         ],
     },
+    Group {
+        // Keys sheet: a heading
+        title: marked::tr!("Speed Edit"),
+        lines: &[
+            // A key held turns the wheel, a drag, or the arrows into
+            // the setting it names, the value told under the picture,
+            // and one step in the history when the key goes up, as a
+            // slider let go is one; Space puts the value back, Esc
+            // lets the change go (issue 375). Shift and the letter,
+            // Capture One's own where its letter was free: Q and W
+            // are its Exposure and Contrast keys, and those letters
+            // here are Retouch and the white balance dropper.
+            act(
+                "speed-exposure",
+                &["Shift+Q"],
+                marked::tr!("Exposure, while the key is held"),
+            ),
+            act(
+                "speed-contrast",
+                &["Shift+W"],
+                marked::tr!("Contrast, while the key is held"),
+            ),
+            act(
+                "speed-highlights",
+                &["Shift+A"],
+                marked::tr!("Highlights, while the key is held"),
+            ),
+            act(
+                "speed-midtones",
+                &["Shift+G"],
+                marked::tr!("Midtones, while the key is held"),
+            ),
+            act(
+                "speed-shadows",
+                &["Shift+C"],
+                marked::tr!("Shadows, while the key is held"),
+            ),
+            act(
+                "speed-whites",
+                &["Shift+D"],
+                marked::tr!("Whites, while the key is held"),
+            ),
+            act(
+                "speed-blacks",
+                &["Shift+T"],
+                marked::tr!("Blacks, while the key is held"),
+            ),
+        ],
+    },
     // A focused slider's own (`EditSlider` in greycard-slint's
     // `ui/kit/slider.slint`), not the handler's: no chords, and the
     // window has these keys back once no slider has the focus.
@@ -841,6 +890,17 @@ fn is_default(chord: &str) -> bool {
         .any(|a| a.default == chord || a.alternates.contains(&chord))
 }
 
+/// What the handler reads an action's press as: its default chord,
+/// which is also its name wherever it is rebound, or its id for an
+/// action that ships on no key, whose chord the user gives it.
+fn read_as(a: &Action) -> &str {
+    if a.default.is_empty() {
+        a.id
+    } else {
+        a.default
+    }
+}
+
 /// What an action's lines say it does, in one, in the window's words.
 fn does_of(a: &Action) -> String {
     let mut out = String::new();
@@ -874,13 +934,15 @@ impl Keymap {
     }
 
     /// Every chord that does `a` now: its default and alternates while
-    /// it is unmoved, the one it was moved to, or none.
+    /// it is unmoved, the one it was moved to, or none; an action on
+    /// no key by default has none until it is given one.
     fn chords(&self, a: &Action) -> Vec<&str> {
         match self.moved.get(a.id) {
             Some(c) if c.is_empty() => Vec::new(),
             Some(c) => vec![c.as_str()],
             None => std::iter::once(a.default)
                 .chain(a.alternates.iter().copied())
+                .filter(|c| !c.is_empty())
                 .collect(),
         }
     }
@@ -975,10 +1037,10 @@ impl Keymap {
     /// What the handler reads for a press named `name` in `view`: a
     /// bracket's brush name with a brush in hand; the default of the
     /// action bound to it, one moved onto it before one holding it by
-    /// default and else the first in the table when two are; an
-    /// action's Shift form for that chord with Shift; the name itself
-    /// when it is one of the table's fixed chords; empty when nothing
-    /// has it.
+    /// default and else the first in the table when two are, its id
+    /// for an action that ships on no key; an action's Shift form for
+    /// that chord with Shift; the name itself when it is one of the
+    /// table's fixed chords; empty when nothing has it.
     fn resolve(&self, name: &str, mac: bool, view: View) -> String {
         if name.is_empty() {
             return String::new();
@@ -1012,23 +1074,26 @@ impl Keymap {
                 .find(|a| map.moved.contains_key(a.id) == moved && map.holds(a, name))
         };
         if let Some(a) = holder(true) {
-            return a.default.to_string();
+            return read_as(a).to_string();
         }
         if let Some((form, true)) = &form {
             return form.clone();
         }
         if let Some(a) = holder(false) {
-            return a.default.to_string();
+            return read_as(a).to_string();
+        }
+        // A table chord no action holds by default — the rating's
+        // "1" to "5", an arrow — reads as itself. A chord that is an
+        // action's default, or a step's Shift form, stays nobody's
+        // once its action moves away, as it always was.
+        let follows = SHIFT_FORMS.iter().any(|(form, _)| *form == name);
+        if !is_default(name) && !follows && bound(name, mac) {
+            return name.to_string();
         }
         if let Some((form, _)) = form {
             return form;
         }
-        let follows = SHIFT_FORMS.iter().any(|(form, _)| *form == name);
-        if !is_default(name) && !follows && bound(name, mac) {
-            name.to_string()
-        } else {
-            String::new()
-        }
+        String::new()
     }
 
     /// A chord of the table as bound now: an action's default as
@@ -1036,6 +1101,12 @@ impl Keymap {
     /// unmoved and gone (`None`) once it is moved, a Shift form as its
     /// action's chord with Shift, any other as itself; empty for none.
     fn now(&self, chord: &'static str) -> Option<String> {
+        // A chord no press is named by is nothing's, and not the
+        // first action that ships on no key's: `keys_of` reads such a
+        // line its own.
+        if chord.is_empty() {
+            return None;
+        }
         if let Some(a) = actions().iter().find(|a| a.default == chord) {
             return Some(self.chord_of(a).to_string());
         }
@@ -1206,8 +1277,8 @@ pub(crate) fn typed_into(text: &str, key: &str) -> String {
     }
 }
 
-/// A key's name, and whether a chord says Shift on it: a named key, a
-/// space, or a letter does; any other character carries its Shift
+/// A key's name, and whether a chord says Shift on it: a named key,
+/// a space, or a letter does; any other character carries its Shift
 /// already.
 fn key_of(text: &str) -> Option<(String, bool)> {
     if let Some((_, n)) = named_keys()
@@ -1399,14 +1470,21 @@ fn keys_of(b: &Binding, map: &Keymap, mac: bool) -> String {
                 s
             }
         }
-        _ => b
-            .chords
-            .iter()
-            .filter(|c| here(c, mac))
-            .filter_map(|c| map.now(c))
-            .map(|c| said(&c, mac))
-            .collect::<Vec<_>>()
-            .join(", "),
+        _ => {
+            // A line that ships on no key reads the chord its own
+            // action is bound to now, None until the user gives it
+            // one, and not the first of them's.
+            if b.chords.iter().all(|c| c.is_empty()) {
+                return said(map.chord_of_id(b.action.unwrap_or("")), mac);
+            }
+            b.chords
+                .iter()
+                .filter(|c| here(c, mac))
+                .filter_map(|c| map.now(c))
+                .map(|c| said(&c, mac))
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
     }
 }
 

@@ -12,9 +12,9 @@ import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // the Rust side's tests.
 export { SectionDrag, FrameDrag } from "kit/globals.slint";
 export { Theme, Appearance, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
-import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
+import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag, SpeedEditSettings } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
-export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
+export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels, SpeedEditSettings, SpeedSetting } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripTiling } from "stores/strip-look.slint";
 export { GridLook } from "stores/grid-look.slint";
@@ -5022,6 +5022,40 @@ export component App inherits Window {
         if (!root.hand-panned) { root.zoom-key(1); }
         return true;
     }
+    // Speed Edit (issue 375): a key held turns the wheel, a drag, or
+    // the arrows into the setting it names, the value told under the
+    // picture, one step in the history when the key goes up, as a
+    // slider let go is one. The chord of the held key as the keys
+    // table names it, "" for none.
+    in-out property <string> speed-held: "";
+    // The Rust side's (`speed.rs`): the key down with its chord, each
+    // step the wheel or a drag owes, the key up, Space putting the
+    // value back, and Esc letting the change go.
+    callback speed-armed(string, string, bool, bool, bool, bool) -> bool;
+    callback speed-stepped(float);
+    callback speed-released();
+    callback speed-reset();
+    callback speed-canceled();
+    // An arrow key pressed during a hold, by its text and modifiers:
+    // the step it owes the held setting (1 up and right, -1 down and
+    // left), 0 for a key that is not an arrow. Asked of `speed.rs`,
+    // which reads the key's own name whatever modifier the hold's
+    // chord holds down.
+    callback speed-arrow(string, bool, bool, bool, bool) -> float;
+    // A key's own name during a hold, by its text: "Space", "Esc",
+    // or the key's name whatever modifier the hold's chord holds
+    // down, "" for a modifier alone. Asked of `speed.rs` so a key
+    // the table does not bind — Shift+Space under the hold's Shift —
+    // still reaches the hold.
+    callback speed-key-name(string) -> string;
+    // A key's release, asked of `speed.rs` with the chord the key
+    // table names for it, its text, and Shift: is it the hold's own
+    // key let go, or Shift let go from under it first?
+    callback speed-key-released(string, string, bool) -> bool;
+    // A key's press while a hold is on: is it the hold's own key
+    // held down again, its repeat? The chord alone, not the letter:
+    // the hold's letter under no modifier is another key's own.
+    callback speed-key-pressed(string) -> bool;
     // Keys that are nobody's: arrows step files, ctrl+z undoes.
     forward-focus: keys;
     /// The menu bar's row drawn in the window where there is no native
@@ -6251,12 +6285,31 @@ export component App inherits Window {
             }
             root.hand-key = false;
             root.shift-held = false;
+            // A Speed Edit key the same: its change ends here, as a
+            // slider's does whose window lost the pointer.
+            if (root.speed-held != "") {
+                root.speed-held = "";
+                root.speed-released();
+            }
         }
         focus-gained(reason) => { root.menu-up = false; }
         key-released(e) => {
             root.shift-held = e.modifiers.shift;
             HeldKeys.heard(e.modifiers);
             if (root.alt-tap-released(e)) { return accept; }
+            let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
+                e.modifiers.alt, e.modifiers.meta);
+            // Speed Edit: the key let go ends the change, as a slider's
+            // release does, and the rest records it as one step. Shift
+            // let go first ends it the same way: `speed.rs` reads the
+            // hold's own key in the release, by its chord, its letter,
+            // or its Shift.
+            if (root.speed-held != ""
+                    && root.speed-key-released(chord, e.text, e.modifiers.shift)) {
+                root.speed-held = "";
+                root.speed-released();
+                return accept;
+            }
             return root.hand-let-go(e.text) ? accept : reject;
         }
         key-pressed(e) => {
@@ -6283,7 +6336,80 @@ export component App inherits Window {
             if (root.sheet-tab(e)) { return reject; }
             let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
                 e.modifiers.alt, e.modifiers.meta);
+            // Empty for a key the table does not bind. During a
+            // hold, though, the hold reads the key's own name
+            // (`speed-arrow`, `speed-key-name`), so an unbound key —
+            // Shift+Space under the hold's Shift — still reaches it.
+            if (chord == "" && root.speed-held == "") { return reject; }
+            // Speed Edit (issue 375): a key held turns the wheel, a
+            // drag, or the arrows into the setting it names, the
+            // window's Develop view alone, with nothing else in hand,
+            // and one hold at a time. The chords are the settings'
+            // own wherever they are rebound (`keys.rs` names the
+            // default's). A press repeats: its repeats are eaten, so
+            // the hold is one press and the value moves only by the
+            // wheel, a drag, or the arrows.
+            if (root.speed-held != "") {
+                // The hold's own chord holds a modifier down (its
+                // defaults hold Shift), and a key pressed under it
+                // arrives with the modifier in its chord. The arrows
+                // step whatever modifier they arrive under, read by
+                // their key's own name (`speed-arrow`), not the
+                // frame's own keys ("next frame, added to the
+                // selection"). Space and Esc are read by their key's
+                // own name too (`speed-key-name`): Shift+Space under
+                // the hold's Shift is bound to nothing, so the
+                // resolved chord would be empty and the press would
+                // never reach the hold.
+                let arrow = root.speed-arrow(e.text, e.modifiers.control,
+                    e.modifiers.shift, e.modifiers.alt, e.modifiers.meta);
+                if (arrow != 0) {
+                    root.speed-stepped(arrow);
+                    return accept;
+                }
+                let key-name = root.speed-key-name(e.text);
+                if (key-name == "Space") {
+                    if (!e.repeat) { root.speed-reset(); }
+                    return accept;
+                }
+                if (key-name == "Esc") {
+                    if (!e.repeat) {
+                        root.speed-held = "";
+                        root.speed-canceled();
+                    }
+                    return accept;
+                }
+                // The hold's own key heard again while it is held:
+                // its repeats are nobody's, the hold one press and
+                // the value moved only by the wheel, a drag, or the
+                // arrows.
+                if (root.speed-key-pressed(chord)) {
+                    return accept;
+                }
+            }
+            // Past the hold, an unbound key is nobody's.
             if (chord == "") { return reject; }
+            // A chord of the settings', wherever it is rebound, in
+            // the Develop view alone, with nothing else in hand. One
+            // hold at a time: another of them pressed while one is on
+            // commits the hold before, as its own release does, and
+            // takes up the new key in its place, Capture One's keys
+            // switching its sliders the same way; a release the
+            // window never hears is a hold ended here all the same.
+            if ((chord == "Shift+Q" || chord == "Shift+W" || chord == "Shift+A"
+                    || chord == "Shift+G" || chord == "Shift+C" || chord == "Shift+D"
+                    || chord == "Shift+T")
+                    && !root.sheet-open() && !root.grid-open && !root.lightbox
+                    && !root.cull-mode && !root.menu-shown() && !Typing.editing
+                    && SliderKeys.holder == 0 && root.workspace == "develop") {
+                if (root.speed-held == chord) { return accept; }
+                if (root.speed-held != "") { root.speed-released(); }
+                if (root.speed-armed(chord, e.text, e.modifiers.control, e.modifiers.shift,
+                        e.modifiers.alt, e.modifiers.meta)) {
+                    root.speed-held = chord;
+                }
+                return accept;
+            }
             // Refresh menu-bar state after key presses that mutate state
             // without changing selection, such as a stack toggle or a new version.
             root.bar-refresh();
@@ -7244,6 +7370,11 @@ export component App inherits Window {
                     picture-at(a, b) => { return root.picture-at(a, b); }
                     crop-photo-at(a, b) => { return root.crop-photo-at(a, b); }
                     wheel-pan(a, b) => { root.wheel-pan(a, b); }
+                    // Speed Edit (issue 375): a key held, and the
+                    // steps its wheel and its drag owe the setting
+                    // it names.
+                    speed-held: root.speed-held != "" && root.workspace == "develop";
+                    speed-stepped(steps) => { root.speed-stepped(steps); }
                     toggle-zoom(a, b) => { root.toggle-zoom(a, b); }
                     toggle-zoom-200(a, b) => { root.toggle-zoom-200(a, b); }
                     alt-steps: root.frame-steps-here();

@@ -240,7 +240,7 @@ export component WhiteBalanceSection inherits Section {
         steps: root.offset ? Steps.mired : Steps.kelvin;
         value <=> root.temperature;
         text: root.offset
-            ? (root.shown-mired >= 0 ? "+" : "") + root.shown-mired + " mired"
+            ? (root.shown-mired >= 0 ? "+" : "") + round(root.shown-mired) + " mired"
             : round(root.temperature) + " K";
         changed(v) => {
             if (!root.local) { root.as-shot = false; }
@@ -260,9 +260,9 @@ export component WhiteBalanceSection inherits Section {
         step: 0.001;
         steps: Steps.thousandths;
         value <=> root.tint;
-        text: !root.offset ? "" + round(root.tint * 1000) / 1000
-            : root.shown-tint == 0 ? "+0.000"
-            : (root.shown-tint > 0 ? "+" : "") + root.shown-tint;
+        text: !root.offset
+            ? round(root.tint * 1000) / 1000
+            : (root.tint > 0 ? "+" : "") + round(root.tint * 1000) / 1000;
         changed(v) => {
             if (!root.local) { root.as-shot = false; }
             root.develop-changed();

@@ -87,7 +87,10 @@ fn what_is_not_a_number_is_refused() {
 /// it truly: where the text rounds the slider's own value times a
 /// factor, the slider's `scale` is that factor (1 when it has
 /// none). A slider whose text is someone else's reading must
-/// carry a `scale` of its own.
+/// carry a `scale` of its own. A slider whose text goes through a
+/// `SpeedEditSettings` format callback carries the scale that
+/// format writes: the percent formats show the value times a
+/// hundred, the rest show it as it is.
 #[test]
 fn every_slider_scale_matches_its_text() {
     let dir = std::path::Path::new(greycard_slint::PANEL_DIR);
@@ -106,6 +109,26 @@ fn every_slider_scale_matches_its_text() {
             let value = field(body, "value <=> root.").expect("a slider's value");
             let text = field(body, "text: ").expect("a slider's text");
             let scale = field(body, "scale: ");
+            let name = path.file_name().unwrap().to_string_lossy();
+
+            // A text through a SpeedEditSettings format callback:
+            // the scale is the factor the format writes. The
+            // percent formats show the value times a hundred; the
+            // rest show it as it is.
+            if text.contains("SpeedEditSettings.format-") {
+                let want_scale = if text.contains("format-percent") {
+                    Some("100")
+                } else {
+                    None
+                };
+                assert_eq!(
+                    scale, want_scale,
+                    "{name}: {value}'s scale against its format text {text}"
+                );
+                checked += 1;
+                continue;
+            }
+
             let own = format!("round(root.{value}");
             let factor = text.find(&own).map(|i| {
                 let after = &text[i + own.len()..];
@@ -120,7 +143,6 @@ fn every_slider_scale_matches_its_text() {
                     }
                 }
             });
-            let name = path.file_name().unwrap().to_string_lossy();
             match factor {
                 Some(f) => match scale {
                     Some(s) => assert_eq!(

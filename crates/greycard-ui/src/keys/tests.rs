@@ -156,11 +156,19 @@ fn every_key_the_handler_binds_is_on_the_sheet_and_every_line_is_bound() {
         !handler.contains("e.text =="),
         "the key handler compares the event's text: bind the key in keys::TABLE and compare the chord"
     );
-    // An action's alternates reach it as its default.
+    // An action's alternates reach it as its default, and an action
+    // that ships on no key by its name.
     let table: BTreeSet<String> = table_chords()
         .into_iter()
+        .filter(|c| !c.is_empty())
         .filter(|c| !actions().iter().any(|a| a.alternates.contains(c)))
         .chain(BRUSH.iter().map(|(_, n)| *n))
+        .chain(
+            actions()
+                .iter()
+                .filter(|a| a.default.is_empty())
+                .map(|a| a.id),
+        )
         .map(String::from)
         .collect();
     let compared = handler_chords();
@@ -813,7 +821,7 @@ fn the_steps_shift_form_is_in_the_conflicts() {
     assert!(of(&found, "radial-mask").contains(&added), "{found:?}");
     // Moved: Shift+Left is nobody's, so the crop there is alone.
     let mut map = Keymap::default();
-    assert!(map.set("previous-frame", "A"));
+    assert!(map.set("previous-frame", "N"));
     assert!(map.set("crop", "Shift+Left"));
     assert!(
         map.conflicts(false).is_empty(),
@@ -1241,6 +1249,10 @@ fn the_tool_keys_do_nothing_in_the_grid_or_culling() {
 #[test]
 fn a_chord_parses_and_prints_both_ways() {
     for c in table_chords() {
+        // An action that ships on no key: no chord to parse.
+        if c.is_empty() {
+            continue;
+        }
         assert_eq!(parse(c).as_deref(), Some(c), "{c}");
         for mac in [false, true] {
             assert_eq!(
@@ -1303,7 +1315,13 @@ fn the_actions_are_the_tables_lines() {
                 .find(|a| a.id == id)
                 .expect("each line's action");
             assert_eq!(a.default, b.chords[i], "{}: one default", a.id);
-            assert!(bindable(a.default) && here(a.default, false) && here(a.default, true));
+            // A default of no chord is an action that ships unbound.
+            assert!(
+                a.default.is_empty()
+                    || (bindable(a.default) && here(a.default, false) && here(a.default, true)),
+                "{}: its default is a chord or none",
+                a.id
+            );
             held += 1 + a.alternates.len();
             for c in a.alternates {
                 assert!(bindable(c) && here(c, false) && here(c, true), "{c}");
@@ -1311,12 +1329,17 @@ fn the_actions_are_the_tables_lines() {
         }
         assert_eq!(b.chords.len(), held, "{}", b.does);
     }
-    let defaults: BTreeSet<&str> = actions()
+    let every: Vec<&str> = actions()
         .iter()
         .flat_map(|a| std::iter::once(a.default).chain(a.alternates.iter().copied()))
         .collect();
-    let held: usize = actions().iter().map(|a| 1 + a.alternates.len()).sum();
-    assert_eq!(defaults.len(), held, "two actions, one default");
+    let held = every.iter().filter(|c| !c.is_empty()).count();
+    let defaults: BTreeSet<&str> = every.into_iter().filter(|c| !c.is_empty()).collect();
+    assert_eq!(
+        defaults.len(),
+        held,
+        "two actions, one default, and none for none"
+    );
     // The modules, Redo, Crop (C or R), and Retouch (H or Q) have a second default.
     let alternated: Vec<_> = actions()
         .iter()

@@ -3,7 +3,7 @@
 // grain, the demosaic.
 
 import { Theme, LabelColumn } from "../theme.slint";
-import { Section, AltView, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton } from "../controls.slint";
+import { Section, AltView, EditSlider, RangeSlider, Steps, Toggle, Segmented, PanelButton, SpeedEditSettings } from "../controls.slint";
 import { MenuOption, DropdownButton } from "../kit/dropdown.slint";
 import { ModelLine } from "../structs.slint";
 
@@ -60,60 +60,60 @@ export component LightSection inherits Section {
     exposure := EditSlider {
         label: @tr("Exposure");
         alt-shows: AltView.highlights;
-        minimum: -5;
-        maximum: 5;
-        default: 0;
-        step: 0.05;
+        minimum: SpeedEditSettings.exposure.min;
+        maximum: SpeedEditSettings.exposure.max;
+        default: SpeedEditSettings.exposure.default;
+        step: SpeedEditSettings.exposure.step;
         steps: Steps.exposure;
         value <=> root.exposure;
-        text: (root.exposure >= 0 ? "+" : "") + round(root.exposure * 100) / 100 + " EV";
+        text: SpeedEditSettings.format-ev(root.exposure);
         changed(v) => { root.view-changed(); }
     }
     contrast-slider := EditSlider {
         label: @tr("Contrast");
         logarithmic: true;
-        minimum: 0.5;
-        maximum: 2;
-        default: 1;
-        step: 0.02;
+        minimum: SpeedEditSettings.contrast.min;
+        maximum: SpeedEditSettings.contrast.max;
+        default: SpeedEditSettings.contrast.default;
+        step: SpeedEditSettings.contrast.step;
         steps: Steps.contrast;
         value <=> root.contrast;
-        text: round(root.contrast * 100) / 100;
+        text: SpeedEditSettings.format-ratio(root.contrast);
         changed(v) => { root.view-changed(); }
     }
     highlights-slider := EditSlider {
         label: @tr("Highlights");
         alt-shows: AltView.highlights;
-        minimum: -2;
-        maximum: 2;
-        default: 0;
-        step: 0.05;
+        minimum: SpeedEditSettings.highlights.min;
+        maximum: SpeedEditSettings.highlights.max;
+        default: SpeedEditSettings.highlights.default;
+        step: SpeedEditSettings.highlights.step;
         steps: Steps.tone;
         value <=> root.highlights;
-        text: (root.highlights >= 0 ? "+" : "") + round(root.highlights * 100) / 100 + " EV";
+        text: SpeedEditSettings.format-ev(root.highlights);
         changed(v) => { root.view-changed(); }
     }
     midtones-slider := EditSlider {
         label: @tr("Midtones");
-        minimum: -2;
-        maximum: 2;
-        default: 0;
-        step: 0.05;
+        minimum: SpeedEditSettings.midtones.min;
+        maximum: SpeedEditSettings.midtones.max;
+        default: SpeedEditSettings.midtones.default;
+        step: SpeedEditSettings.midtones.step;
         steps: Steps.tone;
         value <=> root.midtones;
-        text: (root.midtones >= 0 ? "+" : "") + round(root.midtones * 100) / 100 + " EV";
+        text: SpeedEditSettings.format-ev(root.midtones);
         changed(v) => { root.view-changed(); }
     }
     shadows-slider := EditSlider {
         label: @tr("Shadows");
         alt-shows: AltView.shadows;
-        minimum: -2;
-        maximum: 2;
-        default: 0;
-        step: 0.05;
+        minimum: SpeedEditSettings.shadows.min;
+        maximum: SpeedEditSettings.shadows.max;
+        default: SpeedEditSettings.shadows.default;
+        step: SpeedEditSettings.shadows.step;
         steps: Steps.tone;
         value <=> root.shadows;
-        text: (root.shadows >= 0 ? "+" : "") + round(root.shadows * 100) / 100 + " EV";
+        text: SpeedEditSettings.format-ev(root.shadows);
         changed(v) => { root.view-changed(); }
     }
     if root.show-highlight-fill: highlight-fill-switch := Toggle {
@@ -133,26 +133,26 @@ export component LightSection inherits Section {
     whites-slider := EditSlider {
         label: @tr("Whites");
         alt-shows: AltView.highlights;
-        minimum: -2;
-        maximum: 2;
-        default: 0;
-        step: 0.05;
+        minimum: SpeedEditSettings.whites.min;
+        maximum: SpeedEditSettings.whites.max;
+        default: SpeedEditSettings.whites.default;
+        step: SpeedEditSettings.whites.step;
         steps: Steps.tone;
         value <=> root.whites;
-        text: (root.whites >= 0 ? "+" : "") + round(root.whites * 100) / 100 + " EV";
+        text: SpeedEditSettings.format-ev(root.whites);
         changed(v) => { root.view-changed(); }
     }
     blacks-slider := EditSlider {
         label: @tr("Blacks");
         alt-shows: AltView.shadows;
-        minimum: -0.3;
-        maximum: 0.3;
-        default: 0;
-        step: 0.01;
+        minimum: SpeedEditSettings.blacks.min;
+        maximum: SpeedEditSettings.blacks.max;
+        default: SpeedEditSettings.blacks.default;
+        step: SpeedEditSettings.blacks.step;
         steps: Steps.blacks;
         value <=> root.blacks;
         scale: 100;
-        text: (root.blacks >= 0 ? "+" : "") + round(root.blacks * 100) + "%";
+        text: SpeedEditSettings.format-percent(root.blacks);
         changed(v) => { root.view-changed(); }
     }
     // Its name on the label column, the choice from where the sliders'

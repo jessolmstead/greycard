@@ -3401,9 +3401,10 @@ fn interface_rgb(rgb: [f32; 3]) -> [f32; 3] {
 }
 
 /// The panel's choices, to keep for the next run. What the panel
-/// does not own — the last file, the Settings sheet's two and the
-/// lens offer's answer, each written to the file when it changes —
-/// is put back from the file by the caller.
+/// does not own — the last file, the Settings sheet's two, its
+/// Speed Edit wait and the lens offer's answer, each written to
+/// the file when it changes — is put back from the file by the
+/// caller.
 pub(crate) fn remember(app: &App) -> settings::Settings {
     let strips = crate::panes::strips(app);
     let tab_strips = crate::panes::tab_kept_strips(app);
