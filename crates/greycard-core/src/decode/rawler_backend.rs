@@ -1977,7 +1977,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
     }
     if !forward.is_empty() || frame.dng.opcode_area.is_some() {
         log::info!(
-            "DNG tags: forward matrices for illuminant(s) {:?}, {} gain map(s), {} sample map(s), {} bad-pixel list(s), {} warp(s)",
+            "DNG tags: forward matrices for illuminant(s) {:?}, {} gain map(s), {} radial vignette(s), {} sample map(s), {} bad-pixel list(s), {} warp(s)",
             forward.iter().map(|(i, _)| *i).collect::<Vec<_>>(),
             crate::opcodes::gain_maps_of(&frame.dng.mosaic).count()
                 + frame
@@ -1986,6 +1986,7 @@ fn decode_source(source: &RawSource) -> Result<(RawFrame, RawMetadata)> {
                     .iter()
                     .filter(|op| matches!(op, crate::opcodes::PostOp::GainMap(_)))
                     .count(),
+            frame.dng.vignettes().count(),
             frame
                 .dng
                 .mosaic

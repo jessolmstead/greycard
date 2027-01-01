@@ -2719,6 +2719,35 @@ pub(crate) mod tests {
             bits(&develop_of(&plain, &off)),
             bits(&develop_of(&plain, &on))
         );
+
+        // `FixVignetteRadial` follows the same switch across develop,
+        // demosaic, and reduced develop.
+        let mut vignetted = plain.clone();
+        vignetted.dng.post.insert(
+            0,
+            PostOp::VignetteRadial(crate::opcodes::VignetteRadial {
+                k: [1.5, 0.0, 0.0, 0.0, 0.0],
+                center_x: 0.5,
+                center_y: 0.5,
+            }),
+        );
+        assert_eq!(
+            bits(&develop_of(&vignetted, &off)),
+            bits(&develop_of(&plain, &on))
+        );
+        assert_ne!(
+            bits(&develop_of(&vignetted, &on)),
+            bits(&develop_of(&plain, &on)),
+            "the radial vignette acts when on"
+        );
+        assert_eq!(
+            bits(&demosaic_of(&vignetted, &off)),
+            bits(&demosaic_of(&plain, &on))
+        );
+        assert_eq!(
+            bits(&reduced_of(&vignetted, &off)),
+            bits(&reduced_of(&plain, &on))
+        );
     }
 
     /// `develop` applies `OpcodeList3` gain maps after demosaicing and

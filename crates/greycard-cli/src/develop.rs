@@ -1645,7 +1645,7 @@ fn run_develop(
     let lens = &lens
         .over_file(greycard_edit::lens::FileCorrects::of(
             &frame.dng.post,
-            frame.dng.has_gain_maps(),
+            frame.dng.has_shading(),
         ))
         .over_measured_ca(developed.chromatic_aberration.is_some());
     let headroom = greycard_edit::baseline::shown(greycard_edit::baseline::headroom(&frame));

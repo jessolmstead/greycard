@@ -257,7 +257,7 @@ impl Facts {
                         area,
                     })
                 }),
-                shading: frame.dng.has_gain_maps(),
+                shading: frame.dng.has_shading(),
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
@@ -4133,6 +4133,23 @@ mod tests {
         warp.as_mut().unwrap().ops.truncate(1);
         assert!(warp_of(&auto, &map_alone).is_some());
         assert!(warp_of(&off, &map_alone).is_none());
+
+        // `FixVignetteRadial` follows the same switch and suppresses
+        // the stage when Vignetting is off.
+        let mut vig_alone = shaded.clone();
+        let InputKind::Raw { warp, .. } = &mut vig_alone.input else {
+            unreachable!()
+        };
+        warp.as_mut().unwrap().ops = vec![greycard_core::opcodes::PostOp::VignetteRadial(
+            greycard_core::opcodes::VignetteRadial {
+                k: [1.0, 0.0, 0.0, 0.0, 0.0],
+                center_x: 0.5,
+                center_y: 0.5,
+            },
+        )];
+        assert!(!same_base(&auto, &off, &vig_alone, None));
+        assert!(warp_of(&auto, &vig_alone).is_some());
+        assert!(warp_of(&off, &vig_alone).is_none());
 
         // A merge reads its frames with their maps whatever the
         // reference edit's Vignetting says.

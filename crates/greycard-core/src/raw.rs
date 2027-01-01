@@ -899,19 +899,21 @@ pub fn is_ours(software: &str) -> bool {
 }
 
 impl DngTags {
+    /// `OpcodeList3`'s radial vignettes, in order.
+    pub fn vignettes(&self) -> impl Iterator<Item = &crate::opcodes::VignetteRadial> {
+        crate::opcodes::vignettes_of(&self.post)
+    }
+
     /// `OpcodeList3`'s rectilinear warps, in order.
     pub fn warps(&self) -> impl Iterator<Item = &crate::opcodes::Warp> {
         crate::opcodes::warps_of(&self.post)
     }
 
-    /// Whether the file carries any `GainMap` opcode (mosaic or
-    /// post-demosaic) to correct its own lens shading.
-    pub fn has_gain_maps(&self) -> bool {
+    /// Whether the file carries any `GainMap` or `FixVignetteRadial`
+    /// opcode (mosaic or post-demosaic) to correct its own lens shading.
+    pub fn has_shading(&self) -> bool {
         crate::opcodes::gain_maps_of(&self.mosaic).next().is_some()
-            || self
-                .post
-                .iter()
-                .any(|op| matches!(op, crate::opcodes::PostOp::GainMap(_)))
+            || self.post.iter().any(crate::opcodes::PostOp::is_shading)
     }
 
     /// Whether the file's warps move each color by its own set: its own
