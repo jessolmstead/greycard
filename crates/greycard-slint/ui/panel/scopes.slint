@@ -115,6 +115,7 @@ export component PanelHead inherits VerticalLayout {
     in property <string> shot-exposure;
     in property <string> shot-size;
     in property <string> crop-size;
+    in property <string> crop-dims;
     in property <string> shot-time;
     in property <image> scope-picture;
     in property <[string]> scopes;
@@ -330,7 +331,19 @@ export component PanelHead inherits VerticalLayout {
                 overflow: elide;
             }
             if !root.shot-folded: shot-size-text := Text {
-                text: root.crop-size != "" ? root.crop-size : root.shot-size;
+                property <string> full-text: root.crop-size == "" ? root.shot-size
+                    : root.shot-size == "" ? root.crop-size
+                    : root.shot-size + " | " + @tr("Crop: {}", root.crop-size);
+                property <string> compact-text: root.crop-dims == "" || root.shot-size == "" ? self.full-text
+                    : root.shot-size + " | " + @tr("Crop: {}", root.crop-dims);
+                probe := Text {
+                    width: 0px;
+                    height: 0px;
+                    visible: false;
+                    text: parent.full-text;
+                    font-size: Theme.font-sm;
+                }
+                text: probe.preferred-width <= self.width ? self.full-text : self.compact-text;
                 height: 14px;
                 color: Theme.text-secondary;
                 font-size: Theme.font-sm;

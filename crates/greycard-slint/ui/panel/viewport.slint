@@ -1791,9 +1791,15 @@ export component Viewport inherits Rectangle {
         height: root.crop-mode ? root.crop-height : parent.height;
     }
     // Live pixel dimensions while dragging crop borders or drawing/turning.
+    // Below the crop when there is room, and just inside its bottom edge
+    // where the crop reaches the bottom of the view.
     if root.crop-mode && (root.crop-handle-down || ta.held) && !root.hand && !root.bare && root.frame-width > 0 && root.frame-height > 0: Rectangle {
+        property <length> below-y: root.crop-top + root.crop-height + 8px;
+        property <bool> fits-below: self.below-y + self.height + 8px <= root.height;
         x: clamp(root.crop-left + (root.crop-width - self.width) / 2, 8px, max(8px, root.width - self.width - 8px));
-        y: clamp(root.crop-top + root.crop-height - self.height - 10px, 8px, max(8px, root.height - self.height - 8px));
+        y: self.fits-below
+            ? self.below-y
+            : clamp(root.crop-top + root.crop-height - self.height - 10px, 8px, max(8px, root.height - self.height - 8px));
         width: crop-drag-size.preferred-width + Theme.space-3;
         height: crop-drag-size.preferred-height + Theme.space-1;
         border-radius: Theme.radius-md;

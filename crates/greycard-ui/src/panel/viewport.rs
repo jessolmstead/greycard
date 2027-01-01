@@ -228,11 +228,14 @@ pub(crate) fn update_frame_size(
 ) {
     if sw > 0.0 && sh > 0.0 {
         let exported = geometry.frame(sw, sh, camera).size;
-        app.set_frame_width(exported.0 as i32);
-        app.set_frame_height(exported.1 as i32);
+        let (w, h) = (exported.0 as u32, exported.1 as u32);
+        app.set_frame_width(w as i32);
+        app.set_frame_height(h as i32);
+        app.set_frame_size_text(crate::panel::startup::size_text(w, h).into());
     } else {
         app.set_frame_width(0);
         app.set_frame_height(0);
+        app.set_frame_size_text("".into());
     }
 }
 

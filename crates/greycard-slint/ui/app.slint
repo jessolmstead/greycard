@@ -3711,10 +3711,17 @@ export component App inherits Window {
     /// after the crop, in pixels.
     in-out property <int> frame-width: 0;
     in-out property <int> frame-height: 0;
-    property <string> crop-size-text: (root.geo-has-crop || root.geo-angle != 0 || root.geo-vertical != 0
-        || root.geo-horizontal != 0 || root.geo-stretch != 0 || root.geo-shear != 0)
+    /// Formatted `frame-width × frame-height · MP`, matching `shot-size`.
+    in-out property <string> frame-size-text: "";
+    property <bool> geo-changed: root.geo-has-crop || root.geo-angle != 0 || root.geo-vertical != 0
+        || root.geo-horizontal != 0 || root.geo-stretch != 0 || root.geo-shear != 0;
+    property <string> crop-size-text: root.geo-changed
         && root.frame-width > 0 && root.frame-height > 0
-        ? @tr("{} × {} px", root.frame-width, root.frame-height)
+        ? (root.frame-size-text != "" ? root.frame-size-text : @tr("{} × {} px", root.frame-width, root.frame-height))
+        : "";
+    property <string> crop-dims-text: root.geo-changed
+        && root.frame-width > 0 && root.frame-height > 0
+        ? @tr("{} × {}", root.frame-width, root.frame-height)
         : "";
     /// The typed text as a long edge, or 0 when it is not a size.
     pure callback custom-edge(string) -> int;
@@ -7046,6 +7053,7 @@ export component App inherits Window {
                         shot-exposure: root.shot-exposure;
                         shot-size: root.shot-size;
                         crop-size: root.crop-size-text;
+                        crop-dims: root.crop-dims-text;
                         shot-time: root.shot-time;
                         scope-picture: root.scope-picture;
                         scopes: root.scopes;
@@ -8488,6 +8496,7 @@ export component App inherits Window {
                                 shot-exposure: root.shot-exposure;
                                 shot-size: root.shot-size;
                                 crop-size: root.crop-size-text;
+                                crop-dims: root.crop-dims-text;
                                 shot-time: root.shot-time;
                                 expanded <=> root.info-expanded;
                                 toggled => { root.info-toggled(); }
