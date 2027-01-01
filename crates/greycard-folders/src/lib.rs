@@ -341,21 +341,17 @@ pub fn set_chosen(kind: Kind, dir: Option<PathBuf>) -> io::Result<()> {
 
 /// Whether two folders are the same: the same path, or two paths the
 /// file system resolves to one (a link, a bind mount, a case-blind file
-/// system).
+/// system). A part not made yet is added as written under its resolved
+/// parent.
 pub fn same_folder(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    match (dunce::canonicalize(a), dunce::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
+    resolved(a) == resolved(b)
 }
 
 /// Whether two folders overlap: the same folder, one inside the other,
-/// or one holding the other. The part of a path that is there is
+/// or one holding the other. The part of each path that is there is
 /// compared as the file system resolves it (a link, a short name, a
-/// case-blind file system); a part not made yet is compared as written.
+/// case-blind file system); a part not made yet is added as written
+/// under its resolved parent.
 pub fn overlap(a: &Path, b: &Path) -> bool {
     let (a, b) = (resolved(a), resolved(b));
     a == b || a.starts_with(&b) || b.starts_with(&a)
@@ -695,6 +691,11 @@ mod tests {
         assert!(!overlap(&a, &b));
         assert!(overlap(&a, &a.join("not-made-yet")));
         assert!(overlap(&a.join("not-made-yet"), &a));
+        // The existing part of a path is resolved even before the last
+        // part is made (a link, a short name, or a `..` that is there).
+        let tail = a.join("inside").join("..").join("not-made-yet");
+        assert!(overlap(&a, &tail));
+        assert!(same_folder(&a.join("not-made-yet"), &tail));
         assert!(same_folder(&a, &a));
         assert!(same_folder(&a, &a.join(".")));
         assert!(!same_folder(&a, &inside));
