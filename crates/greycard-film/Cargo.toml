@@ -16,7 +16,7 @@ workspace = true
 testing = []
 
 [dependencies]
-dirs.workspace = true
+greycard-folders = { path = "../greycard-folders" }
 half.workspace = true
 libm.workspace = true
 log.workspace = true

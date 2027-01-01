@@ -14,12 +14,12 @@ workspace = true
 [dependencies]
 log.workspace = true
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 roxmltree.workspace = true
 ureq.workspace = true
 bzip2 = "0.6"
 tar.workspace = true
 thiserror.workspace = true
-dirs.workspace = true
 
 [dev-dependencies]
 # The scratch folder's removal the tests share.

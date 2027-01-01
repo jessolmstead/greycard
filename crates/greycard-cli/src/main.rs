@@ -253,7 +253,11 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> Result<u8> {
     let cli = Cli::parse();
+    let folders_warning = greycard_folders::load();
     log::start(cli.verbose);
+    if let Some(warning) = folders_warning {
+        tracing::warn!("{warning}");
+    }
     // The models where the editor's Settings keep them, before any
     // store is read.
     greycard_engine::settings::Shared::load().follow_models_folder();

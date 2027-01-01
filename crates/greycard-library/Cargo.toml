@@ -14,6 +14,7 @@ workspace = true
 [dependencies]
 log.workspace = true
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 greycard-edit = { path = "../greycard-edit" }
 greycard-edit-io = { path = "../greycard-edit-io" }
 serde.workspace = true

@@ -198,15 +198,13 @@ impl Thumbs {
     /// The user's cache: `$XDG_CACHE_HOME/greycard/thumbs` when that
     /// is set, else `greycard/thumbs` under the platform's cache
     /// directory: `~/.cache` on Linux, `~/Library/Caches` on macOS,
-    /// `%LOCALAPPDATA%` on Windows. A cache cleaner may wipe it, which
-    /// costs a render a frame and nothing else.
+    /// `%LOCALAPPDATA%` on Windows. Under the folder chosen for Caches
+    /// when one is (Settings > About). A cache cleaner may wipe it,
+    /// which costs a render a frame and nothing else.
     pub fn user(cap: u64) -> crate::Result<Self> {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(dirs::cache_dir)
-            .ok_or(Error::NoCacheDir)?;
-        Ok(Self::at(base.join("greycard").join("thumbs"), cap))
+        let base =
+            greycard_folders::dir(greycard_folders::Kind::Caches).ok_or(Error::NoCacheDir)?;
+        Ok(Self::at(base.join("thumbs"), cap))
     }
 
     /// The cache under `root`, which is made on the first write. Every

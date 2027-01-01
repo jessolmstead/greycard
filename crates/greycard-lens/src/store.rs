@@ -49,14 +49,12 @@ impl Store {
     /// The user's cache: `$XDG_CACHE_HOME/greycard/lensfun` when that
     /// is set, else `greycard/lensfun` under the platform's cache
     /// directory: `~/.cache` on Linux, `~/Library/Caches` on macOS,
-    /// `%LOCALAPPDATA%` on Windows.
+    /// `%LOCALAPPDATA%` on Windows. Under the folder chosen for Caches
+    /// when one is (Settings > About).
     pub fn user() -> Result<Self, Error> {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(dirs::cache_dir)
-            .ok_or(Error::NoCacheDir)?;
-        Ok(Self::at(base.join("greycard").join("lensfun")))
+        let base =
+            greycard_folders::dir(greycard_folders::Kind::Caches).ok_or(Error::NoCacheDir)?;
+        Ok(Self::at(base.join("lensfun")))
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Self {

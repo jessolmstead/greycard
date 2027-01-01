@@ -26,16 +26,14 @@ use crate::kept::Files;
 /// Where the profiles live: `$XDG_DATA_HOME/greycard/profiles` when
 /// that is set, else `greycard/profiles` under the platform's data
 /// directory — `~/.local/share` on Linux, `~/Library/Application
-/// Support` on macOS, `%APPDATA%` on Windows (notes §106).
+/// Support` on macOS, `%APPDATA%` on Windows (notes §106). Under
+/// Settings on Windows and Library elsewhere when either was chosen
+/// (Settings > About).
 pub fn store_dir() -> Option<PathBuf> {
     if let Some(dir) = STORE.get() {
         return Some(dir.clone());
     }
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::data_dir)?;
-    Some(base.join("greycard").join("profiles"))
+    greycard_folders::profiles_dir()
 }
 
 static STORE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();

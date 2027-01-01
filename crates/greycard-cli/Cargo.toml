@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 greycard-version = { path = "../greycard-version" }
 greycard-ai = { path = "../greycard-ai" }
 greycard-lens = { path = "../greycard-lens" }

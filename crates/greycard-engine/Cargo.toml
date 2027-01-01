@@ -15,6 +15,7 @@ workspace = true
 
 [dependencies]
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 greycard-edit = { path = "../greycard-edit" }
 greycard-edit-io = { path = "../greycard-edit-io" }
 greycard-ai = { path = "../greycard-ai" }
@@ -36,9 +37,6 @@ blake3.workspace = true
 # A file's modification day in local time, for an export's name when
 # the EXIF has no date. rawler already brings it, clock and all.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-# The editor's settings file, under the platform's configuration
-# folder.
-dirs.workspace = true
 bytemuck.workspace = true
 # The render crate's half, feature for feature.
 half = { workspace = true, features = ["bytemuck"] }

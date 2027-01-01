@@ -291,13 +291,10 @@ pub const MOST_FILE: u64 = 64 << 20;
 /// `$XDG_CONFIG_HOME/greycard/settings.json` when that is set, else
 /// `greycard/settings.json` under the platform's configuration
 /// directory: `~/.config` on Linux, `~/Library/Application Support` on
-/// macOS, `%APPDATA%` on Windows.
+/// macOS, `%APPDATA%` on Windows. In the folder chosen for Settings
+/// when one is (Settings > About).
 pub fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::config_dir)?;
-    Some(base.join("greycard").join("settings.json"))
+    greycard_folders::dir(greycard_folders::Kind::Settings).map(|d| d.join("settings.json"))
 }
 
 #[cfg(test)]

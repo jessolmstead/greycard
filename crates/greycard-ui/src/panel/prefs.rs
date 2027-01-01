@@ -882,15 +882,10 @@ pub(crate) fn jpegs_apart_changed(state: &Rc<Shared>, app: &App, worker: &Rc<Wor
 /// for one this machine has no place for.
 fn about_paths() -> [Option<PathBuf>; 4] {
     let parent = |p: Option<PathBuf>| p.and_then(|p| p.parent().map(Path::to_path_buf));
-    let caches = std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::cache_dir)
-        .map(|c| c.join("greycard"));
     [
         parent(settings::path()),
         parent(greycard_library::Library::user_path()),
-        caches,
+        greycard_folders::dir(greycard_folders::Kind::Caches),
         crate::log::dir(),
     ]
 }
@@ -901,13 +896,26 @@ pub(crate) fn about_dirs() -> [String; 4] {
 }
 
 /// The About category's words, which hold for the run.
-fn show_about(app: &App) {
+pub(crate) fn show_about(app: &App) {
     app.set_about_version(greycard_version::LABEL.into());
     let [settings, library, caches, log] = about_dirs();
     app.set_about_settings_dir(settings.into());
     app.set_about_library_dir(library.into());
     app.set_about_caches_dir(caches.into());
     app.set_about_log_dir(log.into());
+    app.set_about_folders_note(crate::panel::about_folders::note().into());
+    app.set_about_settings_chosen(crate::panel::about_folders::chosen(
+        greycard_folders::Kind::Settings,
+    ));
+    app.set_about_library_chosen(crate::panel::about_folders::chosen(
+        greycard_folders::Kind::Library,
+    ));
+    app.set_about_caches_chosen(crate::panel::about_folders::chosen(
+        greycard_folders::Kind::Caches,
+    ));
+    app.set_about_log_chosen(crate::panel::about_folders::chosen(
+        greycard_folders::Kind::Log,
+    ));
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
@@ -929,6 +937,43 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             tracing::warn!("settings: {} would not open: {e}", dir.display());
         }
     });
+    // An About folder's Change... opens the folder chooser, then asks
+    // whether to move the old folder's files there now.
+    {
+        let weak = app.as_weak();
+        app.on_about_dir_change_asked(move |row| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(row) = usize::try_from(row) {
+                crate::panel::about_folders::change_asked(&app, row);
+            }
+        });
+    }
+    // An About folder's Use default picks the folder greycard would use
+    // with no choice, then asks the same question about its files.
+    {
+        let weak = app.as_weak();
+        app.on_about_dir_default_asked(move |row| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            if let Ok(row) = usize::try_from(row) {
+                crate::panel::about_folders::default_asked(&app, row);
+            }
+        });
+    }
+    // The folder move question answered: Move moves the files now, Leave
+    // them keeps the old files where they are.
+    {
+        let weak = app.as_weak();
+        app.on_folder_move_answered(move |yes| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            crate::panel::about_folders::move_answered(&app, yes);
+        });
+    }
     // An About link opens in the browser, as the release page does:
     // off the event loop, and never from a test.
     app.on_about_link_clicked(|url| {
@@ -1211,6 +1256,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             show_thumb_cache(&app, &worker);
+            show_about(&app);
             let mb = thumb_cap_mb(&worker);
             app.set_thumb_cache_cap(mb.to_string().into());
             app.set_preview_cache_cap(preview_cap_mb(&worker).to_string().into());

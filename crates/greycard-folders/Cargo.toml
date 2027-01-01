@@ -1,0 +1,23 @@
+[package]
+name = "greycard-folders"
+version.workspace = true
+description = "Where greycard keeps its own files: its settings, its library, its caches, and its logs, and the move to folders chosen in Settings"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dirs.workspace = true
+# `std::fs::canonicalize` without the `\\?\` prefix Windows puts on
+# its answer, so a folder and one inside it compare by their components.
+dunce.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+greycard-core = { path = "../greycard-core", features = ["testing"] }

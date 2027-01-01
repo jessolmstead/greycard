@@ -502,9 +502,24 @@ export component SettingsSheet inherits Rectangle {
     in property <string> library-dir;
     in property <string> caches-dir;
     in property <string> log-dir;
+    /// The note under the FOLDERS rows: what a change does, or why one
+    /// was not taken; empty for nothing.
+    in property <string> folders-note;
+    /// A folder's files are moving now: its Change... waits.
+    in property <bool> folders-busy: false;
+    /// A folder apart from the default: Use default is offered beside
+    /// its Change...
+    in property <bool> settings-folder-chosen;
+    in property <bool> library-folder-chosen;
+    in property <bool> caches-folder-chosen;
+    in property <bool> log-folder-chosen;
+    callback dir-default-asked(int);
     /// A folder clicked, by its row (0 settings, 1 library, 2 caches,
     /// 3 log): the host opens it in the file manager.
     callback dir-clicked(int);
+    /// A folder's Change... asked for, by its row: the host opens the
+    /// folder chooser for it.
+    callback dir-change-asked(int);
     /// A web page asked for: the host opens it in the browser.
     callback link-clicked(string);
     property <[string]> categories: ["Interface", "Library", "Filmstrip", "Editing", "Export", "Models", "Keys", "About"];
@@ -2153,8 +2168,24 @@ export component SettingsSheet inherits Rectangle {
                                             clicked => { root.dir-clicked(0); }
                                         }
                                     }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            settings-change-button := PanelButton {
+                                                text: @tr("Change...");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-change-asked(0); }
+                                            }
+                                            if root.settings-folder-chosen: settings-default-button := PanelButton {
+                                                text: @tr("Use default");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-default-asked(0); }
+                                            }
+                                        }
+                                    }
                                 }
-                                if root.library-dir != "": HorizontalLayout {
+                                if root.library-dir != "" : HorizontalLayout {
                                     spacing: Theme.space-2;
                                     min-height: library-path.preferred-height;
                                     library-row-words := Text { accessible-role: none; text: @tr("Library"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; }
@@ -2176,8 +2207,24 @@ export component SettingsSheet inherits Rectangle {
                                             clicked => { root.dir-clicked(1); }
                                         }
                                     }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            library-change-button := PanelButton {
+                                                text: @tr("Change...");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-change-asked(1); }
+                                            }
+                                            if root.library-folder-chosen: library-default-button := PanelButton {
+                                                text: @tr("Use default");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-default-asked(1); }
+                                            }
+                                        }
+                                    }
                                 }
-                                if root.caches-dir != "": HorizontalLayout {
+                                if root.caches-dir != "" : HorizontalLayout {
                                     spacing: Theme.space-2;
                                     min-height: caches-path.preferred-height;
                                     // About: the cache folder's row
@@ -2200,8 +2247,24 @@ export component SettingsSheet inherits Rectangle {
                                             clicked => { root.dir-clicked(2); }
                                         }
                                     }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            caches-change-button := PanelButton {
+                                                text: @tr("Change...");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-change-asked(2); }
+                                            }
+                                            if root.caches-folder-chosen: caches-default-button := PanelButton {
+                                                text: @tr("Use default");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-default-asked(2); }
+                                            }
+                                        }
+                                    }
                                 }
-                                if root.log-dir != "": HorizontalLayout {
+                                if root.log-dir != "" : HorizontalLayout {
                                     spacing: Theme.space-2;
                                     min-height: log-path.preferred-height;
                                     // About: the log folder's row
@@ -2224,6 +2287,29 @@ export component SettingsSheet inherits Rectangle {
                                             clicked => { root.dir-clicked(3); }
                                         }
                                     }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            log-change-button := PanelButton {
+                                                text: @tr("Change...");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-change-asked(3); }
+                                            }
+                                            if root.log-folder-chosen: log-default-button := PanelButton {
+                                                text: @tr("Use default");
+                                                enabled: !root.folders-busy;
+                                                clicked => { root.dir-default-asked(3); }
+                                            }
+                                        }
+                                    }
+                                }
+                                folders-note := Text {
+                                    visible: root.folders-note != "";
+                                    text: root.folders-note;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
                                 }
                             }
                         }

@@ -486,9 +486,9 @@ name = "greycard-edit"
 version = "0.15.0"
 dependencies = [
  "blake3",
- "dirs 7.0.0",
  "gethostname",
  "greycard-core",
+ "greycard-folders",
  "log",
  "serde",
  "serde_json",
@@ -501,13 +501,23 @@ name = "greycard-edit-io"
 version = "0.15.0"
 dependencies = [
  "blake3",
- "dirs 7.0.0",
  "greycard-core",
  "greycard-edit",
+ "greycard-folders",
  "log",
  "rawcolor",
  "roxmltree",
  "thiserror",
+]
+
+[[package]]
+name = "greycard-folders"
+version = "0.15.0"
+dependencies = [
+ "dirs 7.0.0",
+ "dunce",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -534,6 +544,7 @@ dependencies = [
  "greycard-core",
  "greycard-edit",
  "greycard-edit-io",
+ "greycard-folders",
  "image",
  "log",
  "notify",

@@ -642,9 +642,10 @@ pub struct Store {
 impl Store {
     /// The user's cache: `$XDG_CACHE_HOME/greycard/film` when that is
     /// set, else `greycard/film` under the platform's cache directory,
-    /// as the lens database keeps its own. In a test build (this crate's
-    /// tests, or the `testing` feature other crates' tests turn on) there
-    /// is none, whatever `XDG_CACHE_HOME` says.
+    /// as the lens database keeps its own. Under the folder chosen for
+    /// Caches when one is (Settings > About). In a test build (this
+    /// crate's tests, or the `testing` feature other crates' tests turn
+    /// on) there is none, whatever `XDG_CACHE_HOME` says.
     pub fn user() -> Result<Self, Error> {
         #[cfg(any(test, feature = "testing"))]
         {
@@ -657,12 +658,9 @@ impl Store {
     /// The user's own store, as a build that is not a test's has it.
     #[cfg_attr(any(test, feature = "testing"), allow(dead_code))]
     fn users() -> Result<Self, Error> {
-        let base = std::env::var_os("XDG_CACHE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(dirs::cache_dir)
-            .ok_or(Error::NoCacheDir)?;
-        Ok(Self::at(base.join("greycard").join("film")))
+        let base =
+            greycard_folders::dir(greycard_folders::Kind::Caches).ok_or(Error::NoCacheDir)?;
+        Ok(Self::at(base.join("film")))
     }
 
     pub fn at(root: impl Into<PathBuf>) -> Self {
