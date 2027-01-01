@@ -57,6 +57,14 @@ pub(crate) struct Landed {
     pub(crate) full: Option<(u32, u32)>,
 }
 
+/// The mask at a key `is` says was answered: the film on show is printed
+/// again where it was printed without it.
+fn film_mask_landed(st: &mut State, is: impl Fn(crate::ai::Key) -> bool) {
+    if st.develop.film_waits.iter().any(|k| is(*k)) {
+        st.develop.film_mask_landed = true;
+    }
+}
+
 /// A tool's hint on the status line, remembered so that putting the
 /// tool down takes off this and nothing else.
 pub(crate) fn show_hint(app: &App, st: &mut State, hint: &str) {
@@ -646,7 +654,7 @@ pub(crate) fn learned_unavailable(off_card: bool) -> String {
 /// [`learned_unavailable`] for the raw open now, shown: at its open, and
 /// again when the card's record may have changed (the models probe has
 /// read it, or a develop's run put the denoiser off the card). Not on a
-/// picture, which says "raw only" of the whole section.
+/// picture, whose tiers rest as "raw only" whatever the card.
 pub(crate) fn show_learned_unavailable(app: &App) {
     if !app.get_raw_input() {
         return;
@@ -787,6 +795,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     opened.remove(0);
                 }
                 opened.push((path, size));
+                crate::panel::film::panel_frame(&st, Some(c));
                 crate::panel::cull::size_opened(&mut st, app);
             }
             // A mosaic's aberration is measured on it, and the
@@ -834,8 +843,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .unwrap_or_default();
             // The listing held, never a walk of the directory here.
             crate::panel::assets::profiles_opened(&mut st);
-            st.develop.profile_tone_for = None;
-            st.develop.looks = greycard_edit_io::looks::list();
+            crate::panel::by_name::frame_opened(&mut st);
+            crate::panel::assets::take_looks(&mut st);
             // Looked at on each open, so a look or a profile an edit
             // names, changed by hand since, is caught here too.
             crate::edited::looks_moved(&mut st);
@@ -847,6 +856,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // After the directory is read, not before: `show_edit`
             // ran earlier in this arm, when there was nothing to list.
             show_looks_again(&st, app);
+            crate::panel::assets::looks_wanted(&mut st, app);
             app.set_shot_camera(shot.camera.as_str().into());
             app.set_shot_exposure(shot.exposure.as_str().into());
             crate::panel::cull::show_style(&st, app);
@@ -865,7 +875,6 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 SourceKind::Raw => {
                     app.set_raw_input(true);
                     app.set_source_note("".into());
-                    app.set_noise_unavailable("".into());
                     show_learned_unavailable(app);
                     // Another frame: its own develop says whether its
                     // learned denoiser ran.
@@ -885,8 +894,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 }
                 SourceKind::Picture { space, bits } => {
                     app.set_raw_input(false);
-                    app.set_noise_unavailable(tr!("raw only").into());
-                    app.set_learned_unavailable("".into());
+                    // The profiled denoise runs on a picture; the learned
+                    // one wants a mosaic.
+                    app.set_learned_unavailable(tr!("learned: raw only").into());
                     app.set_learned_retry(false);
                     app.set_learned_missed("".into());
                     app.set_source_note(
@@ -999,6 +1009,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             app.set_edit_unmade(false);
             st.develop.settle_for = settles.then_some(generation);
+            st.develop.film_waits = fills.film_waits.clone();
+            st.develop.film_mask_landed &= !fills.film_waits.is_empty();
             // In full, whatever was asked: nothing is owed after it.
             if !matches!(image, crate::worker::Developed::Reduced { .. }) {
                 st.develop.held_reduced.owed = None;
@@ -1626,7 +1638,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // frame opened or again by the worker: only that one's
             // find is said on the status line.
             let sought = asked && crate::panel::mask::sought(&st, key, &shape);
-            st.develop.sought.remove(&key);
+            let from_its_row = st.develop.sought.remove(&key);
+            // A preset's, and not asked for again since from its row.
+            let laid = !from_its_row && st.develop.preset_shapes.get(&key) == Some(&shape);
             st.develop.masks_failed.remove(&key);
             st.develop.mask_tries.remove(&key);
             // A try again of one that failed: the mask and the picture
@@ -1663,6 +1677,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     if let Some(note) = note {
                         crate::panel::plate::say_not_found(&mut st, app, note);
                     }
+                    drop(st);
+                    crate::panel::mask::brush_after_retract(&state, app);
                     app.window().request_redraw();
                     return;
                 }
@@ -1671,9 +1687,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let name = shape.name().to_lowercase();
             // The find's red is up already where its mask has no edit
-            // (`mask::shape_landed`, at the ask). Show mask turned off
+            // (`mask::shape_landed`, at the ask). Show overlay turned off
             // since, by a slider or by hand, stays off as it lands.
             st.develop.learned.insert(key, (shape, raster));
+            film_mask_landed(&mut st, |k| k == key);
             // A sky the gate did not find is said every time, cached or
             // not: the empty mask is the answer, not a failure.
             if retry {
@@ -1683,7 +1700,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             } else if let Some(note) = note {
                 // Keep pre-existing empty shapes on the status line so stepping
                 // through frames does not raise toasts on every photo.
-                if nothing && sought {
+                if nothing && laid {
+                    if !st.develop.none_found.contains(&note) {
+                        st.develop.none_found.push(note);
+                    }
+                    app.set_status(st.develop.none_found.join("; ").into());
+                } else if nothing && sought {
                     crate::panel::plate::say_not_found(&mut st, app, note);
                 } else {
                     app.set_status(note.into());
@@ -1836,6 +1858,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 st.develop.mask_tries.remove(&k);
             }
             st.develop.depth = Some(map);
+            // One map serves every Depth shape.
+            let depths: Vec<crate::ai::Key> = edit
+                .adjustments
+                .iter()
+                .flat_map(|a| a.mask.live().map(|(i, c)| (a.id, i, c.shape.is_depth())))
+                .filter_map(|(id, i, depth)| depth.then_some((id, i)))
+                .collect();
+            film_mask_landed(&mut st, |k| depths.contains(&k));
             if let Some(p) = provider {
                 let name = Shape::DEPTH.name().to_lowercase();
                 let of = file.as_deref().map(file_name).unwrap_or_default();
@@ -2140,11 +2170,11 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 let edit = st.develop.edit.clone();
                 crate::panel::browser::walked_to(&mut st, i);
                 let job = crate::panel::browser::open_job(&mut st, app, i, edit);
-                WORKER.with(|w| {
-                    if let Some(w) = &*w.borrow() {
-                        w.send(job);
-                    }
-                });
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    worker.send(job);
+                    // The open says its frame, under the grid too.
+                    crate::edited::note_editing(&mut st, app, &worker);
+                }
             }
         }
         Outcome::LensesFetchFailed { message } => {
@@ -2232,7 +2262,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .work
                 .export_held
                 .retain(|(of, i, _)| !(Arc::ptr_eq(of, &set) && *i == index));
-            crate::panel::edit_in::frame_done(&mut state.borrow_mut(), app, &set, &done);
+            {
+                // Before Edit in lets go of its set, which is not counted.
+                let mut st = state.borrow_mut();
+                if exporting(&st, &set) {
+                    crate::panel::export_reveal::frame_done(&mut st, &set, &done);
+                }
+                crate::panel::edit_in::frame_done(&mut st, app, &set, &done);
+            }
             match done {
                 queue::Done::Exported {
                     path,
@@ -2309,14 +2346,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 .filter(|(of, _, _)| Arc::ptr_eq(of, &set) && set.total == 1)
                 .map(|(_, line, held)| (line, held));
             let held = one.as_ref().is_some_and(|(_, held)| *held);
-            let line = one.map(|(line, _)| line).unwrap_or_else(|| {
-                queue::finished_line(
-                    &tally,
-                    set.total,
-                    &set.place(),
-                    set.started.elapsed().as_secs_f64(),
-                )
-            });
+            let seconds = set.started.elapsed().as_secs_f64();
+            let line = one
+                .map(|(line, _)| line)
+                .unwrap_or_else(|| queue::finished_line(&tally, set.total, &set.place(), seconds));
             // Said on the terminal without -v when not all went.
             if tally.failed.is_empty() && tally.canceled == 0 {
                 tracing::info!("export: {line}");
@@ -2336,11 +2369,25 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                     .as_ref()
                     .is_some_and(|r| r.set.as_ref().is_some_and(|s| Arc::ptr_eq(s, &set)));
                 if !queued {
-                    ended(&mut st, app, &line, held || !plain(&tally));
+                    ended(
+                        &mut st,
+                        app,
+                        &line,
+                        held || !plain(&tally),
+                        set.is_canceled(),
+                    );
                 }
             }
             if let Some(id) = st.work.jobs.of_set(&set) {
-                st.work.jobs.finish(id, set.is_canceled(), line.clone());
+                // Its row lists the failures under its line, to be read
+                // after the card has gone or the next set has ended.
+                let said = if tally.failed.is_empty() {
+                    line.clone()
+                } else {
+                    queue::finished_counts(&tally, set.total, &set.place(), seconds)
+                };
+                st.work.jobs.keep_failures(id, &tally.failed);
+                st.work.jobs.finish(id, set.is_canceled(), said);
                 st.work.jobs.show(app);
             }
             // The queue's entry: what is left of it kept, and the next
@@ -2368,14 +2415,16 @@ pub(crate) fn plain(tally: &queue::Tally) -> bool {
 /// over the earlier file said in the line or not. The card is up
 /// in every view, so the end is said there alone: the status line's
 /// step on the way, and a status line that says the same (a queue's
-/// why, taken from it), are taken off.
-pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool) {
+/// why, taken from it), are taken off. `stopped` when it did not run to
+/// its end: what it wrote is then shown only when asked for.
+pub(crate) fn ended(st: &mut State, app: &App, line: &str, held: bool, stopped: bool) {
     way_done(st, app);
     if app.get_status() == line {
         app.set_status("".into());
     }
     app.set_export_line(line.into());
     app.set_export_ended_held(held);
+    crate::panel::export_reveal::ended(st, app, stopped);
     app.set_export_ended(true);
 }
 
@@ -2808,15 +2857,17 @@ fn shot_of(
 
 /// What the Name `pattern` needs of each of `sources`, in order: its
 /// shot when the pattern [`export_name::wants_shot`], its capture
-/// time's shift when it [`export_name::wants_date`], and its title when
-/// it [`export_name::wants_title`]. Nothing is looked up for a pattern
-/// without a date token, `{camera}`, or `{title}`.
+/// time's shift when it [`export_name::wants_date`], its title when
+/// it [`export_name::wants_title`], and its folder when it
+/// [`export_name::wants_folder`]. Nothing is looked up for a pattern
+/// without a date token, `{camera}`, `{title}`, or `{folder}`.
 fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name::Frame> {
     let (shots, date) = (
         export_name::wants_shot(pattern),
         export_name::wants_date(pattern),
     );
     let titles = export_name::wants_title(pattern);
+    let folders = export_name::wants_folder(pattern);
     let files: HashMap<&Path, usize> = if shots {
         st.files
             .iter()
@@ -2841,9 +2892,30 @@ fn name_frames(st: &State, sources: &[&Path], pattern: &str) -> Vec<export_name:
             } else {
                 String::new()
             };
-            (source.to_path_buf(), shot, shift, title)
+            let folder = if folders {
+                shown_folder(st, source)
+            } else {
+                String::new()
+            };
+            export_name::Frame {
+                source: source.to_path_buf(),
+                shot,
+                shift,
+                title,
+                folder,
+            }
         })
         .collect()
+}
+
+/// What `{folder}` is for `source` ([`export_name::folder_of`]): its
+/// folder as the read that listed it made it canonical, or as it is
+/// when none has, since the disk is not asked on the window's thread.
+fn shown_folder(st: &State, source: &Path) -> String {
+    let library = &st.views.library;
+    let dir = source.parent().unwrap_or(Path::new(""));
+    let dir = library.canonical.get(dir).map_or(dir, PathBuf::as_path);
+    export_name::folder_of(&library.roots, dir)
 }
 
 /// The stem each frame of a set is written under, from the sheet's
@@ -2994,6 +3066,10 @@ fn start_set_answered(
     // the way here ("exporting to FOLDER...") is done with.
     way_done(st, app);
     app.set_export_ended(false);
+    // A queue's batch: its run began the count (`export_queue::run`).
+    if st.work.queue_run.is_none() {
+        crate::panel::export_reveal::begun(st, app);
+    }
     app.set_export_line(
         tr!("exporting {n} frame..." | "exporting {n} frames..." % frames.len()).into(),
     );
@@ -3175,19 +3251,11 @@ pub(crate) fn name_example(
     let Some(source) = st.path_at(c) else {
         return String::new();
     };
-    let (_, shot, shift, title) = name_frames(st, &[source.as_path()], pattern).remove(0);
+    let frame = name_frames(st, &[source.as_path()], pattern).remove(0);
     // A pattern that names no file: the frame's own name.
-    let stems: Vec<String> = export_name::stem(
-        pattern,
-        source,
-        shot.as_ref(),
-        shift,
-        &title,
-        1,
-        chosen.len().max(1),
-    )
-    .into_iter()
-    .collect();
+    let stems: Vec<String> = export_name::stem(pattern, &frame, 1, chosen.len().max(1))
+        .into_iter()
+        .collect();
     let sheet = Sheet {
         format: format.into(),
         metadata: metadata.into(),
@@ -3478,6 +3546,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Some(crate::jobs::Kind::Import) => app.invoke_import_stop(),
                 Some(crate::jobs::Kind::Match) => app.invoke_match_cancel(),
                 Some(crate::jobs::Kind::Archive) => app.invoke_archive_cancel(),
+                Some(crate::jobs::Kind::Merge) => {
+                    crate::panel::merge::stop(&mut state.borrow_mut(), &app, id);
+                }
                 Some(crate::jobs::Kind::Film) => {
                     crate::panel::film_data::stop(&mut state.borrow_mut(), &app);
                 }
