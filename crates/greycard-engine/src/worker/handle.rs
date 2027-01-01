@@ -440,14 +440,14 @@ impl Worker {
     /// Whether the open frame's last develop sent, its open's or its
     /// own, prints a film with this `light`.
     pub fn film_light_sent(&self, light: Option<&greycard_edit::FilmLight>) -> bool {
-        self.film_light.lock().expect("the film's light").as_ref() == light
+        crate::lock_recover(&self.film_light).as_ref() == light
     }
 
     pub fn send(&self, job: Job) {
         if let Job::Open { edit, .. } | Job::Develop { edit, .. } | Job::DevelopHeld { edit, .. } =
             &job
         {
-            *self.film_light.lock().expect("the film's light") = edit.film_light();
+            *crate::lock_recover(&self.film_light) = edit.film_light();
         }
         if let Job::Fetch { model, warm } = job {
             let (deliver, reducer) = (self.deliver.clone(), self.background.clone());
