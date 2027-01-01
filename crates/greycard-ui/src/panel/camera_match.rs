@@ -93,6 +93,15 @@ fn progress_view(stopped: bool, p: &Progress) -> Option<(Option<f32>, Option<Str
                 group = group
             )),
         )),
+        Progress::Settle { group, done, of } => Some((
+            None,
+            Some(tr!(
+                "{done} of {total} exposure steps \u{b7} {group}",
+                done = done,
+                total = of,
+                group = group
+            )),
+        )),
         Progress::Done(_) => None,
     }
 }
@@ -1163,7 +1172,9 @@ fn heard(st: &mut State, app: &App, generation: u64, message: Message) {
         Message::Progress(p) => {
             match p {
                 Progress::Fit { .. } => st.camera_match.fitting = true,
-                Progress::Frame { .. } | Progress::Bar { .. } => st.camera_match.fitting = false,
+                Progress::Frame { .. } | Progress::Bar { .. } | Progress::Settle { .. } => {
+                    st.camera_match.fitting = false
+                }
                 Progress::Done(_) => {}
             }
             let stopped = st
@@ -1462,6 +1473,15 @@ mod tests {
         let (fraction, words) = progress_view(false, &fit).unwrap();
         assert_eq!(fraction, None);
         assert_eq!(words.as_deref(), Some("6 of 24 held out \u{b7} g"));
+        // So does the settle's.
+        let settle = Progress::Settle {
+            group: "g".into(),
+            done: 30,
+            of: 72,
+        };
+        let (fraction, words) = progress_view(false, &settle).unwrap();
+        assert_eq!(fraction, None);
+        assert_eq!(words.as_deref(), Some("30 of 72 exposure steps \u{b7} g"));
         // The bar alone says no words.
         let bar = Progress::Bar {
             done: 53,

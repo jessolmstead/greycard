@@ -310,10 +310,11 @@ fn develop_all(out: &Path, frames: &[&Frame], lenses: Option<&greycard_lens::Dat
 
 /// A developed frame: its pairs and the seconds its measure took, or
 /// the seconds a frame the match dropped cost.
-fn kept_of(out: &Path, f: &Frame) -> (Option<Kept>, f32) {
+fn kept_of(out: &Path, f: &Frame) -> (Option<Kept<'static>>, f32) {
     match pairs_record(out, &f.path) {
         Some(Ok(r)) => (
             Some(Kept {
+                held: None,
                 pairs: Pairs {
                     pairs: r
                         .pairs
@@ -601,7 +602,7 @@ fn camera_match_sample_size_sweep() {
     );
     let mut pool_csv = String::from("set,method,seed,n,frame,lens,delta_e\n");
     for (set, p) in sets.iter().zip(&planned) {
-        let pool: Vec<(Kept, &Frame)> = p
+        let pool: Vec<(Kept<'static>, &Frame)> = p
             .pool
             .iter()
             .filter_map(|f| kept_of(&out, f).0.map(|k| (k, f)))

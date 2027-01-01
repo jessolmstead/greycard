@@ -14,6 +14,15 @@
 //! for both ([`camera_match::matched`]): it gives the first pass and
 //! where the iteration from it ended, so the tool measures the match as
 //! it was (one pass) and as it runs (converged) on the same develops.
+//! What the match does after it to a group's frames together
+//! ([`camera_match::settle_on_shared`]) is measured by the match's own
+//! function over the group's sample ([`camera_match::settled_under`]):
+//! the frames are developed again, since a record holds no picture,
+//! and what comes of it is kept under `OUT/settled`, one file a group,
+//! for as long as the group's frames and the build are the same. A
+//! group that settles is fitted for the sheet's figure and written
+//! (`--match-write`) on those pairs, as a run fits it; the iterated
+//! match stays beside it as the match as it was.
 //! What it reports, per group and curve: the error with no look, fitted
 //! at each stage, held out over every frame (the sheet's figure), each
 //! split into lightness and chroma and hue and by the camera's
@@ -377,6 +386,131 @@ fn measure(
         seconds: started.elapsed().as_secs_f32(),
     };
     (record, failed_early)
+}
+
+// ---------------------------------------------------------------------
+// The group's settle: one record a group, both curves.
+
+/// Bumped when what a group's settled record holds changes.
+const SETTLED_VERSION: u32 = 1;
+
+/// One frame of a group once its exposures are settled together.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SettledFrame {
+    pub(crate) offset: f32,
+    pub(crate) pairs: Vec<Block>,
+}
+
+/// A group under one curve: each frame of the sample in the records'
+/// order, or why it was dropped, and the finishes the settle took.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SettledCurve {
+    pub(crate) frames: Vec<Result<SettledFrame, String>>,
+    pub(crate) finishes: usize,
+}
+
+impl SettledCurve {
+    /// The settled blocks, ready to fit: [`data`]'s for this stage.
+    pub(crate) fn data(&self) -> Data {
+        let mut d = Data::default();
+        for (i, f) in self.frames.iter().enumerate() {
+            for b in f.iter().flat_map(|f| &f.pairs) {
+                d.push(i, b);
+            }
+        }
+        d
+    }
+}
+
+/// A group's settle as kept: the build, the frames it was over (each
+/// record's key, size and time, in order) and each curve of [`CURVES`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct SettledRecord {
+    version: u32,
+    build: String,
+    frames: Vec<(String, u64, i64)>,
+    curves: Vec<SettledCurve>,
+}
+
+/// The settle of the group `name` over `records`, whose frames are in
+/// `sample`: the one kept under `dir` when it is over these frames by
+/// this build or one `reuse` names, and otherwise measured
+/// ([`cm::settled_under`]) and kept. None when a record's frame is not
+/// in the sample.
+fn settled(
+    dir: &Path,
+    name: &str,
+    records: &[&Record],
+    sample: &[cm::Frame],
+    lenses: Option<&greycard_lens::Database>,
+    build: &str,
+    reuse: &[String],
+) -> Result<Option<Vec<SettledCurve>>> {
+    let by_key: HashMap<String, &cm::Frame> = sample.iter().map(|f| (key_of(&f.path), f)).collect();
+    let Some(frames) = records
+        .iter()
+        .map(|r| by_key.get(&r.key).map(|f| (*f).clone()))
+        .collect::<Option<Vec<cm::Frame>>>()
+    else {
+        return Ok(None);
+    };
+    let over: Vec<(String, u64, i64)> = records
+        .iter()
+        .map(|r| (r.key.clone(), r.size, r.mtime))
+        .collect();
+    let mut hash = blake3::Hasher::new();
+    hash.update(name.as_bytes());
+    for (key, ..) in &over {
+        hash.update(key.as_bytes());
+    }
+    let path = dir.join(format!("{}.json", &hash.finalize().to_hex()[..16]));
+    let kept = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<SettledRecord>(&t).ok())
+        .filter(|r| {
+            r.version == SETTLED_VERSION
+                && r.frames == over
+                && r.curves.len() == CURVES.len()
+                && (r.build == build || reuse.contains(&r.build))
+        });
+    if let Some(r) = kept {
+        return Ok(Some(r.curves));
+    }
+    let started = Instant::now();
+    eprintln!(
+        "match compare: settling {name}'s exposures together over {} frames",
+        frames.len()
+    );
+    let curves: Vec<SettledCurve> = cm::settled_under(name, &frames, &CURVES, lenses)
+        .into_iter()
+        .map(|g| SettledCurve {
+            frames: g
+                .frames
+                .into_iter()
+                .map(|f| {
+                    f.map(|f| SettledFrame {
+                        offset: f.offset,
+                        pairs: blocks_of(&f.pairs),
+                    })
+                })
+                .collect(),
+            finishes: g.finishes,
+        })
+        .collect();
+    eprintln!(
+        "match compare: {name} settled in {:.0} s",
+        started.elapsed().as_secs_f32()
+    );
+    let record = SettledRecord {
+        version: SETTLED_VERSION,
+        build: build.to_string(),
+        frames: over,
+        curves,
+    };
+    let part = path.with_extension("json.part");
+    std::fs::write(&part, serde_json::to_string(&record)?)?;
+    std::fs::rename(&part, &path)?;
+    Ok(Some(record.curves))
 }
 
 // ---------------------------------------------------------------------
@@ -895,9 +1029,14 @@ pub(crate) struct CurveReport {
     /// match as it runs) and common.
     pub(crate) iterated: Option<Evaluation>,
     pub(crate) iterated_common: Option<Evaluation>,
+    /// The group's exposures settled together, where it has the frames
+    /// for it: the match as it runs.
+    pub(crate) settled: Option<SettledReport>,
     /// What the sheet reports for this group, by the sheet's own
-    /// function ([`cm::fit_group`]) on the converged own blocks: fitted,
-    /// held out over every frame, and the seconds that call took.
+    /// function ([`cm::fit_group`]) on the pairs a run fits (the
+    /// settled, or the converged own blocks of a group that does not
+    /// settle): fitted, held out over every frame, and the seconds that
+    /// call took.
     pub(crate) sheet: Option<[f32; 3]>,
     /// Per frame, in the sample's order: offset, one-pass residual,
     /// iterated offset and passes.
@@ -905,6 +1044,17 @@ pub(crate) struct CurveReport {
     /// Corner minus center of the lightness the fitted look leaves,
     /// per lens.
     pub(crate) radial: Vec<(String, f32, usize)>,
+}
+
+/// One group under one curve with its exposures settled together.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct SettledReport {
+    /// Per frame, in the records' order: the settled offset.
+    pub(crate) offsets: Vec<Option<f32>>,
+    /// The finishes the settle took over the whole group.
+    pub(crate) finishes: usize,
+    /// The fit on the settled pairs, every frame held out once.
+    pub(crate) evaluation: Option<Evaluation>,
 }
 
 /// A donor's table on a borrower's frames.
@@ -1207,6 +1357,8 @@ pub(crate) fn run(opts: &Options) -> Result<Report> {
     // once, in one pass.
     let dir = opts.out.join("frames");
     std::fs::create_dir_all(&dir)?;
+    let settled_dir = opts.out.join("settled");
+    std::fs::create_dir_all(&settled_dir)?;
     let lenses = greycard_lens::Store::user()
         .ok()
         .and_then(|s| s.load())
@@ -1298,11 +1450,25 @@ pub(crate) fn run(opts: &Options) -> Result<Report> {
                 }
             }
         }
+        let settled_curves = if fits && recs.len() >= cm::MIN_FRAMES {
+            settled(
+                &settled_dir,
+                &g.name(),
+                &recs,
+                &samples[gi],
+                lenses.as_ref(),
+                &build,
+                &opts.reuse,
+            )?
+        } else {
+            None
+        };
         let mut curves = Vec::new();
         for (ci, curve) in CURVES.into_iter().enumerate() {
             if recs.is_empty() {
                 break;
             }
+            let settled_curve = settled_curves.as_ref().map(|s| &s[ci]);
             eprintln!("match compare: fitting {} under {}", g.name(), curve.name());
             let own = data(&recs, curve, Blocks::Own, false);
             let kept = own.frames().len();
@@ -1321,7 +1487,8 @@ pub(crate) fn run(opts: &Options) -> Result<Report> {
                 .then(|| evaluate(&data(&recs, curve, Blocks::Common, true)))
                 .flatten();
             let sheet = fits.then(|| {
-                let d = data(&recs, curve, Blocks::Own, true);
+                let d = settled_curve
+                    .map_or_else(|| data(&recs, curve, Blocks::Own, true), SettledCurve::data);
                 let started = Instant::now();
                 let f = cm::fit_group(&d.x, &d.y, &d.ids);
                 // The sheet's table, written where asked rather than
@@ -1381,6 +1548,15 @@ pub(crate) fn run(opts: &Options) -> Result<Report> {
                 common: common_e,
                 iterated: iter_e,
                 iterated_common: iter_common_e,
+                settled: settled_curve.map(|s| SettledReport {
+                    offsets: s
+                        .frames
+                        .iter()
+                        .map(|f| f.as_ref().ok().map(|f| f.offset))
+                        .collect(),
+                    finishes: s.finishes,
+                    evaluation: evaluate(&s.data()),
+                }),
                 sheet,
                 exposure: recs
                     .iter()
@@ -1997,6 +2173,44 @@ pub(crate) fn markdown(r: &Report) -> String {
         }
     }
 
+    let _ = writeln!(
+        s,
+        "\n## The group's exposures settled together\n\n\
+         A group with the frames for it has each frame stepped onto the group's one relation \
+         of the develop's luminance to the camera's, in place of the frame's own median: the \
+         match as it runs. The spread of the frames' offsets before and after, the finishes \
+         it took a frame, and the fit on each, every frame held out.\n"
+    );
+    let _ = writeln!(
+        s,
+        "| group | curve | frames | offset spread iterated / settled | finishes a frame | held out (all) iterated / settled | fitted iterated / settled |"
+    );
+    let _ = writeln!(s, "|---|---|---|---|---|---|---|");
+    for g in &fitted {
+        for c in &g.curves {
+            let Some(st) = c.settled.as_ref() else {
+                continue;
+            };
+            let before: Vec<f32> = c.exposure.iter().flatten().map(|v| v[2]).collect();
+            let after: Vec<f32> = st.offsets.iter().flatten().copied().collect();
+            let (it, se) = (c.iterated.as_ref(), st.evaluation.as_ref());
+            let _ = writeln!(
+                s,
+                "| {} | {} | {} | {:.2} / {:.2} | {:.1} | {} / {} | {} / {} |",
+                cell(&g.name),
+                c.curve,
+                after.len(),
+                spread(&before).1,
+                spread(&after).1,
+                st.finishes as f32 / after.len().max(1) as f32,
+                f4(it.map_or(f32::NAN, |e| e.held_all[2])),
+                f4(se.map_or(f32::NAN, |e| e.held_all[2])),
+                f4(it.map_or(f32::NAN, |e| e.fitted[2].all.summary().de)),
+                f4(se.map_or(f32::NAN, |e| e.fitted[2].all.summary().de)),
+            );
+        }
+    }
+
     let _ = writeln!(s, "\n## The iterated exposure match: where it ended\n");
     let _ = writeln!(
         s,
@@ -2280,6 +2494,33 @@ mod tests {
 
     fn block(r: [f32; 3], j: [f32; 3], row: u16, col: u16) -> Block {
         Block { r, j, row, col }
+    }
+
+    /// A settled group's data is each kept frame's blocks under the
+    /// frame's place in the records, a dropped frame leaving its place
+    /// empty, so a frame held out is the same frame at every stage.
+    #[test]
+    fn a_settled_groups_blocks_are_its_frames_in_order() {
+        let b = |v: f32| block([v; 3], [v + 0.1; 3], 0, 0);
+        let frame = |blocks: Vec<Block>| {
+            Ok(SettledFrame {
+                offset: -0.5,
+                pairs: blocks,
+            })
+        };
+        let curve = SettledCurve {
+            frames: vec![
+                frame(vec![b(0.1), b(0.2)]),
+                Err("no camera JPEG".into()),
+                frame(vec![b(0.3)]),
+            ],
+            finishes: 7,
+        };
+        let d = curve.data();
+        assert_eq!(d.ids, [0, 0, 2]);
+        assert_eq!(d.x, [[0.1; 3], [0.2; 3], [0.3; 3]]);
+        assert_eq!(d.y[2], [0.4; 3]);
+        assert_eq!(d.frames(), [0, 2]);
     }
 
     fn measured(blocks: Vec<Block>) -> Measured {

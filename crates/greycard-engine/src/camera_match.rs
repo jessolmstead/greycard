@@ -25,8 +25,10 @@
 //! saying which body it was fitted on; otherwise it is skipped with
 //! the reason.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use greycard_core::image::WorkingImage;
@@ -1471,6 +1473,14 @@ pub enum Progress {
         done: usize,
         of: usize,
     },
+    /// The group named settling its exposures together
+    /// ([`settle_on_shared`]): `done` of the `of` times it looks at a
+    /// frame, each some finishes or none.
+    Settle {
+        group: String,
+        done: usize,
+        of: usize,
+    },
     Done(GroupResult),
 }
 
@@ -1597,9 +1607,211 @@ fn style_word(r: &GroupResult) -> &str {
 }
 
 /// One frame's block pairs, finished at the camera's exposure.
-struct Kept {
+struct Kept<'a> {
     pairs: Pairs,
     lens: Option<String>,
+    /// How to finish the frame again, held until its group's exposures
+    /// are settled together ([`settle_on_shared`]); `None` once they
+    /// are, and for pairs that came from no develop.
+    held: Option<Held<'a>>,
+}
+
+/// A measured frame, to finish again at another exposure.
+struct Held<'a> {
+    /// The offset `Kept::pairs` were finished at, in stops.
+    offset: f32,
+    /// The frame's pairs finished at an offset.
+    again: Box<dyn FnMut(f32) -> Pairs + 'a>,
+}
+
+/// What [`measure_developed`] found of a frame: its pairs, and what
+/// finishing it again at another exposure takes beside its develop.
+struct Measured {
+    kept: Kept<'static>,
+    laid: Laid,
+    lift: Option<f32>,
+    offset: f32,
+}
+
+/// Times a group's relation is taken and its frames settled on it
+/// ([`settle_on_shared`]): the second takes the relation from frames
+/// already near it.
+const SHARED_ROUNDS: usize = 2;
+
+/// Settle a group's exposures together. [`matched`] puts each frame
+/// where the median of its own blocks' ratio to the camera's is zero,
+/// and where the camera's curve is far from the develop's in shape
+/// that point follows how bright the frame is, not how the camera
+/// exposed it: on one style's frames it ran over a stop and a half
+/// with the camera's own exposure within a tenth of a stop, and the
+/// shared table, which cannot learn a per-frame miss, averaged over
+/// them. Here each frame is stepped ([`iterate`]) until its blocks sit
+/// on the group's one relation ([`Shared`]) instead, from the group's
+/// median offset, so a frame keeps
+/// an exposure of its own only as far as it differs from the group's
+/// frames at the same brightness. A group under [`MIN_FRAMES`], one
+/// with a frame that holds no develop, or one whose relation cannot be
+/// taken is left as [`matched`] left it. The develops are let go.
+/// `cancel` is looked at between finishes, and a group it stopped is
+/// not to be fitted; `progress` hears [`Progress::Settle`].
+fn settle_on_shared(
+    name: &str,
+    kept: &mut [Kept<'_>],
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(Progress),
+) {
+    settle(name, kept, MIN_FRAMES, cancel, &mut |done, of| {
+        progress(Progress::Settle {
+            group: name.to_string(),
+            done,
+            of,
+        });
+    });
+    for k in kept.iter_mut() {
+        k.held = None;
+    }
+}
+
+/// [`settle_on_shared`] for a group of `min` frames or more, the
+/// develops kept: the finishes it took. `step(done, of)` is called
+/// before the first frame and as each of the `of` looks at a frame
+/// ends (all at once for the looks a relation that cannot be taken
+/// leaves out). `cancel` is looked at before every frame and every
+/// step of one; stopped, the frames are left wherever they stood.
+fn settle(
+    name: &str,
+    kept: &mut [Kept<'_>],
+    min: usize,
+    cancel: &AtomicBool,
+    step: &mut dyn FnMut(usize, usize),
+) -> usize {
+    use greycard_match::exposure::Shared;
+    let stopped = || cancel.load(Ordering::Relaxed);
+    let spread = |kept: &[Kept<'_>]| {
+        let o: Vec<f32> = kept
+            .iter()
+            .filter_map(|k| k.held.as_ref().map(|h| h.offset))
+            .collect();
+        let (lo, hi) = o
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        (lo, hi)
+    };
+    let mut finishes = 0;
+    if kept.len() >= min && kept.iter().all(|k| k.held.is_some()) {
+        let before = spread(kept);
+        let (mut moved, mut back) = (0, 0);
+        let of = kept.len() * (1 + SHARED_ROUNDS);
+        let mut looked = 0;
+        step(looked, of);
+        // Every frame at the group's median offset first: a relation
+        // taken from frames still at their own offsets is smeared by
+        // the very spread it is there to take out.
+        let mut offsets: Vec<f32> = kept
+            .iter()
+            .filter_map(|k| k.held.as_ref().map(|h| h.offset))
+            .collect();
+        offsets.sort_by(f32::total_cmp);
+        let median = offsets[offsets.len() / 2];
+        for k in kept.iter_mut() {
+            if stopped() {
+                return finishes;
+            }
+            'frame: {
+                let Some(held) = k.held.as_mut() else {
+                    break 'frame;
+                };
+                if (held.offset - median).abs() <= CONVERGED {
+                    break 'frame;
+                }
+                let pairs = (held.again)(median);
+                finishes += 1;
+                if pairs.pairs.is_empty() {
+                    break 'frame;
+                }
+                held.offset = median;
+                k.pairs = pairs;
+            }
+            looked += 1;
+            step(looked, of);
+        }
+        for _ in 0..SHARED_ROUNDS {
+            let Some(shared) = Shared::of(kept.iter().map(|k| &k.pairs)) else {
+                break;
+            };
+            for k in kept.iter_mut() {
+                if stopped() {
+                    return finishes;
+                }
+                'frame: {
+                    let Some(held) = k.held.as_mut() else {
+                        break 'frame;
+                    };
+                    let Some(first) = shared.residual_stops(&k.pairs) else {
+                        break 'frame;
+                    };
+                    if first.abs() <= CONVERGED {
+                        break 'frame;
+                    }
+                    // The frame's two points, as [`iterate`] takes them:
+                    // the residual where it stands, and the residual a
+                    // plain step of it away.
+                    let base = held.offset;
+                    let began = first.abs();
+                    let first = first.clamp(-MAX_STEP, MAX_STEP);
+                    let once = (held.again)(base + first);
+                    finishes += 1;
+                    let Some(residual) = shared.residual_stops(&once) else {
+                        break 'frame;
+                    };
+                    // A stop ends the steps as a step with no block does.
+                    let mut stepped = 0;
+                    let (it, pairs) = iterate(first, residual, once, &mut |o| {
+                        if stopped() {
+                            return None;
+                        }
+                        stepped += 1;
+                        let p = (held.again)(base + o);
+                        shared.residual_stops(&p).map(|r| (r, p))
+                    });
+                    finishes += stepped;
+                    if stopped() {
+                        return finishes;
+                    }
+                    if pairs.pairs.is_empty() {
+                        break 'frame;
+                    }
+                    // The steps can end further from the relation than
+                    // the frame began (the cap, or a step that left no
+                    // block): it stays where it began, its pairs there
+                    // still held.
+                    if it.residual.abs() > began {
+                        back += 1;
+                        break 'frame;
+                    }
+                    held.offset = base + it.offset;
+                    k.pairs = pairs;
+                    moved += 1;
+                }
+                looked += 1;
+                step(looked, of);
+            }
+        }
+        if looked < of {
+            step(of, of);
+        }
+        let after = spread(kept);
+        tracing::info!(
+            "camera match {name}: exposures settled on the group's relation, {moved} moves in \
+             {finishes} finishes, {back} left where they began; offsets {:+.2} to {:+.2} stops, \
+             from {:+.2} to {:+.2}",
+            after.0,
+            after.1,
+            before.0,
+            before.1,
+        );
+    }
+    finishes
 }
 
 /// The export settings a frame is developed under for the fit: a
@@ -1719,21 +1931,39 @@ fn measure(
     frame: &Frame,
     curve: DisplayCurve,
     lenses: Option<&greycard_lens::Database>,
-) -> Result<Kept, String> {
-    let mut developed =
-        crate::worker::FrameDevelop::develop(&frame.path, &fit_edit(curve), lenses)?;
-    // Downscale once in linear light before the registration and
-    // exposure-matching passes, instead of repeating the full-size
-    // resize inside every finish().
+) -> Result<Kept<'static>, String> {
+    let mut developed = develop_shrunk(&frame.path, curve, lenses)?;
+    let Measured {
+        mut kept,
+        laid,
+        lift,
+        offset,
+    } = measure_developed(frame, &mut developed, curve)?;
+    kept.held = Some(Held {
+        offset,
+        again: Box::new(move |o| pairs_at_with_lift(&mut developed, &laid, curve, lift, o)),
+    });
+    Ok(kept)
+}
+
+/// `path` developed under [`fit_edit`] on `curve` and shrunk to
+/// [`LONG_EDGE`] once in linear light, before the registration and
+/// the exposure passes, where every finish would resize it again.
+fn develop_shrunk(
+    path: &Path,
+    curve: DisplayCurve,
+    lenses: Option<&greycard_lens::Database>,
+) -> Result<crate::worker::FrameDevelop, String> {
+    let mut developed = crate::worker::FrameDevelop::develop(path, &fit_edit(curve), lenses)?;
     developed.fit_long_edge(LONG_EDGE);
-    measure_developed(frame, &mut developed, curve)
+    Ok(developed)
 }
 
 fn measure_developed(
     frame: &Frame,
     developed: &mut crate::worker::FrameDevelop,
     curve: DisplayCurve,
-) -> Result<Kept, String> {
+) -> Result<Measured, String> {
     let jpeg = camera_jpeg_for(frame)?;
     let lift = if frame.jpeg.is_some() {
         frame.lift
@@ -1770,9 +2000,15 @@ fn measure_developed(
         e.residual,
         e.passes,
     );
-    Ok(Kept {
-        pairs: m.pairs,
-        lens: frame.lens.clone(),
+    Ok(Measured {
+        kept: Kept {
+            pairs: m.pairs,
+            lens: frame.lens.clone(),
+            held: None,
+        },
+        laid,
+        lift,
+        offset: e.offset,
     })
 }
 
@@ -2120,7 +2356,7 @@ fn greys_hold(name: &str, model: &Model, x: &[[f32; 3]], y: &[[f32; 3]], frames:
 
 /// Every kept frame's pairs as the fit takes them: the render side,
 /// the camera side, and each pair's frame.
-fn stacked(kept: &[Kept]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<usize>) {
+fn stacked(kept: &[Kept<'_>]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<usize>) {
     let (mut x, mut y, mut ids) = (vec![], vec![], vec![]);
     for (i, k) in kept.iter().enumerate() {
         for p in &k.pairs.pairs {
@@ -2133,7 +2369,7 @@ fn stacked(kept: &[Kept]) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<usize>) {
 }
 
 /// The radial term per lens over the kept frames, under `model`.
-fn radial_lines(model: &Model, kept: &[Kept]) -> Vec<RadialLine> {
+fn radial_lines(model: &Model, kept: &[Kept<'_>]) -> Vec<RadialLine> {
     let mut by_lens: BTreeMap<String, Vec<&Pairs>> = BTreeMap::new();
     for k in kept {
         let lens = k.lens.clone().unwrap_or_else(|| "an unnamed lens".into());
@@ -2311,9 +2547,17 @@ fn develop_cache_budget(physical: Option<u64>) -> u64 {
 /// recipes exported from one set of `.RAF`s), evicting each entry as
 /// soon as its last active group finishes with it. Stays empty when no
 /// raw appears in more than one active group.
+///
+/// A frame whose group's exposures are still to be settled together
+/// ([`settle_on_shared`]) is finished again several times, so its
+/// develop is lent too ([`Self::with_item_lent`]), under the same
+/// limits, until the frame is let go ([`Self::release`]); past the
+/// limits it is made again for each finish ([`Self::again`]).
 struct DevelopCache<T = crate::worker::FrameDevelop> {
     remaining: HashMap<PathBuf, usize>,
     entries: HashMap<PathBuf, T>,
+    /// The entries kept for a settle alone, which no later group reads.
+    lent: HashSet<PathBuf>,
     /// The bytes `entries` may hold, what they do hold, and how one is
     /// counted.
     budget: u64,
@@ -2335,19 +2579,64 @@ impl<T> DevelopCache<T> {
         Self {
             remaining,
             entries: HashMap::new(),
+            lent: HashSet::new(),
             budget,
             held: 0,
             bytes,
         }
     }
 
+    /// A group's read of `path`: the develop kept if there is one, made
+    /// if not, and kept after while a later group reads it.
+    #[cfg(test)]
     fn with_item<R>(
         &mut self,
         path: &Path,
         make: impl FnOnce() -> Result<T, String>,
         use_item: impl FnOnce(&mut T) -> Result<R, String>,
     ) -> Result<R, String> {
-        let keep = match self.remaining.get_mut(path) {
+        let keep = self.read(path);
+        self.through(path, keep, false, make, use_item)
+    }
+
+    /// [`Self::with_item`], the develop kept after for the frame's own
+    /// later finishes too, until [`Self::release`].
+    fn with_item_lent<R>(
+        &mut self,
+        path: &Path,
+        make: impl FnOnce() -> Result<T, String>,
+        use_item: impl FnOnce(&mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let keep = self.read(path);
+        self.through(path, keep, true, make, use_item)
+    }
+
+    /// A later finish of a frame a group has read: no group's read is
+    /// counted, and the develop is kept after as it was before.
+    fn again<R>(
+        &mut self,
+        path: &Path,
+        make: impl FnOnce() -> Result<T, String>,
+        use_item: impl FnOnce(&mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        let keep = self.remaining.contains_key(path);
+        let lend = self.lent.contains(path);
+        self.through(path, keep, lend, make, use_item)
+    }
+
+    /// The frame at `path` needs no later finish: its develop goes
+    /// unless a later group reads it.
+    fn release(&mut self, path: &Path) {
+        if self.lent.remove(path)
+            && let Some(gone) = self.entries.remove(path)
+        {
+            self.held -= (self.bytes)(&gone);
+        }
+    }
+
+    /// Count a group's read of `path`: whether a later group reads it.
+    fn read(&mut self, path: &Path) -> bool {
+        match self.remaining.get_mut(path) {
             Some(rem) => {
                 *rem = rem.saturating_sub(1);
                 if *rem == 0 {
@@ -2358,7 +2647,18 @@ impl<T> DevelopCache<T> {
                 }
             }
             None => false,
-        };
+        }
+    }
+
+    fn through<R>(
+        &mut self,
+        path: &Path,
+        keep: bool,
+        lend: bool,
+        make: impl FnOnce() -> Result<T, String>,
+        use_item: impl FnOnce(&mut T) -> Result<R, String>,
+    ) -> Result<R, String> {
+        self.lent.remove(path);
         let mut item = match self.entries.remove(path) {
             Some(cached) => {
                 self.held -= (self.bytes)(&cached);
@@ -2368,12 +2668,15 @@ impl<T> DevelopCache<T> {
         };
         let result = use_item(&mut item);
         let bytes = (self.bytes)(&item);
-        if keep
+        if (keep || lend)
             && self.entries.len() < DEVELOP_CACHE_CAP
             && self.held.saturating_add(bytes) <= self.budget
         {
             self.held += bytes;
             self.entries.insert(path.to_path_buf(), item);
+            if !keep {
+                self.lent.insert(path.to_path_buf());
+            }
         }
         result
     }
@@ -2383,8 +2686,8 @@ impl<T> DevelopCache<T> {
 /// `store`: each group with enough frames developed, fitted and
 /// written, then each without enough given a borrowed table or a
 /// reason. `progress` hears every frame and every group's result;
-/// `cancel` is looked at between frames, and a canceled run writes
-/// nothing more.
+/// `cancel` is looked at between frames and between the finishes of a
+/// group's settle, and a canceled run writes nothing more.
 pub fn run(
     groups: &[Group],
     store: &Path,
@@ -2402,38 +2705,167 @@ pub fn run(
         choices.chosen,
         choices.scope,
     );
-    let mut cache: DevelopCache = DevelopCache::for_run(
+    let cache: Rc<RefCell<DevelopCache>> = Rc::new(RefCell::new(DevelopCache::for_run(
         groups,
         &plans,
         develop_cache_budget(greycard_ai::ram::physical()),
         crate::worker::FrameDevelop::bytes,
-    );
+    )));
+    let curve = choices.curve;
     run_with(groups, store, choices, cancel, progress, &mut |frame| {
-        cache.with_item(
-            &frame.path,
-            || {
-                let mut dev = crate::worker::FrameDevelop::develop(
-                    &frame.path,
-                    &fit_edit(choices.curve),
-                    lenses,
-                )?;
-                dev.fit_long_edge(LONG_EDGE);
-                Ok(dev)
-            },
-            |dev| measure_developed(frame, dev, choices.curve),
-        )
+        measure_lent(&cache, frame, curve, lenses)
     })
+}
+
+/// A frame measured on the develop `cache` keeps or makes, and how to
+/// finish it again for its group's settle: on the develop the cache
+/// lent, or on one made again where the cache had no room for it.
+fn measure_lent<'a>(
+    cache: &Rc<RefCell<DevelopCache>>,
+    frame: &Frame,
+    curve: DisplayCurve,
+    lenses: Option<&'a greycard_lens::Database>,
+) -> Result<Kept<'a>, String> {
+    let Measured {
+        mut kept,
+        laid,
+        lift,
+        offset,
+    } = cache.borrow_mut().with_item_lent(
+        &frame.path,
+        || develop_shrunk(&frame.path, curve, lenses),
+        |dev| measure_developed(frame, dev, curve),
+    )?;
+    let lent = Lent {
+        cache: Rc::clone(cache),
+        path: frame.path.clone(),
+    };
+    kept.held = Some(Held {
+        offset,
+        again: Box::new(move |o| {
+            let pairs = lent.cache.borrow_mut().again(
+                &lent.path,
+                || develop_shrunk(&lent.path, curve, lenses),
+                |dev| Ok(pairs_at_with_lift(dev, &laid, curve, lift, o)),
+            );
+            pairs.unwrap_or_else(|why| {
+                tracing::info!("camera match {}: {why}", lent.path.display());
+                Pairs {
+                    pairs: Vec::new(),
+                    rows: 0,
+                    cols: 0,
+                    total: 0,
+                }
+            })
+        }),
+    });
+    Ok(kept)
+}
+
+/// One frame of [`settled_under`]: its pairs and the offset they were
+/// finished at, in stops.
+pub(crate) struct Settled {
+    pub(crate) pairs: Pairs,
+    pub(crate) offset: f32,
+}
+
+/// `frames` as one group under one curve: each frame's pairs or why it
+/// was dropped, and the finishes the settle took.
+pub(crate) struct GroupSettled {
+    pub(crate) frames: Vec<Result<Settled, String>>,
+    pub(crate) finishes: usize,
+}
+
+/// `frames` measured as one group and their exposures settled together
+/// as [`run`] does it ([`settle_on_shared`]), under each of `curves` in
+/// turn on the one develop of each frame: what a run fits, for a tool
+/// that measures the match (`match_compare`). A group under
+/// [`MIN_FRAMES`] is left as [`matched`] left it, as a run leaves it.
+pub(crate) fn settled_under(
+    name: &str,
+    frames: &[Frame],
+    curves: &[DisplayCurve],
+    lenses: Option<&greycard_lens::Database>,
+) -> Vec<GroupSettled> {
+    // Each curve reads every frame, as a group of a run would.
+    let remaining = if curves.len() > 1 {
+        frames
+            .iter()
+            .map(|f| (f.path.clone(), curves.len()))
+            .collect()
+    } else {
+        HashMap::new()
+    };
+    let cache = Rc::new(RefCell::new(DevelopCache {
+        remaining,
+        entries: HashMap::new(),
+        lent: HashSet::new(),
+        budget: develop_cache_budget(greycard_ai::ram::physical()),
+        held: 0,
+        bytes: crate::worker::FrameDevelop::bytes,
+    }));
+    curves
+        .iter()
+        .map(|&curve| {
+            let mut kept = Vec::new();
+            let slots: Vec<Result<usize, String>> = frames
+                .iter()
+                .map(|frame| {
+                    measure_lent(&cache, frame, curve, lenses).map(|k| {
+                        kept.push(k);
+                        kept.len() - 1
+                    })
+                })
+                .collect();
+            let finishes = settle(
+                name,
+                &mut kept,
+                MIN_FRAMES,
+                &AtomicBool::new(false),
+                &mut |_, _| {},
+            );
+            let mut done: Vec<Option<Settled>> = kept
+                .into_iter()
+                .map(|k| {
+                    Some(Settled {
+                        offset: k.held.as_ref().map_or(f32::NAN, |h| h.offset),
+                        pairs: k.pairs,
+                    })
+                })
+                .collect();
+            GroupSettled {
+                frames: slots
+                    .into_iter()
+                    .map(|slot| slot.map(|i| done[i].take().expect("each slot once")))
+                    .collect(),
+                finishes,
+            }
+        })
+        .collect()
+}
+
+/// A frame's hold on the develop the cache lent it, given back when
+/// the frame's later finishes are done with.
+struct Lent {
+    cache: Rc<RefCell<DevelopCache>>,
+    path: PathBuf,
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        self.cache.borrow_mut().release(&self.path);
+    }
 }
 
 /// [`run`], each frame measured by `measure`: the develop and the
 /// registration for a run, a synthetic picture's pairs for a test.
-fn run_with(
+fn run_with<'a>(
     groups: &[Group],
     store: &Path,
     choices: Choices,
     cancel: &AtomicBool,
     progress: &mut (dyn FnMut(Progress) + Send),
-    measure: &mut dyn FnMut(&Frame) -> Result<Kept, String>,
+    measure: &mut dyn FnMut(&Frame) -> Result<Kept<'a>, String>,
 ) -> Vec<GroupResult> {
     let Choices {
         curve,
@@ -2467,7 +2899,7 @@ fn run_with(
         .filter(|&i| reads(i))
         .chain((0..groups.len()).filter(|&i| !reads(i)))
         .collect();
-    let mut kept_for: HashMap<usize, Vec<Kept>> = HashMap::new();
+    let mut kept_for: HashMap<usize, Vec<Kept<'a>>> = HashMap::new();
     // The tables written in this run, so no two groups write one file.
     let mut claimed: BTreeSet<String> = BTreeSet::new();
     // Frames to develop across the run, for the bar: every group not
@@ -2586,6 +3018,11 @@ fn run_with(
                     "camera match {name}: {external_kept} of {} usable frames from JPEGs beside the raws",
                     kept.len()
                 );
+            }
+            settle_on_shared(&name, &mut kept, cancel, &mut *progress);
+            if cancel.load(Ordering::Relaxed) {
+                results[i] = Some(canceled(g));
+                break;
             }
         }
         // A group that is not chosen, read for a borrower: its table
@@ -3426,6 +3863,7 @@ mod tests {
             &mut |_| {
                 seed += 1;
                 Ok(Kept {
+                    held: None,
                     pairs: synthetic_pairs(seed),
                     lens: None,
                 })
@@ -3457,6 +3895,7 @@ mod tests {
         use greycard_match::color::{decode3, oklab};
         let kept: Vec<Kept> = (1..=24)
             .map(|seed| Kept {
+                held: None,
                 pairs: synthetic_pairs(seed),
                 lens: None,
             })
@@ -3516,7 +3955,11 @@ mod tests {
                     let t = ((p.render[1] - 0.3) / 0.4).clamp(0.0, 1.0);
                     p.jpeg = [p.render[0], p.render[1] * (1.0 - 0.2 * t), p.render[2]];
                 }
-                Ok(Kept { pairs, lens: None })
+                Ok(Kept {
+                    held: None,
+                    pairs,
+                    lens: None,
+                })
             },
         );
         assert_eq!(
@@ -3846,6 +4289,7 @@ mod tests {
                     return Err("did not register".into());
                 }
                 Ok(Kept {
+                    held: None,
                     pairs: synthetic_pairs(seed),
                     lens: Some("RF50mm F1.2 L USM".into()),
                 })
@@ -4276,6 +4720,7 @@ mod tests {
                         cancel.store(true, Ordering::Relaxed);
                     }
                     Ok(Kept {
+                        held: None,
                         pairs: synthetic_pairs(seed),
                         lens: Some("RF50mm F1.2 L USM".into()),
                     })
@@ -4895,6 +5340,7 @@ mod tests {
                         put_table(&store, &name, title);
                     }
                     Ok(Kept {
+                        held: None,
                         pairs: synthetic_pairs(seed),
                         lens: None,
                     })
@@ -5675,7 +6121,10 @@ mod tests {
         );
         assert_ne!(own.pairs, raws.pairs);
         let measured = |frame: &Frame, developed: &mut _| {
-            measure_developed(frame, developed, curve).unwrap().pairs
+            measure_developed(frame, developed, curve)
+                .unwrap()
+                .kept
+                .pairs
         };
         assert_eq!(measured(&frame, &mut developed), own.pairs);
         frame.lift = Some(1.0);
@@ -5843,6 +6292,58 @@ mod tests {
         assert_eq!((second, builds, cache2.entries.len()), (42, 1, 0));
     }
 
+    /// A frame whose group is still to settle keeps its develop for its
+    /// later finishes, which count as no group's read, and gives it back
+    /// when it is let go; one a later group reads stays; and where the
+    /// cache has no room each finish makes it again.
+    #[test]
+    fn a_settling_frames_develop_is_lent_until_it_is_let_go() {
+        let cache = |budget: u64, later: &[&str]| DevelopCache::<u64> {
+            remaining: later.iter().map(|p| (PathBuf::from(p), 2)).collect(),
+            entries: HashMap::new(),
+            lent: HashSet::new(),
+            budget,
+            held: 0,
+            bytes: |&v| v,
+        };
+        let made = std::cell::Cell::new(0);
+        let make = || {
+            made.set(made.get() + 1);
+            Ok(4u64)
+        };
+        let (a, b) = (Path::new("/s/a.RAF"), Path::new("/s/b.RAF"));
+
+        let mut c = cache(10, &["/s/b.RAF"]);
+        c.with_item_lent(a, make, |_| Ok(())).unwrap();
+        c.again(a, make, |_| Ok(())).unwrap();
+        c.again(a, make, |_| Ok(())).unwrap();
+        assert_eq!((made.get(), c.entries.len(), c.held), (1, 1, 4));
+        c.release(a);
+        assert_eq!((c.entries.len(), c.held), (0, 0));
+        c.again(a, make, |_| Ok(())).unwrap();
+        assert_eq!((made.get(), c.entries.len()), (2, 0));
+
+        // One a later group reads: its finishes leave the count alone,
+        // and letting it go leaves the develop for that group.
+        made.set(0);
+        c.with_item_lent(b, make, |_| Ok(())).unwrap();
+        c.again(b, make, |_| Ok(())).unwrap();
+        c.release(b);
+        assert_eq!((made.get(), c.entries.len(), c.remaining[b]), (1, 1, 1));
+        // That group's read is the last: lent to it, then gone.
+        c.with_item_lent(b, make, |_| Ok(())).unwrap();
+        assert_eq!((made.get(), c.entries.len()), (1, 1));
+        c.release(b);
+        assert_eq!((c.entries.len(), c.held), (0, 0));
+
+        // No room: made for the read and again for each finish.
+        made.set(0);
+        let mut none = cache(3, &[]);
+        none.with_item_lent(a, make, |_| Ok(())).unwrap();
+        none.again(a, make, |_| Ok(())).unwrap();
+        assert_eq!((made.get(), none.entries.len()), (2, 0));
+    }
+
     /// The develops kept hold an eighth of the machine's memory at the
     /// most, and no more than [`DEVELOP_CACHE_CAP`] of them; one used up
     /// leaves its room to the next.
@@ -5859,6 +6360,7 @@ mod tests {
         let cache = |budget: u64| DevelopCache::<u64> {
             remaining: (0..100).map(|i| (path(i), 2)).collect(),
             entries: HashMap::new(),
+            lent: HashSet::new(),
             budget,
             held: 0,
             bytes: |&v| v,
@@ -6243,6 +6745,7 @@ mod tests {
             &mut |_| {
                 seed += 1;
                 Ok(Kept {
+                    held: None,
                     pairs: pairs_of(seed),
                     lens: None,
                 })
@@ -6256,6 +6759,7 @@ mod tests {
         };
         let kept: Vec<Kept> = (1..=24)
             .map(|s| Kept {
+                held: None,
                 pairs: pairs_of(s),
                 lens: None,
             })
@@ -6282,6 +6786,272 @@ mod tests {
             results[0].line().contains("held out over every frame"),
             "{}",
             results[0].line()
+        );
+        crate::testing::remove_dir_retry(&store);
+    }
+
+    /// A synthetic frame for [`settle`]: blocks from `lo` to four times
+    /// it in linear light, the develop linear, the camera's curve twice
+    /// as steep about 0.18 and `stops` brighter on the scene.
+    fn steep(lo: f32, stops: f32) -> impl FnMut(f32) -> Pairs {
+        move |offset| {
+            let pairs = (0..200)
+                .map(|i| {
+                    let scene = lo * (1.0 + 3.0 * i as f32 / 199.0);
+                    let develop = scene * offset.exp2();
+                    let camera = 0.18 * (scene * stops.exp2() / 0.18).powi(2);
+                    greycard_match::Pair {
+                        render: greycard_match::color::encode3([develop; 3]),
+                        jpeg: greycard_match::color::encode3([camera; 3]),
+                        row: 0,
+                        col: i,
+                    }
+                })
+                .collect();
+            Pairs {
+                pairs,
+                rows: 1,
+                cols: 200,
+                total: 200,
+            }
+        }
+    }
+
+    /// A group whose camera curve is steeper than the develop's: each
+    /// frame's own median puts it where its blocks sit, three stops
+    /// apart over the group, with nothing different about how the
+    /// camera exposed them. Settled together they end at one offset,
+    /// and the one frame the camera did expose apart keeps its
+    /// distance.
+    #[test]
+    fn a_group_settles_on_one_exposure_whatever_its_frames_brightness() {
+        let frames = 24;
+        let mut kept: Vec<Kept> = (0..frames)
+            .map(|i| {
+                let lo = 0.012 * 8f32.powf(i as f32 / (frames - 1) as f32);
+                let stops = if i == 5 { -0.5 } else { 0.0 };
+                let mut again = steep(lo, stops);
+                // Where the frame's own median is zero, as `matched`
+                // leaves it.
+                let offset = greycard_match::exposure::offset_stops(&again(0.0)).unwrap();
+                Kept {
+                    pairs: again(offset),
+                    lens: None,
+                    held: Some(Held {
+                        offset,
+                        again: Box::new(again),
+                    }),
+                }
+            })
+            .collect();
+        let offsets = |kept: &[Kept]| -> Vec<f32> {
+            kept.iter()
+                .map(|k| k.held.as_ref().unwrap().offset)
+                .collect()
+        };
+        let reach = |o: &[f32]| {
+            o.iter().copied().fold(f32::MIN, f32::max) - o.iter().copied().fold(f32::MAX, f32::min)
+        };
+        let before = offsets(&kept);
+        assert!(reach(&before) > 2.5, "{before:?}");
+        let go = AtomicBool::new(false);
+        settle("a group", &mut kept, MIN_FRAMES, &go, &mut |_, _| {});
+        let after = offsets(&kept);
+        let apart = after[5];
+        let rest: Vec<f32> = after
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &o)| (i != 5).then_some(o))
+            .collect();
+        assert!(reach(&rest) < 0.05, "{after:?}");
+        // The camera's curve is twice as steep, so half a stop on the
+        // scene is a stop on its picture, and half of one on the slider.
+        assert!((apart - rest[0] + 0.5).abs() < 0.05, "{after:?}");
+        // The pairs are the ones at the offset the frame ended on.
+        for k in kept.iter_mut() {
+            let h = k.held.as_mut().unwrap();
+            assert_eq!(k.pairs, (h.again)(h.offset));
+        }
+        // A group under the bar is left as it was.
+        let mut few: Vec<Kept> = (0..MIN_FRAMES - 1)
+            .map(|i| {
+                let mut again = steep(0.02 + 0.01 * i as f32, 0.0);
+                let offset = greycard_match::exposure::offset_stops(&again(0.0)).unwrap();
+                Kept {
+                    pairs: again(offset),
+                    lens: None,
+                    held: Some(Held {
+                        offset,
+                        again: Box::new(again),
+                    }),
+                }
+            })
+            .collect();
+        let was = offsets(&few);
+        let mut steps = 0;
+        assert_eq!(
+            settle("a group", &mut few, MIN_FRAMES, &go, &mut |_, _| steps += 1),
+            0
+        );
+        assert_eq!(offsets(&few), was);
+        assert_eq!(steps, 0, "a group left alone says nothing");
+        settle_on_shared("a group", &mut few, &go, &mut |_| {});
+        assert!(few.iter().all(|k| k.held.is_none()));
+    }
+
+    /// The frames of [`a_group_settles_on_one_exposure_whatever_its_frames_brightness`],
+    /// the camera's exposure differing a little from frame to frame so
+    /// each takes steps to settle, and each finish counted in `finishes`.
+    fn steep_group(frames: usize, finishes: &std::sync::atomic::AtomicUsize) -> Vec<Kept<'_>> {
+        (0..frames)
+            .map(|i| {
+                let lo = 0.012 * 8f32.powf(i as f32 / (frames - 1) as f32);
+                let mut plain = steep(lo, ((i % 5) as f32 - 2.0) * 0.2);
+                let offset = greycard_match::exposure::offset_stops(&plain(0.0)).unwrap();
+                Kept {
+                    pairs: plain(offset),
+                    lens: None,
+                    held: Some(Held {
+                        offset,
+                        again: Box::new(move |o| {
+                            finishes.fetch_add(1, Ordering::Relaxed);
+                            plain(o)
+                        }),
+                    }),
+                }
+            })
+            .collect()
+    }
+
+    /// The settle says where it is, each look at a frame once and in
+    /// order up to all of them, and a stop set between two finishes
+    /// begins no other.
+    #[test]
+    fn a_settle_is_heard_and_a_stop_begins_no_other_finish() {
+        let frames = 24;
+        let of = frames * (1 + SHARED_ROUNDS);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let mut kept = steep_group(frames, &count);
+        let mut heard = Vec::new();
+        let go = AtomicBool::new(false);
+        let finishes = settle("a group", &mut kept, MIN_FRAMES, &go, &mut |done, total| {
+            heard.push((done, total));
+        });
+        let full = count.load(Ordering::Relaxed);
+        assert_eq!(finishes, full);
+        let all: Vec<(usize, usize)> = (0..=of).map(|done| (done, of)).collect();
+        assert_eq!(heard, all);
+
+        // Stopped by the finish itself, in the middle of a frame's steps.
+        assert!(full > 2 * frames, "{full} finishes: the frames take steps");
+        for at in [3, frames + 2, full - 2] {
+            let count = std::sync::atomic::AtomicUsize::new(0);
+            let stop = AtomicBool::new(false);
+            let mut kept = steep_group(frames, &count);
+            for k in kept.iter_mut() {
+                let held = k.held.as_mut().unwrap();
+                let mut again = std::mem::replace(&mut held.again, Box::new(|_| unreachable!()));
+                let (count, stop) = (&count, &stop);
+                held.again = Box::new(move |o| {
+                    let pairs = again(o);
+                    if count.load(Ordering::Relaxed) == at {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                    pairs
+                });
+            }
+            let finishes = settle("a group", &mut kept, MIN_FRAMES, &stop, &mut |_, _| {});
+            assert_eq!(
+                count.load(Ordering::Relaxed),
+                at,
+                "no finish after the stop"
+            );
+            assert_eq!(finishes, at);
+        }
+    }
+
+    /// A frame the steps carry away from the relation stays where it
+    /// began, at the group's median, with the pairs it had there.
+    #[test]
+    fn a_frame_that_ends_further_off_stays_where_it_began() {
+        let frames = 24;
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let mut kept = steep_group(frames, &count);
+        // One frame answers the slider backwards: every step toward the
+        // relation takes it further off.
+        let lo = 0.03;
+        let mut plain = steep(lo, 0.0);
+        let mut backwards: Box<dyn FnMut(f32) -> Pairs> = Box::new(move |o| plain(-o));
+        let offset = kept[7].held.as_ref().unwrap().offset;
+        kept[7] = Kept {
+            pairs: backwards(offset),
+            lens: None,
+            held: Some(Held {
+                offset,
+                again: backwards,
+            }),
+        };
+        let mut offsets: Vec<f32> = kept
+            .iter()
+            .map(|k| k.held.as_ref().unwrap().offset)
+            .collect();
+        offsets.sort_by(f32::total_cmp);
+        let median = offsets[offsets.len() / 2];
+        let go = AtomicBool::new(false);
+        settle("a group", &mut kept, MIN_FRAMES, &go, &mut |_, _| {});
+        let held = kept[7].held.as_mut().unwrap();
+        assert_eq!(held.offset, median);
+        let there = (held.again)(median);
+        assert_eq!(kept[7].pairs, there);
+    }
+
+    /// Stop pressed while a group's exposures settle ends the run
+    /// there: the group is canceled, not fitted, and nothing is written.
+    #[test]
+    fn stop_during_a_settle_writes_nothing() {
+        let groups = vec![synthetic_group("Canon EOS R6m2", "Canon Faithful", 24)];
+        let store = scratch_store("stop-settle");
+        let cancel = AtomicBool::new(false);
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let mut frames = steep_group(24, &count).into_iter();
+        let mut heard = Vec::new();
+        let at_stop = std::sync::atomic::AtomicUsize::new(0);
+        let results = run_with(
+            &groups,
+            &store,
+            Choices {
+                curve: DisplayCurve::Channels,
+                replace: false,
+                chosen: &[],
+                scope: Scope::Library,
+            },
+            &cancel,
+            &mut |p| {
+                if matches!(p, Progress::Settle { done: 30, .. }) {
+                    cancel.store(true, Ordering::Relaxed);
+                    at_stop.store(count.load(Ordering::Relaxed), Ordering::Relaxed);
+                }
+                heard.push(p);
+            },
+            &mut |_| Ok(frames.next().unwrap()),
+        );
+        assert!(matches!(results[0].outcome, Outcome::Canceled));
+        assert_eq!(written(&store).len(), 0);
+        assert!(!heard.iter().any(|p| matches!(p, Progress::Fit { .. })));
+        let last = heard
+            .iter()
+            .rev()
+            .find_map(|p| match p {
+                Progress::Settle { done, of, .. } => Some((*done, *of)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(last, (30, 72), "nothing heard of the settle after the stop");
+        assert!(at_stop.load(Ordering::Relaxed) > 0);
+        assert_eq!(
+            count.load(Ordering::Relaxed),
+            at_stop.load(Ordering::Relaxed),
+            "no finish after the stop"
         );
         crate::testing::remove_dir_retry(&store);
     }
