@@ -294,6 +294,10 @@ pub struct Baseline {
     /// own tag, not one of ours (a merge, a linear DNG of a develop),
     /// whose tag is our headroom and not the maker's word.
     dng: Option<i16>,
+    /// True for a zero baseline that ignores `edit.lift` and
+    /// `edit.light.baseline` (e.g. a paperless film negative whose raw
+    /// baseline and lift were already spent exposing the film stock).
+    fixed: bool,
 }
 
 impl Baseline {
@@ -303,6 +307,16 @@ impl Baseline {
         headroom: 0,
         lift: 0,
         dng: None,
+        fixed: false,
+    };
+
+    /// Zero baseline that ignores `edit.lift` and `edit.light.baseline`.
+    pub const ZERO: Baseline = Baseline {
+        body: 0,
+        headroom: 0,
+        lift: 0,
+        dng: None,
+        fixed: true,
     };
 
     pub fn of_stops(stops: f32) -> Baseline {
@@ -311,6 +325,7 @@ impl Baseline {
             headroom: 0,
             lift: 0,
             dng: None,
+            fixed: false,
         }
     }
 
@@ -335,6 +350,7 @@ impl Baseline {
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
             lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
+            fixed: false,
         }
     }
 
@@ -405,6 +421,7 @@ impl Source {
     /// the viewport, the export, the scopes, and Auto read one zero.
     pub fn lifted(self, edit: &Edit) -> Source {
         match self {
+            Source::Scene(b) if b.fixed => Source::Scene(b),
             Source::Scene(b) => Source::Scene(Baseline {
                 lift: hundredths(edit.lift_stops()),
                 ..b
@@ -463,6 +480,7 @@ impl Source {
     /// frame did.
     fn white_baseline(self, light: &Light) -> f32 {
         match self {
+            Source::Scene(b) if b.fixed => 0.0,
             Source::Scene(b) => light.baseline.unwrap_or(b.stops()) + b.lift(),
             Source::Display | Source::Film(_) => 0.0,
         }
@@ -1153,6 +1171,36 @@ impl Guide {
             hold: cells.hold(),
             cells: cells.data,
             range: self.range,
+            picture: self.picture.clone(),
+            before_film: self.before_film.clone(),
+        }
+    }
+
+    /// Rebuild this guide's filtered luminance plane, range, hold, and
+    /// cells from `image` (used when a paperless film negative and
+    /// optional Negative inversion replace the scene), keeping
+    /// `picture` and `before_film`.
+    pub fn rebuilt_over(
+        &self,
+        image: &WorkingImage,
+        reduced_by: usize,
+        full: (usize, usize),
+    ) -> Self {
+        let cells = match reduced_by {
+            1 => GuideCells::of_image(image),
+            k => GuideCells::of_reduced(image, k, full),
+        };
+        let data = cells.filtered();
+        let range = plane_range(&data);
+        let hold = cells.hold();
+        Self {
+            width: cells.width,
+            height: cells.height,
+            scale: cells.scale,
+            data,
+            hold,
+            cells: cells.data,
+            range,
             picture: self.picture.clone(),
             before_film: self.before_film.clone(),
         }
@@ -5157,6 +5205,14 @@ mod tests {
         assert!((gfx.baseline(&plain) - b).abs() < 1e-6);
         assert_eq!(gfx.baseline(&kept), BASELINE_EXPOSURE);
         assert_eq!(Source::SCENE.baseline(&plain), BASELINE_EXPOSURE);
+        let mut lifted = Edit {
+            lift: Some(2.0),
+            ..Edit::default()
+        };
+        lifted.light.baseline = Some(0.5);
+        let zero = Source::Scene(Baseline::ZERO);
+        assert!(zero.is_scene());
+        assert_eq!(zero.lifted(&lifted).baseline(&lifted.light), 0.0);
         assert_eq!(Source::Display.baseline(&kept), 0.0);
         // A film's print spent the Exposure on its negative: it renders
         // at any Exposure as a picture does at none, never under AgX.
@@ -10154,6 +10210,30 @@ mod depth_tests {
 
     fn window(x: f32, low: f32, high: f32, lf: f32, hf: f32) -> f32 {
         greycard_edit::mask::open_window(x, low, high, lf, hf)
+    }
+
+    #[test]
+    fn guide_rebuilt_over_replaces_data_and_range_while_keeping_before_film() {
+        let mut dark = WorkingImage::new(32, 32);
+        dark.data.fill(0.05);
+        let mut bright = WorkingImage::new(32, 32);
+        bright.data.fill(0.50);
+        let before = BeforeFilm::of(&dark, Source::SCENE, PrintedOn::default());
+        let g0 = Guide::NONE
+            .rebuilt_over(&dark, 1, (32, 32))
+            .with_before_film(before);
+        let g1 = g0.rebuilt_over(&bright, 1, (32, 32));
+        // `rebuilt_over` updates `data` and `range` to the new image's
+        // luminance (unlike `over`, which keeps the old scene's `data`),
+        // and preserves `before_film`.
+        assert!(g1.before_film.is_some());
+        assert!(
+            g1.frame_range()[0] > g0.frame_range()[0] + 2.0,
+            "old={:?} new={:?}",
+            g0.frame_range(),
+            g1.frame_range()
+        );
+        assert!(g1.data[0] > g0.data[0] + 2.0);
     }
 }
 

@@ -1318,6 +1318,7 @@ impl Kept {
                 taps: p.taps.clone(),
                 retouch: None,
                 unlit: None,
+                paperless: None,
                 ran: p.ran.clone(),
                 settings,
             },
@@ -2168,6 +2169,10 @@ struct Carried {
     /// The scene from before the film's light ([`film_light_op`]), which
     /// Auto reads: none where the film took no such light.
     unlit: Option<BeforeFilm>,
+    /// Handed from a paperless `Stage::Film` to the immediately following
+    /// `Stage::Negative`: the stock's exact D_min base, reduction factor,
+    /// and pre-film scene for refreshing `taps.guide` after inversion.
+    paperless: Option<([f32; 3], u32, BeforeFilm)>,
     /// What the stages before the walk's start measured.
     ran: Ran,
     /// The prepare's settings, which the demosaic, the denoise, and
@@ -2595,6 +2600,7 @@ fn start(
                 taps,
                 retouch: p.retouch.clone(),
                 unlit: None,
+                paperless: None,
                 ran: p.ran.clone(),
                 settings,
             },
@@ -2673,6 +2679,7 @@ fn start(
             taps: Taps::default(),
             retouch: None,
             unlit: None,
+            paperless: None,
             ran: Ran::default(),
             settings: DevelopSettings::default(),
         },
@@ -4031,11 +4038,23 @@ fn cpu_op(
         }
         Stage::Negative(options) => {
             let mut image = owned(working(&mut st.buf));
-            // Read on the scan, where the holder is told by its density.
-            st.meta.picture_cells = negative::picture_cells(&image, options.measure).map(Arc::new);
-            let stats = negative::negative(&mut image, options);
+            let mut opts = *options;
+            let paperless = st.paperless.take();
+            if let Some((dmin, _, _)) = &paperless
+                && opts.base == [0.0; 3]
+            {
+                opts.base = *dmin;
+            }
+            if paperless.is_none() {
+                // Read on the scan, where the holder is told by its density.
+                st.meta.picture_cells = negative::picture_cells(&image, opts.measure).map(Arc::new);
+            }
+            let stats = negative::negative(&mut image, &opts);
             log_negative(&stats, image.width, image.height);
             walked.negative = Some(stats);
+            if let Some((_, reduced_by, before)) = paperless {
+                place_on_paperless(st, &image, reduced_by, before);
+            }
             st.buf = Buf::Working(Arc::new(image));
         }
         Stage::Dehaze(options) => {
@@ -4130,6 +4149,9 @@ fn cpu_op(
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
+                crate::film::Applied::Negative(neg, dmin) => {
+                    finish_paperless(st, neg, dmin, stage.reduced_by, before);
+                }
                 crate::film::Applied::GaveWay => {
                     return Err(Retry::Stop(Stopped::GaveWay("film")));
                 }
@@ -4171,6 +4193,29 @@ fn place_on_print(
             k => g.over_reduced(print, k as usize, full),
         };
         Arc::new(over.with_before_film(before))
+    });
+}
+
+fn finish_paperless(
+    st: &mut Carried,
+    neg: WorkingImage,
+    dmin: [f32; 3],
+    reduced_by: u32,
+    before: BeforeFilm,
+) {
+    place_on_paperless(st, &neg, reduced_by, before.clone());
+    st.paperless = Some((dmin, reduced_by, before));
+    st.buf = Buf::Working(Arc::new(neg));
+    st.meta.source = Source::Scene(greycard_render::finish::Baseline::ZERO);
+}
+
+fn place_on_paperless(st: &mut Carried, image: &WorkingImage, reduced_by: u32, before: BeforeFilm) {
+    let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
+    st.taps.guide = st.taps.guide.take().map(|g| {
+        Arc::new(
+            g.rebuilt_over(image, reduced_by as usize, full)
+                .with_before_film(before),
+        )
     });
 }
 
@@ -4477,7 +4522,9 @@ fn device_run(
             let mut let_go = |need, free| models.let_go_for_op(need, free);
             // A held slider's print stays on the device, its scene there
             // from one move to the next where the move leaves it.
-            if stage.reduced_by > 1 {
+            // A paperless negative must read back to memory for CPU
+            // Stage::Negative, so it skips the texture-only fast path.
+            if stage.reduced_by > 1 && !stage.paperless {
                 let size = (input.width, input.height);
                 let made = crate::film::Made::of(ctx, stage, size, kept.film_made.take())?;
                 kept.film_made = Some(made.clone());
@@ -4511,7 +4558,8 @@ fn device_run(
             let before = scene_printed(st.unlit.as_ref(), input, st.meta.source, stage);
             // The viewport's print is left on the device as it is drawn,
             // and read back for what the guide measures of it.
-            let shown = walked.sharpen_mask.is_none()
+            let shown = !stage.paperless
+                && walked.sharpen_mask.is_none()
                 && matches!(
                     steps.steps.get(end),
                     Some(Step::Op(Stage::Finish(crate::stages::Finish::Shader)))
@@ -4527,6 +4575,9 @@ fn device_run(
                         None => Buf::Working(Arc::new(print)),
                     };
                     st.meta.source = Source::Film(read);
+                }
+                crate::film::Applied::Negative(neg, dmin) => {
+                    finish_paperless(st, neg, dmin, stage.reduced_by, before);
                 }
                 crate::film::Applied::GaveWay => return Err(greycard_gpu::Error::GaveWay),
             }

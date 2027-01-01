@@ -1120,3 +1120,192 @@ fn sized(state: &std::rc::Rc<crate::Shared>, size: (u32, u32)) {
     st.develop.opened_sizes.push((path, Some(size)));
     panel_frame(&st, Some(0));
 }
+
+/// Paper: None on a negative stock auto-enables Negative with the
+/// matching film type in the same step, turns it back off when picking
+/// a real paper or a slide (resetting paper from "none" on slides),
+/// toggles Negative off and back on with Film off/on (Option 1A), stops
+/// auto-managing if the user toggles Negative manually, and leaves
+/// pre-existing Negative untouched (real scan safety).
+#[test]
+fn paperless_negative_auto_toggles_negative_and_handles_droppers() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pack = film::made_pack();
+    offer(&app, pack.clone());
+
+    // Start with printed color negative film and Negative off.
+    {
+        let mut st = state.borrow_mut();
+        st.develop.edit.film = Film {
+            enabled: true,
+            negative: "test_film".into(),
+            paper: "test_paper".into(),
+            base: Some(0.0),
+            ..Film::default()
+        };
+        st.develop.edit.negative.enabled = false;
+        show_edit(&st, &st.develop.edit, &app, None);
+    }
+    assert!(!app.get_negative_enabled());
+
+    // 1. Paper -> None: auto-enables Negative (ColorNegative) and sets flag.
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert_eq!(app.get_film_paper_name(), crate::tr!("None"));
+    assert!(app.get_film_known());
+    assert!(app.get_negative_enabled());
+    assert_eq!(app.get_negative_film_type(), "color-negative");
+    assert!(state.borrow().develop.negative_for_paperless);
+    assert_eq!(state.borrow().develop.edit.film.base, None);
+    // Negative Base dropper is ignored while paperless.
+    app.invoke_pick_started("Negative".into());
+    assert!(app.get_picking().is_empty());
+    // Mask droppers keep Film on while paperless; global White & Defringe turn it off.
+    assert!(crate::panel::viewport::dropper_before_film(
+        "Defringe", false, true
+    ));
+    assert!(crate::panel::viewport::dropper_before_film(
+        "White", false, true
+    ));
+    assert!(!crate::panel::viewport::dropper_before_film(
+        "White", true, true
+    ));
+    assert!(!crate::panel::viewport::dropper_before_film(
+        "Range", true, true
+    ));
+
+    // 2. Film off -> Film on (Option 1A): Film off disables Negative but keeps flag;
+    //    Film on restores Negative.
+    app.set_film_enabled(false);
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+    assert!(state.borrow().develop.negative_for_paperless);
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    assert!(state.borrow().develop.negative_for_paperless);
+
+    // 3. Switching to a slide resets paper away from "none" and turns Negative off.
+    app.set_film_negative("test_slide".into());
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+    assert!(!state.borrow().develop.negative_for_paperless);
+    assert_ne!(state.borrow().develop.edit.film.paper, Film::NO_PAPER);
+
+    // 4. Back to test_film + Paper: None, then None -> real paper turns Negative off.
+    app.set_film_negative("test_film".into());
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    assert!(state.borrow().develop.negative_for_paperless);
+    app.set_film_paper("test_paper".into());
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+    assert!(!state.borrow().develop.negative_for_paperless);
+
+    // 5. Real-scan safety: if Negative was already on before Paper -> None,
+    //    switching back to real paper leaves Negative on; and an active
+    //    Negative dropper is put down when entering Paper: None.
+    app.set_negative_enabled(true);
+    app.invoke_develop_changed();
+    assert!(!state.borrow().develop.negative_for_paperless);
+    app.set_picking("Negative".into());
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_picking().is_empty());
+    assert!(app.get_negative_enabled());
+    assert!(!state.borrow().develop.negative_for_paperless);
+    // On a paperless negative (`Source::Scene(Baseline::ZERO)` with
+    // `before_film`), `draws_the_edits_film` matches the stock, and
+    // `auto_white_grid(..., true)` reads `before_film` while `false`
+    // (Auto Light) falls through to the post-inversion positive.
+    {
+        let mut st = state.borrow_mut();
+        let img = greycard_core::image::WorkingImage::new(8, 8);
+        let stage = film::stage_with(&pack, &st.develop.edit.film, 0.0).unwrap();
+        let before = greycard_render::finish::BeforeFilm::of(
+            &img,
+            greycard_render::finish::Source::SCENE,
+            stage.stock(),
+        );
+        st.develop.drawn_kind =
+            greycard_render::finish::Source::Scene(greycard_render::finish::Baseline::ZERO);
+        st.develop.drawn_guide =
+            std::sync::Arc::new(greycard_render::finish::Guide::NONE.with_before_film(before));
+        assert!(film::with_read(Some(Some(pack.clone())), || {
+            crate::panel::viewport::draws_the_edits_film(&st, &st.develop.edit)
+        }));
+        assert!(crate::panel::viewport::auto_white_grid(&st, true).is_some());
+        assert!(crate::panel::viewport::auto_white_grid(&st, false).is_none());
+    }
+    app.set_film_paper("test_paper".into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+}
+
+/// Picking `Paper: None` (which auto-toggles `NEGATIVE`) and then
+/// immediately toggling `NEGATIVE` off or picking a real paper within
+/// the 0.8 s save rest keeps the `Paper: None` step in history so Undo
+/// returns to it instead of skipping over it.
+#[test]
+fn rapid_paperless_then_negative_or_paper_change_keeps_undo_step() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let pack = film::made_pack();
+    offer(&app, pack);
+
+    // Record starting state: printed film, Negative off.
+    {
+        let mut st = state.borrow_mut();
+        let mut start = st.develop.edit.clone();
+        start.film = Film {
+            enabled: true,
+            negative: "test_film".into(),
+            paper: "test_paper".into(),
+            base: Some(0.0),
+            ..Film::default()
+        };
+        start.negative.enabled = false;
+        st.line_mut(0).unwrap().record(start.clone());
+        st.develop.edit = start.clone();
+        show_edit(&st, &start, &app, None);
+    }
+
+    // 1. Paper -> None, then immediately Negative off within the save rest.
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    app.set_negative_enabled(false);
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+
+    // Undo must land on Paper: None + Negative: on (not skip to test_paper).
+    app.invoke_undo();
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.film.paper, Film::NO_PAPER);
+        assert!(st.develop.edit.negative.enabled);
+    }
+
+    // 2. From Paper: None + Negative: on, pick Paper: test_paper, then
+    //    immediately Paper: None, then immediately Paper: test_paper.
+    app.set_film_paper("test_paper".into());
+    app.invoke_develop_changed();
+    app.set_film_paper(Film::NO_PAPER.into());
+    app.invoke_develop_changed();
+    assert!(app.get_negative_enabled());
+    app.set_film_paper("test_paper".into());
+    app.invoke_develop_changed();
+    assert!(!app.get_negative_enabled());
+
+    // Undo must land on Paper: None + Negative: on.
+    app.invoke_undo();
+    {
+        let st = state.borrow();
+        assert_eq!(st.develop.edit.film.paper, Film::NO_PAPER);
+        assert!(st.develop.edit.negative.enabled);
+    }
+}

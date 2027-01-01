@@ -1865,6 +1865,7 @@ mod film_raster_tests {
                 picture: None,
                 monochrome: false,
                 range_shift: None,
+                picture_cells: None,
                 eight_bit: false,
                 own_curve: None,
                 stepped_down: false,

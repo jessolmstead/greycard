@@ -268,6 +268,7 @@ fn an_older_sidecars_switches_print_as_they_did() {
         let stage = stage_with(&pack, f, 0.5).unwrap();
         match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
             Applied::Printed(out, _) => (out, stage),
+            Applied::Negative(..) => panic!("unexpected negative"),
             Applied::GaveWay => panic!("gave way unasked"),
         }
     };
@@ -344,6 +345,7 @@ fn a_split_grain_reaches_the_print() {
         let stage = stage_with(&pack, f, 0.0).unwrap();
         match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
             Applied::Printed(out, _) => out.data,
+            Applied::Negative(..) => panic!("unexpected negative"),
             Applied::GaveWay => panic!("nothing asked it to"),
         }
     };
@@ -554,6 +556,7 @@ fn the_filter_prints_as_greycard_film_renders_it() {
     let img = frame(40, 30);
     let print = |s: &FilmStage| match apply_with(&pack, img.clone(), s, &|| false).unwrap() {
         Applied::Printed(out, _) => out,
+        Applied::Negative(..) => panic!("unexpected negative"),
         Applied::GaveWay => panic!("gave way unasked"),
     };
     let out = print(&stage);
@@ -980,6 +983,7 @@ fn a_reduced_print_is_the_whole_seen_small_at_every_format() {
         .unwrap()
         {
             Applied::Printed(out, _) => out,
+            Applied::Negative(..) => panic!("unexpected negative"),
             Applied::GaveWay => panic!("gave way unasked"),
         };
     for factor in [2usize, 4] {
@@ -1504,6 +1508,7 @@ fn a_print_stops_part_way_when_asked() {
     let img = frame(300, 450);
     let whole = match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
         Applied::Printed(p, _) => p,
+        Applied::Negative(..) => panic!("unexpected negative"),
         Applied::GaveWay => panic!("gave way unasked"),
     };
     // Yes from the third ask on: the first is before it starts.
@@ -2418,6 +2423,7 @@ fn an_edit_without_a_format_prints_at_35_mm_on_a_large_picture() {
         let stage = stage_with(&pack, f, 0.0).unwrap();
         match apply_with(&pack, img.clone(), &stage, &|| false).unwrap() {
             Applied::Printed(out, _) => (out.data, stage),
+            Applied::Negative(..) => panic!("unexpected negative"),
             Applied::GaveWay => panic!("gave way unasked"),
         }
     };
@@ -2445,4 +2451,81 @@ fn an_edit_without_a_format_prints_at_35_mm_on_a_large_picture() {
     larger.format = FilmFormat::SixSix;
     assert!(print(&larger).0 != out, "another format is another print");
     assert!(!edit.to_json().contains("\"format\""));
+}
+
+/// A paperless negative (`paper == "none"`) outputs linear Rec.2020
+/// transmittance and its stock's exact D_min base without running a
+/// paper print or GreyMatch; feeding that transmittance into
+/// `greycard_core::develop::negative` with the returned D_min base
+/// recovers a monotonic positive grey ramp.
+#[test]
+fn paperless_negative_round_trips_through_negative_inversion() {
+    let pack = Arc::new(greycard_film::testing::synthetic_pack_for_frames());
+    let mut f = greycard_edit::Film {
+        enabled: true,
+        negative: "test_film".into(),
+        paper: greycard_edit::Film::NO_PAPER.into(),
+        halation: false,
+        grain: false,
+        ..greycard_edit::Film::default()
+    };
+    let stage = stage_with_exposure(&pack, &f, 0.0, 1.5).unwrap();
+    assert!(stage.paperless);
+    assert!(!stage.scan);
+    // Light Exposure (1.5) is NOT consumed by a paperless negative;
+    // Film Exposure IS.
+    assert_eq!(stage.scene_stops, 0.0);
+    assert_eq!(stage.print_stops, 0.0);
+    f.exposure = 0.75;
+    let shifted = stage_with_exposure(&pack, &f, 0.0, 1.5).unwrap();
+    assert_eq!(shifted.scene_stops, 0.75);
+
+    // Build a horizontal neutral grey ramp from -3 to +3 stops around 0.18.
+    let (w, h) = (64, 16);
+    let mut img = WorkingImage::new(w, h);
+    for y in 0..h {
+        for x in 0..w {
+            let stops = -3.0 + 6.0 * (x as f32 / (w - 1) as f32);
+            let v = 0.18 * 2f32.powf(stops);
+            let i = (y * w + x) * 3;
+            img.data[i] = v;
+            img.data[i + 1] = v;
+            img.data[i + 2] = v;
+        }
+    }
+    let Applied::Negative(mut neg, dmin) = apply_with(&pack, img, &stage, &|| false).unwrap()
+    else {
+        panic!("expected Applied::Negative");
+    };
+    let swatch = film_base_for(&pack, "test_film").expect("film base");
+    for c in 0..3 {
+        assert!(
+            (swatch[c] - dmin[c]).abs() < 1e-4,
+            "swatch={swatch:?} dmin={dmin:?}"
+        );
+    }
+    // Transmittance decreases with scene exposure.
+    let mid_y = h / 2;
+    let left = neg.data[(mid_y * w + 2) * 3 + 1];
+    let right = neg.data[(mid_y * w + (w - 3)) * 3 + 1];
+    assert!(left > right && right > 0.0 && left <= 1.0, "{left} {right}");
+
+    // Invert using greycard's Negative stage with the exact D_min base
+    // and auto black/white points (the edit default).
+    let opts = greycard_core::develop::negative::NegativeOptions {
+        base: dmin,
+        auto_black_white: true,
+        ..Default::default()
+    };
+    greycard_core::develop::negative::negative(&mut neg, &opts);
+    // Inverted positive increases monotonically across the ramp.
+    let mut prev = -1.0f32;
+    for x in (4..w - 4).step_by(4) {
+        let g = neg.data[(mid_y * w + x) * 3 + 1];
+        assert!(g.is_finite() && g >= prev - 1e-4, "x={x} prev={prev} g={g}");
+        prev = g;
+    }
+    let pos_left = neg.data[(mid_y * w + 4) * 3 + 1];
+    let pos_right = neg.data[(mid_y * w + (w - 5)) * 3 + 1];
+    assert!(pos_right > pos_left + 0.1, "{pos_left} -> {pos_right}");
 }

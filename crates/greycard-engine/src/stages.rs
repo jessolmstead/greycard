@@ -1677,7 +1677,11 @@ pub fn stages(
     // points, and the stage all read the same picture at the same
     // positions, with no mapping back through distortion. The
     // panel's white balance follows it, on the positive.
-    negative_stage(edit, facts, &mut s);
+    // For a paperless simulated negative (`film.is_paperless()`), the
+    // Negative stage runs after `Stage::Film` instead.
+    if !edit.film.is_paperless() {
+        negative_stage(edit, facts, false, &mut s);
+    }
     if converts {
         white_stage(edit, facts, &settings, &mut s);
     }
@@ -1848,15 +1852,21 @@ pub fn stages(
     // The masks' light and the vignette's before it: what stands for
     // light goes on before the tonemapper, and here that is the film.
     if let Some(stage) = film {
-        s.op_if(edit.film_light().map(|light| {
-            Stage::FilmLight(FilmLightStage {
-                light,
-                scene_stops: stage.scene_stops,
-                camera: facts.camera(),
-                reduced_by: stage.reduced_by,
-            })
-        }));
+        let paperless = stage.paperless;
+        if !paperless {
+            s.op_if(edit.film_light().map(|light| {
+                Stage::FilmLight(FilmLightStage {
+                    light,
+                    scene_stops: stage.scene_stops,
+                    camera: facts.camera(),
+                    reduced_by: stage.reduced_by,
+                })
+            }));
+        }
         s.op(Stage::Film(stage));
+        if paperless {
+            negative_stage(edit, facts, true, &mut s);
+        }
     }
     s.op(Stage::Finish(match purpose {
         Purpose::Viewport | Purpose::Held(_) => Finish::Shader,
@@ -1921,7 +1931,12 @@ fn film(edit: &Edit, facts: &Facts, s: &mut Steps) -> Option<crate::film::FilmSt
         s.skip("the film", Skip::Unavailable("a picture rendered already"));
         return None;
     }
-    match crate::film::stage(&edit.film, effects_stops(edit, facts))? {
+    let baseline = edit.look_baseline(
+        &facts.identity.make,
+        &facts.identity.model,
+        facts.headroom(),
+    );
+    match crate::film::stage_with_light(&edit.film, baseline, edit.light.effective().exposure)? {
         Ok(stage) => Some(stage),
         Err(why) => {
             tracing::info!("film: {why}");
@@ -1961,10 +1976,7 @@ fn effects_stops(edit: &Edit, facts: &Facts) -> f32 {
 /// gamma, and a base sampled at one white balance would be stale at
 /// another.
 fn converting(edit: &Edit, facts: &Facts) -> bool {
-    let neg = edit.negative.effective();
-    !neg.is_off()
-        && !matches!(neg.film_type.known(), greycard_edit::NegativeKind::Slide)
-        && !matches!(facts.input, InputKind::Picture { bits, .. } if bits <= 8)
+    edit.converts_scan() && !matches!(facts.input, InputKind::Picture { bits, .. } if bits <= 8)
 }
 
 /// The Negative stage, when the edit asks for one. Off is no stage,
@@ -1974,7 +1986,12 @@ fn converting(edit: &Edit, facts: &Facts) -> bool {
 /// than converting badly. The stage runs for every other purpose,
 /// including the models': the masks are drawn on the picture the
 /// user sees, which is the positive.
-fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
+///
+/// When `from_film` is true (paperless negative simulation after
+/// `Stage::Film`) and `base_source` is Fallback, `base` is set to
+/// `[0.0; 3]` so the walk substitutes the stock's exact D_min
+/// transmittance returned by `Stage::Film`.
+fn negative_stage(edit: &Edit, facts: &Facts, from_film: bool, s: &mut Steps) {
     let neg = edit.negative.effective();
     if neg.is_off() {
         return;
@@ -2000,6 +2017,15 @@ fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
     let (fw, fh) = facts.full();
     let measure = crate::shown::Shown::of(&edit.geometry, fw as f32, fh as f32, facts.camera())
         .map(|shown| shown.corners());
+    let base = if from_film
+        && matches!(
+            neg.base_source.known(),
+            greycard_edit::negative::BaseSource::Fallback
+        ) {
+        [0.0; 3]
+    } else {
+        neg.effective_base()
+    };
     s.op(Stage::Negative(NegativeOptions {
         film_type: match neg.film_type.known() {
             greycard_edit::NegativeKind::BlackWhiteNegative => {
@@ -2007,7 +2033,7 @@ fn negative_stage(edit: &Edit, facts: &Facts, s: &mut Steps) {
             }
             _ => negative::NegativeKind::ColorNegative,
         },
-        base: neg.effective_base(),
+        base,
         exposure: neg.exposure,
         balance: neg.balance,
         black: neg.black,
@@ -5100,5 +5126,147 @@ mod tests {
         look.data[0][0] += 1.0;
         other.look = Some(Arc::new(look));
         assert!(prepare(a) != prepare(Arc::new(other)));
+    }
+
+    /// Paperless negative stage ordering and invariants:
+    /// 1. Real scan (film off, negative on): Negative + White before Keep::Base.
+    /// 2. Printed film (film on, real paper): Keep::Developed -> [FilmLight] -> Film -> Finish.
+    /// 3. Paperless + Negative on: no early Negative/White, no FilmLight,
+    ///    Keep::Developed -> Film(paperless) -> Negative(base=[0,0,0] for Fallback) -> Finish,
+    ///    and LIGHT Exposure is not consumed by Film.
+    /// 4. Paperless + Negative off: Keep::Developed -> Film(paperless) -> Finish.
+    #[test]
+    fn paperless_negative_stage_order_and_invariants() {
+        crate::film::use_made_pack();
+        let mut base = Edit::default();
+        base.light.exposure = 1.25;
+        base.vignette.enabled = true;
+        base.vignette.amount = -0.5;
+        base.adjustments.push(greycard_edit::Adjustment {
+            id: 1,
+            mask: greycard_edit::Mask {
+                components: vec![Default::default()],
+                ..Default::default()
+            },
+            look: greycard_edit::Look {
+                light: greycard_edit::Light {
+                    exposure: -1.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+
+        // 1. Real scan: early Negative before Keep::Developed, no Film.
+        let mut scan = base.clone();
+        scan.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        let scan_steps = stages(&scan, &Purpose::Viewport, &raw(0), None).steps;
+        let neg_at = scan_steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Negative(_))))
+            .expect("real scan has Negative");
+        let dev_at = scan_steps
+            .iter()
+            .position(|s| matches!(s, Step::Keep(Keep::Developed)))
+            .unwrap();
+        assert!(neg_at < dev_at, "real scan converts before Keep::Developed");
+        assert!(scan.converts_scan());
+
+        // 2. Printed film: FilmLight + Film after Keep::Developed.
+        let mut printed = base.clone();
+        printed.film.enabled = true;
+        printed.film.negative = "test_film".into();
+        printed.film.paper = "test_paper".into();
+        let printed_steps = stages(&printed, &Purpose::Viewport, &raw(0), None).steps;
+        assert!(
+            printed_steps
+                .iter()
+                .any(|s| matches!(s, Step::Op(Stage::FilmLight(_))))
+        );
+
+        // 3. Paperless + Negative on: Keep::Developed -> Film -> Negative -> Finish, no FilmLight, no White.
+        let mut paperless = printed.clone();
+        paperless.film.paper = greycard_edit::Film::NO_PAPER.into();
+        paperless.negative =
+            greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        let p_steps = stages(&paperless, &Purpose::Viewport, &raw(0), None).steps;
+        assert!(
+            !p_steps
+                .iter()
+                .any(|s| matches!(s, Step::Op(Stage::FilmLight(_))))
+        );
+        assert!(
+            !p_steps
+                .iter()
+                .any(|s| matches!(s, Step::Op(Stage::White { .. })))
+        );
+        let p_dev = p_steps
+            .iter()
+            .position(|s| matches!(s, Step::Keep(Keep::Developed)))
+            .unwrap();
+        let p_film = p_steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Film(_))))
+            .expect("paperless has Film");
+        let p_neg = p_steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Negative(_))))
+            .expect("paperless has Negative");
+        assert_eq!(p_film, p_dev + 1);
+        assert_eq!(p_neg, p_film + 1);
+        assert!(matches!(p_steps[p_neg + 1], Step::Op(Stage::Finish(_))));
+        let Step::Op(Stage::Film(fs)) = &p_steps[p_film] else {
+            unreachable!()
+        };
+        assert!(fs.paperless);
+        // LIGHT Exposure (+1.25) must NOT be in fs.scene_stops.
+        let expected_baseline = paperless.look_baseline(
+            &raw(0).identity.make,
+            &raw(0).identity.model,
+            raw(0).headroom(),
+        );
+        assert_eq!(fs.scene_stops, expected_baseline);
+        let Step::Op(Stage::Negative(no)) = &p_steps[p_neg] else {
+            unreachable!()
+        };
+        assert_eq!(no.base, [0.0; 3], "Fallback base delegates to film D_min");
+
+        // Manual base is preserved rather than replaced by [0.0; 3].
+        let mut manual = paperless.clone();
+        manual.negative.base = [0.7, 0.4, 0.25];
+        manual.negative.base_source = greycard_edit::negative::BaseSource::Manual;
+        let m_steps = stages(&manual, &Purpose::Viewport, &raw(0), None).steps;
+        let Step::Op(Stage::Negative(m_no)) = m_steps
+            .iter()
+            .find(|s| matches!(s, Step::Op(Stage::Negative(_))))
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(m_no.base, [0.7, 0.4, 0.25]);
+
+        // 4. Paperless + Negative off: Keep::Developed -> Film -> Finish.
+        let mut raw_neg = paperless.clone();
+        raw_neg.negative.enabled = false;
+        let r_steps = stages(&raw_neg, &Purpose::Viewport, &raw(0), None).steps;
+        let r_film = r_steps
+            .iter()
+            .position(|s| matches!(s, Step::Op(Stage::Film(_))))
+            .unwrap();
+        assert!(
+            !r_steps
+                .iter()
+                .any(|s| matches!(s, Step::Op(Stage::Negative(_))))
+        );
+        assert!(matches!(r_steps[r_film + 1], Step::Op(Stage::Finish(_))));
+
+        // ModelsSee omits both Film and Negative for paperless edits.
+        let m_see = stages(&paperless, &Purpose::ModelsSee, &raw(0), None).steps;
+        assert!(
+            !m_see
+                .iter()
+                .any(|s| matches!(s, Step::Op(Stage::Film(_) | Stage::Negative(_))))
+        );
     }
 }

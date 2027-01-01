@@ -662,6 +662,14 @@ impl Edit {
             .any(|c| matches!(c.shape, crate::mask::Shape::Linear { .. }))
     }
 
+    /// Whether the Negative section converts a real scanned negative
+    /// (early, right after Lens, before White balance and Detail): on
+    /// and converting, and not fed by a paperless simulated negative
+    /// (which converts after `Stage::Film` instead).
+    pub fn converts_scan(&self) -> bool {
+        self.negative.converts() && !self.film.is_paperless()
+    }
+
     /// Whether the range masks read a picture of their own, the one
     /// from before the Detail section: some mask has a Luminance or
     /// Color shape and the section does something. Switched off or on,
@@ -669,11 +677,13 @@ impl Edit {
     /// Otherwise they read the developed picture, which with the
     /// section doing nothing differs from it by the capture sharpen
     /// alone. A film's print is not that picture: over one they read
-    /// the scene from before it, the same with the film on as off.
+    /// the scene from before it, the same with the film on as off. A
+    /// paperless negative enters the finish as a scene, like a real
+    /// scan, so it does not force a pre-detail sample on its own.
     pub fn samples_before_detail(&self) -> bool {
         (self.detail.options().is_some()
             || self.detail.dehaze_options().is_some()
-            || self.film.acts())
+            || (self.film.acts() && !self.film.is_paperless()))
             && self
                 .adjustments
                 .iter()

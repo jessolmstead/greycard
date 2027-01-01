@@ -1020,7 +1020,9 @@ BALANCE** acts on the positive too.
   shows the base it read, and that it was sampled. Press Escape to put
   the dropper down. Until you sample, a typical orange base stands in
   on color film, none on black and white, and the section says the
-  color (or the tones) is approximate.
+  color (or the tones) is approximate. When **FILM** is set to **Paper:
+  None**, the base comes directly from the simulated film stock
+  (**Base: from film**) and the dropper is dimmed.
 - **Base red**, **Base green**, and **Base blue**: the base by hand.
   Moving one makes it a manual base.
 - **Exposure**: brightens or darkens the positive, −2 to +2 stops.
@@ -1070,9 +1072,17 @@ Turn on the switch at the title, then choose:
   Ektachrome, and Kodachrome in several speeds, with Astia, Sensia, and
   Agfachrome; BLACK AND WHITE has Double-X, Tri-X, T-MAX, HP5 Plus, FP4
   Plus, Delta 3200, and Acros.
-- **Paper**, what a negative is printed on: PAPER, PRINT FILM, and
-  BLACK AND WHITE. A slide has no paper, so with one chosen the menu is
-  dimmed and keeps your choice for the next negative.
+- **Paper**, what a negative is printed on: **None**, or PAPER, PRINT
+  FILM, and BLACK AND WHITE. Choosing **None** on a negative develops
+  the film without a paper print and turns on **NEGATIVE** with the
+  stock's own film base, so the simulated negative goes through the same
+  inversion and Develop controls (**Light**, **Color**, **Curves**,
+  **Look**, and **Display curve**) as a scanned negative; **FILM**'s
+  **Exposure** then shifts the exposure hitting the film stock, while
+  **LIGHT**'s **Exposure** acts after inversion. Picking a paper again
+  turns **NEGATIVE** back off if **None** turned it on. A slide has no
+  paper, so with one chosen the menu is dimmed and keeps your choice for
+  the next negative.
 - **Filter**, a yellow, orange, red, green, or blue filter in front of
   the lens. It changes how the film sees the scene, so a red one darkens
   a blue sky on black and white film, and a neutral grey keeps its

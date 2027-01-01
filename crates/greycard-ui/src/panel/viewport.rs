@@ -919,10 +919,15 @@ thread_local! {
 /// The whole developed picture, small, in the working space at the
 /// white it was developed at, and how many points across: what the
 /// Auto white balance and the Light section's Auto read. Under a film
-/// it is the scene printed ([`finish::BeforeFilm`]): the white acts on
-/// that, and a print's colors are the film's.
-fn auto_white_grid(st: &State) -> Option<(Vec<[f32; 3]>, usize)> {
-    if matches!(drawn_kind(st), finish::Source::Film(_)) {
+/// print it is the scene printed ([`finish::BeforeFilm`]): the white
+/// acts on that, and a print's colors are the film's. On a paperless
+/// negative (`Source::Scene` with `before_film` set), Auto white
+/// balance still reads `before_film` (`use_before_film = true`), while
+/// Auto Light reads the post-inversion positive (`use_before_film = false`).
+pub(crate) fn auto_white_grid(st: &State, use_before_film: bool) -> Option<(Vec<[f32; 3]>, usize)> {
+    let read_before = matches!(drawn_kind(st), finish::Source::Film(_))
+        || (use_before_film && st.develop.drawn_guide.before_film.is_some());
+    if read_before {
         let before = st.develop.drawn_guide.before_film.as_ref()?;
         let (grid, across) = before.grid();
         return Some((grid.to_vec(), across));
@@ -960,7 +965,7 @@ pub(crate) fn auto_white(mut st: crate::shared::HeldMut<'_>, app: &App) {
         let as_shot = resolve_white_balance(frame, &profile, WhitePoint::AsShot)
             .map_err(|e| NeutralMiss::Unresolved(e.to_string()))?
             .coefficients_f32();
-        let (grid, width) = auto_white_grid(&st).ok_or(NeutralMiss::Waiting)?;
+        let (grid, width) = auto_white_grid(&st, true).ok_or(NeutralMiss::Waiting)?;
         Ok(greycard_core::color::auto_neutral(
             &grid,
             width,
@@ -1004,7 +1009,7 @@ fn auto_picture(
         (Some(b), Some(f)) => (b, f),
         _ => return Err(NeutralMiss::NoWhite),
     };
-    let (grid, width) = auto_white_grid(st).ok_or(NeutralMiss::Waiting)?;
+    let (grid, width) = auto_white_grid(st, true).ok_or(NeutralMiss::Waiting)?;
     let grid: Vec<[f32; 3]> = grid
         .iter()
         .map(|px| greycard_core::color::apply3(&back, *px))
@@ -1051,7 +1056,7 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
     }
     let set = match drawn_kind(st) {
         kind @ finish::Source::Scene(_) => {
-            let Some((grid, _)) = auto_white_grid(st) else {
+            let Some((grid, _)) = auto_white_grid(st, false) else {
                 tracing::info!("auto light: the picture could not be read");
                 return;
             };
@@ -1106,11 +1111,16 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) {
 /// as it asks for none, so what Auto reads of it is what its sliders
 /// act on; logged where it is not: a film just switched, or changed,
 /// whose develop has not landed, or the Original's scene under it.
-fn draws_the_edits_film(st: &State, edit: &greycard_edit::Edit) -> bool {
+pub(crate) fn draws_the_edits_film(st: &State, edit: &greycard_edit::Edit) -> bool {
     let drawn = match drawn_kind(st) {
         // No Auto either way, which the caller says.
         finish::Source::Display => return true,
-        finish::Source::Scene(_) => None,
+        finish::Source::Scene(_) => st
+            .develop
+            .drawn_guide
+            .before_film
+            .as_ref()
+            .map(|b| b.stock()),
         finish::Source::Film(_) => match &st.develop.drawn_guide.before_film {
             Some(before) => Some(before.stock()),
             None => return true,
@@ -1305,18 +1315,31 @@ pub(crate) enum Picking {
 /// the picture is developed with Film off while it is out
 /// (`edit_to_develop`): Neutral, the picture's own and a mask's, whose
 /// white goes on before the film too, a Color mask's, which reads its
-/// hue there, and the defringe's.
-pub(crate) fn dropper_before_film(kind: &str) -> bool {
-    matches!(kind, "Defringe" | "White" | "Range")
+/// hue there, and the defringe's. On a paperless negative, masks act
+/// after Negative inversion in scene space, so mask Neutral and Color
+/// mask droppers keep Film on.
+pub(crate) fn dropper_before_film(kind: &str, masked: bool, paperless: bool) -> bool {
+    if paperless {
+        kind == "Defringe" || (kind == "White" && !masked)
+    } else {
+        matches!(kind, "Defringe" | "White" | "Range")
+    }
+}
+
+fn dropper_turns_film_off(st: &State, kind: &str) -> bool {
+    st.develop.edit.film.enabled
+        && dropper_before_film(
+            kind,
+            st.develop.target.is_some(),
+            crate::panel::film::is_paperless(&st.develop.edit.film),
+        )
 }
 
 /// Whether the dropper `kind` samples a develop of its own, not the
 /// picture the edit asks for: the defringe's and the negative's always,
 /// Neutral and a Color mask's with Film on.
 fn dropper_develops(st: &State, kind: &str) -> bool {
-    kind == "Defringe"
-        || kind == "Negative"
-        || (st.develop.edit.film.enabled && dropper_before_film(kind))
+    kind == "Defringe" || kind == "Negative" || dropper_turns_film_off(st, kind)
 }
 
 /// The dropper in hand put down, with its hint; whether a develop is
@@ -1432,7 +1455,7 @@ pub(crate) fn waiting_said(kind: &str) -> String {
 /// The hint the status line shows for a dropper in hand, which says so
 /// when it has the edit's Film off.
 pub(crate) fn picking_hint(st: &State, kind: &str) -> String {
-    let film_off = st.develop.edit.film.enabled && dropper_before_film(kind);
+    let film_off = dropper_turns_film_off(st, kind);
     match kind {
         "White" if film_off => {
             tr!("Film is off while picking; click something neutral; Esc to finish")
@@ -3041,6 +3064,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // The white's dropper does not apply to a monochrome
             // frame: nothing is put down or taken up.
             if kind == "White" && crate::panel::color::white_refused(&state.borrow(), &app) {
+                return;
+            }
+            // A paperless simulated negative has no physical film
+            // border to sample: its base comes from the stock's D_min.
+            if kind == "Negative"
+                && crate::panel::film::is_paperless(&state.borrow().develop.edit.film)
+            {
                 return;
             }
             let same = app.get_picking() == kind;

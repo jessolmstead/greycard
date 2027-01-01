@@ -568,6 +568,7 @@ mod tests {
             scene_stops: 0.0,
             print_stops: 0.0,
             scan: false,
+            paperless: false,
             filter: Default::default(),
             format: greycard_edit::FilmFormat::default(),
             halation: 1.0,

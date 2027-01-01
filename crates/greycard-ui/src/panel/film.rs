@@ -96,6 +96,37 @@ fn pack_here() -> Option<Arc<Pack>> {
     PACK.with(|p| p.borrow().clone())
 }
 
+/// Whether `negative` is a slide stock in the loaded pack.
+pub(crate) fn is_slide(negative: &str) -> bool {
+    pack_here().is_some_and(|p| film::scans(&p, negative))
+}
+
+/// Whether `film` is a paperless negative (enabled, `paper == "none"`,
+/// and not a slide stock).
+pub(crate) fn is_paperless(film: &Film) -> bool {
+    film.is_paperless() && !is_slide(&film.negative)
+}
+
+/// The Negative section's film type matching `negative` in the loaded
+/// pack: Black and white negative for B&W stocks, Color negative
+/// otherwise.
+pub(crate) fn stock_negative_kind(negative: &str) -> greycard_edit::NegativeKind {
+    let bw = pack_here()
+        .and_then(|p| p.profile(negative).map(|pr| pr.is_bw()))
+        .unwrap_or(false);
+    if bw {
+        greycard_edit::NegativeKind::BlackWhiteNegative
+    } else {
+        greycard_edit::NegativeKind::ColorNegative
+    }
+}
+
+/// Linear Rec.2020 transmittance of `negative`'s unexposed film base
+/// (D_min + orange mask), for the Negative section's swatch.
+pub(crate) fn base_transmittance(negative: &str) -> Option<[f32; 3]> {
+    pack_here().and_then(|p| film::film_base_for(&p, negative))
+}
+
 /// Offer the section from `pack`: its menus, and the open frame's
 /// stocks named.
 pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
@@ -204,13 +235,21 @@ pub(crate) fn show_stocks(app: &App, film: &Film) {
     };
     app.set_film_negative_name(film::name_of(&pack, &negative).into());
     let scanned = film::scans(&pack, &negative);
+    let paperless = !scanned && paper == Film::NO_PAPER;
     app.set_film_scanned(scanned);
     app.set_film_one_color(film::one_color(&pack, &negative, &paper));
-    app.set_film_paper_name(film::name_of(&pack, &paper).into());
-    let matched = film.base_held().is_some()
+    app.set_film_paper_name(if paperless {
+        crate::tr!("None").into()
+    } else {
+        film::name_of(&pack, &paper).into()
+    });
+    let matched = paperless
+        || film.base_held().is_some()
         || !matches!(film::base_known(&pack, &negative, &paper), Some(Err(_)));
     app.set_film_known(
-        film::offers(&pack, &negative) && (scanned || film::offers(&pack, &paper)) && matched,
+        film::offers(&pack, &negative)
+            && (scanned || paperless || film::offers(&pack, &paper))
+            && matched,
     );
 }
 
@@ -296,11 +335,15 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
     if f.negative.is_empty() {
         f.negative = film::default_negative(&pack).unwrap_or_default();
     }
-    if f.paper.is_empty() {
-        f.paper = film::default_paper(&pack, &f.negative).unwrap_or_default();
+    if f.paper.is_empty() || (f.paper == Film::NO_PAPER && film::scans(&pack, &f.negative)) {
+        f.paper = film::default_paper(&pack, &f.negative)
+            .unwrap_or_else(|| film::DEFAULT_PAPER.to_string());
     }
+    let paperless = !film::scans(&pack, &f.negative) && f.paper == Film::NO_PAPER;
     let moved = f.negative != base.negative || f.paper != base.paper;
-    if !f.negative.is_empty() && !f.paper.is_empty() && (moved || f.base.is_none()) {
+    if paperless {
+        f.base = None;
+    } else if !f.negative.is_empty() && !f.paper.is_empty() && (moved || f.base.is_none()) {
         f.base = match film::base_known(&pack, &f.negative, &f.paper) {
             Some(Ok(b)) => Some(b),
             Some(Err(_)) => None,

@@ -1342,6 +1342,7 @@ export component FilmSection inherits Section {
             enabled: root.film-enabled && !root.film-scanned;
             text: root.film-paper-name;
             current: root.film-paper;
+            first: [{ key: "none", label: @tr("None"), head: false }];
             options: root.film-papers;
             selected(id) => {
                 root.film-paper = id;
@@ -1565,6 +1566,7 @@ export component NegativeSection inherits Section {
     in-out property <float> negative-black;
     in-out property <float> negative-white;
     in-out property <bool> negative-auto-black-white;
+    in property <bool> film-paperless: false;
     in-out property <string> picking;
     callback pick-started(string);
     callback develop-changed();
@@ -1603,8 +1605,10 @@ export component NegativeSection inherits Section {
             border-color: Theme.border;
         }
         Text {
+            // Negative: film base comes from the simulated stock's D_min
             text: root.negative-base-source == "sampled" ? @tr("Base: sampled")
                 : root.negative-base-source == "manual" ? @tr("Base: manual")
+                : root.film-paperless ? @tr("Base: from film")
                 : @tr("Base: fallback");
             color: Theme.text;
             font-size: Theme.font-sm;
@@ -1612,13 +1616,13 @@ export component NegativeSection inherits Section {
             wrap: word-wrap;
         }
     }
-    if root.negative-enabled && root.negative-base-source == "fallback" && root.negative-film-type == "color-negative": Text {
+    if root.negative-enabled && !root.film-paperless && root.negative-base-source == "fallback" && root.negative-film-type == "color-negative": Text {
         text: @tr("Film base not sampled, so color is approximate.");
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
         wrap: word-wrap;
     }
-    if root.negative-enabled && root.negative-base-source == "fallback" && root.negative-film-type == "black-white-negative": Text {
+    if root.negative-enabled && !root.film-paperless && root.negative-base-source == "fallback" && root.negative-film-type == "black-white-negative": Text {
         text: @tr("Film base not sampled, so tones are approximate.");
         color: Theme.text-secondary;
         font-size: Theme.font-sm;
@@ -1633,7 +1637,7 @@ export component NegativeSection inherits Section {
         sample-button := PanelButton {
             text: @tr("Sample film base");
             icon: @image-url("../icons/pipette.svg");
-            enabled: root.negative-enabled && root.negative-film-type != "slide";
+            enabled: root.negative-enabled && root.negative-film-type != "slide" && !root.film-paperless;
             primary: root.picking == "Negative";
             clicked => { root.pick-started("Negative"); }
         }

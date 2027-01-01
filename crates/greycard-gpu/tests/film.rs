@@ -198,6 +198,11 @@ fn the_gpu_film_meets_the_reference_on_the_made_pack() {
                 ..Params::new()
             },
         ),
+        (
+            "paperless negative scan",
+            "test_film",
+            Params::negative_scan(),
+        ),
         ("upstream's, sRGB encoded", "test_film", Params::upstream()),
         (
             "17 points",

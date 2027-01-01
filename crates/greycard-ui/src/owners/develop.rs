@@ -134,6 +134,12 @@ pub(crate) struct Develop {
     /// One of them was answered: the film is to be printed again
     /// (`edit::film_light_when_due`).
     pub(crate) film_mask_landed: bool,
+    /// Whether `NEGATIVE` was auto-enabled by picking `Paper: None` on
+    /// a negative stock (transient session state, never written to the
+    /// sidecar). Turning Paper back to a real paper or turning Film off
+    /// disables `NEGATIVE` again; re-enabling Film within the session
+    /// restores it. Cleared if the user manually toggles `NEGATIVE`.
+    pub(crate) negative_for_paperless: bool,
     /// The engine's device is not trusted with a held slider's
     /// reduced picture, so none is asked for (`startup::held_in_full_said`).
     pub(crate) held_in_full: bool,

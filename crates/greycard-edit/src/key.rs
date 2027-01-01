@@ -328,7 +328,11 @@ pub const LENS_BLUR: &str = "lens-blur-1";
 ///
 /// 4: Shadows and Whites over the print act where the scene has its
 /// shadows and its middle (`FilmPrint` in `finish.rs`), 2026-12-21.
-pub const FILM: &str = "film-4";
+///
+/// 5: paperless negative film simulation (`paper == "none"`),
+/// outputting linear Rec.2020 transmittance for the Negative section,
+/// 2027-01-01.
+pub const FILM: &str = "film-5";
 /// The light a film takes from the masks and the vignette
 /// ([`crate::FilmLight`]), and what a mask over its print reads: raised
 /// for any change to either that moves a pixel. Taken in beside [`FILM`]

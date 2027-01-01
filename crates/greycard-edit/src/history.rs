@@ -136,7 +136,21 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.bw != a.bw {
         out.push(black_and_white(b, a));
     }
-    if b.negative != a.negative {
+    // When switching Paper: None <-> real paper, switching stocks while
+    // paperless, or toggling Film off/on while paperless, the panel
+    // toggles Negative (and its film type) in the same history step.
+    // Name the step after the Film change alone so the history row
+    // stays clean ("Film paper", "Film off", "Film stock").
+    let negative_for_paperless = b.film != a.film
+        && (b.film.paper == crate::Film::NO_PAPER || a.film.paper == crate::Film::NO_PAPER)
+        && b.negative != a.negative
+        && b.negative
+            == crate::Negative {
+                enabled: b.negative.enabled,
+                film_type: b.negative.film_type,
+                ..a.negative.clone()
+            };
+    if b.negative != a.negative && !negative_for_paperless {
         out.push(negative(&b.negative, &a.negative));
     }
     if b.noise != a.noise {
@@ -1687,6 +1701,22 @@ mod tests {
         let mut paper = on.clone();
         paper.film.paper = "kodak_portra_endura".into();
         assert_eq!(describe(&on, &paper, &[]), "Film paper");
+        // Picking Paper: None toggles Negative in the same step; the
+        // history row stays named after the Film change alone.
+        let mut paperless = paper.clone();
+        paperless.film.paper = crate::Film::NO_PAPER.into();
+        paperless.negative = crate::Negative::on(crate::NegativeKind::ColorNegative);
+        assert_eq!(describe(&paper, &paperless, &[]), "Film paper");
+        assert_eq!(describe(&paperless, &paper, &[]), "Film paper");
+        let mut bw_stock = paperless.clone();
+        bw_stock.film.negative = "ilford_hp5_plus".into();
+        bw_stock.negative.film_type = crate::NegativeKind::BlackWhiteNegative;
+        assert_eq!(describe(&paperless, &bw_stock, &[]), "Film stock");
+        let mut film_off = paperless.clone();
+        film_off.film.enabled = false;
+        film_off.negative.enabled = false;
+        assert_eq!(describe(&paperless, &film_off, &[]), "Film off");
+        assert_eq!(describe(&film_off, &paperless, &[]), "Film on");
         // Halation and Grain as the panel's percents, a file's switch
         // off among them as 0%.
         let mut halation = on.clone();

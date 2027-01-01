@@ -95,10 +95,12 @@ fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
 
 impl Edit {
     /// The masks' and the vignette's light a film takes before it
-    /// prints ([`FilmLight`]); none while the film does not act, or
-    /// where nothing of the kind is on.
+    /// prints ([`FilmLight`]); none while the film does not act, when
+    /// the film is a paperless negative (which enters the finish as a
+    /// scene so masks and vignette act there), or where nothing of the
+    /// kind is on.
     pub fn film_light(&self) -> Option<FilmLight> {
-        if !self.film.acts() {
+        if !self.film.acts() || self.film.is_paperless() {
             return None;
         }
         let masks: Vec<Adjustment> = self
@@ -126,6 +128,7 @@ impl Edit {
     /// mask over it reads the picture.
     pub(crate) fn film_reads_masks(&self) -> bool {
         self.film.acts()
+            && !self.film.is_paperless()
             && (self.film_light().is_some()
                 || self
                     .adjustments
@@ -283,5 +286,14 @@ mod tests {
         assert!(lit.film_reads_masks());
         lit.film.enabled = false;
         assert!(!lit.film_reads_masks());
+        // A paperless negative enters the finish as a scene: no
+        // FilmLight before it, and masks read the scene as on a scan.
+        lit.film.enabled = true;
+        lit.film.paper = crate::Film::NO_PAPER.into();
+        assert_eq!(lit.film_light(), None);
+        assert!(!lit.film_reads_masks());
+        ranged.film.paper = crate::Film::NO_PAPER.into();
+        assert!(!ranged.film_reads_masks());
+        assert!(!ranged.samples_before_detail());
     }
 }

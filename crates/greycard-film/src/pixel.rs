@@ -162,6 +162,19 @@ impl Params {
             ..Self::new()
         }
     }
+
+    /// Paperless negative scan: linear Rec.2020 transmittance of the
+    /// developed film (with its orange mask / D_min), no paper print
+    /// and no display gamut or lightness compression.
+    pub fn negative_scan() -> Self {
+        Self {
+            scan_film: true,
+            output: RgbSpace::Rec2020,
+            output_encode: false,
+            output_compress: OutputCompress::off(),
+            ..Self::new()
+        }
+    }
 }
 
 impl Default for Params {
@@ -560,6 +573,12 @@ impl Model {
     /// A scene color's output.
     pub fn render(&self, rgb: [f64; 3], path: Path) -> [f64; 3] {
         self.taps(rgb, path).rgb_out
+    }
+
+    /// Linear output transmittance of an unexposed film base (D_min +
+    /// orange mask) on `path`: zero scene light through [`Model::render`].
+    pub fn film_base_transmittance(&self, path: Path) -> [f32; 3] {
+        self.render([0.0; 3], path).map(|v| v as f32)
     }
 
     /// What [`Model::render`] reads on [`Path::Folded`], laid out for a
@@ -1658,5 +1677,48 @@ pub(crate) mod tests {
         assert!(light.log_e_print[1] < dark.log_e_print[1]);
         assert!(light.cmy_print[1] < dark.cmy_print[1]);
         assert!(light.rgb_out[1] > dark.rgb_out[1]);
+    }
+
+    #[test]
+    fn paperless_negative_scan_outputs_linear_transmittance_and_matches_exact() {
+        let pack = crate::testing::synthetic_pack_in_color();
+        let m = Model::new(&pack, "test_film", "", &Params::negative_scan()).unwrap();
+        assert!(!m.is_printed());
+        assert!(!m.encodes());
+        let base = m.film_base_transmittance(Path::Folded);
+        for c in base {
+            assert!(c.is_finite() && c > 0.0 && c <= 1.0, "base={base:?}");
+        }
+        // More scene light produces higher density and strictly lower
+        // transmittance across the ramp; Folded matches Exact in
+        // density space (-log10(t)) across the whole range.
+        let mut prev = base.map(f64::from);
+        for s in -6..=6 {
+            let x = [0.18 * 2f64.powi(s); 3];
+            let exact = m.render(x, Path::Exact);
+            let folded = m.render(x, Path::Folded);
+            for k in 0..3 {
+                assert!(
+                    folded[k].is_finite() && folded[k] > 0.0 && folded[k] <= 1.0,
+                    "s={s} k={k}: {folded:?}"
+                );
+                assert!(
+                    folded[k] <= prev[k] + 1e-6,
+                    "transmittance must decrease with exposure: s={s} k={k} prev={prev:?} folded={folded:?}"
+                );
+                let d_exact = -exact[k].max(1e-10).log10();
+                let d_folded = -folded[k].max(1e-10).log10();
+                assert!(
+                    (d_folded - d_exact).abs() < 0.01,
+                    "density error too high at s={s} k={k}: exact={d_exact} folded={d_folded}"
+                );
+            }
+            prev = folded;
+        }
+        // On a neutral synthetic film (equal channels), base is neutral.
+        let bw = Model::new(&synthetic_pack(), "test_film", "", &Params::negative_scan()).unwrap();
+        let bw_base = bw.film_base_transmittance(Path::Folded);
+        assert!((bw_base[0] - bw_base[1]).abs() < 1e-5);
+        assert!((bw_base[1] - bw_base[2]).abs() < 1e-5);
     }
 }

@@ -156,7 +156,11 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
         highlight_fill: edit.highlight_fill.clone(),
         noise: edit.noise.clone(),
         lens: edit.lens.clone(),
-        negative: edit.negative.clone(),
+        negative: if edit.converts_scan() {
+            edit.negative.clone()
+        } else {
+            Default::default()
+        },
         ..Edit::default()
     };
     // Where a DCP's look table is read follows the baseline an older
@@ -183,16 +187,12 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
         base.geometry = edit.geometry.clone();
         base.detail = edit.detail;
     }
-    // The auto points measure inside the crop, so a converting
+    // The auto points measure inside the crop, so a converting scan
     // Negative with Auto on makes its base under the geometry at
     // the full size too: without it the base's positive is
     // converted at whole-frame points, and a crop move would not
     // move its print.
-    let neg = edit.negative.effective();
-    if !neg.is_off()
-        && neg.auto_black_white
-        && !matches!(neg.film_type.known(), greycard_edit::NegativeKind::Slide)
-    {
+    if edit.converts_scan() && edit.negative.effective().auto_black_white {
         base.geometry = edit.geometry.clone();
     }
     base
@@ -624,5 +624,35 @@ mod tests {
         std::fs::write(&a, b"another").unwrap();
         assert_ne!(of(&a), of(&b), "a file written again");
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A paperless simulated negative does not run Negative before the
+    /// masks' tap, so dragging Negative sliders or cropping leaves the
+    /// full-size mask base unchanged (unlike a real scanned negative).
+    #[test]
+    fn paperless_negative_does_not_invalidate_mask_base() {
+        let mut edit = Edit::default();
+        edit.film.enabled = true;
+        edit.film.negative = "kodak_portra_400".into();
+        edit.film.paper = greycard_edit::Film::NO_PAPER.into();
+        edit.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+        let p0 = print(None, &edit, 0, Size::Full);
+        let mut moved = edit.clone();
+        moved.negative.exposure = 1.25;
+        moved.negative.balance = [0.2, -0.1, 0.0];
+        moved.geometry.crop = Some(greycard_edit::geometry::Crop {
+            x: 0.1,
+            y: 0.1,
+            w: 0.8,
+            h: 0.8,
+        });
+        assert_eq!(print(None, &moved, 0, Size::Full), p0);
+
+        // Contrast with a real scan (film off): Negative is in base_edit.
+        edit.film.enabled = false;
+        let scan0 = print(None, &edit, 0, Size::Full);
+        let mut scan_moved = edit.clone();
+        scan_moved.negative.exposure = 1.25;
+        assert_ne!(print(None, &scan_moved, 0, Size::Full), scan0);
     }
 }

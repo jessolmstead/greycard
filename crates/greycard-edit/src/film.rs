@@ -252,6 +252,10 @@ impl Default for Film {
 }
 
 impl Film {
+    /// The paper id for a negative developed without a paper print: linear
+    /// transmittance passed to the Negative section.
+    pub const NO_PAPER: &str = "none";
+
     /// Whether this is the default, which a sidecar leaves out.
     pub fn is_default(&self) -> bool {
         *self == Self::default()
@@ -269,6 +273,13 @@ impl Film {
     /// this build's pack has them is the develop's to say.
     pub fn acts(&self) -> bool {
         self.enabled && !self.negative.is_empty() && !self.paper.is_empty()
+    }
+
+    /// Whether the film develops a negative without a paper print
+    /// (`paper == "none"`): linear Rec.2020 transmittance passed to
+    /// the Negative section rather than a paper print.
+    pub fn is_paperless(&self) -> bool {
+        self.enabled && self.paper == Self::NO_PAPER
     }
 
     /// The Exposure held to the slider's ends; zero for one not a
@@ -347,6 +358,24 @@ mod tests {
         assert!(f.acts());
         f.enabled = false;
         assert!(!f.acts());
+    }
+
+    #[test]
+    fn paperless_negative_acts_and_round_trips() {
+        let mut f = Film {
+            enabled: true,
+            negative: "kodak_portra_400".into(),
+            paper: Film::NO_PAPER.into(),
+            ..Film::default()
+        };
+        assert!(f.acts());
+        assert!(f.is_paperless());
+        let json = serde_json::to_string(&f).unwrap();
+        let back: Film = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, f);
+        f.enabled = false;
+        assert!(!f.acts());
+        assert!(!f.is_paperless());
     }
 
     #[test]

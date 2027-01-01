@@ -8704,6 +8704,7 @@ export component App inherits Window {
                                     negative-black <=> root.negative-black;
                                     negative-white <=> root.negative-white;
                                     negative-auto-black-white <=> root.negative-auto-black-white;
+                                    film-paperless: root.film-enabled && !root.film-scanned && root.film-paper == "none";
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }

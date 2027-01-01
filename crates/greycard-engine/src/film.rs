@@ -366,7 +366,10 @@ pub fn acts_here(film: &greycard_edit::Film) -> Option<bool> {
         return None;
     }
     Some(pack_if_loaded().is_some_and(|p| {
-        lit(&p, &film.negative) && (scans(&p, &film.negative) || lit(&p, &film.paper))
+        lit(&p, &film.negative)
+            && (scans(&p, &film.negative)
+                || film.paper == greycard_edit::Film::NO_PAPER
+                || lit(&p, &film.paper))
     }))
 }
 
@@ -463,7 +466,7 @@ pub fn scans(pack: &Pack, id: &str) -> bool {
 /// has no color to set. A stock the pack lacks is of none.
 pub fn one_color(pack: &Pack, film: &str, paper: &str) -> bool {
     let bw = |id: &str| pack.profile(id).is_some_and(|p| p.is_bw());
-    bw(film) || (!scans(pack, film) && bw(paper))
+    bw(film) || (!scans(pack, film) && paper != greycard_edit::Film::NO_PAPER && bw(paper))
 }
 
 /// The papers (and print films) the pack offers, by name.
@@ -545,6 +548,13 @@ fn params(scene_stops: f32, print_stops: f32, scan: bool) -> Params {
 /// grey match is made without one: the filter's exposure is metered
 /// so a neutral grey exposes the film as without it.
 fn stage_params(stage: &FilmStage) -> Params {
+    if stage.paperless {
+        return Params {
+            exposure_ev: stage.scene_stops as f64,
+            lens_filter: stage.filter,
+            ..Params::negative_scan()
+        };
+    }
     Params {
         lens_filter: stage.filter,
         ..params(stage.scene_stops, stage.print_stops, stage.scan)
@@ -586,6 +596,42 @@ static MODELS: Mutex<Option<Models>> = Mutex::new(None);
 /// kept as a match is, so nothing asks for it again.
 type Bases = HashMap<(String, String, String), Result<f32, String>>;
 static BASES: Mutex<Option<Bases>> = Mutex::new(None);
+
+/// Linear Rec.2020 transmittance of an unexposed film base (D_min +
+/// orange mask) per `(pack.id(), negative)`, cached for the UI swatch.
+type FilmBases = HashMap<(String, String), Option<[f32; 3]>>;
+static FILM_BASES: Mutex<Option<FilmBases>> = Mutex::new(None);
+
+/// Linear Rec.2020 transmittance of an unexposed film base (D_min +
+/// orange mask) for `negative` in `pack`, cached by `(pack.id(),
+/// negative)`. Uses `Path::Exact` with `table_size: 2` and no folded
+/// table so calling it on the UI thread for the Negative swatch never
+/// builds a 33³ lookup table.
+pub fn film_base_for(pack: &Arc<Pack>, negative: &str) -> Option<[f32; 3]> {
+    let key = (pack.id(), negative.to_string());
+    if let Some(known) = FILM_BASES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .and_then(|b| b.get(&key).copied())
+    {
+        return known;
+    }
+    let light = Params {
+        table_size: 2,
+        fold_output: false,
+        ..Params::negative_scan()
+    };
+    let found = Model::new(pack, negative, "", &light)
+        .ok()
+        .map(|m| m.film_base_transmittance(Path::Exact));
+    FILM_BASES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(key, found);
+    found
+}
 
 /// The model of `negative` on `paper` under `p`, from the parts kept:
 /// the cache is taken out under its lock, built on with the lock let
@@ -714,6 +760,9 @@ pub struct FilmStage {
     /// The film is a slide, scanned rather than printed: the paper
     /// stands down ([`scans`]).
     pub scan: bool,
+    /// A negative developed without a paper print (`paper == "none"`):
+    /// outputs linear Rec.2020 transmittance for the Negative section.
+    pub paperless: bool,
     /// The filter in front of the lens.
     pub filter: LensFilter,
     /// The film's size, which the passes' microns are laid on
@@ -764,6 +813,19 @@ pub fn stock_here(film: &greycard_edit::Film) -> Option<Option<PrintedOn>> {
 /// is none: no pack, a stock the pack lacks, or a pairing it cannot
 /// build. None at all while the film does not act.
 pub fn stage(film: &greycard_edit::Film, scene_stops: f32) -> Option<Result<FilmStage, String>> {
+    stage_with_light(film, scene_stops, 0.0)
+}
+
+/// [`stage`] with raw `baseline` and `light_exposure` separated: a
+/// paperless negative (`!scan && paper == "none"`) spends `baseline +
+/// film.exposure_held()` on the film stock and leaves `light_exposure`
+/// for `Stage::Finish`, whereas a printed film or a slide (even with a
+/// hand-edited `paper == "none"`) spends `baseline + light_exposure`.
+pub fn stage_with_light(
+    film: &greycard_edit::Film,
+    baseline: f32,
+    light_exposure: f32,
+) -> Option<Result<FilmStage, String>> {
     if !film.acts() {
         return None;
     }
@@ -774,7 +836,10 @@ pub fn stage(film: &greycard_edit::Film, scene_stops: f32) -> Option<Result<Film
     } else {
         return Some(Err(unresolved("the film data's read")));
     };
-    Some(stage_from(pack.as_ref(), film, scene_stops))
+    Some(match pack.as_ref() {
+        Some(pack) => stage_with_exposure(pack, film, baseline, light_exposure),
+        None => Err("no film data".into()),
+    })
 }
 
 /// [`stage`] of a film that acts, with the pack given, or none.
@@ -795,36 +860,57 @@ pub fn stage_with(
     film: &greycard_edit::Film,
     scene_stops: f32,
 ) -> Result<FilmStage, String> {
+    stage_with_exposure(pack, film, scene_stops, 0.0)
+}
+
+fn stage_with_exposure(
+    pack: &Arc<Pack>,
+    film: &greycard_edit::Film,
+    baseline: f32,
+    light_exposure: f32,
+) -> Result<FilmStage, String> {
     let scan = scans(pack, &film.negative);
+    let paperless = !scan && film.paper == greycard_edit::Film::NO_PAPER;
     for (what, id) in [("negative", &film.negative), ("paper", &film.paper)] {
-        if !lit(pack, id) && !(scan && what == "paper") {
+        if !lit(pack, id) && !((scan || paperless) && what == "paper") {
             return Err(format!(
                 "the {what} {id:?} is not in this build's film data"
             ));
         }
     }
-    // A base recorded wins; one not (a file written by hand, a preset,
-    // a change whose match the window has not had back yet) is matched
-    // now, and not written back.
-    let base = match film.base_held() {
-        Some(b) => b,
-        None if waits() => base_for(pack, &film.negative, &film.paper)?,
-        None => match base_known(pack, &film.negative, &film.paper) {
-            Some(known) => known?,
-            None => return Err(unresolved("the pair's grey match")),
-        },
+    // A paperless negative outputs linear transmittance directly to
+    // the Negative section: no paper print and no GreyMatch lookup;
+    // Film Exposure shifts the exposure hitting the film stock while
+    // Light Exposure acts post-inversion in Stage::Finish.
+    let (scene_stops, print_stops) = if paperless {
+        (baseline + film.exposure_held(), 0.0)
+    } else {
+        // A base recorded wins; one not (a file written by hand, a preset,
+        // a change whose match the window has not had back yet) is matched
+        // now, and not written back.
+        let base = match film.base_held() {
+            Some(b) => b,
+            None if waits() => base_for(pack, &film.negative, &film.paper)?,
+            None => match base_known(pack, &film.negative, &film.paper) {
+                Some(known) => known?,
+                None => return Err(unresolved("the pair's grey match")),
+            },
+        };
+        let print_stops = if scan {
+            base + film.exposure_held()
+        } else {
+            base - film.exposure_held()
+        };
+        (baseline + light_exposure, print_stops)
     };
     let one_color = one_color(pack, &film.negative, &film.paper);
     Ok(FilmStage {
         negative: film.negative.clone(),
         paper: film.paper.clone(),
         scene_stops,
-        print_stops: if scan {
-            base + film.exposure_held()
-        } else {
-            base - film.exposure_held()
-        },
+        print_stops,
         scan,
+        paperless,
         filter: lens_filter(film.filter),
         format: film.format,
         halation: film.halation_held(),
@@ -844,6 +930,8 @@ fn printed_on(stage: &FilmStage) -> String {
     let format = stage.format.name();
     if stage.scan {
         format!("{format}, scanned")
+    } else if stage.paperless {
+        format!("{format}, negative")
     } else {
         format!("{format}, on {}", stage.paper)
     }
@@ -883,6 +971,10 @@ fn film_for(pack: &Arc<Pack>, stage: &FilmStage, w: usize, h: usize) -> Result<F
         None => at(stage.grain).map(|a| g.at(a)),
         Some(color) => Some(g.split(f64::from(stage.grain), f64::from(color))),
     });
+    if stage.paperless {
+        sp.glare = None;
+        sp.unsharp = None;
+    }
     Film::with_model(model, profile, &p, &sp).map_err(|e| e.to_string())
 }
 
@@ -932,10 +1024,15 @@ pub fn quick(w: usize, h: usize, zoom: f32) -> Option<(usize, usize)> {
     Some((side(w), side(h)))
 }
 
-/// What [`apply`] hands back: the print, or the walk's give-way.
+/// What [`apply`] hands back: the print, a paperless negative's
+/// linear transmittance with its exact D_min base, or the walk's
+/// give-way.
 pub enum Applied {
     /// The print, and what the finish reads of its film.
     Printed(WorkingImage, FilmPrint),
+    /// A paperless negative's linear Rec.2020 transmittance and the
+    /// stock's unexposed base transmittance (D_min + orange mask).
+    Negative(WorkingImage, [f32; 3]),
     GaveWay,
 }
 
@@ -1055,6 +1152,12 @@ pub fn apply_with(
         },
         started.elapsed().as_secs_f64()
     );
+    if stage.paperless {
+        return Ok(Applied::Negative(
+            out,
+            film.model().film_base_transmittance(PATH),
+        ));
+    }
     Ok(Applied::Printed(out, read_print(film.model(), stage)))
 }
 
@@ -1270,6 +1373,12 @@ pub(crate) fn print_on_device(
         },
         started.elapsed().as_secs_f64()
     );
+    if stage.paperless {
+        return Ok((
+            Applied::Negative(out, film.model().film_base_transmittance(PATH)),
+            None,
+        ));
+    }
     let read = read_print(film.model(), stage);
     Ok((Applied::Printed(out, read), texture))
 }

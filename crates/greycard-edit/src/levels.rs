@@ -85,6 +85,10 @@ pub const DESQUEEZE_LEVEL: u32 = 47;
 /// a named number, settled at landing.
 pub const GRAIN_COLOR_LEVEL: u32 = 49;
 
+/// The level of a paperless negative film simulation (`film.paper ==
+/// "none"`): a named number, settled at landing.
+pub const PAPERLESS_FILM_LEVEL: u32 = 50;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
@@ -394,6 +398,16 @@ pub const LEVELS: &[Level] = &[
         level: GRAIN_COLOR_LEVEL,
         name: "film.grain_color_amount",
         holds: |e| e.film.grain_color_amount.is_some(),
+    },
+    // 2027-01-01: a film negative developed without a paper print
+    // (`film.paper == "none"`). An earlier build treats `"none"` as an
+    // unknown paper and renders the frame without the film simulation.
+    // While off, `"none"` round-trips as a string and the picture is
+    // unchanged, so it holds no level beyond 21.
+    Level {
+        level: PAPERLESS_FILM_LEVEL,
+        name: "film.paper_none",
+        holds: |e| e.film.is_paperless(),
     },
 ];
 
@@ -750,6 +764,22 @@ mod tests {
             edit.film.set_grain_color(None);
             assert_eq!(write_floor([&edit]), 21);
         }
+    }
+
+    /// A paperless negative (`film.paper == "none"`) holds its level
+    /// while the film is on, and only level 21 when the film is off.
+    #[test]
+    fn a_paperless_film_holds_its_level() {
+        let mut edit = Edit::default();
+        edit.film.enabled = true;
+        edit.film.negative = "kodak_portra_400".into();
+        edit.film.paper = crate::Film::NO_PAPER.into();
+        assert_eq!(write_floor([&edit]), PAPERLESS_FILM_LEVEL);
+        edit.film.enabled = false;
+        assert_eq!(write_floor([&edit]), 21);
+        edit.film.enabled = true;
+        edit.film.paper = "kodak_portra_endura".into();
+        assert_eq!(write_floor([&edit]), 21);
     }
 
     /// An edit with a Depth shape, switched off or not, holds level 12,

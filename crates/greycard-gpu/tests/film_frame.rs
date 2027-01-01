@@ -1210,3 +1210,31 @@ fn print_parts() {
         }
     }
 }
+
+/// Whole-frame paperless negative scan (`Params::negative_scan()`, no
+/// glare or unsharp) on the GPU against `Film::render` on `Path::Folded`.
+#[test]
+fn paperless_negative_frame_meets_the_reference() {
+    let Some(ctx) = context() else { return };
+    let pack = pack();
+    let (w, h) = (128, 85);
+    let img = scene(w, h);
+    let mut sp = SpatialParams::for_film(&pack.profiles["test_film"], pixel_um(35.0, w, h), 1);
+    sp.grain = None;
+    sp.glare = None;
+    sp.unsharp = None;
+    let f = Film::new(&pack, "test_film", "", &Params::negative_scan(), &sp).unwrap();
+    let passes = ctx.film_passes(&f).unwrap();
+    let mut work = WorkingImage::new(w, h);
+    work.data.copy_from_slice(&img.data);
+    let up = ctx.upload(&work).unwrap();
+    let out = ctx.film_print(up, &passes).unwrap();
+    let gpu = from_working(&ctx.download(&out).unwrap());
+    let cpu_img = f.render(&img, Path::Folded, 2);
+    let mut cpu_work = WorkingImage::new(w, h);
+    cpu_work.data.copy_from_slice(&cpu_img.data);
+    let cpu = from_working(&cpu_work);
+    let (d, at, peak) = worst(&gpu, &cpu);
+    println!("paperless frame {w}x{h}: {d:.2e} of {peak:.2} at {at:?}");
+    assert!(d <= 2e-5, "paperless frame: {d:.2e} at {at:?}");
+}

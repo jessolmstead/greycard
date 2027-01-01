@@ -48,7 +48,11 @@ pub(crate) fn edit_to_develop(app: &App, edit: &Edit) -> Edit {
     // The white, the picture's and a mask's, a Color mask's hue, and
     // the defringe are of the scene, and a film prints it: their
     // droppers read it from before the film.
-    if crate::panel::viewport::dropper_before_film(&app.get_picking()) {
+    if crate::panel::viewport::dropper_before_film(
+        &app.get_picking(),
+        app.get_panel_tab() == "Masks",
+        crate::panel::film::is_paperless(&edit.film),
+    ) {
         shown.film.enabled = false;
     }
     // The negative's dropper reads the clear film off the scan, so
@@ -1211,10 +1215,90 @@ fn only_the_detail(was: &Edit, now: &Edit) -> bool {
 /// values.
 fn only_the_print(was: &Edit, now: &Edit) -> bool {
     let mut moved = was.clone();
-    moved.light.exposure = now.light.exposure;
+    if crate::panel::film::is_paperless(&now.film) {
+        moved.negative = now.negative.clone();
+    } else {
+        moved.light.exposure = now.light.exposure;
+    }
     moved.effects = now.effects;
     moved.film = now.film.clone();
     was.film.acts() && now.film.acts() && was != now && moved == *now
+}
+
+/// The base transmittance the Negative section's swatch displays: the
+/// simulated stock's exact D_min when paperless with Fallback base,
+/// otherwise `edit.negative.effective_base()`.
+fn shown_negative_base(edit: &Edit) -> [f32; 3] {
+    if crate::panel::film::is_paperless(&edit.film)
+        && matches!(
+            edit.negative.base_source.known(),
+            greycard_edit::negative::BaseSource::Fallback
+        )
+        && let Some(dmin) = crate::panel::film::base_transmittance(&edit.film.negative)
+    {
+        return dmin;
+    }
+    edit.negative.effective_base()
+}
+
+/// Auto-manage `NEGATIVE` across paperless film transitions in the
+/// same history step as the Film change that triggered it:
+/// 1. Paper -> None (negative stock): turn Negative on with matching
+///    film type if it was off, setting `flag = true`.
+/// 2. None -> real paper / slide: turn Negative off if `flag` is true;
+///    clear `flag`.
+/// 3. Stock switch while paperless: update `film_type` if `flag` is true.
+/// 4. Film off -> Film on while `paper == "none"` (Option 1A): Film off
+///    turns Negative off while keeping `flag = true` for the session so
+///    re-enabling Film restores Negative cleanly.
+///
+/// Manually toggling `NEGATIVE` clears `flag`.
+fn sync_paperless_negative(flag: &mut bool, was: &Edit, now: &mut Edit, app: &App) -> bool {
+    if now.negative.enabled != was.negative.enabled {
+        *flag = false;
+        return false;
+    }
+    let was_paperless = crate::panel::film::is_paperless(&was.film);
+    let now_paperless = crate::panel::film::is_paperless(&now.film);
+    let mut changed = false;
+    if !was_paperless && now_paperless {
+        if !now.negative.enabled && (was.film.paper != greycard_edit::Film::NO_PAPER || *flag) {
+            now.negative.enabled = true;
+            now.negative.film_type = crate::panel::film::stock_negative_kind(&now.film.negative);
+            *flag = true;
+            changed = true;
+        }
+    } else if was_paperless && !now_paperless {
+        if *flag {
+            now.negative.enabled = false;
+            if now.film.enabled {
+                *flag = false;
+            }
+            changed = true;
+        }
+    } else if was_paperless
+        && now_paperless
+        && now.film.negative != was.film.negative
+        && *flag
+        && now.negative.enabled
+    {
+        let kind = crate::panel::film::stock_negative_kind(&now.film.negative);
+        if now.negative.film_type != kind {
+            now.negative.film_type = kind;
+            changed = true;
+        }
+    }
+    if changed {
+        app.set_negative_enabled(now.negative.enabled);
+        app.set_negative_film_type(now.negative.film_type.serialized().into());
+    }
+    if changed
+        || was_paperless != now_paperless
+        || (now_paperless && now.film.negative != was.film.negative)
+    {
+        app.set_negative_base_color(negative_base_swatch(shown_negative_base(now)));
+    }
+    changed
 }
 
 /// What the develop of a held slider's move from `was` is reduced by:
@@ -1651,10 +1735,6 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
             true
         },
     };
-    // The swatch shows what the conversion subtracts, refreshed on
-    // every read, so a base typed by hand shows at once instead of
-    // waiting for the next frame.
-    app.set_negative_base_color(negative_base_swatch(edit.negative.effective_base()));
     // A picture's sliders are an offset, a raw's a light: the kind is
     // the open file's, by its name (`show_edit` sets it), never what the
     // last decode said, which is the last frame's until this one's
@@ -1731,6 +1811,9 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.effects = read_effects(app, &base.effects);
     edit.lens_blur = read_lens_blur(app, &base.lens_blur);
     edit.film = crate::panel::film::read(app, &base.film);
+    // The swatch shows what the conversion subtracts, refreshed after
+    // `edit.film` is read so a paperless stock's D_min shows at once.
+    app.set_negative_base_color(negative_base_swatch(shown_negative_base(&edit)));
     edit.output_sharpen = greycard_edit::OutputSharpen {
         enabled: app.get_output_sharpen_enabled(),
         amount: app.get_output_sharpen_amount(),
@@ -2090,7 +2173,7 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_negative_base_g(edit.negative.base[1]);
     app.set_negative_base_b(edit.negative.base[2]);
     app.set_negative_base_source(edit.negative.base_source.name().into());
-    app.set_negative_base_color(negative_base_swatch(edit.negative.effective_base()));
+    app.set_negative_base_color(negative_base_swatch(shown_negative_base(edit)));
     app.set_negative_exposure(edit.negative.exposure);
     app.set_negative_balance_r(edit.negative.balance[0]);
     app.set_negative_balance_g(edit.negative.balance[1]);
@@ -2448,7 +2531,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // again whether or not it changed it.
             let held = app.global::<crate::SliderHold>().get_held() && !st.develop.original.on;
             crate::panel::original::off(&mut st, &app, true);
-            let edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let mut edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            let paperless_auto_toggled = {
+                let d = &mut st.develop;
+                sync_paperless_negative(&mut d.negative_for_paperless, &d.edit, &mut edit, &app)
+            };
+            if crate::panel::film::is_paperless(&edit.film) && app.get_picking() == "Negative" {
+                let _ = crate::panel::viewport::dropper_down(&mut st, &app);
+            }
             let was = std::mem::replace(&mut st.develop.edit, edit);
             let shown = if only_the_white(&was, &st.develop.edit) {
                 Shown::Next
@@ -2477,6 +2567,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.window().request_redraw();
             schedule_save(&mut st, app.as_weak());
+            if paperless_auto_toggled && let Some(m) = st.develop.moving.as_mut() {
+                m.settings.clear();
+            }
             // A dropper in hand reads the develop its own edit asks
             // for: that develop goes at once, not after the sliders'
             // rest, so a pick a moment later does not read the

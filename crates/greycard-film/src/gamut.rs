@@ -140,6 +140,16 @@ impl Default for OutputCompress {
 }
 
 impl OutputCompress {
+    /// Compression disabled: linear output as scanned, without chroma
+    /// or lightness knee.
+    pub fn off() -> Self {
+        Self {
+            space: OutputSpace::Off,
+            lightness: None,
+            ..Self::default()
+        }
+    }
+
     /// The compression upstream's regression baselines were made with:
     /// OkLCh, the lightness knee two-sided.
     pub fn baselines() -> Self {
