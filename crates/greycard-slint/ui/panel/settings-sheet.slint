@@ -18,7 +18,8 @@
 // the missing frames, how many and since when, and their forget;
 // and the network folders' rescan. Editing: whether a raw's new edit
 // starts with its lens corrections on, the aspect an uncropped
-// frame's crop opens at, and the shipped presets put back. Export:
+// frame's crop opens at, the brightness raws open at as learned from
+// the user's DNGs, and the shipped presets put back. Export:
 // the export sheet's format and color space, bound the same way; the
 // apps Edit in hands a frame to; and the author and copyright every
 // export carries. AI models: every model the registry knows under
@@ -29,7 +30,8 @@
 // version and the tip jar, the check for a newer release, and where
 // greycard keeps its files.
 import { Theme } from "../theme.slint";
-import { BindRow, CacheLine, ModelLine } from "../structs.slint";
+import { BindRow, CacheLine, LearnedCamera, ModelLine } from "../structs.slint";
+import { RawBrightness } from "raw-brightness.slint";
 import { StripLook, StripTiling } from "../stores/strip-look.slint";
 import { GridLook } from "../stores/grid-look.slint";
 import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
@@ -318,6 +320,19 @@ export component SettingsSheet inherits Rectangle {
     in property <[string]> default-preset-names;
     in-out property <int> default-preset-index;
     callback default-preset-chosen(int);
+    /// Raw brightness: as `RawBrightness` has them.
+    in property <[string]> brightness-places;
+    in-out property <int> brightness-place;
+    callback brightness-place-chosen(int);
+    in property <bool> brightness-running;
+    in property <float> brightness-fraction: -1;
+    in property <[string]> brightness-lines;
+    in property <[LearnedCamera]> brightness-learned;
+    in property <int> brightness-added;
+    in property <int> brightness-first-added;
+    callback brightness-learn();
+    callback brightness-clear();
+    callback brightness-cancel();
     in-out property <string> fill-choice;
     in property <[string]> fill-why-not;
     callback fill-chosen(string);
@@ -1578,6 +1593,35 @@ export component SettingsSheet inherits Rectangle {
                                         current <=> root.fill-choice;
                                         picks: false;
                                         selected(c) => { root.fill-chosen(c); }
+                                    }
+                                }
+                            }
+                            Rule { }
+                            raw-brightness-heading := Heading { text: @tr("RAW BRIGHTNESS"); }
+                            raw-brightness := RawBrightness {
+                                padding-left: root.indent;
+                                label-w: root.label-w;
+                                places: root.brightness-places;
+                                place <=> root.brightness-place;
+                                place-chosen(i) => { root.brightness-place-chosen(i); }
+                                running: root.brightness-running;
+                                fraction: root.brightness-fraction;
+                                lines: root.brightness-lines;
+                                learned: root.brightness-learned;
+                                added: root.brightness-added;
+                                first-added: root.brightness-first-added;
+                                learn => { root.brightness-learn(); }
+                                clear => { root.brightness-clear(); }
+                                cancel => { root.brightness-cancel(); }
+                                showing: root.category == "Editing";
+                                // The section above or below what shows: into view.
+                                reveal => {
+                                    let top = self.absolute-position.y - pane.absolute-position.y;
+                                    let foot = top + self.height;
+                                    if (top < 0) {
+                                        pane.content-y -= top;
+                                    } else if (foot > pane.visible-height) {
+                                        pane.content-y -= foot - pane.visible-height;
                                     }
                                 }
                             }

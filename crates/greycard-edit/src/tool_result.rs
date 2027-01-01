@@ -87,6 +87,7 @@ pub fn tool_result(sent: &Edit, start: Edit, corrects_lens: bool) -> Edit {
     // The stops the camera's exposure is lifted by, a fact of the frame
     // in no section: the tool's file holds the same samples.
     out.lift = sent.lift;
+    out.learned_lift = sent.learned_lift;
     for &s in Section::ALL {
         match takes(s) {
             Takes::Always => s.copy(sent, &mut out),

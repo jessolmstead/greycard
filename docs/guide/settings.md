@@ -411,6 +411,51 @@ What makes a new Fill, **Patch**, **Fast**, or **Best**: the same
 choice as the buttons above the Retouch tab's list. See
 [Fill and its model](crop-and-retouch.md#fill-and-its-model).
 
+### Raw brightness
+
+A DNG from Adobe DNG Converter says how bright it is meant to be shown,
+and the raw it was made from does not, so the two can open apart.
+greycard can learn the difference from raws and DNGs you have, one
+number for each camera at each ISO. None come with greycard, and until
+you teach it some nothing changes.
+
+1. Convert a few of your raws with Adobe DNG Converter, one for each
+   camera and ISO you use, and keep the raws. Leave lossy compression
+   and linear (demosaiced) off.
+2. Under **Look in**, pick where they are.
+3. Press **Learn from DNGs**. The button becomes **Stop** while it
+   works, with how far it is below; a run you stop learns nothing.
+
+| Look in | Where greycard looks |
+|---|---|
+| **Library** | Every folder of your library |
+| **Open folder** | The folder of the open frame, and every frame the browser lists |
+| **Choose folder...** | A folder you pick, with the folders under it. It stays in the list until you quit |
+
+The raws and their DNGs may be in different folders.
+
+**Learned** lists the cameras with their ISOs, and what the last run
+added or changed is lit for a moment. It holds at once: a raw nobody
+has edited opens there, the one on screen too, and under a camera
+profile's own tone curve as well. A frame already edited keeps its
+brightness until **Reset**. An ISO you have not taught opens as before.
+**Clear** forgets all of it, after asking.
+
+A DNG that does not hold the raw's own samples is not used, and the
+log says why. Neither are DNGs of one camera and ISO that disagree; what
+you learned for it before stays.
+
+The same from a terminal, where the first line only says what each
+pair would teach:
+
+```
+greycard baselines ~/Pictures/raws ~/Pictures/dngs
+greycard baselines ~/Pictures/raws ~/Pictures/dngs --write
+```
+
+The numbers are in `greycard/baselines.json` under your settings
+folder.
+
 ### Presets
 
 Says whether any of the develop presets that come with greycard are

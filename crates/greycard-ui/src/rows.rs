@@ -391,6 +391,9 @@ pub(crate) struct HeldList {
     /// What a raw with no edit started with as these were held, when it
     /// is known ([`follow_read`]).
     pub(crate) under: Option<greycard_edit_io::on_disk::Fresh>,
+    /// What was learned of raws' brightness as the read began, when it is
+    /// known (`panel::learn_brightness::follow_read`).
+    pub(crate) learned: Option<std::sync::Arc<greycard_edit::learned::Learned>>,
 }
 
 impl From<Vec<Held>> for HeldList {
@@ -2238,6 +2241,12 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
         return false;
     }
     st.sidecars[file] = sidecar;
+    // A read that was out when a brightness was learned or forgotten: the
+    // row held has followed it, and the read says what was so before.
+    let start = st.from_row[file].start;
+    if let Some(start) = start {
+        greycard_edit_io::on_disk::follow_learned(&mut st.sidecars[file], start.learned);
+    }
     // A read that was out when the lens setting for new edits flipped
     // starts as it says now.
     follow_fresh_file(st, file);
@@ -2247,7 +2256,14 @@ fn take(st: &mut State, app: &App, file: usize, held: Held) -> bool {
     // A merged file's edit held in memory, sidecars being off.
     crate::panel::merge::held(st);
     let iso = st.from_row[file].iso;
-    st.from_row[file] = FromRow { iso, ..from_row };
+    // The start is kept past the read too: Reset asks it, and what is
+    // learned later is put in it (`learn_brightness::follow`).
+    let start = start.or(from_row.start);
+    st.from_row[file] = FromRow {
+        iso,
+        start,
+        ..from_row
+    };
     // The versions the read found against the cells the row made: a
     // version the row did not list, or one it listed that is gone,
     // moves the list once the caller is done with its numbers.
@@ -2664,6 +2680,42 @@ mod unreadable {
             ("A.CR3", format!(r#"{{"current": {{"version": {newer}}}}}"#)),
             ("B.CR3", "{ not json".to_string()),
         ]
+    }
+
+    /// A sidecar's read that was out when a brightness was learned says
+    /// what was so before: the frame starts at what its row has followed
+    /// since. Its row's start outlives the read, so an edit begun at a
+    /// number forgotten later is reset to none, whatever else is learned.
+    #[test]
+    fn a_read_out_when_a_brightness_was_learned_takes_the_rows() {
+        use greycard_edit::baseline::FrameStart;
+        let start = |learned| FrameStart {
+            learned,
+            ..FrameStart::default()
+        };
+        let app = window(1);
+        let raw = PathBuf::from("/nowhere/IMG_0001.nef");
+        let (state, _worker) = state_for(&app, vec![raw.clone()]);
+        let mut st = state.borrow_mut();
+        for (now, before) in [(Some(-0.3), None), (None, Some(-0.3))] {
+            let mut held = from_disk(&raw, None, &Default::default());
+            held.from_row.start = Some(start(before));
+            greycard_edit_io::on_disk::follow_learned(&mut held.sidecar, before);
+            st.from_row[0].start = Some(start(now));
+            assert!(take(&mut st, &app, 0, held));
+            assert_eq!(st.sidecars[0].current().learned_lift, now);
+            assert_eq!(st.from_row[0].start, Some(start(now)));
+        }
+        let mut edited = from_disk(&raw, None, &Default::default());
+        greycard_edit_io::on_disk::follow_learned(&mut edited.sidecar, Some(-0.2));
+        let mut step = edited.sidecar.current().clone();
+        step.light.exposure = 0.7;
+        assert!(edited.sidecar.record(step));
+        assert!(edited.from_row.start.is_none(), "a read says none");
+        assert!(take(&mut st, &app, 0, edited));
+        assert_eq!(st.sidecars[0].current().learned_lift, Some(-0.2));
+        let original = crate::panel::reset::original_of(&st, 0).unwrap();
+        assert_eq!(original.learned_lift, None);
     }
 
     /// A frame the index has no row for, whose `.gcd` will not read:

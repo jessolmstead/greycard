@@ -1,0 +1,284 @@
+// The Settings sheet's Raw brightness, under Editing: the brightness
+// each camera's raws open at, learned from the user's own raws and the
+// DNGs Adobe DNG Converter made of them (`panel::learn_brightness`).
+// Where to look and Learn on a row, Stop in Learn's place while a run
+// is under way with where it is below, and then how it ended; under
+// that the cameras learned and their ISOs, in a list that scrolls past
+// a few, with Clear in its header, which asks there first. What a run
+// adds is scrolled to and lit for a moment.
+import { Theme } from "../theme.slint";
+import { LearnedCamera } from "../structs.slint";
+import { PanelButton, ScrollPane, Meter, IconChoice } from "../controls.slint";
+
+export component RawBrightness inherits VerticalLayout {
+    /// The sheet's label column.
+    in property <length> label-w;
+    /// Where Learn may look, the last a folder to choose; -1 for none
+    /// chosen yet.
+    in property <[string]> places;
+    in-out property <int> place: -1;
+    callback place-chosen(int);
+    in property <bool> running;
+    /// How much of a run's comparing is done, 0 to 1; below 0 while
+    /// there is nothing to count.
+    in property <float> fraction: -1;
+    /// Where a run is, or how the last one ended.
+    in property <[string]> lines;
+    in property <[LearnedCamera]> learned;
+    /// Counted up as a run adds to the list, and the place of the first
+    /// camera it added or changed.
+    in property <int> added;
+    in property <int> first-added;
+    callback learn();
+    callback clear();
+    callback cancel();
+    /// The list has something new to see: the host scrolls to it.
+    callback reveal();
+    /// The section's category is the one on screen: what a run adds
+    /// while another is waits to be shown.
+    in property <bool> showing: true;
+
+    /// Clear pressed and not yet answered.
+    property <bool> asking;
+    /// What the last run added is lit.
+    property <bool> lit;
+    property <length> row-height: 24px;
+    /// Past this many the list scrolls, a part of the next one showing.
+    property <float> most: 4.5;
+
+    /// A run added something while another category was on screen.
+    property <bool> unseen;
+    /// The question is answered: the keys go back to Clear.
+    property <bool> answered;
+
+    changed running => {
+        root.asking = false;
+        if (!root.running && stop-button.focused) { learn-button.focus(); }
+    }
+    changed added => {
+        if (root.showing) { root.show-what-is-new(); } else { root.unseen = true; }
+    }
+    changed showing => {
+        root.asking = false;
+        if (root.showing && root.unseen) { root.show-what-is-new(); }
+    }
+    function show-what-is-new() {
+        root.unseen = false;
+        root.lit = true;
+        // A turn later: the rows, and the line over them, are laid out.
+        show-added.running = true;
+        dim.running = false;
+        dim.running = true;
+    }
+    show-added := Timer {
+        interval: 20ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            // At the top of what shows, or as near as the list's end lets it.
+            rows.content-y = -min(root.first-added * root.row-height, max(0px, rows.content-height - rows.height));
+            root.reveal();
+        }
+    }
+    dim := Timer {
+        interval: 2s;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.lit = false;
+        }
+    }
+
+    function keep() {
+        root.answered = true;
+        root.asking = false;
+    }
+
+    spacing: Theme.space-3;
+    Text {
+        text: @tr("Unedited raws open as bright as their Adobe DNGs. Edited frames do not change.");
+        font-size: Theme.font-xs;
+        color: Theme.text-muted;
+        wrap: word-wrap;
+    }
+    VerticalLayout {
+        spacing: Theme.space-1;
+        HorizontalLayout {
+            spacing: Theme.space-2;
+            place-words := Text {
+                accessible-role: none;
+                // Raw brightness: before the folder to look in
+                text: @tr("Look in");
+                width: root.label-w;
+                color: Theme.text;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
+            }
+            place-choice := IconChoice {
+                name: place-words.text;
+                horizontal-stretch: 1;
+                enabled: !root.running;
+                by-index: true;
+                empty: @tr("No folder chosen");
+                options: root.places;
+                // Whole at the pointer: a folder's name may be cut.
+                tip: root.place >= 0 && root.place < root.places.length ? root.places[root.place] : "";
+                tip-on-sheet: true;
+                current-index <=> root.place;
+                selected-index(i) => { root.place-chosen(i); }
+            }
+            // One width for both, so the row stands still.
+            Rectangle {
+                width: max(learn-button.preferred-width, stop-button.preferred-width);
+                learn-button := PanelButton {
+                    visible: !root.running;
+                    width: 100%;
+                    height: 100%;
+                    text: @tr("Learn from DNGs");
+                    enabled: !root.running && root.place >= 0;
+                    clicked => {
+                        root.learn();
+                        if (root.running) { stop-button.focus(); }
+                    }
+                }
+                stop-button := PanelButton {
+                    visible: root.running;
+                    width: 100%;
+                    height: 100%;
+                    text: @tr("Stop");
+                    enabled: root.running;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+        if root.running || root.lines.length > 0: VerticalLayout {
+            padding-left: root.label-w + Theme.space-2;
+            spacing: Theme.space-1;
+            if root.running: progress := Meter {
+                height: 3px;
+                fill: max(0, root.fraction);
+                sliding: root.fraction < 0;
+                stepped: true;
+            }
+            for line in root.lines: Text {
+                text: line;
+                font-size: Theme.font-xs;
+                color: Theme.text-secondary;
+                wrap: word-wrap;
+            }
+        }
+    }
+    Rectangle {
+        background: Theme.base;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        VerticalLayout {
+            // Escape answers the question as Cancel does, before the sheet
+            // takes it to close.
+            FocusScope {
+                focus-on-tab-navigation: false;
+                focus-on-click: false;
+                height: Theme.input-height;
+                key-pressed(e) => {
+                    if (root.asking && e.text == Key.Escape) {
+                        root.keep();
+                        return accept;
+                    }
+                    return reject;
+                }
+                HorizontalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-1;
+                    padding-top: 2px;
+                    padding-bottom: 2px;
+                    spacing: Theme.space-1;
+                    Text {
+                        text: root.asking
+                            ? @tr("Clear {n} camera?" | "Clear {n} cameras?" % root.learned.length)
+                            // Raw brightness: over the cameras learned
+                            : @tr("Learned");
+                        font-size: Theme.font-sm;
+                        font-weight: Theme.weight-medium;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                    }
+                    if root.learned.length > 0 && !root.asking: clear-button := PanelButton {
+                        init => {
+                            if (root.answered) {
+                                root.answered = false;
+                                self.focus();
+                            }
+                        }
+                        text: @tr("Clear");
+                        quiet: true;
+                        side-padding: Theme.space-2;
+                        enabled: !root.running;
+                        clicked => { root.asking = true; }
+                    }
+                    if root.learned.length > 0 && root.asking: keep-button := PanelButton {
+                        init => { self.focus(); }
+                        text: @tr("Cancel");
+                        side-padding: Theme.space-2;
+                        clicked => { root.keep(); }
+                    }
+                    if root.learned.length > 0 && root.asking: clear-now-button := PanelButton {
+                        text: @tr("Clear");
+                        side-padding: Theme.space-2;
+                        clicked => {
+                            root.asking = false;
+                            root.clear();
+                            learn-button.focus();
+                        }
+                    }
+                }
+            }
+            Rectangle { height: 1px; background: Theme.border; }
+            if root.learned.length == 0: HorizontalLayout {
+                height: root.row-height + Theme.space-1;
+                padding-left: Theme.space-3;
+                Text {
+                    text: @tr("Nothing learned yet.");
+                    font-size: Theme.font-sm;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            rows := ScrollPane {
+                height: min(root.learned.length, root.most) * root.row-height;
+                content-width: self.width;
+                content-height: root.learned.length * root.row-height;
+                VerticalLayout {
+                    for line in root.learned: Rectangle {
+                        height: root.row-height;
+                        background: line.added && root.lit ? Theme.selection : transparent;
+                        animate background { duration: 400ms; }
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3 + Theme.scrollbar-band;
+                            spacing: Theme.space-2;
+                            camera-name := Text {
+                                text: line.camera;
+                                font-size: Theme.font-sm;
+                                color: Theme.text;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: line.isos;
+                                font-size: Theme.font-sm;
+                                color: Theme.text-secondary;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

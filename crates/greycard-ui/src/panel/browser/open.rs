@@ -137,6 +137,7 @@ pub(crate) fn open_loaded(
         ids,
         titles,
         under,
+        learned,
     } = held.into();
     // An edit not saved is in memory only: the disk's copy just read
     // would put the older edit back. So is one made while a move holds
@@ -161,6 +162,7 @@ pub(crate) fn open_loaded(
     // A read out when the lens setting for new edits flipped, and an
     // edit not saved put back, start as it says now.
     crate::rows::follow_read(&mut st, under.as_ref());
+    crate::panel::learn_brightness::follow_read(&mut st, app, learned.as_ref());
     // The cells, each file's own and its versions' (a collection's
     // frames, found by their files' paths), and their pictures' vectors,
     // every one to be asked for. A folder of its own: the grid's zoom

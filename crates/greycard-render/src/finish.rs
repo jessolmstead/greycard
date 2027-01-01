@@ -294,6 +294,10 @@ pub struct Baseline {
     /// own tag, not one of ours (a merge, a linear DNG of a develop),
     /// whose tag is our headroom and not the maker's word.
     dng: Option<i16>,
+    /// The edit's zero is one learned from the body's DNGs
+    /// (`Edit::learned`), which a camera profile's tone curve is placed
+    /// by: like the lift, only in a source made for one edit.
+    learned: bool,
 }
 
 impl Baseline {
@@ -303,6 +307,7 @@ impl Baseline {
         headroom: 0,
         lift: 0,
         dng: None,
+        learned: false,
     };
 
     pub fn of_stops(stops: f32) -> Baseline {
@@ -311,6 +316,7 @@ impl Baseline {
             headroom: 0,
             lift: 0,
             dng: None,
+            learned: false,
         }
     }
 
@@ -335,6 +341,7 @@ impl Baseline {
             headroom: hundredths(greycard_edit::baseline::headroom(frame)),
             lift: 0,
             dng: greycard_edit::baseline::makers(frame).map(hundredths),
+            learned: false,
         }
     }
 
@@ -407,6 +414,7 @@ impl Source {
         match self {
             Source::Scene(b) => Source::Scene(Baseline {
                 lift: hundredths(edit.lift_stops()),
+                learned: edit.learned(),
                 ..b
             }),
             Source::Display => Source::Display,
@@ -480,7 +488,8 @@ impl Source {
     pub fn adobe_lift(self, light: &Light) -> f32 {
         match self {
             Source::Scene(b) => {
-                greycard_edit::baseline::adobe_lift(self.white_baseline(light), b.dng())
+                let ours = self.white_baseline(light);
+                greycard_edit::baseline::adobe_lift(ours, b.dng(), b.learned)
             }
             Source::Display | Source::Film(_) => 0.0,
         }
@@ -4111,6 +4120,18 @@ mod tests {
         );
         let rendered = finish_pixel([0.1; 3], &with, &[], &m);
         assert!((picked.encoded[1] - rendered[1]).abs() < 1e-5);
+        // A raw whose stops were learned from its DNG is read where the
+        // DNG is, at Adobe's number: the zero learned less the neutral.
+        let taught = Edit {
+            learned_lift: Some(-0.25),
+            ..Edit::default()
+        };
+        let source = Source::SCENE.lifted(&taught);
+        let with = Baked::global(&taught, source).with_profile_tone(Some(tone.clone()));
+        let out = finish_pixel([0.1; 3], &with, &[], &m);
+        let adobe = BASELINE_EXPOSURE - 0.25 - greycard_edit::baseline::NEUTRAL;
+        let want = encode(curve.at(0.1 * 2f32.powf(adobe - 0.5)));
+        assert!((out[1] - want).abs() < 2e-5, "{out:?} {want}");
         // A DNG's own BaselineExposure is Adobe's: the curve reads the
         // picture at it, whatever our baseline, and only the curve does.
         let plain = Baked::global(&Edit::default(), Source::SCENE);

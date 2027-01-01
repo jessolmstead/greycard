@@ -7077,8 +7077,8 @@ fn a_stopped_export_keeps_only_what_failed_before_the_stop() {
 }
 
 /// Another kind of work's row reaches its own Stop: an import's, camera
-/// match's and an archive copy's; work that runs to its end (a catalog's
-/// write) has none, and its row stops nothing.
+/// match's, a learning of brightness's and an archive copy's; work that
+/// runs to its end (a catalog's write) has none, and its row stops nothing.
 #[test]
 fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     use crate::jobs::Kind;
@@ -7088,6 +7088,7 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     for (what, kind) in [
         ("import", Kind::Import),
         ("match", Kind::Match),
+        ("brightness", Kind::Brightness),
         ("archive", Kind::Archive),
     ] {
         let stops = stops.clone();
@@ -7095,12 +7096,13 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
         match kind {
             Kind::Import => app.on_import_stop(heard),
             Kind::Match => app.on_match_cancel(heard),
+            Kind::Brightness => app.on_brightness_cancel(heard),
             _ => app.on_archive_cancel(heard),
         }
     }
     let ids: Vec<i32> = {
         let mut st = state.borrow_mut();
-        let ids = [Kind::Import, Kind::Match, Kind::Archive]
+        let ids = [Kind::Import, Kind::Match, Kind::Brightness, Kind::Archive]
             .into_iter()
             .map(|k| st.work.jobs.start_work("work".into(), 10, k, true))
             .collect();
@@ -7110,7 +7112,10 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     for id in &ids {
         app.invoke_job_stopped(*id);
     }
-    assert_eq!(*stops.borrow(), ["import", "match", "archive"]);
+    assert_eq!(
+        *stops.borrow(),
+        ["import", "match", "brightness", "archive"]
+    );
     let catalog = {
         let mut st = state.borrow_mut();
         let id = st
@@ -7120,10 +7125,10 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
         st.work.jobs.show(&app);
         id
     };
-    let row = app.get_jobs().row_data(3).expect("the catalog's row");
+    let row = app.get_jobs().row_data(4).expect("the catalog's row");
     assert!(!row.can_stop);
     app.invoke_job_stopped(catalog);
-    assert_eq!(stops.borrow().len(), 3, "nothing to stop");
+    assert_eq!(stops.borrow().len(), 4, "nothing to stop");
 }
 
 /// How many of the card's button that shows what was written are built.

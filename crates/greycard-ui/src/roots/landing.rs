@@ -27,6 +27,7 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
         fresh,
         held,
         under,
+        learned,
         from_disk,
         rows,
         cameras,
@@ -298,6 +299,7 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
                         rows,
                         was: Some(was),
                         under: Some(under),
+                        learned: Some(learned),
                         cameras: Some(cameras),
                     };
                     let (next, changed) =

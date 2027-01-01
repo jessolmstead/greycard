@@ -441,6 +441,9 @@ pub(crate) struct Brought {
     /// What a raw with no edit started with as `read` was held, when it
     /// is known (`rows::follow_read`).
     pub(crate) under: Option<greycard_edit_io::on_disk::Fresh>,
+    /// What was learned of raws' brightness as the read began, when it is
+    /// known (`panel::learn_brightness::follow_read`).
+    pub(crate) learned: Option<std::sync::Arc<greycard_edit::learned::Learned>>,
     /// Where each file of the list merged is in the window's, when it
     /// has been asked already.
     was: Option<Vec<align::Was>>,
@@ -478,6 +481,9 @@ pub(crate) struct Found {
     held: Bringing,
     /// What a raw with no edit started with as they were held.
     under: greycard_edit_io::on_disk::Fresh,
+    /// What was learned of raws' brightness as the read began
+    /// (`panel::learn_brightness::follow_read`).
+    learned: std::sync::Arc<greycard_edit::learned::Learned>,
     /// How many of those were read from disk; the rest stand in from
     /// their rows.
     from_disk: usize,
