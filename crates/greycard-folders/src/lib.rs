@@ -688,7 +688,8 @@ mod tests {
         assert!(overlap(&a, &inside));
         assert!(overlap(&inside, &a));
         assert!(!overlap(&a, &scratch.path().join("b")));
-        // A folder not made yet is compared as written.
+        // A folder not made yet keeps its written tail under its
+        // resolved parent.
         let b = scratch.path().join("b");
         assert!(!overlap(&a, &b.join("under")));
         assert!(!overlap(&a, &b));

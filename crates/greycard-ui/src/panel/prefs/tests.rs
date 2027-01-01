@@ -1733,7 +1733,7 @@ fn the_about_folders_ask_whether_to_move_the_files_now() {
     ] {
         let full = format!("SettingsSheet::{id}");
         assert_eq!(count_id(&app, &full), 1, "{id}");
-        assert_eq!(label_of(&app, &full), "Change...");
+        assert_eq!(label_of(&app, &full), crate::tr!("Change..."));
     }
     assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
     assert!(!app.get_folder_move_open());
@@ -1759,7 +1759,7 @@ fn the_about_folders_ask_whether_to_move_the_files_now() {
     assert!(app.get_folder_move_open());
     assert_eq!(
         app.get_folder_move_title(),
-        "Move the files to the new folder?"
+        crate::tr!("Move the files to the new folder?")
     );
     assert_eq!(
         app.get_folder_move_dest(),
@@ -1767,7 +1767,7 @@ fn the_about_folders_ask_whether_to_move_the_files_now() {
     );
     assert_eq!(
         app.get_folder_move_note(),
-        "Leave them uses the new folder and keeps the files in the old folder."
+        crate::tr!("Leave them uses the new folder and keeps the files in the old folder.")
     );
     assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
     // Leave them (or Escape over the settings sheet) closes the question
@@ -1816,7 +1816,7 @@ fn the_about_folders_ask_whether_to_move_the_files_now() {
     assert_eq!(count_id(&app, "SettingsSheet::library-default-button"), 1);
     assert_eq!(
         label_of(&app, "SettingsSheet::library-default-button"),
-        "Use default"
+        crate::tr!("Use default")
     );
     click_id(&app, "SettingsSheet::library-default-button");
     assert_eq!(
