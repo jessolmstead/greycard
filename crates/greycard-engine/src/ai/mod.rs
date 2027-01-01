@@ -33,8 +33,10 @@ use greycard_edit::retouch::FillChoice;
 // below: the develop key takes the same in for an edit with such a
 // mask, so the pictures kept of it are made again too.
 use greycard_edit::brush::{RASTER_WIDTH, Raster, WIDE_RASTER_WIDTH, raster_height, raster_width};
-use greycard_edit::key::{LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE};
-use greycard_edit::mask::Shape;
+use greycard_edit::key::{
+    FACE_PIPELINE, LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIPELINE,
+};
+use greycard_edit::mask::{Route, Shape};
 use greycard_edit::retouch::{Patch, Retouch};
 
 mod card;

@@ -10,11 +10,11 @@
 //! model. The decoder returns the sixteen best queries whatever their
 //! score; the cut is ours ([`CUT`]).
 //!
-//! A part is asked one of three ways ([`Route`]): on the whole
-//! preview; or for the iris, the teeth and the lips, by cascade, each
-//! step a crop of the full-resolution picture encoded at the model's
-//! square: faces on the preview, the eyes (or the mouth) in a crop of
-//! each face, the phrase in a crop of each eye (or the mouth). Each
+//! A part is asked one of four ways ([`Route`]): on the whole preview;
+//! in a crop of each face; or for the iris, the teeth and the lips, by
+//! cascade, each step a crop of the full-resolution picture encoded at
+//! the model's square: faces on the preview, the eyes (or the mouth) in
+//! a crop of each face, the phrase in a crop of each eye (or the mouth). Each
 //! crop's mask is refined at the crop's own resolution and handed back
 //! with its place ([`Piece`]), for [`draw`] to put into the raster.
 //!
@@ -105,7 +105,11 @@ const MAPS: [(&str, [usize; 4]); 4] = [
 pub const FACE: &str = "face";
 pub const EYES: &str = "eyes";
 pub const MOUTH: &str = "mouth";
+pub const EYEBROWS: &str = "eyebrows";
 pub const PERSON: &str = "person";
+/// The part that loses the eyes, the eyebrows and the mouth when it is
+/// asked by [`Route::Face`].
+pub const FACIAL_SKIN: &str = "facial skin";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -820,6 +824,9 @@ pub enum Route {
     /// Faces on the preview; the best `mouth` in a 1.3 × crop of each
     /// face; the phrase in a 1.8 × crop of it.
     Mouth,
+    /// Faces on the preview; the phrase in a 1.3 × crop of each, or in
+    /// the whole picture where that does not fit ([`face_piece`]).
+    Face,
 }
 
 impl Route {
@@ -828,11 +835,12 @@ impl Route {
             Route::Whole => "whole",
             Route::Eye => "eye",
             Route::Mouth => "mouth",
+            Route::Face => "face",
         }
     }
 
     pub fn from_name(name: &str) -> Option<Self> {
-        [Route::Whole, Route::Eye, Route::Mouth]
+        [Route::Whole, Route::Eye, Route::Mouth, Route::Face]
             .into_iter()
             .find(|r| r.name() == name)
     }
@@ -843,18 +851,65 @@ const FACE_CROP: (f32, f32) = (1.3, 256.0);
 const EYE_CROP: (f32, f32) = (2.5, 96.0);
 const MOUTH_CROP: (f32, f32) = (1.8, 96.0);
 
+/// How far, in `MASK` cells of a face's crop, the eyes, the eyebrows
+/// and the mouth are grown before Facial skin loses them, for the
+/// lashes and the lips' edge: about a fiftieth of the face's width where
+/// the crop is 1.3 times the face. It is more on a small face, whose
+/// crop is the least one (an eighteenth on a face 80 pixels high). In a
+/// crop of the whole picture it goes by the picture's shape, about a
+/// thirty-fifth across a face filling a 3:2 picture on its side, and
+/// less on an upright one. The refine softens an edge over
+/// two of its windows, four and a half cells, so what it brings back at
+/// the feature's own edge is under a hundredth.
+const FEATURE_GROW: usize = 4;
+
+/// The longest side a face's crop is refined at. A crop of one large
+/// face can be the whole picture, where the refine at its own pixels
+/// would take over a gigabyte, for a raster 2048 wide.
+const FACE_REFINE: usize = 2048;
+
+/// How far past the line between two faces a face's piece runs, fading
+/// out, as a share of the distance to the other: the two pieces meet
+/// there at full rather than each at half.
+const FACES_MEET: f32 = 0.1;
+
+/// The mask at a side of a face's crop over which it is taken to run on
+/// past it ([`fade_out`]). Well under the cut: SAM is often unsure of a
+/// neck, and one at 0.4 ends in a line as plain as one at 1. Under a
+/// tenth is the haze the refine leaves, with no edge to see.
+const REACHED: f32 = 0.1;
+
+/// How many phrases' answers in crops of faces are kept, the latest,
+/// each about 330 KB: the four the parts of a face ask, for the sixteen
+/// faces the decoder can find.
+const ANSWERS: usize = 4 * QUERIES;
+
+/// What a later part needs of a phrase found in a crop: the best
+/// instance's box, and the instances over the cut united.
+#[derive(Clone)]
+struct Answer {
+    bbox: [f32; 4],
+    mask: Mask,
+}
+
 /// A picture's encodings, kept so that a second phrase on the same
 /// picture or person costs only decodes: the preview's, and the crops'
 /// by their rectangle, the most recent `capacity` of them and at least
-/// the one in use (each about 117 MB). All of them belong to one key,
-/// the caller's name for the picture as rendered (the editor's base
-/// develop stamp): asked under another key, they are dropped first, so
-/// an encoding of one picture is never decoded for another.
+/// the one in use (each about 117 MB). With them what the parts of a
+/// face found, which outlasts a crop's encoding, so that nothing is
+/// asked twice: the faces' boxes, and the answers in the faces' crops
+/// ([`face_answer`]). All of it belongs to one key, the caller's name
+/// for the picture as rendered (the editor's base develop stamp): asked
+/// under another key, it is dropped first, so an encoding of one picture
+/// is never decoded for another.
 pub struct Encodings<E = Encoding> {
     key: Option<u64>,
     preview: Option<E>,
     crops: VecDeque<(Rect, E)>,
     capacity: usize,
+    faces: Option<Vec<[f32; 4]>>,
+    /// By crop and phrase; none where the phrase found nothing.
+    answers: VecDeque<(Rect, String, Option<Answer>)>,
 }
 
 impl<E> Encodings<E> {
@@ -864,6 +919,8 @@ impl<E> Encodings<E> {
             preview: None,
             crops: VecDeque::new(),
             capacity,
+            faces: None,
+            answers: VecDeque::new(),
         }
     }
 
@@ -871,6 +928,8 @@ impl<E> Encodings<E> {
         self.key = None;
         self.preview = None;
         self.crops.clear();
+        self.faces = None;
+        self.answers.clear();
     }
 
     /// The key the kept encodings belong to.
@@ -885,6 +944,12 @@ impl<E> Encodings<E> {
 
     pub fn has_preview(&self) -> bool {
         self.preview.is_some()
+    }
+
+    /// How many faces the parts of a face were looked for in, once one
+    /// of everyone was.
+    pub fn faces(&self) -> Option<usize> {
+        self.faces.as_ref().map(Vec::len)
     }
 
     /// Drops everything kept under another key.
@@ -968,17 +1033,36 @@ fn preview_found<S: Segment>(
     sam.decode(enc, phrase)
 }
 
-fn crop_found<S: Segment>(
+/// `phrase` in the crop `rect` of a face, asked once a picture; none
+/// where nothing is over the cut. The crop's pixels go into `rendered`
+/// where the model has to read them.
+fn face_answer<S: Segment>(
     sam: &mut S,
     picture: &mut Picture<S::Encoding>,
     rect: Rect,
     phrase: &Phrase,
-) -> Result<Found> {
+    rendered: &mut Option<Rgb8>,
+) -> Result<Option<Answer>> {
+    picture.encodings.keyed(picture.key);
+    let mut kept = picture.encodings.answers.iter();
+    if let Some((.., answer)) = kept.find(|(r, p, _)| *r == rect && *p == phrase.text) {
+        return Ok(answer.clone());
+    }
     let region = &mut *picture.region;
-    let enc = picture
-        .encodings
-        .crop_or(picture.key, rect, || sam.encode(&region(rect)))?;
-    sam.decode(enc, phrase)
+    let enc = picture.encodings.crop_or(picture.key, rect, || {
+        sam.encode(rendered.get_or_insert_with(|| region(rect)))
+    })?;
+    let found = sam.decode(enc, phrase)?;
+    let answer = found.over(CUT).next().map(|best| Answer {
+        bbox: best.bbox,
+        mask: union(&found.instances, CUT),
+    });
+    let answers = &mut picture.encodings.answers;
+    if answers.len() >= ANSWERS {
+        answers.pop_front();
+    }
+    answers.push_back((rect, phrase.text.clone(), answer.clone()));
+    Ok(answer)
 }
 
 /// The faces over the cut on the preview, best first, each face once
@@ -990,6 +1074,22 @@ pub fn faces<S: Segment>(
 ) -> Result<Vec<Instance>> {
     let found = preview_found(sam, picture, presets.get(FACE)?)?;
     Ok(distinct(found.over(CUT).cloned().collect()))
+}
+
+/// The boxes of [`faces`], asked once a picture.
+fn face_boxes<S: Segment>(
+    sam: &mut S,
+    presets: &Presets,
+    picture: &mut Picture<S::Encoding>,
+) -> Result<Vec<[f32; 4]>> {
+    picture.encodings.keyed(picture.key);
+    if let Some(boxes) = &picture.encodings.faces {
+        return Ok(boxes.clone());
+    }
+    let found = faces(sam, presets, picture)?;
+    let boxes: Vec<[f32; 4]> = found.iter().map(|f| f.bbox).collect();
+    picture.encodings.faces = Some(boxes.clone());
+    Ok(boxes)
 }
 
 /// Two face boxes overlapping by more than this (intersection over
@@ -1034,12 +1134,12 @@ pub fn find<S: Segment>(
     if route == Route::Whole {
         return whole(sam, presets, picture, phrase, who).map(|p| vec![p]);
     }
+    if route == Route::Face {
+        return by_face(sam, presets, picture, phrase, who);
+    }
     let boxes: Vec<[f32; 4]> = match who {
         Some(p) => vec![p.face],
-        None => faces(sam, presets, picture)?
-            .iter()
-            .map(|f| f.bbox)
-            .collect(),
+        None => face_boxes(sam, presets, picture)?,
     };
     let size = picture.size;
     let all = picture.whole();
@@ -1047,10 +1147,9 @@ pub fn find<S: Segment>(
     for face in boxes {
         let fcrop = square(all.place(face), FACE_CROP.0, size, FACE_CROP.1);
         let parts: Vec<([f32; 4], (f32, f32))> = if route == Route::Eye {
-            let eyes = crop_found(sam, picture, fcrop, presets.get(EYES)?)?;
-            let merged = union(&eyes.instances, CUT);
+            let eyes = face_answer(sam, picture, fcrop, presets.get(EYES)?, &mut None)?;
             // A face has two eyes: the two largest parts, left to right.
-            let mut parts = components(&merged, CUT);
+            let mut parts = eyes.map_or_else(Vec::new, |e| components(&e.mask, CUT));
             parts.sort_by_key(|b| std::cmp::Reverse((b[2] - b[0]) * (b[3] - b[1])));
             parts.truncate(2);
             parts.sort_by_key(|b| b[0]);
@@ -1062,10 +1161,7 @@ pub fn find<S: Segment>(
                 })
                 .collect()
         } else {
-            let mouths = crop_found(sam, picture, fcrop, presets.get(MOUTH)?)?;
-            mouths
-                .over(CUT)
-                .next()
+            face_answer(sam, picture, fcrop, presets.get(MOUTH)?, &mut None)?
                 .map(|m| (fcrop.place(m.bbox), MOUTH_CROP))
                 .into_iter()
                 .collect()
@@ -1109,13 +1205,185 @@ fn crop_piece<S: Segment>(
         Some(c) => c,
         None => (picture.region)(rect),
     };
-    let mask = union(&found.instances, CUT);
+    Ok(Some(refined(&crop, rect, &union(&found.instances, CUT))))
+}
+
+/// `mask` over `crop`, the picture in `rect`, refined at `crop`'s size
+/// as [`crop_piece`] says.
+fn refined(crop: &Rgb8, rect: Rect, mask: &Mask) -> Piece {
     let radius = (crop.width.max(crop.height) / 128).max(2);
-    let refined = refine(&mask, &crop.luma(), crop.width, crop.height, radius, 1e-3);
-    Ok(Some(Piece {
+    Piece {
         rect,
-        mask: refined,
-    }))
+        mask: refine(mask, &crop.luma(), crop.width, crop.height, radius, 1e-3),
+    }
+}
+
+/// The face route: a piece for each face, or for `who`'s alone, none
+/// for a face the phrase finds nothing in. A picture no face is found
+/// on (seen from behind, a hard profile) is asked whole.
+fn by_face<S: Segment>(
+    sam: &mut S,
+    presets: &Presets,
+    picture: &mut Picture<S::Encoding>,
+    phrase: &Phrase,
+    who: Option<&Person>,
+) -> Result<Vec<Piece>> {
+    let faces = face_boxes(sam, presets, picture)?;
+    if faces.is_empty() {
+        // The app never brings a picked person here: with no face found it matches none.
+        return whole(sam, presets, picture, phrase, who).map(|p| vec![p]);
+    }
+    let mut pieces = Vec::new();
+    for face in who.map_or_else(|| faces.clone(), |p| vec![p.face]) {
+        let others: Vec<[f32; 4]> = faces
+            .iter()
+            .filter(|&&f| iou(f, face) <= SAME_FACE)
+            .copied()
+            .collect();
+        pieces.extend(face_piece(sam, presets, picture, phrase, face, &others)?);
+    }
+    Ok(pieces)
+}
+
+/// The phrase in the crop of `face`, refined as [`crop_piece`] does, at
+/// no more than [`FACE_REFINE`], kept to that face ([`keep_own`]), and
+/// faded out where it runs on past the crop ([`fade_out`]). A face the
+/// crop's square has no room for with its margin is asked for
+/// in the whole picture: nothing is drawn outside a crop, so a smaller
+/// one would cut the face off in a straight line. Facial skin loses the eyes, the
+/// eyebrows and the mouth found in the same crop, which SAM leaves in
+/// the skin of most faces: cut from the cells before the refine, so
+/// their edges are softened once, with the skin's.
+fn face_piece<S: Segment>(
+    sam: &mut S,
+    presets: &Presets,
+    picture: &mut Picture<S::Encoding>,
+    phrase: &Phrase,
+    face: [f32; 4],
+    others: &[[f32; 4]],
+) -> Result<Option<Piece>> {
+    let all = picture.whole();
+    let placed = all.place(face);
+    let longer = (placed[2] - placed[0]).max(placed[3] - placed[1]);
+    let rect = if FACE_CROP.0 * longer > picture.size.0.min(picture.size.1) as f32 {
+        all
+    } else {
+        square(placed, FACE_CROP.0, picture.size, FACE_CROP.1)
+    };
+    let mut rendered = None;
+    let Some(Answer { mut mask, .. }) = face_answer(sam, picture, rect, phrase, &mut rendered)?
+    else {
+        return Ok(None);
+    };
+    if phrase.text == FACIAL_SKIN {
+        let mut features = vec![false; MASK * MASK];
+        for feature in [EYES, EYEBROWS, MOUTH] {
+            let feature = presets.get(feature)?;
+            if let Some(a) = face_answer(sam, picture, rect, feature, &mut rendered)? {
+                for (on, v) in features.iter_mut().zip(a.mask.data) {
+                    *on |= v > CUT;
+                }
+            }
+        }
+        for (m, on) in mask
+            .data
+            .iter_mut()
+            .zip(dilate(&features, MASK, MASK, FEATURE_GROW))
+        {
+            if on {
+                *m = 0.0;
+            }
+        }
+    }
+    let crop = rendered.unwrap_or_else(|| (picture.region)(rect));
+    let long = crop.width.max(crop.height);
+    let guide = if long > FACE_REFINE {
+        let to = |side: usize| (side * FACE_REFINE / long).max(1);
+        resample(&crop, to(crop.width), to(crop.height))
+    } else {
+        crop
+    };
+    let mut piece = refined(&guide, rect, &mask);
+    let others: Vec<[f32; 4]> = others.iter().map(|&f| all.place(f)).collect();
+    keep_own(&mut piece, placed, &others);
+    fade_out(&mut piece, placed, picture.size);
+    Ok(Some(piece))
+}
+
+/// `piece`, of the crop of `face`, without what is nearer one of the
+/// `others` (boxes in the picture's pixels), which a crop holds the edge
+/// of, or all of one much smaller: that face is drawn from its own
+/// crop, where it is larger, and is no part of a person picked.
+/// Nearness is measured in each face's own widths and heights, so the
+/// ellipse in a face's box is its own wherever no other's reaches in.
+fn keep_own(piece: &mut Piece, face: [f32; 4], others: &[[f32; 4]]) {
+    if others.is_empty() {
+        return;
+    }
+    let away = |f: [f32; 4], x: f32, y: f32| {
+        let [cx, cy] = center(f);
+        ((x - cx) / (f[2] - f[0]).max(1.0)).hypot((y - cy) / (f[3] - f[1]).max(1.0))
+    };
+    let (r, w) = (piece.rect, piece.mask.width);
+    let sx = r.width() as f32 / w as f32;
+    let sy = r.height() as f32 / piece.mask.height as f32;
+    for (i, v) in piece.mask.data.iter_mut().enumerate() {
+        if *v == 0.0 {
+            continue;
+        }
+        let x = r.x0 as f32 + ((i % w) as f32 + 0.5) * sx;
+        let y = r.y0 as f32 + ((i / w) as f32 + 0.5) * sy;
+        let theirs = others
+            .iter()
+            .map(|&f| away(f, x, y))
+            .fold(f32::MAX, f32::min)
+            .max(1e-6);
+        let past = away(face, x, y) / theirs - 1.0;
+        *v *= (1.0 - past / FACES_MEET).clamp(0.0, 1.0);
+    }
+}
+
+/// `piece`, of the crop of `face` (a box in the pixels of a picture of
+/// `size`), brought smoothly to nothing between the face's box and each
+/// side of the crop it reaches: skin that runs on past the crop, the
+/// neck mostly, would end there in a straight line. A side is reached
+/// where any pixel along it is over [`REACHED`]; one that isn't changes
+/// nothing. The picture's own edge is no such side: the mask ends there
+/// with the picture. To be asked after [`keep_own`], so that a neighbor
+/// at a side, drawn from their own crop, doesn't count.
+fn fade_out(piece: &mut Piece, face: [f32; 4], size: (usize, usize)) {
+    let (r, w, h) = (piece.rect, piece.mask.width, piece.mask.height);
+    let on = |x: usize, y: usize| piece.mask.at(x, y) > REACHED;
+    // `square` rounds: a crop at the picture's far edge can end a pixel short of it.
+    let left = r.x0 > 0 && (0..h).any(|y| on(0, y));
+    let right = r.x1 + 1 < size.0 && (0..h).any(|y| on(w - 1, y));
+    let top = r.y0 > 0 && (0..w).any(|x| on(x, 0));
+    let bottom = r.y1 + 1 < size.1 && (0..w).any(|x| on(x, h - 1));
+    if !(left || right || top || bottom) {
+        return;
+    }
+    let sx = r.width() as f32 / w as f32;
+    let sy = r.height() as f32 / h as f32;
+    let ease = |from_side: f32, margin: f32| {
+        let t = (from_side / margin.max(1.0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    for (i, v) in piece.mask.data.iter_mut().enumerate() {
+        let x = r.x0 as f32 + ((i % w) as f32 + 0.5) * sx;
+        let y = r.y0 as f32 + ((i / w) as f32 + 0.5) * sy;
+        if left {
+            *v *= ease(x - r.x0 as f32, face[0] - r.x0 as f32);
+        }
+        if right {
+            *v *= ease(r.x1 as f32 - x, r.x1 as f32 - face[2]);
+        }
+        if top {
+            *v *= ease(y - r.y0 as f32, face[1] - r.y0 as f32);
+        }
+        if bottom {
+            *v *= ease(r.y1 as f32 - y, r.y1 as f32 - face[3]);
+        }
+    }
 }
 
 /// The whole route: the instances over the cut united, refined at the
@@ -3065,7 +3333,7 @@ mod tests {
 
     #[test]
     fn routes_are_named() {
-        for r in [Route::Whole, Route::Eye, Route::Mouth] {
+        for r in [Route::Whole, Route::Eye, Route::Mouth, Route::Face] {
             assert_eq!(Route::from_name(r.name()), Some(r));
         }
         assert_eq!(Route::from_name("nose"), None);
@@ -3074,13 +3342,21 @@ mod tests {
     /// A stand-in for the model that finds by color: its encoding is
     /// the picture itself, and each phrase is the pixels of its colors,
     /// as one instance a connected part, boxed.
+    #[derive(Default)]
     struct Colors {
         encoded: Vec<(usize, usize)>,
+        /// How often a phrase was asked.
+        asked: usize,
     }
 
     const SKIN: [u8; 3] = [220, 180, 150];
     const IRIS: [u8; 3] = [40, 90, 200];
     const LIPS: [u8; 3] = [190, 60, 70];
+    const BROWS: [u8; 3] = [80, 50, 30];
+    /// A face the model finds, and no skin in it.
+    const VEIL: [u8; 3] = [40, 120, 60];
+    /// Skin the model finds with no face to it: a head from behind.
+    const NAPE: [u8; 3] = [210, 170, 140];
 
     impl Segment for Colors {
         type Encoding = Rgb8;
@@ -3089,10 +3365,14 @@ mod tests {
             Ok(image.clone())
         }
         fn decode(&mut self, image: &Rgb8, phrase: &Phrase) -> Result<Found> {
+            self.asked += 1;
             let colors: &[[u8; 3]] = match phrase.text.as_str() {
-                "face" | "person" => &[SKIN, IRIS, LIPS],
+                "face" | "person" => &[SKIN, IRIS, LIPS, BROWS, VEIL],
+                // As SAM 3 has it on most faces: the features in it.
+                "facial skin" => &[SKIN, IRIS, LIPS, BROWS, NAPE],
+                "eyebrows" => &[BROWS],
                 "eyes" | "iris of the eye" => &[IRIS],
-                "mouth" | "lips" => &[LIPS],
+                "mouth" | "lips" | "teeth" => &[LIPS],
                 _ => &[],
             };
             let at = |x: usize, y: usize| {
@@ -3164,6 +3444,9 @@ mod tests {
                 "person",
                 "iris of the eye",
                 "lips",
+                "teeth",
+                "facial skin",
+                "eyebrows",
                 "hair",
                 "upper body clothing",
             ]
@@ -3233,9 +3516,7 @@ mod tests {
             encodings: &mut encodings,
             matte: None,
         };
-        let mut sam = Colors {
-            encoded: Vec::new(),
-        };
+        let mut sam = Colors::default();
         let presets = table();
         let pieces = find(
             &mut sam,
@@ -3285,6 +3566,503 @@ mod tests {
         assert!(regions.iter().all(|r| r.x1 <= 1600 && r.y1 <= 1200));
     }
 
+    /// A picture of `size` with a face at each of `at` (left, top,
+    /// width, a height of 1.2 times it), of its skin, with brows, irises
+    /// and a mouth on one of `SKIN`.
+    fn faces_at(size: (usize, usize), at: &[([usize; 3], [u8; 3])]) -> Rgb8 {
+        let mut data = vec![90u8; size.0 * size.1 * 3];
+        for &([left, top, wide], skin) in at {
+            for y in 0..wide * 6 / 5 {
+                for x in 0..wide {
+                    let (u, v) = (x * 100 / wide, y * 100 / wide);
+                    let side = (20..40).contains(&u) || (60..80).contains(&u);
+                    let c = match v {
+                        _ if skin != SKIN => skin,
+                        25..32 if side => BROWS,
+                        45..57 if side => IRIS,
+                        85..97 if (35..65).contains(&u) => LIPS,
+                        _ => skin,
+                    };
+                    let i = ((top + y) * size.0 + left + x) * 3;
+                    data[i..i + 3].copy_from_slice(&c);
+                }
+            }
+        }
+        Rgb8::new(size.0, size.1, data)
+    }
+
+    /// What `ask` makes of `full` under `key`, seen by the model at a
+    /// quarter of its size.
+    fn on<T>(
+        full: &Rgb8,
+        key: u64,
+        encodings: &mut Encodings<Rgb8>,
+        ask: impl FnOnce(&mut Picture<Rgb8>) -> T,
+    ) -> T {
+        let (w, h) = (full.width / 4, full.height / 4);
+        // The stand-in goes by exact colors: no blended ones.
+        let mut nearest = resample(full, w, h);
+        for (i, p) in nearest.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let j = ((i / w * 4 + 2) * full.width + i % w * 4 + 2) * 3;
+            p.copy_from_slice(&full.data[j..j + 3]);
+        }
+        let luma = nearest.luma();
+        ask(&mut Picture {
+            preview: &nearest,
+            luma: &luma,
+            size: (full.width, full.height),
+            key,
+            region: &mut |r: Rect| crop(full, r),
+            encodings,
+            matte: None,
+        })
+    }
+
+    /// `phrase` by `route` on `full`, of person `who` (by their face's
+    /// place among the people) or of everyone: the pieces, their raster
+    /// at the preview's size, and the crops encoded.
+    fn found_on(
+        full: &Rgb8,
+        route: Route,
+        phrase: &str,
+        who: Option<[f32; 2]>,
+    ) -> (Vec<Piece>, Mask, usize) {
+        let mut sam = Colors::default();
+        let presets = table();
+        let pieces = on(full, 1, &mut Encodings::new(2), |picture| {
+            let who = who.map(|[x, y]| {
+                people(&mut sam, &presets, picture)
+                    .unwrap()
+                    .into_iter()
+                    .find(|p| {
+                        (p.face[0]..p.face[2]).contains(&x) && (p.face[1]..p.face[3]).contains(&y)
+                    })
+                    .expect("someone there")
+            });
+            find(&mut sam, &presets, picture, route, phrase, who.as_ref()).expect("find")
+        });
+        let (w, h) = (full.width / 4, full.height / 4);
+        let raster = Mask::new(w, h, draw(&pieces, (full.width, full.height), (w, h)));
+        (pieces, raster, sam.encoded.len() - 1)
+    }
+
+    /// The parts of a face asked one after another on ten faces, more
+    /// than the encodings kept: how often the model encodes and is asked
+    /// for each. What a part before it found is asked for again only on
+    /// another picture, and every part is as it is asked alone.
+    #[test]
+    fn the_parts_of_a_face_ask_for_nothing_twice() {
+        let ten = |skin| {
+            let at: Vec<_> = (0..10)
+                .map(|i| ([60 + i % 5 * 310, 150 + i / 5 * 500, 200], skin))
+                .collect();
+            faces_at((1600, 1200), &at)
+        };
+        // The same places on both, and nothing to find on the second.
+        let pictures = [ten(SKIN), ten(VEIL)];
+        let presets = table();
+        // The picture, the part, and what it costs.
+        type Step = (usize, Route, &'static str, (usize, usize));
+        let runs: [&[Step]; 4] = [
+            &[
+                // The preview and ten crops; faces, and four a face.
+                (0, Route::Face, FACIAL_SKIN, (11, 41)),
+                (0, Route::Face, EYES, (0, 0)),
+                (0, Route::Face, EYEBROWS, (0, 0)),
+                // The mouths' and the eyes' own crops alone.
+                (0, Route::Mouth, "teeth", (10, 10)),
+                (0, Route::Eye, "iris of the eye", (20, 20)),
+            ],
+            &[
+                (0, Route::Face, EYES, (11, 11)),
+                (0, Route::Face, FACIAL_SKIN, (10, 30)),
+            ],
+            &[
+                (0, Route::Mouth, "teeth", (21, 21)),
+                (0, Route::Face, FACIAL_SKIN, (10, 30)),
+            ],
+            &[
+                (0, Route::Face, FACIAL_SKIN, (11, 41)),
+                (1, Route::Face, EYES, (11, 11)),
+                (1, Route::Face, EYES, (0, 0)),
+                (0, Route::Face, EYES, (11, 11)),
+            ],
+        ];
+        for run in runs {
+            let mut kept = Encodings::new(6);
+            for &(which, route, phrase, cost) in run {
+                let ask = |encodings: &mut _| {
+                    let mut sam = Colors::default();
+                    let pieces = on(&pictures[which], which as u64, encodings, |picture| {
+                        find(&mut sam, &presets, picture, route, phrase, None).unwrap()
+                    });
+                    (pieces, (sam.encoded.len(), sam.asked))
+                };
+                let (pieces, spent) = ask(&mut kept);
+                assert_eq!(spent, cost, "{phrase} in {run:?}");
+                assert!(kept.crops() <= 6);
+                let (alone, _) = ask(&mut Encodings::new(6));
+                assert!(pieces == alone, "{phrase} in {run:?}");
+                assert_eq!(pieces.is_empty(), which == 1, "{phrase}");
+            }
+        }
+
+        // A person picked asks for their own crop alone, and everyone
+        // after them for the nine others.
+        let mut kept = Encodings::new(6);
+        let face = on(&pictures[0], 0, &mut Encodings::new(6), |picture| {
+            faces(&mut Colors::default(), &presets, picture).unwrap()[3].bbox
+        });
+        let one = Person {
+            face,
+            score: 0.9,
+            body: None,
+            signature: Signature::blank(),
+            at: [0.0; 2],
+        };
+        for (who, phrase, cost, pieces) in [
+            (Some(&one), FACIAL_SKIN, (2, 5), 1),
+            (Some(&one), EYES, (0, 0), 1),
+            (None, FACIAL_SKIN, (9, 36), 10),
+            (Some(&one), EYEBROWS, (0, 0), 1),
+        ] {
+            let ask = |encodings: &mut _| {
+                let mut sam = Colors::default();
+                let found = on(&pictures[0], 0, encodings, |picture| {
+                    find(&mut sam, &presets, picture, Route::Face, phrase, who).unwrap()
+                });
+                (found, (sam.encoded.len(), sam.asked))
+            };
+            let (found, spent) = ask(&mut kept);
+            assert_eq!((spent, found.len()), (cost, pieces), "{phrase} {who:?}");
+            assert!(found == ask(&mut Encodings::new(6)).0, "{phrase} {who:?}");
+        }
+    }
+
+    /// A picture no face is found on is looked at whole, as the whole
+    /// route does, for a person picked too; what is kept of it is not
+    /// taken for another picture's.
+    #[test]
+    fn a_picture_with_no_face_is_looked_at_whole() {
+        let mut bare = faces_at((1600, 1200), &[]);
+        for left in [200, 1100] {
+            for y in 400..700 {
+                for x in left..left + 250 {
+                    bare.data[(y * 1600 + x) * 3..][..3].copy_from_slice(&NAPE);
+                }
+            }
+        }
+        let faced = faces_at((1600, 1200), &[([400, 200, 400], SKIN)]);
+        // Someone at the left patch.
+        let someone = Person {
+            face: [0.1, 0.3, 0.3, 0.6],
+            score: 0.9,
+            body: None,
+            signature: Signature::blank(),
+            at: [0.2, 0.3],
+        };
+        let presets = table();
+        let ask = |full: &Rgb8, key, kept: &mut _, route, who: Option<&Person>| {
+            let mut sam = Colors::default();
+            on(full, key, kept, |picture| {
+                find(&mut sam, &presets, picture, route, FACIAL_SKIN, who).unwrap()
+            })
+        };
+        let mut kept = Encodings::new(6);
+        let alone = ask(&faced, 2, &mut Encodings::new(6), Route::Face, None);
+        for who in [None, Some(&someone)] {
+            let pieces = ask(&bare, 1, &mut kept, Route::Face, who);
+            let old = ask(&bare, 1, &mut Encodings::new(6), Route::Whole, who);
+            assert!(pieces == old, "{who:?}");
+            let raster = draw(&pieces, (1600, 1200), (400, 300));
+            assert!(raster[137 * 400 + 80] > 0.8, "{who:?}");
+            let right = raster[137 * 400 + 306];
+            assert_eq!(right > 0.8, who.is_none(), "{who:?}: {right}");
+        }
+        assert_eq!(kept.faces(), Some(0));
+        assert!(ask(&faced, 2, &mut kept, Route::Face, None) == alone);
+    }
+
+    #[test]
+    fn the_face_route_takes_the_features_out_of_the_skin() {
+        // A face 400 wide at (400, 200), 100 at (100, 50) in the raster.
+        let full = faces_at((1600, 1200), &[([400, 200, 400], SKIN)]);
+        let brow = (130, 78);
+        let (eye, mouth, lid) = ((130, 101), (150, 141), (130, 95));
+        let skin = [(150, 65), (150, 115), (110, 130), (130, 88)];
+        let (_, whole, crops) = found_on(&full, Route::Whole, FACIAL_SKIN, None);
+        assert_eq!(crops, 0, "the preview alone");
+        for (x, y) in [brow, eye, mouth] {
+            assert!(whole.at(x, y) > 0.8, "the whole picture's keeps ({x}, {y})");
+        }
+        let (pieces, raster, crops) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        assert_eq!((pieces.len(), crops), (1, 1), "one encoding a face");
+        let r = pieces[0].rect;
+        assert_eq!(
+            (pieces[0].mask.width, pieces[0].mask.height),
+            (r.width(), r.height()),
+            "at the crop's own pixels"
+        );
+        for (x, y) in [brow, eye, mouth, lid] {
+            assert!(raster.at(x, y) < 0.05, "({x}, {y}): {}", raster.at(x, y));
+        }
+        for (x, y) in skin {
+            assert!(raster.at(x, y) > 0.85, "({x}, {y}): {}", raster.at(x, y));
+        }
+        // No rim: from the eye's middle down onto the cheek the mask
+        // only rises.
+        let down: Vec<f32> = (101..116).map(|y| raster.at(130, y)).collect();
+        assert!(down.windows(2).all(|p| p[1] >= p[0] - 0.02), "{down:?}");
+        // Eyes and Eyebrows by the same route are themselves, whole.
+        let (_, eyes, _) = found_on(&full, Route::Face, EYES, None);
+        assert!(eyes.at(130, 101) > 0.8 && eyes.at(170, 101) > 0.8);
+        assert!(eyes.at(130, 78) < 0.05 && eyes.at(150, 115) < 0.05);
+        let (_, brows, _) = found_on(&full, Route::Face, EYEBROWS, None);
+        assert!(brows.at(130, 78) > 0.8 && brows.at(130, 101) < 0.05);
+    }
+
+    #[test]
+    fn the_face_route_leaves_a_neighbor_to_their_own_crop() {
+        // A small face close beside a large one, whole in its crop.
+        let small = [820, 400, 80];
+        let full = faces_at((1600, 1200), &[([400, 200, 400], SKIN), (small, SKIN)]);
+        let (pieces, both, crops) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        assert_eq!((pieces.len(), crops), (2, 2));
+        let large = |p: &&Piece| p.rect.width() > 400;
+        let of_large = pieces.iter().find(large).unwrap();
+        let of_small = pieces.iter().find(|p| !large(p)).unwrap();
+        let at = |p: &Piece, x: usize, y: usize| p.mask.at(x - p.rect.x0, y - p.rect.y0);
+        assert!(of_large.rect.x1 >= 900, "the neighbor is in the crop");
+        // The small face's forehead, cheek and eye: nothing of the
+        // large one's crop there, and its own crop has them.
+        for (x, y) in [(860, 410), (860, 450), (844, 440)] {
+            assert_eq!(at(of_large, x, y), 0.0, "({x}, {y})");
+        }
+        assert!(at(of_small, 860, 450) > 0.8 && at(of_small, 844, 440) < 0.1);
+        assert!(both.at(215, 112) > 0.8 && both.at(150, 115) > 0.85);
+        // Either one picked: that face, and nothing of the other's.
+        let (one, raster, crops) = found_on(
+            &full,
+            Route::Face,
+            FACIAL_SKIN,
+            Some([600.0 / 1600.0, 0.35]),
+        );
+        assert_eq!((one.len(), crops), (1, 1));
+        assert!(raster.at(150, 115) > 0.85 && raster.at(215, 112) < 0.01);
+        let (one, raster, _) = found_on(
+            &full,
+            Route::Face,
+            FACIAL_SKIN,
+            Some([860.0 / 1600.0, 0.37]),
+        );
+        assert_eq!(one.len(), 1);
+        assert!(raster.at(215, 112) > 0.8 && raster.at(190, 115) < 0.01);
+    }
+
+    #[test]
+    fn two_faces_cheek_to_cheek_meet_without_a_seam() {
+        let (a, b) = ([100.0, 100.0, 200.0, 220.0], [200.0, 100.0, 300.0, 220.0]);
+        let rect = Rect {
+            x0: 80,
+            y0: 80,
+            x1: 320,
+            y1: 240,
+        };
+        let piece = |own, other| {
+            let mut p = Piece {
+                rect,
+                mask: Mask::new(240, 160, vec![1.0; 240 * 160]),
+            };
+            keep_own(&mut p, own, &[other]);
+            p
+        };
+        let (of_a, of_b) = (piece(a, b), piece(b, a));
+        let drawn = draw(&[of_a.clone(), of_b.clone()], (400, 300), (400, 300));
+        for x in 90..310 {
+            assert!(drawn[160 * 400 + x] > 0.99, "{x}: {}", drawn[160 * 400 + x]);
+        }
+        assert_eq!((of_a.mask.at(170, 80), of_b.mask.at(70, 80)), (0.0, 0.0));
+    }
+
+    /// `full` with a neck, skin that is no face, 300 down from `y`.
+    fn with_neck(mut full: Rgb8, x: std::ops::Range<usize>, y: usize) -> Rgb8 {
+        for y in y..y + 300 {
+            for x in x.clone() {
+                let i = (y * full.width + x) * 3;
+                full.data[i..i + 3].copy_from_slice(&NAPE);
+            }
+        }
+        full
+    }
+
+    #[test]
+    fn the_face_route_fades_a_neck_out_before_the_crops_end() {
+        let full = with_neck(
+            faces_at((1600, 1200), &[([600, 200, 400], SKIN)]),
+            700..900,
+            680,
+        );
+        let (pieces, raster, _) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        let r = pieces[0].rect;
+        assert!((740..780).contains(&r.y1), "the neck runs past {r:?}");
+        // Down the neck from the chin over the crop's end.
+        let down: Vec<f32> = (165..r.y1 / 4 + 5).map(|y| raster.at(200, y)).collect();
+        assert!(down[0] > 0.85 && down.ends_with(&[0.0]), "{down:?}");
+        assert!(
+            down.windows(2)
+                .all(|p| (-0.02..0.15).contains(&(p[0] - p[1]))),
+            "{down:?}"
+        );
+    }
+
+    /// A face's box 100 by 120 in the middle of its crop, 160 square.
+    const BOXED: [f32; 4] = [130.0, 120.0, 230.0, 240.0];
+    const CROPPED: Rect = Rect {
+        x0: 100,
+        y0: 100,
+        x1: 260,
+        y1: 260,
+    };
+
+    /// The crop's own pixels, 0.9 where `on` (from the crop's corner).
+    fn cropped(on: impl Fn(usize, usize) -> bool) -> Piece {
+        let data = (0..160 * 160)
+            .map(|i| if on(i % 160, i / 160) { 0.9 } else { 0.05 })
+            .collect();
+        Piece {
+            rect: CROPPED,
+            mask: Mask::new(160, 160, data),
+        }
+    }
+
+    #[test]
+    fn a_mask_fades_only_toward_the_sides_it_reaches() {
+        // The face with its ears out in the margins: nothing to fade.
+        let head = |x: usize, y: usize| (10..150).contains(&x) && (5..150).contains(&y);
+        let alone = cropped(head);
+        let mut faded = alone.clone();
+        fade_out(&mut faded, BOXED, (400, 400));
+        assert!(faded == alone);
+        // With a neck: the margin under the box alone, down to nothing.
+        let before = cropped(|x, y| head(x, y) || (60..100).contains(&x) && y >= 150);
+        let mut faded = before.clone();
+        fade_out(&mut faded, BOXED, (400, 400));
+        let rows = |p: &Piece| p.mask.data[..140 * 160].to_vec();
+        assert!(rows(&faded) == rows(&before), "the face's box, the ears");
+        assert!(faded.mask.at(80, 145) < 0.85 && faded.mask.at(80, 159) < 0.01);
+    }
+
+    #[test]
+    fn a_mask_that_ends_with_the_picture_does_not_fade() {
+        let full = cropped(|_, _| true);
+        let at = |x0, y0| Rect {
+            x0,
+            y0,
+            x1: x0 + 160,
+            y1: y0 + 160,
+        };
+        // The crop the whole picture; one moved inside at the lower right
+        // edges, rounded to a pixel short, the face's box at the edge.
+        for (rect, face, size) in [
+            (at(0, 0), [10.0, 10.0, 150.0, 150.0], (160, 160)),
+            (at(0, 0), [0.0, 0.0, 161.0, 161.0], (161, 161)),
+        ] {
+            let before = Piece {
+                rect,
+                ..full.clone()
+            };
+            let mut p = before.clone();
+            fade_out(&mut p, face, size);
+            assert!(p == before, "{size:?}");
+        }
+        // In the upper left corner: no line there, faded at the others.
+        let mut p = Piece {
+            rect: at(0, 0),
+            ..full
+        };
+        fade_out(&mut p, [0.0, 0.0, 120.0, 120.0], (400, 400));
+        assert_eq!((p.mask.at(0, 0), p.mask.at(119, 119)), (0.9, 0.9));
+        assert!(p.mask.at(159, 60) < 0.01 && p.mask.at(60, 159) < 0.01);
+    }
+
+    #[test]
+    fn two_necks_side_by_side_fade_without_a_seam() {
+        // Skin all over; each crop reaches into the other face, whose
+        // side is the neighbor's to draw and no reason to fade.
+        let (a, b) = (BOXED, [250.0, 120.0, 350.0, 240.0]);
+        let piece = |x0, own, other| {
+            let mut p = cropped(|_, _| true);
+            (p.rect.x0, p.rect.x1) = (x0, x0 + 160);
+            keep_own(&mut p, own, &[other]);
+            fade_out(&mut p, own, (480, 400));
+            p
+        };
+        let drawn = draw(
+            &[piece(100, a, b), piece(220, b, a)],
+            (480, 400),
+            (480, 400),
+        );
+        // From the middle of one to the middle of the other, down to the
+        // crops' end: no row dips between them.
+        for y in 130..260 {
+            let row = &drawn[y * 480 + 180..y * 480 + 300];
+            assert!(row.iter().all(|&v| v > row[0] - 0.01), "{y}: {row:?}");
+        }
+    }
+
+    #[test]
+    fn the_face_route_passes_over_a_face_with_nothing_in_it() {
+        let faces = [([200, 200, 300], VEIL), ([900, 200, 300], SKIN)];
+        let full = faces_at((1600, 1200), &faces);
+        let (pieces, raster, crops) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        assert_eq!((pieces.len(), crops), (1, 2), "both looked at");
+        assert!(raster.at(262, 110) > 0.85 && raster.at(87, 110) == 0.0);
+        let (pieces, _, _) = found_on(&full, Route::Face, FACIAL_SKIN, Some([350.0 / 1600.0, 0.3]));
+        assert!(pieces.is_empty());
+    }
+
+    #[test]
+    fn the_face_route_keeps_a_crop_inside_the_picture() {
+        // In the corner, larger with its margin than the room there.
+        let full = faces_at((1600, 1200), &[([0, 720, 400], SKIN)]);
+        let (pieces, raster, _) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        let r = pieces[0].rect;
+        assert!(r.x0 == 0 && (1199..=1200).contains(&r.y1), "{r:?}");
+        assert!(raster.at(1, 240) > 0.85 && raster.at(50, 298) > 0.85);
+        assert!(raster.at(30, 231) < 0.05, "an eye");
+    }
+
+    #[test]
+    fn the_face_route_keeps_a_face_longer_than_the_short_side_whole() {
+        // An upright picture 1000 wide, the face 1152 high.
+        let full = faces_at((1000, 1500), &[([20, 150, 960], SKIN)]);
+        let (pieces, raster, _) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        let r = pieces[0].rect;
+        assert_eq!((r.x0, r.y0, r.x1, r.y1), (0, 0, 1000, 1500));
+        // The forehead, both cheeks and the chin.
+        for (x, y) in [(125, 47), (29, 205), (221, 205), (125, 315)] {
+            assert!(raster.at(x, y) > 0.85, "({x}, {y}): {}", raster.at(x, y));
+        }
+        assert!(raster.at(77, 160) < 0.05 && raster.at(173, 160) < 0.05);
+    }
+
+    #[test]
+    fn the_face_route_refines_a_large_crop_at_2048() {
+        // A face 1920 high: a crop of about 2496.
+        let full = faces_at((2800, 2800), &[([600, 400, 1600], SKIN)]);
+        let (pieces, raster, _) = found_on(&full, Route::Face, FACIAL_SKIN, None);
+        let p = &pieces[0];
+        assert!((2400..2600).contains(&p.rect.width()), "{:?}", p.rect);
+        assert_eq!((p.mask.width, p.mask.height), (2048, 2048));
+        // In its place: the cheek to its edge, not past it, and the eye.
+        for (x, y) in [(350, 380), (155, 340), (545, 340), (350, 570)] {
+            assert!(raster.at(x, y) > 0.85, "({x}, {y}): {}", raster.at(x, y));
+        }
+        for (x, y) in [(140, 340), (560, 340), (350, 90), (270, 304)] {
+            assert!(raster.at(x, y) < 0.05, "({x}, {y}): {}", raster.at(x, y));
+        }
+    }
+
     #[test]
     fn the_whole_route_keeps_to_the_person_asked_for() {
         let preview = portrait(1);
@@ -3300,9 +4078,7 @@ mod tests {
             encodings: &mut encodings,
             matte: None,
         };
-        let mut sam = Colors {
-            encoded: Vec::new(),
-        };
+        let mut sam = Colors::default();
         let presets = table();
         let people = people(&mut sam, &presets, &mut picture).unwrap();
         assert_eq!(people.len(), 1);

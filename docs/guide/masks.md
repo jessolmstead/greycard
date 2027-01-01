@@ -400,8 +400,21 @@ offers the Subject model's download.
 
 Clothing goes by where it is worn: **Top** takes a coat and the shirt
 under it as one, **Bottoms** whatever is worn below the waist.
-**Iris**, **Lips** and **Teeth** look closer, at each face and then
-each eye or the mouth, so they take longer than the rest.
+**Facial skin**, **Eyebrows** and **Eyes** look at each face enlarged,
+and **Iris**, **Lips** and **Teeth** closer still, at each eye or the
+mouth, so they take longer than the rest, and longer the more faces
+there are. Facial skin leaves out the eyes, eyebrows and mouth, so you
+can soften skin and keep them sharp. Where the skin runs on down the
+neck, the mask fades out below the face. What one of these finds is kept
+while you stay on the picture: Eyes or Eyebrows after Facial skin take
+next to no time. On a picture no face is found on, such as someone seen
+from behind, a Facial skin, Eyebrows or Eyes shape of everyone is looked
+for on the whole picture instead. One of a person you picked finds
+nothing there.
+
+A Facial skin, Eyebrows or Eyes shape from an earlier version, or from
+a preset saved in one, stays the mask it was, found on the picture as a
+whole. Add the shape again for the closer look.
 
 On a picture of one person, the shape is made at once, as Subject
 is, and it is that person's. On a picture of more than one person,
@@ -452,7 +465,8 @@ A People shape made with **All people** stays everyone's wherever it
 goes: pasted onto another picture, it takes everyone there.
 
 On a machine without a GPU, a People shape takes several seconds,
-and an iris, lips or teeth about thirty.
+an iris, lips or teeth about thirty, and facial skin, eyebrows or eyes
+about ten for each face.
 
 ### Luminance
 

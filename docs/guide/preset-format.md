@@ -374,7 +374,7 @@ guided filter; it is a setting, not a stored refined raster.
 | `sky` | `picks`: optional correction clicks. |
 | `landscape` | `group`: `water`, `foliage`, `mountain`, or `building`; other strings are accepted. |
 | `object` | `picks` and `boxes`; each box is a pair of points. |
-| `part` | `phrase`, `route` (`whole`, `eye`, or `mouth`; other strings are accepted), and optional `person`. |
+| `part` | `phrase`, `route` (`whole`, `eye`, `mouth`, or `face`; other strings are accepted), and optional `person`. |
 | `luminance` | `low`, `high`, `low_feather`, `high_feather`, in Oklab lightness. |
 | `color` | Oklab `hue`, `width`, and `hue_feather` in degrees, plus `chroma` and `chroma_feather`. |
 | `depth` | `near`, `far`, `near_feather`, `far_feather`; depth is relative to the frame, from near `0` to far `1`. |

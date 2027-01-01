@@ -94,6 +94,11 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of a People part asked a face at a time: a named number,
+/// settled at landing. Not 43 or 48, which pull requests 1146 and 1170
+/// take.
+pub const FACE_ROUTE_LEVEL: u32 = 50;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -371,7 +376,7 @@ pub const LEVELS: &[Level] = &[
     },
     // 2026-12-28: a film format other than 35 mm, the film on or off. An
     // earlier build prints the frame as 35 mm and would drop it. 35 mm
-    // is what it reads, and holds nothing. 43 and 44 are promised
+    // is what it reads, and holds nothing. 43, 44 and 48 are promised
     // (`PROMISED`, in the tests).
     Level {
         level: FILM_FORMAT_LEVEL,
@@ -394,6 +399,29 @@ pub const LEVELS: &[Level] = &[
         level: GRAIN_COLOR_LEVEL,
         name: "film.grain_color_amount",
         holds: |e| e.film.grain_color_amount.is_some(),
+    },
+    // 2026-12-28: a People part asked a face at a time, in a mask
+    // switched off or not. A build before it keeps the route as it came
+    // but makes nothing of the part, so it shows another picture. A part
+    // asked on the whole picture holds nothing.
+    Level {
+        level: FACE_ROUTE_LEVEL,
+        name: "Route::Face",
+        holds: |e| {
+            use crate::mask::{Route, Shape};
+            e.adjustments
+                .iter()
+                .flat_map(|a| &a.mask.components)
+                .any(|c| {
+                    matches!(
+                        c.shape,
+                        Shape::Part {
+                            route: Route::Face,
+                            ..
+                        }
+                    )
+                })
+        },
     },
 ];
 
@@ -1075,6 +1103,47 @@ mod tests {
         for enabled in [true, false] {
             edit.adjustments[0].mask.components[0].enabled = enabled;
             assert_eq!(write_floor([&edit]), FILL_FRAME_LEVEL);
+        }
+    }
+
+    /// A part asked a face at a time holds its level, switched off or
+    /// not. One from before it was, asked on the whole picture, holds
+    /// none. Both read back as they were, from a sidecar and a preset.
+    #[test]
+    fn a_part_asked_by_face_holds_its_level_and_an_old_one_none() {
+        use crate::mask::{Component, Route, Shape};
+        let old = Shape::Part {
+            phrase: "facial skin".into(),
+            route: Route::Whole,
+            person: None,
+        };
+        let new = Shape::of_kind("Part:facial skin");
+        for (shape, level) in [(old, VERSION), (new, FACE_ROUTE_LEVEL)] {
+            for enabled in [true, false] {
+                let mut edit = Edit::default();
+                edit.adjustments.push(crate::Adjustment {
+                    id: 1,
+                    name: "Facial skin 1".into(),
+                    ..Default::default()
+                });
+                edit.adjustments[0].mask.components.push(Component {
+                    shape: shape.clone(),
+                    enabled,
+                    ..Default::default()
+                });
+                assert_eq!(write_floor([&edit]), level, "{shape:?}");
+                let mut sidecar = Sidecar::default();
+                sidecar.record(edit.clone());
+                let read = Sidecar::from_json(&sidecar.to_json(), &Edit::default()).unwrap();
+                assert_eq!(read.current().adjustments, edit.adjustments);
+                let preset = crate::preset::Preset {
+                    sections: vec![crate::preset::Section::Adjustments],
+                    edit: edit.clone(),
+                    ..Default::default()
+                };
+                let read = crate::preset::Preset::from_json(&preset.to_json()).unwrap();
+                assert_eq!(read.edit.adjustments, edit.adjustments);
+            }
         }
     }
 

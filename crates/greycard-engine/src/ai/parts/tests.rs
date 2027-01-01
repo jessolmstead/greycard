@@ -382,6 +382,32 @@ fn a_parts_cache_slot_is_its_persons() {
         ai.cached_path(&part(person(0.3)), None, 0),
         Some(her.clone())
     );
+    // Asked by face: a slot of its own beside one from before, asked on
+    // the whole picture.
+    // The name `part-2` alone gives, which the whole picture's keeps.
+    let names = |route| {
+        use std::hash::{Hash, Hasher};
+        let skin = Shape::Part {
+            phrase: "facial skin".into(),
+            route,
+            person: None,
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        crate::mask_base::canonical(ai.file.as_ref().unwrap()).hash(&mut h);
+        SAM3.id.hash(&mut h);
+        serde_json::to_string(&skin).unwrap().hash(&mut h);
+        greycard_edit::key::PART_PIPELINE.hash(&mut h);
+        let path = ai.cached_path(&skin, None, 0).expect("a path");
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        (
+            name.split('-').next().unwrap().to_string(),
+            format!("{:016x}", h.finish()),
+        )
+    };
+    let (kept, before) = names(greycard_edit::mask::Route::Whole);
+    assert_eq!(kept, before);
+    let (by_face, before) = names(greycard_edit::mask::Route::Face);
+    assert_ne!(by_face, before);
     // The whole person: a slot of its own for each person too.
     let whole = |person| Shape::Part {
         phrase: "person".into(),
@@ -584,4 +610,58 @@ fn an_export_says_which_frames_went_with_a_parts_mask_empty() {
         ", 1 frame: a People mask needs a person picked, \
          2 frames: a People mask's person isn't in this picture"
     );
+}
+
+/// A turn drops what was kept of the faces: kept under the picture's
+/// stamp alone, which a turn does not change.
+#[test]
+fn a_turn_drops_what_was_kept_of_the_faces() {
+    /// A model that reads nothing: the call leaves the picture's key.
+    struct Deaf;
+    impl sam3::Segment for Deaf {
+        type Encoding = sam3::Encoding;
+        fn encode(&mut self, _: &Rgb8) -> sam3::Result<Self::Encoding> {
+            Err(sam3::Error::Table("deaf".into()))
+        }
+        fn decode(&mut self, _: &Self::Encoding, _: &sam3::Phrase) -> sam3::Result<sam3::Found> {
+            unreachable!("nothing was encoded")
+        }
+    }
+    let presets = sam3::Presets::new(
+        [sam3::FACE, "eyes"]
+            .map(|t| sam3::Phrase {
+                text: t.into(),
+                mask: Vec::new(),
+                features: Vec::new(),
+            })
+            .into(),
+    );
+    let image = WorkingImage::new(8, 4);
+    let kind = greycard_render::finish::Source::SCENE;
+    let mut ai = Ai::new();
+    ai.parts_view_of(7, 0, &image, kind);
+    let preview = Rgb8::new(8, 4, vec![0; 96]);
+    let luma = preview.luma();
+    let mut picture = sam3::Picture {
+        preview: &preview,
+        luma: &luma,
+        size: (8, 4),
+        key: 7,
+        region: &mut |_| unreachable!(),
+        encodings: &mut ai.encodings,
+        matte: None,
+    };
+    let asked = sam3::find(
+        &mut Deaf,
+        &presets,
+        &mut picture,
+        sam3::Route::Face,
+        "eyes",
+        None,
+    );
+    assert!(asked.is_err());
+    ai.parts_view_of(7, 0, &image, kind);
+    assert_eq!(ai.encodings.key(), Some(7), "the same turn keeps");
+    ai.parts_view_of(7, 1, &image, kind);
+    assert_eq!(ai.encodings.key(), None);
 }

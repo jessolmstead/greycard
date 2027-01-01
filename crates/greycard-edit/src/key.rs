@@ -34,7 +34,7 @@
 //! they gave before.
 
 use crate::Edit;
-use crate::mask::{LandscapeGroup, Shape};
+use crate::mask::{LandscapeGroup, Route, Shape};
 
 /// The pipeline's own part of the key: raise it when the develop comes
 /// to make a different picture from the same edit (a change to an op, a
@@ -303,6 +303,12 @@ pub const SKY_PIPELINE: &str = "sky-3";
 pub const LANDSCAPE_PIPELINE: &str = "landscape-2";
 /// A People mask's routes and the people found.
 pub const PART_PIPELINE: &str = "part-2";
+/// Beside it for a part asked a face at a time (`Route::Face`) alone,
+/// so a change to that route remakes no other mask. 1: the whole
+/// picture asked where no face is found; a trial build kept an empty
+/// mask there, under `part-2` alone. 2: a mask that runs on past a
+/// face's crop fades out before its end.
+pub const FACE_PIPELINE: &str = "face-part-2";
 /// A whole person's edge, Subject's once a Subject model is in.
 pub const PERSON_EDGE: &str = "person-edge-1";
 /// The frame's depth map: greycard-ai's depth wrapper, its
@@ -354,6 +360,9 @@ pub fn mask_pipelines(shape: &Shape) -> &'static [&'static str] {
             group: LandscapeGroup::Foliage,
         } => &[LANDSCAPE_PIPELINE, SKY_PIPELINE],
         Shape::Landscape { .. } => &[LANDSCAPE_PIPELINE],
+        Shape::Part {
+            route: Route::Face, ..
+        } => &[PART_PIPELINE, PERSON_EDGE, FACE_PIPELINE],
         Shape::Part { .. } => &[PART_PIPELINE, PERSON_EDGE],
         Shape::Depth { .. } => &[DEPTH_VERSION],
         _ => &[],
@@ -1362,6 +1371,35 @@ mod tests {
             with(Shape::Sky { picks: Vec::new() }).develop_key_with(&[], None),
             with(Shape::Sky { picks: Vec::new() }).develop_key_by(&[], None, |_| Vec::new()),
         );
+    }
+
+    /// The face route's version raised changes the key of an edit with a
+    /// part asked by face, and not of one asked on the whole picture.
+    #[test]
+    fn the_face_route_s_version_keys_its_edits_alone() {
+        use crate::mask::{Component, Shape};
+        let moved = |route: Route| {
+            let mut edit = Edit::default();
+            let mut adjustment = crate::Adjustment::default();
+            adjustment.mask.components.push(Component {
+                shape: Shape::Part {
+                    phrase: "facial skin".to_string(),
+                    route,
+                    person: None,
+                },
+                ..Component::default()
+            });
+            edit.adjustments.push(adjustment);
+            let raised = |shape: &Shape| -> Vec<String> {
+                mask_pipelines(shape)
+                    .iter()
+                    .map(|&v| if v == FACE_PIPELINE { "raised" } else { v }.to_string())
+                    .collect()
+            };
+            edit.develop_key_with(&[], None) != edit.develop_key_by(&[], None, raised)
+        };
+        assert!(moved(Route::Face), "by face");
+        assert!(!moved(Route::Whole), "on the whole picture");
     }
 
     /// The lens blur's op and the depth's version are in the key of an

@@ -725,8 +725,9 @@ impl Shape {
     }
 }
 
-/// How a part's phrase is asked: on the whole picture, or by a cascade
-/// of crops through a face to an eye or the mouth. greycard-ai's
+/// How a part's phrase is asked: on the whole picture, by a cascade of
+/// crops through a face to an eye or the mouth, or in a crop of each
+/// face. greycard-ai's
 /// `sam3::Route`, by the same names. A route a later build added loads
 /// as `Other` and is written back as it came; the part it is in counts
 /// as a shape this build does not know ([`Shape::is_unknown`]).
@@ -736,6 +737,7 @@ pub enum Route {
     Whole,
     Eye,
     Mouth,
+    Face,
     Other(String),
 }
 
@@ -745,6 +747,7 @@ impl Route {
             Route::Whole => "whole",
             Route::Eye => "eye",
             Route::Mouth => "mouth",
+            Route::Face => "face",
             Route::Other(name) => name,
         }
     }
@@ -756,6 +759,7 @@ impl From<String> for Route {
             "whole" => Route::Whole,
             "eye" => Route::Eye,
             "mouth" => Route::Mouth,
+            "face" => Route::Face,
             _ => Route::Other(name),
         }
     }
@@ -889,13 +893,15 @@ const fn part(
 /// The People menu, in order: the whole person on their own at the
 /// top, then Face, Body, Clothing. Clothing is by where it is worn, so
 /// Top asks for "upper body clothing", which takes a coat and the top
-/// under it as one.
+/// under it as one. Facial skin, Eyebrows, and Eyes were asked on the
+/// whole picture before: a shape from then keeps that route, and so its
+/// mask.
 pub const PARTS: &[PartKind] = &[
     part("Person", "Whole person", "person", Route::Whole),
     part("Face", "Face", "face", Route::Whole),
-    part("Face", "Facial skin", "facial skin", Route::Whole),
-    part("Face", "Eyebrows", "eyebrows", Route::Whole),
-    part("Face", "Eyes", "eyes", Route::Whole),
+    part("Face", "Facial skin", "facial skin", Route::Face),
+    part("Face", "Eyebrows", "eyebrows", Route::Face),
+    part("Face", "Eyes", "eyes", Route::Face),
     part("Face", "Iris", "iris of the eye", Route::Eye),
     part("Face", "Lips", "lips", Route::Mouth),
     part("Face", "Teeth", "teeth", Route::Mouth),
@@ -2935,6 +2941,31 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<Shape>(&json).unwrap(), her);
         assert!(her.is_learned() && !her.is_unknown());
+    }
+
+    /// Facial skin, Eyebrows, and Eyes are asked a face at a time from
+    /// the menu, and no other part is. One from before that keeps its
+    /// route on the whole picture and its name, and is written as it was.
+    #[test]
+    fn three_parts_are_asked_by_face_and_an_old_one_stays() {
+        let by_face: Vec<_> = PARTS.iter().filter(|p| p.route == Route::Face).collect();
+        let labels: Vec<&str> = by_face.iter().map(|p| p.label).collect();
+        assert_eq!(labels, ["Facial skin", "Eyebrows", "Eyes"]);
+        for p in by_face {
+            let json = |route| {
+                let phrase = p.phrase;
+                format!(r#"{{"kind":"part","phrase":"{phrase}","route":"{route}"}}"#)
+            };
+            let new = Shape::of_kind(&format!("Part:{}", p.phrase));
+            assert_eq!(serde_json::to_string(&new).unwrap(), json("face"));
+            let old: Shape = serde_json::from_str(&json("whole")).unwrap();
+            assert_eq!(serde_json::to_string(&old).unwrap(), json("whole"));
+            assert_ne!(old, new);
+            for shape in [old, new] {
+                assert!(shape.is_learned() && !shape.is_unknown());
+                assert_eq!(shape.name(), p.label);
+            }
+        }
     }
 
     #[test]

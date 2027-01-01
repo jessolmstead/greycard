@@ -304,11 +304,15 @@ pub fn parts_words(per_frame: bool, (asks, nobody): (usize, usize)) -> String {
 
 /// The status line while a part is made on the CPU, before the run:
 /// a part takes seconds there, an eye's or a mouth's about thirty (an
-/// Iris took 29.8 s and Lips 8.7 s in a release build).
+/// Iris took 29.8 s and Lips 8.7 s in a release build), one asked a
+/// face at a time an encoding a face.
 pub fn part_on_cpu(route: &greycard_edit::mask::Route) -> &'static str {
     match route {
         greycard_edit::mask::Route::Eye | greycard_edit::mask::Route::Mouth => {
             "finding it on the CPU: an eye or mouth part takes about thirty seconds"
+        }
+        greycard_edit::mask::Route::Face => {
+            "finding it on the CPU: this takes about ten seconds for each face"
         }
         _ => "finding it on the CPU: this takes several seconds",
     }
@@ -325,6 +329,7 @@ fn route_of(route: &greycard_edit::mask::Route) -> Result<sam3::Route, String> {
         greycard_edit::mask::Route::Whole => Ok(sam3::Route::Whole),
         greycard_edit::mask::Route::Eye => Ok(sam3::Route::Eye),
         greycard_edit::mask::Route::Mouth => Ok(sam3::Route::Mouth),
+        greycard_edit::mask::Route::Face => Ok(sam3::Route::Face),
         greycard_edit::mask::Route::Other(name) => {
             Err(format!("the route \"{name}\" is not one this build knows"))
         }
@@ -615,8 +620,30 @@ impl Ai {
             encodings,
             matte: matte.as_ref(),
         };
-        let pieces = sam3::find(sam, presets, &mut picture, route, phrase, who.as_ref())
+        let start = Instant::now();
+        // The preview is encoded once a picture, and is no crop.
+        let kept = picture.encodings.key() == Some(stamp) && picture.encodings.has_preview();
+        let mut sam = Counted {
+            sam,
+            read: 0,
+            asked: 0,
+        };
+        let pieces = sam3::find(&mut sam, presets, &mut picture, route, phrase, who.as_ref())
             .map_err(|e| e.to_string())?;
+        let at = match (route, &who) {
+            (sam3::Route::Whole, _) => "the whole picture".into(),
+            (sam3::Route::Face, _) if picture.encodings.faces() == Some(0) => {
+                "no face, the whole picture".into()
+            }
+            (_, Some(_)) => "faces 1".into(),
+            (_, None) => format!("faces {}", picture.encodings.faces().unwrap_or(0)),
+        };
+        tracing::info!(
+            "{phrase}: {at}, crops read {}, questions asked {}, {:.2}s",
+            sam.read - usize::from(!kept && picture.encodings.has_preview()),
+            sam.asked,
+            start.elapsed().as_secs_f64()
+        );
         // Drawn on the unturned picture, then turned as the picture is.
         let unturned = if turn % 2 == 1 {
             (raster.1, raster.0)
@@ -691,6 +718,31 @@ impl Ai {
         let vaspect = view.preview.height as f32 / view.preview.width as f32;
         let choice = settle(p, found, &candidates, own, turn, (aspect, vaspect));
         Ok(decided(choice, candidates).map(|i| Some(found[i].clone())))
+    }
+}
+
+/// The People model, counting what it reads and is asked, for the log.
+struct Counted<'a> {
+    sam: &'a mut Sam3,
+    read: usize,
+    asked: usize,
+}
+
+impl sam3::Segment for Counted<'_> {
+    type Encoding = sam3::Encoding;
+
+    fn encode(&mut self, image: &Rgb8) -> sam3::Result<Self::Encoding> {
+        self.read += 1;
+        self.sam.encode(image)
+    }
+
+    fn decode(
+        &mut self,
+        encoding: &Self::Encoding,
+        phrase: &sam3::Phrase,
+    ) -> sam3::Result<sam3::Found> {
+        self.asked += 1;
+        self.sam.decode(encoding, phrase)
     }
 }
 

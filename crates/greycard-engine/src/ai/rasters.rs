@@ -164,6 +164,15 @@ impl Ai {
         if matches!(shape, Shape::Part { .. }) {
             PART_PIPELINE.hash(&mut h);
         }
+        if matches!(
+            shape,
+            Shape::Part {
+                route: Route::Face,
+                ..
+            }
+        ) {
+            FACE_PIPELINE.hash(&mut h);
+        }
         if matches!(shape, Shape::Landscape { .. }) {
             LANDSCAPE_PIPELINE.hash(&mut h);
         }
