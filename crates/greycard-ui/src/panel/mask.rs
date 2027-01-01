@@ -755,7 +755,17 @@ fn models_of(kind: &str) -> &'static [&'static greycard_ai::Model] {
         "Sky" | "Landscape" => &[&greycard_ai::SKY],
         "Object" => &[&greycard_ai::SAM],
         "Part" => &[&greycard_ai::SAM3],
+        "Depth" => &[&greycard_ai::DEPTH],
         _ => &[],
+    }
+}
+
+/// The kind `shape`'s button has, as [`models_of`] takes it.
+fn kind_of(shape: &Shape) -> &'static str {
+    match shape {
+        Shape::Landscape { .. } => "Landscape",
+        Shape::Part { .. } => "Part",
+        shape => shape.name(),
     }
 }
 
@@ -820,6 +830,31 @@ pub(crate) fn offer_again(st: &mut State, kind: &str) {
         st.sheets
             .declined
             .retain(|d| !models.iter().any(|m| m.id == *d));
+    }
+}
+
+/// A preset pressed whose masks a model makes: asking for those shapes
+/// as their buttons do ([`offer_again`]), a "Not now" from earlier this
+/// session forgotten for each whose model is not here. The draw then
+/// offers the download; asked for even when the edit has the preset on
+/// already and nothing else would draw it.
+pub(crate) fn offer_for_preset(st: &mut State, app: &App, preset: &greycard_edit::Preset) {
+    if !preset
+        .sections
+        .contains(&greycard_edit::Section::Adjustments)
+    {
+        return;
+    }
+    let mut missing = false;
+    for a in preset.edit.adjustments.iter().filter(|a| a.enabled) {
+        for (_, c) in a.mask.live() {
+            let kind = kind_of(&c.shape);
+            missing |= model_missing(st, kind);
+            offer_again(st, kind);
+        }
+    }
+    if missing {
+        app.window().request_redraw();
     }
 }
 
@@ -1083,6 +1118,9 @@ pub(crate) fn bake_drawn(
         let (mut locals, _) =
             bake_locals(edit, &mut held.rasters, &mut held.learned, aspect, white);
         depth_locals(edit, &mut locals, held.depth.as_ref());
+        for local in &mut locals {
+            local.hold_back(|_, _| false);
+        }
         return (locals, Vec::new());
     }
     // Nothing held: nor are its masks, however the hold went.
@@ -1091,7 +1129,36 @@ pub(crate) fn bake_drawn(
     let d = &mut st.develop;
     let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
     wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
+    // A shape with no model to make it, or whose model failed, leaves
+    // the picture alone where it would have decided, as in an export.
+    if !wants.is_empty() {
+        for (a, local) in edit.adjustments.iter().zip(&mut locals) {
+            local.hold_back(|i, shape| coming(st, (a.id, i), shape));
+        }
+    }
     (locals, wants)
+}
+
+/// Whether the mask of `shape` at `key`, not made yet, is on its way:
+/// asked of the worker and not failed, or about to be asked, its model
+/// and the runtime here. Not while either is still to be downloaded.
+fn coming(st: &State, key: Key, shape: &Shape) -> bool {
+    let d = &st.develop;
+    let asked = asked_as(shape);
+    let failed = |key: &Key| d.masks_failed.get(key).is_some_and(|(s, _)| *s == asked);
+    // One map serves every Depth shape, asked for under the first's key.
+    if shape.is_depth() {
+        let mut out = d.asked.iter().filter(|(_, s)| s.is_depth()).peekable();
+        if out.peek().is_some() {
+            return out.any(|(k, _)| !failed(k));
+        }
+    }
+    if failed(&key) {
+        return false;
+    }
+    d.asked.get(&key) == Some(&asked)
+        || (matches!(step_now(st, shape), Some(Step::Ask(_)))
+            && crate::panel::assets::runtime().is_ok())
 }
 
 /// Whether the Depth shape is offered, read again (the Masks tab shown,
@@ -1328,8 +1395,15 @@ pub(crate) fn learned_for(st: &mut State, file: &Path) {
 /// go. A mask made of a shape added or changed since was the user's to
 /// ask for, and is said on the status line once made.
 pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
-    st.develop.opened_shapes = edit
-        .adjustments
+    st.develop.opened_shapes = learned_rows(edit);
+    st.develop.preset_shapes.clear();
+    st.develop.none_found.clear();
+    st.develop.sought.clear();
+}
+
+/// The shapes of `edit` a model makes, each as it is asked for.
+pub(crate) fn learned_rows(edit: &Edit) -> std::collections::HashMap<Key, Shape> {
+    edit.adjustments
         .iter()
         .flat_map(|a| {
             a.mask
@@ -1339,8 +1413,16 @@ pub(crate) fn opened_with(st: &mut State, edit: &Edit) {
                 .filter(|(_, c)| c.shape.is_learned() || c.shape.is_depth())
                 .map(move |(i, c)| ((a.id, i), asked_as(&c.shape)))
         })
-        .collect();
-    st.develop.sought.clear();
+        .collect()
+}
+
+/// A preset was laid over the open edit, which held `before`: the
+/// shapes it put there are its own.
+pub(crate) fn laid(st: &mut State, before: &std::collections::HashMap<Key, Shape>) {
+    st.develop.none_found.clear();
+    let now = learned_rows(&st.develop.edit);
+    let new = now.into_iter().filter(|(k, s)| before.get(k) != Some(s));
+    st.develop.preset_shapes.extend(new);
 }
 
 /// The shape a component's mask is asked of the worker as: its own, or
@@ -1877,6 +1959,7 @@ pub(crate) fn shapes_renumbered(st: &mut State, id: u64, to: impl Fn(usize) -> O
     shift(&mut d.retries, row);
     shift(&mut d.part_asks, row);
     shift(&mut d.opened_shapes, row);
+    shift(&mut d.preset_shapes, row);
     shift(&mut d.tried, row);
     d.quiet = d.quiet.drain().filter_map(row).collect();
     d.part_dismissed = d.part_dismissed.drain().filter_map(row).collect();
@@ -2245,7 +2328,8 @@ fn take_back(st: &mut State, app: &App, index: usize, which: usize) {
 /// others). The crop's tools are the Crop tab's alone, and a tab
 /// change puts the rest down. Whether a develop is due: the
 /// defringe's dropper had its pass off so it could see the fringes,
-/// Neutral had Film off, and putting them down puts those back.
+/// Neutral and a Color mask's had Film off, and putting them down puts
+/// those back.
 #[must_use]
 pub(crate) fn put_down(st: &mut State, app: &App) -> bool {
     settle_brush_row(st, app);
@@ -2278,6 +2362,20 @@ pub(crate) fn put_down(st: &mut State, app: &App) -> bool {
 #[must_use]
 fn dropper_retargeted(st: &mut State, app: &App, was: Option<usize>) -> bool {
     if was.is_some() && was != st.develop.target {
+        crate::panel::viewport::dropper_down(st, app)
+    } else {
+        crate::panel::viewport::dropper_off_panel(st, app)
+    }
+}
+
+/// The edit or the chosen shape changed under the dropper in hand, by a
+/// delete, an Undo, or a click in the list, the panel already showing
+/// it: a dropper whose button went with its mask or its Color shape goes
+/// down, or it would keep Film off with nothing on the panel to say so.
+/// Whether a develop is due ([`crate::panel::viewport::dropper_down`]).
+#[must_use]
+pub(crate) fn dropper_unshaped(st: &mut State, app: &App) -> bool {
+    if app.get_picking() == "Range" && app.get_component_kind() != "Color" {
         crate::panel::viewport::dropper_down(st, app)
     } else {
         crate::panel::viewport::dropper_off_panel(st, app)
@@ -2326,8 +2424,18 @@ pub(crate) fn look_edited(st: &mut State, app: &App) {
 /// A plane already asked for and on its way counts as there, so a
 /// slider dragged on while that develop runs asks for no second one;
 /// the asking is recorded here.
+///
+/// Over a film's print the bands are the film's, which takes a mask's
+/// Detail before it prints: its next print is asked for with them
+/// (`edit::film_light_when_due`), and the finish needs none.
 pub(crate) fn detail_asks(st: &mut State, app: &App) -> bool {
-    let wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    let mut wants = read_edit(app, &st.develop.edit, st.develop.target).detail_wants();
+    if st.develop.drawn_kind.is_film() {
+        wants = greycard_edit::DetailWants {
+            sample: wants.sample,
+            ..Default::default()
+        };
+    }
     let (has, asked) = (st.develop.planes_wants, st.develop.planes_asked);
     let coming = greycard_edit::DetailWants {
         texture: has.texture || asked.texture,
@@ -2918,10 +3026,12 @@ fn select_mask(state: &Shared, app: &App, i: i32, by_user: bool) {
         target = target.map(|t| if t > removed { t - 1 } else { t });
     }
     st.develop.target = target.filter(|&t| t < st.develop.edit.adjustments.len());
-    let develop = dropper_retargeted(&mut st, app, was);
+    let mut develop = dropper_retargeted(&mut st, app, was);
     // Select the mask itself with no shape selected.
     app.set_component(-1);
     show_edit(&st, &st.develop.edit, app, st.develop.target);
+    // The chosen mask's own row leaves its Color shape's dropper no button.
+    develop |= dropper_unshaped(&mut st, app);
     let brush = st.develop.target.and_then(|t| {
         let a = &st.develop.edit.adjustments[t];
         Some((a.quick_brush.clone()?, a.mask.components.is_empty()))
@@ -3222,9 +3332,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 crate::panel::deliver::drop_hint(&app, &mut st);
                 app.set_component(which as i32);
                 show_edit(&st, &st.develop.edit, &app, st.develop.target);
+                let develop = dropper_unshaped(&mut st, &app);
                 shape_landed(&mut st, &app);
                 drop(st);
                 app.invoke_view_changed();
+                if develop {
+                    app.invoke_develop_changed();
+                }
                 arm_range_pick(&app, &state, kind.as_str());
                 return;
             }
@@ -3336,10 +3450,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
             app.set_component(c.saturating_sub(1) as i32);
             shown_as_one_step(&mut st, &app);
+            let develop = dropper_unshaped(&mut st, &app);
             drop(st);
             // Arm the brush if the selected row is a Brush.
             brush_follows_choice(&state, &app);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     {
@@ -3485,8 +3603,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             {
                 show_component(&a.mask, &app);
             }
+            let develop = dropper_unshaped(&mut st, &app);
             crate::panel::parts::rearm(&mut st, &app);
             drop(st);
+            if develop {
+                app.invoke_develop_changed();
+            }
             brush_follows_choice(&state, &app);
         });
     }
@@ -3539,8 +3661,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             }
             shown_as_one_step(&mut st, &app);
+            // The copy is the chosen mask now: a dropper was the other's.
+            let develop = crate::panel::viewport::dropper_down(&mut st, &app);
             drop(st);
             app.invoke_view_changed();
+            if develop {
+                app.invoke_develop_changed();
+            }
         });
     }
     // Mask row context menu and shortcut actions.
@@ -3554,7 +3681,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Ok(i) = usize::try_from(i) else {
                 return;
             };
-            let changed = mask_action(&mut state.borrow_mut(), &app, action, i);
+            let mut st = state.borrow_mut();
+            let changed = mask_action(&mut st, &app, action, i);
+            let develop = changed
+                && if action == crate::MaskAction::DuplicateInvert {
+                    // The copy is the chosen mask now.
+                    crate::panel::viewport::dropper_down(&mut st, &app)
+                } else {
+                    dropper_unshaped(&mut st, &app)
+                };
+            drop(st);
             if changed {
                 // Inverting does not change selection, so keep an unpainted
                 // brush armed.
@@ -3562,6 +3698,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     brush_follows_choice(&state, &app);
                 }
                 app.invoke_view_changed();
+            }
+            if develop {
+                app.invoke_develop_changed();
             }
         });
     }

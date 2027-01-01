@@ -128,6 +128,12 @@ pub(crate) struct Develop {
     /// What a held slider has been drawn reduced by,
     /// and the develop in full it owes (`edit::full_owed`).
     pub(crate) held_reduced: HeldReduced,
+    /// The masks the film on show was printed without, or with the
+    /// raster before the one asked for (`FillReport::film_waits`).
+    pub(crate) film_waits: Vec<crate::ai::Key>,
+    /// One of them was answered: the film is to be printed again
+    /// (`edit::film_light_when_due`).
+    pub(crate) film_mask_landed: bool,
     /// The engine's device is not trusted with a held slider's
     /// reduced picture, so none is asked for (`startup::held_in_full_said`).
     pub(crate) held_in_full: bool,
@@ -494,6 +500,12 @@ pub(crate) struct Develop {
     /// The masks asked for again from their rows in this open: said on
     /// the status line once made, as a shape just added is.
     pub(crate) sought: std::collections::HashSet<Key>,
+    /// The learned shapes a preset put in the open edit: one that finds
+    /// nothing says so on the status line, not in a toast, since the
+    /// user pressed a look and not that shape.
+    pub(crate) preset_shapes: HashMap<Key, Shape>,
+    /// What those did not find, each said once, since the last press.
+    pub(crate) none_found: Vec<String>,
     /// The model store, to know what is there.
     pub(crate) store: Option<greycard_ai::Store>,
     /// What the lens database made of the open file.

@@ -2169,6 +2169,7 @@ msgstr "Curva de exibição"
 msgid "Per channel"
 msgstr "Por canal"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "Croma"
@@ -2445,6 +2446,11 @@ msgstr "Halação"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "Granulação"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -4103,10 +4109,11 @@ msgstr "Corte de realces"
 msgid "Scope"
 msgstr "Escopo"
 
-#. Scopes: the button that reads the selected area only
+# draft
+#. Scopes: the button that reads the chosen mask only
 #: crates/greycard-slint/ui/panel/scopes.slint
-msgid "Selection"
-msgstr "Seleção"
+msgid "Mask"
+msgstr "Máscara"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -7682,6 +7689,14 @@ msgid "{name} is not in the list."
 msgstr "{name} não está na lista."
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "Toda predefinição padrão está na lista."
+msgstr[1] "Toda predefinição padrão está na lista."
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} e {last} não estão na lista."
 
@@ -7690,6 +7705,10 @@ msgstr "{names} e {last} não estão na lista."
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "sem pasta de configuração para guardar predefinições"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "toda predefinição padrão está na lista"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7902,8 +7921,12 @@ msgid "removing {name}: {why}"
 msgstr "removendo {name}: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "toda predefinição padrão está na lista"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "restaurando as predefinições padrão: {why}"
+msgstr[1] "restaurando as predefinições padrão: {why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"
@@ -12492,6 +12515,15 @@ msgstr ""
 "movê-lo; Esc para terminar"
 
 #: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr ""
+"clique numa cor para centralizar nela o matiz da máscara; Esc para terminar"
+
+#: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"
 msgstr ""
 "clique numa cor para centralizar nela o matiz da máscara; Esc para terminar"
@@ -13602,12 +13634,11 @@ msgstr "Verificando..."
 msgid "the release page is open in the browser: {url}"
 msgstr "a página da versão está aberta no navegador: {url}"
 
+#~ msgid "Selection"
+#~ msgstr "Seleção"
+
 #~ msgid "ADJUSTMENTS"
 #~ msgstr "AJUSTES"
-
-# draft
-#~ msgid "Mask"
-#~ msgstr "Máscara"
 
 #~ msgid "Invert this shape"
 #~ msgstr "Inverter esta forma"

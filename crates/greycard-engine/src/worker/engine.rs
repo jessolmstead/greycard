@@ -3075,7 +3075,7 @@ pub(super) fn run(
                             model,
                         ) {
                             Ok((made, print)) => {
-                                ai.given(key, &shape, model, print, b.print);
+                                ai.answered(key, b.turn, &shape, model, print, b.print, &made);
                                 Outcome::Mask {
                                     key,
                                     shape,

@@ -57,6 +57,14 @@ pub(crate) struct Landed {
     pub(crate) full: Option<(u32, u32)>,
 }
 
+/// The mask at a key `is` says was answered: the film on show is printed
+/// again where it was printed without it.
+fn film_mask_landed(st: &mut State, is: impl Fn(crate::ai::Key) -> bool) {
+    if st.develop.film_waits.iter().any(|k| is(*k)) {
+        st.develop.film_mask_landed = true;
+    }
+}
+
 /// A tool's hint on the status line, remembered so that putting the
 /// tool down takes off this and nothing else.
 pub(crate) fn show_hint(app: &App, st: &mut State, hint: &str) {
@@ -1001,6 +1009,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             app.set_edit_unmade(false);
             st.develop.settle_for = settles.then_some(generation);
+            st.develop.film_waits = fills.film_waits.clone();
+            st.develop.film_mask_landed &= !fills.film_waits.is_empty();
             // In full, whatever was asked: nothing is owed after it.
             if !matches!(image, crate::worker::Developed::Reduced { .. }) {
                 st.develop.held_reduced.owed = None;
@@ -1628,7 +1638,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // frame opened or again by the worker: only that one's
             // find is said on the status line.
             let sought = asked && crate::panel::mask::sought(&st, key, &shape);
-            st.develop.sought.remove(&key);
+            let from_its_row = st.develop.sought.remove(&key);
+            // A preset's, and not asked for again since from its row.
+            let laid = !from_its_row && st.develop.preset_shapes.get(&key) == Some(&shape);
             st.develop.masks_failed.remove(&key);
             st.develop.mask_tries.remove(&key);
             // A try again of one that failed: the mask and the picture
@@ -1678,6 +1690,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // (`mask::shape_landed`, at the ask). Show overlay turned off
             // since, by a slider or by hand, stays off as it lands.
             st.develop.learned.insert(key, (shape, raster));
+            film_mask_landed(&mut st, |k| k == key);
             // A sky the gate did not find is said every time, cached or
             // not: the empty mask is the answer, not a failure.
             if retry {
@@ -1687,7 +1700,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             } else if let Some(note) = note {
                 // Keep pre-existing empty shapes on the status line so stepping
                 // through frames does not raise toasts on every photo.
-                if nothing && sought {
+                if nothing && laid {
+                    if !st.develop.none_found.contains(&note) {
+                        st.develop.none_found.push(note);
+                    }
+                    app.set_status(st.develop.none_found.join("; ").into());
+                } else if nothing && sought {
                     crate::panel::plate::say_not_found(&mut st, app, note);
                 } else {
                     app.set_status(note.into());
@@ -1840,6 +1858,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 st.develop.mask_tries.remove(&k);
             }
             st.develop.depth = Some(map);
+            // One map serves every Depth shape.
+            let depths: Vec<crate::ai::Key> = edit
+                .adjustments
+                .iter()
+                .flat_map(|a| a.mask.live().map(|(i, c)| (a.id, i, c.shape.is_depth())))
+                .filter_map(|(id, i, depth)| depth.then_some((id, i)))
+                .collect();
+            film_mask_landed(&mut st, |k| depths.contains(&k));
             if let Some(p) = provider {
                 let name = Shape::DEPTH.name().to_lowercase();
                 let of = file.as_deref().map(file_name).unwrap_or_default();

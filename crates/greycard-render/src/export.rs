@@ -1292,8 +1292,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
     };
     let global = finish::Baked::global(edit, kind)
         .with_profile_tone(crate::profile_tone::ProfileTone::of(edit, loader));
-    // The light that acts: with its section off, no exposure.
-    let stops = global.source.baseline(&global.light) + global.light.exposure;
+    // The light that acts: with its section off, no exposure. Over a
+    // film's print, what the film took of the scene.
+    let stops = global.source.baseline(&global.light) + global.light.exposure + kind.region_stops();
     let (sw, sh) = (source.0 as f32, source.1 as f32);
     let locals: Vec<finish::Local> = edit
         .adjustments
@@ -1303,6 +1304,9 @@ fn finish_framed<T: Copy + Default + Send, const N: usize>(
             let rasters = finish::rasterize(&a.mask, sh / sw, |i| learned.get(&(a.id, i)).cloned());
             let mut local =
                 finish::Local::of(a, sh / sw, rasters, white).with_depth(learned.depth.as_ref());
+            // A mask nothing could make: nothing it would have kept
+            // out of is changed.
+            local.hold_back(|_, _| false);
             if local.enabled
                 && let Some(p) = guide.and_then(|g| g.picture.as_ref())
             {

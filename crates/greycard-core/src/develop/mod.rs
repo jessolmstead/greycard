@@ -11,6 +11,7 @@ pub mod bad_pixels;
 pub mod ca;
 pub mod ca_xtrans;
 pub mod clipcodes;
+pub mod clumps;
 pub(crate) mod cpu;
 pub mod defringe;
 pub mod dehaze;
@@ -722,23 +723,29 @@ impl Prepared {
             self.demosaic,
             self.dual_contrast,
             self.monochrome,
+            self.noise.as_ref(),
         ))
     }
 }
 
 /// The share of the noise model's variance a pixel keeps after
 /// `method` demosaics `pattern` at the dual threshold `contrast`: all
-/// of it with no mosaic or on a monochrome sensor.
+/// of it with no mosaic or on a monochrome sensor. Of a model raised
+/// for clumps, less by what a photosite has of it, or the inverse would
+/// correct for noise that is not there and lift the shadows.
 fn kept_for(
     pattern: Option<&CfaPattern>,
     method: DemosaicMethod,
     contrast: dual::DualContrast,
     monochrome: bool,
+    noise: Option<&noise::NoiseEstimate>,
 ) -> [f32; 3] {
-    match pattern {
+    let kept = match pattern {
         Some(pattern) if !monochrome => denoise::kept_variance(pattern, method, contrast),
         _ => [1.0; 3],
-    }
+    };
+    let share = noise.map_or([1.0; 3], |n| n.share);
+    std::array::from_fn(|c| kept[c] * share[c])
 }
 
 /// A lateral chromatic aberration correction with [`ca::correct_ca`]'s
@@ -1419,6 +1426,7 @@ pub fn demosaic(frame: &RawFrame, settings: &DevelopSettings) -> Result<Demosaic
                 settings.demosaic,
                 settings.dual_contrast,
                 frame.layout == SensorLayout::Monochrome,
+                Some(estimate),
             )),
             frame.layout == SensorLayout::Monochrome,
         )?;
@@ -1486,7 +1494,9 @@ pub fn wants_noise(settings: &DevelopSettings) -> bool {
 /// The dual demosaic's threshold setting with `Auto` resolved to the
 /// measured noise, transformed for the gains the RGB carries: what
 /// [`demosaic_prepared`] hands the dual, for a device implementation to
-/// hand its own.
+/// hand its own. The noise before any raise for its clumps: the mask is
+/// built of differences between pixels two apart, where what neighbors
+/// of a color share cancels as it does in the measure.
 pub fn dual_contrast(
     settings: &DevelopSettings,
     noise: Option<&noise::NoiseEstimate>,
@@ -1494,7 +1504,7 @@ pub fn dual_contrast(
 ) -> dual::DualContrast {
     match (settings.dual_contrast, noise) {
         (dual::DualContrast::Auto, Some(estimate)) => {
-            dual::DualContrast::Noise(estimate.model.after_gains(gains))
+            dual::DualContrast::Noise(estimate.measured().after_gains(gains))
         }
         (contrast, _) => contrast,
     }
@@ -1594,7 +1604,7 @@ fn balanced_samples(
                             width,
                             height,
                             &pattern,
-                            &estimate.model,
+                            &estimate.measured(),
                             &options,
                         )?;
                         take_repairs(&mut samples, cut);
@@ -1605,7 +1615,7 @@ fn balanced_samples(
                         width,
                         height,
                         &pattern,
-                        &estimate.model,
+                        &estimate.measured(),
                         &options,
                     )?,
                 });
@@ -1625,11 +1635,7 @@ fn balanced_samples(
                 && frame.dng.merged.is_some()
                 && let Some(model) = frame.dng.noise_profile
             {
-                noise = Some(noise::NoiseEstimate {
-                    model,
-                    blocks: [0; 3],
-                    bins: [0; 3],
-                });
+                noise = Some(noise::NoiseEstimate::of(model, [0; 3], [0; 3]));
             }
             apply_gains_rgb(&mut samples, gains);
             laps.lap("white balance");
@@ -1646,13 +1652,10 @@ fn balanced_samples(
             let plane = CfaPattern::rggb();
             let merged = frame.dng.merged.is_some();
             if estimate_noise && merged {
-                noise = frame.dng.noise_profile.map(|model| noise::NoiseEstimate {
-                    model,
-                    blocks: [0; 3],
-                    bins: [0; 3],
-                });
+                noise = (frame.dng.noise_profile)
+                    .map(|model| noise::NoiseEstimate::of(model, [0; 3], [0; 3]));
             } else if estimate_noise {
-                noise = Some(noise::estimate_noise(&samples, width, height, &plane)?.pooled());
+                noise = Some(noise::estimate_plane_noise(&samples, width, height)?);
             }
             laps.lap("noise");
             if let (Some(options), Some(estimate), false) = (hot_pixels, &noise, merged) {
@@ -5350,6 +5353,123 @@ pub(crate) mod tests {
         assert!(old.samples[i] < 0.5, "repaired: {}", old.samples[i]);
         assert_eq!(old.samples[i].to_bits(), new.samples[i].to_bits());
         assert_eq!(old.samples, new.samples);
+    }
+
+    /// A frame of clumped noise (`clumps`), with hot photosites from
+    /// faint to plain, and with `past` one past the white.
+    fn clumped_frame(past: bool) -> RawFrame {
+        use clumps::tests::{LOUD, SIZE, clump_by, plain};
+        let pattern = CfaPattern::rggb();
+        let truth = plain();
+        let white = noise::tests::noisy(&truth, &pattern, SIZE.0, &LOUD, 31);
+        let mut cfa = clump_by(&white, &truth, &pattern, [1.0; 3]);
+        for (k, i) in (40 * SIZE.0 + 40..cfa.len()).step_by(4099).enumerate() {
+            cfa[i] += 0.1 + 0.02 * (k % 20) as f32;
+        }
+        if past {
+            cfa[20 * SIZE.0 + 20] = 1.13;
+        }
+        lit_frame(SIZE.0, SIZE.1, 512.0, 14008.0, true, |x, y, _| {
+            cfa[y * SIZE.0 + x]
+        })
+    }
+
+    /// The hot-pixel repair of a frame whose level was raised for clumps
+    /// goes by the level as measured, on the mosaic and on its cut.
+    #[test]
+    fn the_hot_pixel_repair_takes_no_raise() {
+        for past in [false, true] {
+            let frame = clumped_frame(past);
+            let settings = DevelopSettings {
+                chromatic_aberration: None,
+                ..Default::default()
+            };
+            let options = settings.hot_pixels.expect("on by default");
+            let p = prepare(&frame, &settings, true).unwrap();
+            assert_eq!(p.headroom > 1.0, past);
+            let estimate = p.noise.unwrap();
+            assert!(estimate.raised.iter().all(|&r| r > 1.2), "{estimate:?}");
+            let by = |model: &noise::NoiseModel| {
+                let mut read: Vec<f32> = normalize_levels(&frame);
+                read.iter_mut().for_each(|v| *v = v.min(1.0));
+                let pattern = CfaPattern::rggb();
+                hotpixels::fix_hot_pixels(
+                    &mut read,
+                    frame.width,
+                    frame.height,
+                    &pattern,
+                    model,
+                    &options,
+                )
+                .unwrap()
+            };
+            let measured = by(&estimate.measured());
+            assert_ne!(measured, by(&estimate.model), "no test");
+            assert_eq!(p.hot_pixels, Some(measured));
+        }
+    }
+
+    /// The profiled denoise of a frame raised for clumps is told what a
+    /// photosite has of the raised level. It leaves less color noise than
+    /// at the level as measured, and the picture as light as it was.
+    #[test]
+    fn a_clumped_frame_is_denoised_further_and_no_lighter() {
+        let settings = DevelopSettings {
+            chromatic_aberration: None,
+            hot_pixels: None,
+            ..Default::default()
+        };
+        let p = prepare(&clumped_frame(false), &settings, true).unwrap();
+        let estimate = p.noise.unwrap();
+        let mut as_measured = p.clone();
+        as_measured.noise = Some(noise::NoiseEstimate::of(
+            estimate.measured(),
+            estimate.blocks,
+            estimate.bins,
+        ));
+        let options = denoise::DenoiseOptions::default();
+        let (kept, all) = (
+            p.denoise_options(&options).kept,
+            as_measured.denoise_options(&options).kept,
+        );
+        for c in 0..3 {
+            assert!(estimate.share[c] < 0.95, "{estimate:?}");
+            assert_eq!(kept[c], all[c] * estimate.share[c]);
+        }
+        let rgb = demosaic_prepared(&p, &settings).unwrap().0;
+        let run = |p: &Prepared| {
+            let mut out = rgb.clone();
+            let model = p.noise_model().unwrap();
+            let options = p.denoise_options(&options);
+            denoise::denoise_picture(&mut out, p.width, p.height, &model, &options, false).unwrap();
+            // Red less green, and blue less green, over blocks of 4: how
+            // they differ from the block 16 to the right. And the means.
+            let block = |x: usize, y: usize, c: usize| -> f64 {
+                let site = |k: usize| out[((y + k / 4) * p.width + x + k % 4) * 3 + c];
+                (0..16).map(|k| f64::from(site(k))).sum::<f64>() / 16.0
+            };
+            let (mut color, mut n) = (0.0, 0.0);
+            for y in (64..p.height - 64).step_by(16) {
+                for x in (64..p.width - 80).step_by(16) {
+                    for c in [0, 2] {
+                        let at = |x| block(x, y, c) - block(x, y, 1);
+                        color += (at(x) - at(x + 16)).powi(2);
+                        n += 1.0;
+                    }
+                }
+            }
+            let mean = [0, 1, 2].map(|c| {
+                let of = out.as_chunks::<3>().0.iter().map(|px| f64::from(px[c]));
+                of.sum::<f64>() / (p.width * p.height) as f64
+            });
+            ((color / n).sqrt(), mean)
+        };
+        let ((was, before), (now, after)) = (run(&as_measured), run(&p));
+        println!("color {was:.5} to {now:.5}, means {before:.5?} to {after:.5?}");
+        assert!(now < was * 0.85, "{was} to {now}");
+        for c in 0..3 {
+            assert!((after[c] / before[c] - 1.0).abs() < 0.005, "{c}");
+        }
     }
 
     /// A Canon frame with nothing at the develop's old flag takes no

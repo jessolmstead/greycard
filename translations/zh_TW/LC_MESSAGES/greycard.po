@@ -2016,6 +2016,7 @@ msgstr "顯示曲線"
 msgid "Per channel"
 msgstr "依通道"
 
+#. Film: how much of the color of the film's grain
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Chroma"
 msgstr "色度"
@@ -2275,6 +2276,11 @@ msgstr "光暈"
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "Grain"
 msgstr "顆粒"
+
+#. Film: gives the grain's brightness and its color a slider each
+#: crates/greycard-slint/ui/panel/edit.slint
+msgid "Split grain"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/edit.slint
 msgid "DEMOSAIC"
@@ -3764,10 +3770,10 @@ msgstr "亮部剪裁"
 msgid "Scope"
 msgstr "示波器"
 
-#. Scopes: the button that reads the selected area only
+#. Scopes: the button that reads the chosen mask only
 #: crates/greycard-slint/ui/panel/scopes.slint
-msgid "Selection"
-msgstr "選取範圍"
+msgid "Mask"
+msgstr "遮色片"
 
 #. Keys: the binding's field while it listens
 #: crates/greycard-slint/ui/panel/settings-sheet.slint
@@ -6964,6 +6970,13 @@ msgid "{name} is not in the list."
 msgstr "{name} 不在清單中。"
 
 #: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Every default preset is in the list."
+msgid "{n} default preset is not in the list."
+msgid_plural "{n} default presets are not in the list."
+msgstr[0] "所有內建預設集都在清單中。"
+
+#: crates/greycard-ui/src/panel/assets.rs
 msgid "{names} and {last} are not in the list."
 msgstr "{names} 和 {last} 不在清單中。"
 
@@ -6971,6 +6984,10 @@ msgstr "{names} 和 {last} 不在清單中。"
 #: crates/greycard-ui/src/panel/preset_list.rs
 msgid "no configuration folder to keep presets in"
 msgstr "沒有可儲存預設集的設定資料夾"
+
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "every default preset is in the list"
+msgstr "所有內建預設集都在清單中"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{file} could not be read: {why}."
@@ -7170,8 +7187,11 @@ msgid "removing {name}: {why}"
 msgstr "移除 {name} 時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
-msgid "every default preset is in the list"
-msgstr "所有內建預設集都在清單中"
+#, fuzzy
+#| msgid "restoring the default presets: {why}"
+msgid "restored {n} default preset"
+msgid_plural "restored {n} default presets"
+msgstr[0] "還原內建預設集時出錯：{why}"
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "restored {names}"
@@ -11094,6 +11114,14 @@ msgid "click a tone to add a point, drag up or down to move it; Esc to finish"
 msgstr "按一下某個色調加入點，上下拖曳可移動它；按 Esc 結束"
 
 #: crates/greycard-ui/src/panel/viewport.rs
+#, fuzzy
+#| msgid "click a color to center the mask's hue on it; Esc to finish"
+msgid ""
+"Film is off while picking; click a color to center the mask's hue on it; Esc "
+"to finish"
+msgstr "按一下某種顏色，使遮色片的色相以其為中心；按 Esc 結束"
+
+#: crates/greycard-ui/src/panel/viewport.rs
 msgid "click a color to center the mask's hue on it; Esc to finish"
 msgstr "按一下某種顏色，使遮色片的色相以其為中心；按 Esc 結束"
 
@@ -12086,11 +12114,11 @@ msgstr "正在檢查..."
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
 
+#~ msgid "Selection"
+#~ msgstr "選取範圍"
+
 #~ msgid "ADJUSTMENTS"
 #~ msgstr "調整"
-
-#~ msgid "Mask"
-#~ msgstr "遮色片"
 
 #~ msgid "Invert this shape"
 #~ msgstr "反轉此形狀"
