@@ -1743,9 +1743,12 @@ fn the_about_folders_ask_whether_to_move_the_files_now() {
     about_folders::choose_in_test(Some(from.join("inside")));
     click_id(&app, "SettingsSheet::library-change-button");
     let refused = label_of(&app, "SettingsSheet::folders-note");
-    assert!(
-        refused.contains("does not contain the current folder"),
-        "{refused}"
+    assert_eq!(
+        refused,
+        crate::tr!(
+            "Choose a folder that does not contain the current folder and is not inside it."
+        ),
+        "the reason the folder is refused"
     );
     assert!(!app.get_folder_move_open());
     assert_eq!(about_dirs(), before);

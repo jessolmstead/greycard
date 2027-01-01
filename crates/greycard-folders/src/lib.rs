@@ -353,12 +353,36 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
 }
 
 /// Whether two folders overlap: the same folder, one inside the other,
-/// or one holding the other. Paths that are there are compared as the
-/// file system resolves them.
+/// or one holding the other. The part of a path that is there is
+/// compared as the file system resolves it (a link, a short name, a
+/// case-blind file system); a part not made yet is compared as written.
 pub fn overlap(a: &Path, b: &Path) -> bool {
-    let norm = |p: &Path| dunce::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-    let (a, b) = (norm(a), norm(b));
+    let (a, b) = (resolved(a), resolved(b));
     a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+/// The path as the file system resolves it: the longest part of it that
+/// is there is canonicalized, and the rest is added as written.
+fn resolved(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut here = path;
+    loop {
+        if let Ok(mut done) = dunce::canonicalize(here) {
+            for part in rest.iter().rev() {
+                done.push(part);
+            }
+            return done;
+        }
+        match here.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => {
+                if let Some(name) = here.file_name() {
+                    rest.push(name.to_os_string());
+                }
+                here = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
 }
 
 /// What a kind keeps under its folder.

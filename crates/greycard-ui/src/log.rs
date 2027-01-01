@@ -352,7 +352,7 @@ fn open_at(dir: &Path) -> std::io::Result<()> {
     options.append(true).create(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+        use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
     let file = options.open(dir.join(FILE))?;
