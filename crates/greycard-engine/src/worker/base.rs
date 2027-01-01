@@ -1863,6 +1863,7 @@ mod film_raster_tests {
                 gave_way: None,
                 stood_in: None,
                 picture: None,
+                picture_cells: None,
                 monochrome: false,
                 range_shift: None,
                 eight_bit: false,
