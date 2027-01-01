@@ -1451,8 +1451,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
       zoom straight from the app (research, 2026-12-25)
 - [ ] Develop's right column back at its top when another photo opens,
       as an option, or each photo's own place in it kept (issue 987)
-- [ ] The rating keys (0 to 5) and the label keys (6 to 9) rebindable in
-      Settings > Keys, after pick, reject, and unflag (issue 380)
 - [ ] The panels' and the filmstrip's edges held still while Crop is
       open, or giving way to a crop edge beside them, so a drag there
       takes the crop (issue 1001)
@@ -1654,6 +1652,15 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       in it is the faded one (review of PR 1265, 2026-12-31); a Pixel 4a
       and a phone DNG with its own rendering off are still to be
       measured with the map on
+- [ ] A group's exposures settled together in camera match (PR 1176,
+      reviewed 2027-01-01): a frame that fails to measure keeps its
+      develop held until the run ends, about 36 MiB each, so long runs
+      slow down; the guide's How long it takes does not mention the
+      exposure steps or that Stop is heard between them; a borrower's
+      frames keep their own-median exposures while the table they borrow
+      is fitted on settled ones, so the borrowed look's stated error can
+      read too high; Canon, Nikon, and Sony sets not yet run through
+      --match-compare
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -2472,6 +2479,23 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       takes the old pair as its first two with only "Now the next line"
       as a cue; a line's handle can cover a crop handle under it;
       untested together with Auto vertical (PR 1275)
+- [ ] Light's Auto over a selection (PR 1256, our commits reviewed
+      2027-01-01): while the ISOs are read presets, pastes, and a
+      frame whose sidecar is still unread wait, with no Stop and no
+      give-up, so a dead mount holds them; Swap with the original during
+      the read is not seen as a change; a raw offline at
+      the press and back before the reads land, or whose ISO read
+      failed, is developed at the default denoise strength, which is
+      then seeded for good; the hover also shows over the export queue's
+      view, where the press does nothing; no test for a folded stack or
+      a large selection
+- [ ] A negative's tone range key (negative-range-1, reviewed
+      2027-01-01): `FILM_LIGHT` is missing from `keys_made_under` in
+      greycard-edit-io and from its test's list, so a later raise of it
+      alone leaves old keys in the index; Midtones, auto points, and a
+      mask's slider are tested through the predicate only, not the key;
+      the render gate has no case with a Negative, so it cannot see a
+      change like PR 1207 move pixels
 
 ### Library, sidecars, culling, and search
 
@@ -3154,7 +3178,8 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
 - [ ] Judge color noise in a lossy JPEG XL under 99 on high ISO
       frames; jixel smooths what libjxl keeps (§1053)
 - [ ] A lossless JPEG XL too big for memory is begun anyway (13
-      times the pixels, 7 GB at 102 MP): refuse it, which needs
+      times the pixels, 7 GB at 102 MP; about 6 times in sRGB,
+      Display P3, and Rec.2020 since §1174): refuse it, which needs
       words, or encode in strips (§1053)
 - [ ] A JPEG XL's Format row is two rows of three in the export menu
       and Settings, not yet seen on a screen (§1053)
@@ -3481,6 +3506,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       contrast at 0.61 of the released picture at zoom 0.95; it also
       reaches tight crops and small raws; the grain bounds ran on Metal
       only
+- [ ] Sync still reads each target's ISO on the window's thread
+      (lay_shifted_over_targets in panel/sync.rs); Auto over a selection
+      reads them through rows::after_mosaics since our commits on PR
+      1256, and Sync could use the same read; while those ISOs are read
+      there is no job row and no Stop, only the reading line
 
 ### Platforms, packaging, and code health
 
