@@ -55,6 +55,7 @@ pub mod image;
 pub mod kept;
 pub mod lut;
 pub mod merge;
+pub mod names;
 pub mod network;
 pub mod opcodes;
 pub mod output;
@@ -67,6 +68,7 @@ pub mod stack;
 pub mod stop;
 pub mod tone_curve;
 pub mod vanishing;
+pub mod xml;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

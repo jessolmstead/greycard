@@ -22,8 +22,9 @@
 //! ONNX Runtime itself is a shared library loaded the first time a
 //! model is opened, never linked in (`dylib` has why: the build greycard
 //! ships needs x86-64-v3, and linked in it killed an older processor
-//! at exec). [`status`] says, without loading anything, whether it can
-//! be had here; where it cannot, the AI features are off, every
+//! at exec). [`status`] says, without loading anything (but on Windows
+//! on x86-64, where greycard's own is tried: [`TRIED_EARLY`]), whether
+//! it can be had here; where it cannot, the AI features are off, every
 //! [`open`] answers [`Error::Unavailable`] with the one line that says
 //! why, before any provider is tried. The provider-outcome record is
 //! not written then: it is about what a provider did with a model
@@ -31,7 +32,9 @@
 //!
 //! Where the processor is why, Linux and Windows on x86-64 have a way
 //! back: Microsoft's own CPU-only release ([`fetchable`] names it),
-//! fetched into the model store as a model is. On Windows on ARM,
+//! fetched into the model store as a model is. On Windows on x86-64 it
+//! serves too where greycard's own will not load, as one that Smart App
+//! Control refuses. On Windows on ARM,
 //! where greycard ships no runtime at all, that release is the only
 //! way the models run. Once it is there, [`refresh`] decides again and
 //! it is the library loaded, with the CPU the only provider
@@ -525,6 +528,21 @@ pub fn webgpu_adapter_kind() -> Option<AdapterKind> {
     }
 }
 
+/// Whether the WebGPU adapter is AMD's, on which the Bayer denoisers
+/// made over ([`crate::graph`]) were measured to be quicker. On an
+/// RTX 5070 Ti they were a third slower, and no other maker's was tried.
+/// The same guess at ONNX Runtime's adapter as [`webgpu_adapter_kind`].
+fn webgpu_is_amd() -> bool {
+    #[cfg(webgpu_ep)]
+    {
+        webgpu_adapter().is_some_and(|a| a.adapter.get_info().vendor == 0x1002)
+    }
+    #[cfg(not(webgpu_ep))]
+    {
+        false
+    }
+}
+
 /// Whether the WebGPU adapter shares the machine's memory: an
 /// integrated GPU or Apple silicon ([`webgpu_adapter_kind`]); `false`
 /// for a discrete or virtual card, `None` where the kind is not known.
@@ -575,11 +593,15 @@ pub fn webgpu_memory_read() -> Option<(u64, &'static str)> {
 }
 
 /// The bytes of the WebGPU adapter's own memory free now, and what
-/// said so: on Vulkan the budget less this process's use of the
-/// largest device-local heap (`VK_EXT_memory_budget`), on DX12 DXGI's
-/// budget less the current use of the local segment. Both budgets are
-/// the driver's estimate of what this process may have, other
-/// processes' use taken out. Read from the backend at each call, not
+/// said so: on Windows DXGI's budget less this process's use of the
+/// local segment, whichever backend wgpu took ([`dxgi_twin`]); elsewhere
+/// Vulkan's budget less its use of the largest device-local heap
+/// (`VK_EXT_memory_budget`), and on Windows too where DXGI does not know
+/// the card. Both budgets are the driver's estimate of what this process
+/// may have, other processes' use taken out. The use is all of this
+/// process's, the models' sessions in it: ONNX Runtime's provider runs
+/// on D3D12 on Windows, which a Vulkan driver need not count (AMD's does
+/// not), and on Vulkan elsewhere. Read from the backend at each call, not
 /// kept; a query of the physical device, no device made. `None` when
 /// no adapter answers, on unified memory (an integrated GPU's
 /// device-local heap is the firmware's carve-out, not what it can
@@ -595,7 +617,7 @@ pub fn webgpu_free_memory() -> Option<(u64, &'static str)> {
         if matches!(a.device_type, wgpu::DeviceType::Cpu) {
             return None;
         }
-        let free = adapter_free_memory(&a.adapter);
+        let free = adapter_free_memory(a);
         static LOGGED: std::sync::Once = std::sync::Once::new();
         LOGGED.call_once(|| match free {
             Some((bytes, from)) => log::info!(
@@ -646,7 +668,7 @@ pub(crate) fn webgpu_memory_said() -> Option<String> {
 
 /// The most of the card's own memory the backend has offered this
 /// process so far: the largest budget [`webgpu_free_memory`] has read,
-/// this process's own use counted in (Vulkan's heap budget, DXGI's
+/// this process's own use counted in (DXGI's budget, or Vulkan's heap
 /// budget). A run needing more had no room even with nothing of ours
 /// on the card. `None` until a free figure has been read, and wherever
 /// none is.
@@ -695,14 +717,31 @@ fn budget_read(budget: u64) {
 /// The heap the allocator keeps after the models' sessions are dropped
 /// given back to the system: on Linux with glibc, `malloc_trim(0)`,
 /// which took a process from 3.65 GiB resident to 0.18 after a removal
-/// (glibc keeps what ONNX Runtime freed on the host). Elsewhere it does
-/// nothing.
+/// (glibc keeps what ONNX Runtime freed on the host). On the Mac,
+/// `malloc_zone_pressure_relief` of every zone, for the large blocks
+/// that allocator keeps once they are freed; how much it gives back was
+/// not measured. Elsewhere it does nothing.
 pub fn trim_heap() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: `malloc_trim` only returns free memory at the heap's top
     // and in its free lists to the system; it touches nothing in use.
     unsafe {
         libc::malloc_trim(0);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // Not in the libc crate; in libSystem since macOS 10.7.
+        unsafe extern "C" {
+            fn malloc_zone_pressure_relief(
+                zone: *mut libc::malloc_zone_t,
+                goal: libc::size_t,
+            ) -> libc::size_t;
+        }
+        // SAFETY: no zone means every zone, and a goal of zero as much
+        // as can be given; only free memory goes, nothing in use.
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
     }
 }
 
@@ -750,6 +789,86 @@ struct Adapter {
     /// ([`kernel_count`]).
     #[cfg(target_os = "linux")]
     card: Option<vram::Card>,
+    /// The same card as DXGI has it, where wgpu's backend is Vulkan.
+    #[cfg(windows)]
+    dxgi: Option<IDXGIAdapter3>,
+}
+
+#[cfg(all(webgpu_ep, windows))]
+use windows::Win32::{
+    Foundation::LUID,
+    Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_QUERY_VIDEO_MEMORY_INFO,
+        IDXGIAdapter3, IDXGIFactory4,
+    },
+};
+
+/// The LUID Windows knows a card by, from the bytes Vulkan gives it in:
+/// a `LUID` as it lies in memory.
+#[cfg(all(webgpu_ep, windows))]
+fn luid_of(bytes: [u8; 8]) -> LUID {
+    let [a, b, c, d, e, f, g, h] = bytes;
+    LUID {
+        LowPart: u32::from_ne_bytes([a, b, c, d]),
+        HighPart: i32::from_ne_bytes([e, f, g, h]),
+    }
+}
+
+/// The DXGI adapter of the card a Vulkan `adapter` is on, by its LUID:
+/// `None` where wgpu's backend is not Vulkan, or the driver gives no
+/// LUID, or DXGI has no such card.
+#[cfg(all(webgpu_ep, windows))]
+fn dxgi_twin(adapter: &wgpu::Adapter) -> Option<IDXGIAdapter3> {
+    use ash::{khr, vk};
+    // SAFETY: as in `adapter_memory`: only read.
+    let hal = unsafe { adapter.as_hal::<wgpu::hal::api::Vulkan>() }?;
+    let shared = hal.shared_instance();
+    if !shared
+        .extensions()
+        .contains(&khr::get_physical_device_properties2::NAME)
+    {
+        return None;
+    }
+    let props2 =
+        khr::get_physical_device_properties2::Instance::new(shared.entry(), shared.raw_instance());
+    let mut id = vk::PhysicalDeviceIDProperties::default();
+    let mut props = vk::PhysicalDeviceProperties2::default().push_next(&mut id);
+    // SAFETY: the physical device is the live one the adapter wraps, and
+    // the instance enabled the extension the function is loaded from. A
+    // driver that does not know the chained struct leaves it as it is,
+    // its LUID not valid.
+    unsafe { props2.get_physical_device_properties2(hal.raw_physical_device(), &mut props) };
+    if id.device_luid_valid == vk::FALSE {
+        return None;
+    }
+    // SAFETY: neither call has preconditions; the factory is live.
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1().ok()?;
+        factory.EnumAdapterByLuid(luid_of(id.device_luid)).ok()
+    }
+}
+
+/// DXGI's budget for this process on `adapter`'s own memory, and the
+/// process's use of it, by every API.
+#[cfg(all(webgpu_ep, windows))]
+fn dxgi_budget(adapter: &IDXGIAdapter3) -> Option<(u64, u64)> {
+    let mut info = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
+    // SAFETY: the adapter is live, and `info` is written during the call
+    // alone.
+    unsafe { adapter.QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &mut info) }.ok()?;
+    Some((info.Budget, info.CurrentUsage))
+}
+
+/// What [`webgpu_free_memory`] says its figure is from where it is DXGI's.
+#[cfg(all(webgpu_ep, windows))]
+const DXGI_BUDGET: &str = "DXGI's local video memory budget";
+
+/// What is free of a `budget` with `used` of it taken by this process:
+/// none over it, and not known where the budget is nothing.
+#[cfg(any(test, windows, target_os = "linux", target_os = "android"))]
+#[cfg_attr(not(webgpu_ep), allow(dead_code))]
+fn free_of(budget: u64, used: u64) -> Option<u64> {
+    (budget > 0).then(|| budget.saturating_sub(used))
 }
 
 /// Which of a Vulkan device's heaps, each its size and whether it is
@@ -828,9 +947,18 @@ fn adapter_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
     None
 }
 
-/// The bytes of `adapter`'s own memory free now ([`webgpu_free_memory`]).
+/// The bytes of the adapter's own memory free now ([`webgpu_free_memory`]).
 #[cfg(webgpu_ep)]
-fn adapter_free_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
+fn adapter_free_memory(of: &Adapter) -> Option<(u64, &'static str)> {
+    let adapter = &of.adapter;
+    // Before Vulkan's own figure, which may leave out what D3D12 took.
+    #[cfg(windows)]
+    if let Some((budget, used)) = of.dxgi.as_ref().and_then(dxgi_budget)
+        && let Some(free) = free_of(budget, used)
+    {
+        budget_read(budget);
+        return Some((free, DXGI_BUDGET));
+    }
     #[cfg(any(windows, target_os = "linux", target_os = "android"))]
     {
         use ash::{ext, khr, vk};
@@ -878,24 +1006,16 @@ fn adapter_free_memory(adapter: &wgpu::Adapter) -> Option<(u64, &'static str)> {
             let largest = card_heap(&sized)?;
             let (budget, used) = (budget.heap_budget[largest], budget.heap_usage[largest]);
             budget_read(budget);
-            return (budget > 0).then_some((budget.saturating_sub(used), "Vulkan's memory budget"));
+            return free_of(budget, used).map(|free| (free, "Vulkan's memory budget"));
         }
     }
     #[cfg(windows)]
     {
         // SAFETY: as above; the DXGI adapter is only asked.
         if let Some(dx) = unsafe { adapter.as_hal::<wgpu::hal::api::Dx12>() } {
-            // The default segment group is the local one, the card's
-            // own memory.
-            let info = dx
-                .raw_adapter()
-                .query_video_memory_info(Default::default())
-                .ok()?;
-            budget_read(info.Budget);
-            return (info.Budget > 0).then_some((
-                info.Budget.saturating_sub(info.CurrentUsage),
-                "DXGI's local video memory budget",
-            ));
+            let (budget, used) = dxgi_budget(dx.raw_adapter())?;
+            budget_read(budget);
+            return free_of(budget, used).map(|free| (free, DXGI_BUDGET));
         }
     }
     let _ = adapter;
@@ -1010,6 +1130,8 @@ fn webgpu_adapter() -> Option<&'static Adapter> {
                 memory: adapter_memory(&adapter),
                 #[cfg(target_os = "linux")]
                 card: vram::Card::find(&info.device_pci_bus_id, (info.vendor, info.device)),
+                #[cfg(windows)]
+                dxgi: dxgi_twin(&adapter),
                 adapter,
             })
         })
@@ -1096,7 +1218,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Whether ONNX Runtime can be had here, and from where: the
 /// processor asked and the library looked for, once a process, and
-/// nothing of it loaded (`dylib::probe`). Once a load has been tried,
+/// nothing of it loaded (`dylib::probe`), except on Windows on x86-64,
+/// where the first asking loads greycard's own ([`TRIED_EARLY`]) and so
+/// takes as long as that does. Once a load has been tried,
 /// its outcome: a library that is there and would not load is as off
 /// as one that is not there.
 pub fn status() -> std::result::Result<&'static Path, &'static Unavailable> {
@@ -1107,7 +1231,7 @@ pub fn status() -> std::result::Result<&'static Path, &'static Unavailable> {
 }
 
 /// Whether the AI features run on Microsoft's CPU-only runtime, fetched
-/// because the processor cannot run greycard's own or greycard ships
+/// because greycard's own cannot run or load here or greycard ships
 /// none for the platform: the CPU is then the only provider, and the
 /// slower one.
 pub fn cpu_only() -> bool {
@@ -1138,8 +1262,8 @@ pub(crate) fn switched_on(value: Option<&std::ffi::OsStr>) -> bool {
 
 /// The CPU-only runtime that would turn the AI features on here, where
 /// that is why they are off: the processor cannot run greycard's own
-/// library, or greycard ships none for this platform, and the registry
-/// has Microsoft's for it.
+/// library, Windows will not load it, or greycard ships none for this
+/// platform, and the registry has Microsoft's for it.
 pub fn fetchable() -> Option<&'static crate::Runtime> {
     status().err().and_then(Unavailable::fetchable)
 }
@@ -1203,7 +1327,7 @@ pub fn refresh() -> std::result::Result<&'static Path, &'static Unavailable> {
 /// this machine is said where its download was asked for.
 /// `Ok(true)` when it is loaded and the AI features run on it;
 /// `Ok(false)` when another library comes first (one named by hand,
-/// or greycard's own on a processor that can run it), which is left
+/// or greycard's own where it runs), which is left
 /// for the first model to load.
 ///
 /// One that arrived whole and will not load here (a glibc older than
@@ -1229,6 +1353,50 @@ pub fn load_fetched(
             );
         }
     })
+}
+
+/// Whether greycard's own library is loaded to decide on it, rather
+/// than at the first model: on Windows on x86-64, where the system may
+/// refuse a file that is there (Smart App Control, on one nobody
+/// signed) and Microsoft's can serve in its place. Found out at the
+/// first model instead, the GPU would have been taken for granted till
+/// then, by the models offered and the providers listed.
+const TRIED_EARLY: bool = cfg!(all(windows, target_arch = "x86_64"));
+
+/// The outcome of [`ours_loads`]'s one try.
+static OURS: OnceLock<std::result::Result<(), dylib::Refusal>> = OnceLock::new();
+
+/// Whether greycard's own library, at `path`, loads here. It is tried
+/// once a process, where [`TRIED_EARLY`]: one that loaded stays in the
+/// process, where [`init`] finds it with nothing loaded again, and one
+/// that did not is not tried again. Elsewhere it is taken to load,
+/// untried, and [`init`] finds out.
+fn ours_loads(path: &Path) -> std::result::Result<(), dylib::Refusal> {
+    if TRIED_EARLY {
+        return OURS.get_or_init(|| try_ours(path)).clone();
+    }
+    Ok(())
+}
+
+/// Load greycard's own library, at `path`, and say how that went.
+///
+/// By `ort::util::preload_dylib`, which asks the system's loader and
+/// leaves the library loaded, and not by `ort::init_from`: `ort`
+/// 2.0.0-rc.13 takes an `init_from` that failed for one that succeeded
+/// the next time it is asked, whatever the path, with no library behind
+/// it. So that is only ever handed one that loads, or the one failure
+/// [`LOADED`] keeps.
+fn try_ours(path: &Path) -> std::result::Result<(), dylib::Refusal> {
+    let started = std::time::Instant::now();
+    let tried = ort::util::preload_dylib(path).map_err(|e| dylib::Refusal::of(&e));
+    match &tried {
+        Ok(()) => log::info!(
+            "greycard's own ONNX Runtime loads here: tried in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1000.0
+        ),
+        Err(refusal) => log::warn!("{}", refusal.line(path)),
+    }
+    tried
 }
 
 /// The outcome of loading the library, once a process.
@@ -1338,7 +1506,8 @@ pub fn absent_in_test(why: &Unavailable) {
 
 /// ONNX Runtime loaded, the first time a model is asked for, and the
 /// environment's options set; or why it cannot be. Nothing of the
-/// library is in the process before this returns `Ok` the first time.
+/// library is in the process before this returns `Ok` the first time,
+/// unless [`ours_loads`] has loaded it already.
 pub(crate) fn init() -> std::result::Result<(), &'static Unavailable> {
     // Nothing to load is not an outcome to keep: a CPU-only runtime
     // fetched later is decided again (`refresh`) and loaded then.
@@ -1372,13 +1541,13 @@ pub(crate) fn init() -> std::result::Result<(), &'static Unavailable> {
                     // reason inside the libloading error it holds
                     // rather than as its source: that reason is what
                     // is worth saying.
-                    let why = match &e {
-                        ort::LoadDynamicError::Dlopen { error, .. } => dylib::chain(error),
-                        other => dylib::chain(other),
+                    let refusal = match &e {
+                        ort::LoadDynamicError::Dlopen { error, .. } => dylib::Refusal::of(error),
+                        other => dylib::Refusal::of(other),
                     };
                     let why = Unavailable::WouldNotLoad {
                         path: path.clone(),
-                        why,
+                        why: refusal.why,
                     };
                     log::warn!("{why}");
                     Err(why)
@@ -1651,6 +1820,7 @@ pub(crate) fn open_raced(
         let weight = work(provider);
         let outcome = try_open(
             file,
+            remember.map(|r| r.model),
             level,
             provider,
             fixed,
@@ -2076,6 +2246,44 @@ fn winner_first(providers: &[Provider], winner: Provider) -> Vec<Provider> {
 /// Core ML fuses the pair itself from the weight file.
 pub const CORE_ML_UNFUSED: &str = "MatMulAddFusion";
 
+/// The graph optimizer kept off Subject on the CPU of an ARM64 machine
+/// that is not a Mac. ONNX Runtime's `GeluFusionL2` turns the Div, Erf,
+/// Add, Mul, and Mul of a GELU into one `com.microsoft.Gelu`, at fp16 as
+/// at fp32, and the CPU has that op at fp32 alone (`gelu_fusion.cc` and
+/// `gelu.cc`, 1.28; fixed in 1.31, microsoft/onnxruntime#32386), so the
+/// session fails to build. Only there: the CPU's fp16 kernels for the
+/// five ops are built for ARM64 other than Apple's, and elsewhere no
+/// provider has taken them when the fusion looks, so it passes them by.
+/// The name is the optimizer's own; ONNX Runtime ignores one it does
+/// not know. Goes when ONNX Runtime 1.31 comes in.
+const FP16_GELU_UNFUSED: &str = "GeluFusionL2";
+
+/// The models whose files hold fp16 GELUs written out with Erf, of
+/// those offered on the CPU. People's fp16 encoder has the standard
+/// `Gelu` op, which the CPU has at fp16 on ARM64, and the remove's UNet,
+/// which has them, is not offered without WebGPU.
+const FP16_ERF_GELUS: [&str; 2] = [
+    crate::registry::SUBJECT.id,
+    crate::registry::SUBJECT_WEBGPU.id,
+];
+
+/// Whether this build's ONNX Runtime can have fp16 kernels on the CPU:
+/// ARM64 but Apple's.
+const CPU_HAS_FP16: bool = cfg!(all(target_arch = "aarch64", not(target_vendor = "apple")));
+
+/// The graph optimizer kept off a session of `model` (its registry id,
+/// where it has one) on `provider`, if any; `cpu_has_fp16` is
+/// [`CPU_HAS_FP16`], handed in for the tests.
+fn unfused(provider: Provider, model: Option<&str>, cpu_has_fp16: bool) -> Option<&'static str> {
+    match provider {
+        Provider::CoreMl => Some(CORE_ML_UNFUSED),
+        Provider::Cpu if cpu_has_fp16 && model.is_some_and(|m| FP16_ERF_GELUS.contains(&m)) => {
+            Some(FP16_GELU_UNFUSED)
+        }
+        _ => None,
+    }
+}
+
 /// The CPU's provider, without ONNX Runtime's arena. With it, each
 /// session kept its largest run's working memory after the run, for as
 /// long as the session lived: an export of 26 frames with no GPU, the
@@ -2092,9 +2300,11 @@ fn cpu_ep() -> ort::ep::CPU {
 /// A session on `provider`, warmed up unless `skip_warm`, and with
 /// `timed` the seconds of a second warm run: the first pays for
 /// compiling shaders or a Core ML specialization, which a tile does
-/// not.
+/// not. `model` is the registry's id for the file, where it has one.
+#[allow(clippy::too_many_arguments)]
 fn try_open(
     path: &Path,
+    model: Option<&str>,
     level: GraphOptimizationLevel,
     provider: Provider,
     fixed: &[(&str, i64)],
@@ -2105,7 +2315,7 @@ fn try_open(
     // The CPU takes its weights from ONNX Runtime's own maps of the
     // files, without a copy; handed over in memory they would be copied
     // onto the heap, 5.5 GB for the remove's UNet.
-    let weights = if provider == Provider::Cpu {
+    let mut weights = if provider == Provider::Cpu {
         ExternalWeights::default()
     } else {
         ExternalWeights::beside(path)
@@ -2114,24 +2324,58 @@ fn try_open(
     // Built and warmed in its turn on the device: a failure drops the
     // session in it too.
     let session = Gated::open(provider, || {
-        let build = || build_session(path, level, provider, fixed, &weights);
-        let mut session = if provider == Provider::WebGpu {
-            build_on_webgpu(path, build)?
-        } else {
-            build()?
-        };
-        drop(weights);
-        if !skip_warm {
-            warm(&mut session)?;
-            if timed {
-                let t = std::time::Instant::now();
-                warm(&mut session)?;
-                run = Some(t.elapsed().as_secs_f64());
+        // The denoisers, made over for this provider.
+        let made_over = (provider == Provider::WebGpu)
+            .then(|| crate::graph::for_webgpu(path, webgpu_is_amd))
+            .flatten();
+        made_over_or_file(path, made_over.as_deref(), |graph| {
+            let build = || build_session(path, model, level, provider, fixed, &weights, graph);
+            let mut session = if provider == Provider::WebGpu {
+                build_on_webgpu(path, build)?
+            } else {
+                build()?
+            };
+            // The file is the last thing opened, so its weights go
+            // before the warm-up. A graph made over may yet give way to
+            // the file, which would want them.
+            if graph.is_none() {
+                drop(std::mem::take(&mut weights));
             }
-        }
-        Ok::<_, ort::Error>(session)
+            if !skip_warm {
+                warm(&mut session)?;
+                if timed {
+                    let t = std::time::Instant::now();
+                    warm(&mut session)?;
+                    run = Some(t.elapsed().as_secs_f64());
+                }
+            }
+            Ok::<_, ort::Error>(session)
+        })
     })?;
     Ok((session, run))
+}
+
+/// What `open` makes of the graph `made_over` from the file at `path`,
+/// or, where there is none or `open` fails it, built or warmed, of the
+/// file as it is. So a card that will not run what was made over still
+/// runs the model. A device lost is not the graph's to answer for, and
+/// nothing more is opened on it.
+fn made_over_or_file<T, E: std::fmt::Display>(
+    path: &Path,
+    made_over: Option<&[u8]>,
+    mut open: impl FnMut(Option<&[u8]>) -> std::result::Result<T, E>,
+) -> std::result::Result<T, E> {
+    if made_over.is_some() {
+        match open(made_over) {
+            Err(e) if !on_card::says_device_lost(&e.to_string()) => log::warn!(
+                "{}: the graph made over for WebGPU failed ({}); opened again from the file",
+                path.display(),
+                first_line(&e.to_string())
+            ),
+            done => return done,
+        }
+    }
+    open(None)
 }
 
 /// `build`'s session on WebGPU of the model at `path`, its weights put
@@ -2183,6 +2427,16 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test, sessions made on this thread are built as on a
+    /// CPU with fp16 kernels ([`CPU_HAS_FP16`]).
+    static CPU_FP16_BY_TEST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The optimizer kept off the last session made on this thread.
+    static UNFUSED_LAST: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// A session on `provider`, `weights` handed to ONNX Runtime in memory
 /// where there are any. ONNX Runtime does not fall back to reading a
 /// file once a table is given: every external file the graph names
@@ -2195,13 +2449,16 @@ thread_local! {
 /// failure setting the options or registering the provider is not
 /// retried, and a provider that registers but fails when the session
 /// is made (Core ML and CUDA make theirs then) or fails the graph
-/// itself fails both builds and is recorded as failing once.
+/// itself fails both builds and is recorded as failing once. `graph`,
+/// where there is one, is opened in the file's place, once.
 fn build_session(
     path: &Path,
+    model: Option<&str>,
     level: GraphOptimizationLevel,
     provider: Provider,
     fixed: &[(&str, i64)],
     weights: &ExternalWeights,
+    graph: Option<&[u8]>,
 ) -> ort::Result<Session> {
     // Intel's notes for its provider advise leaving the graph's
     // optimization to OpenVINO, ONNX Runtime's own past the basic ones
@@ -2213,8 +2470,14 @@ fn build_session(
         level
     };
     let mut options = Session::builder()?.with_optimization_level(level)?;
-    if provider == Provider::CoreMl {
-        options = options.with_disabled_optimizers(CORE_ML_UNFUSED)?;
+    let cpu_has_fp16 = CPU_HAS_FP16;
+    #[cfg(test)]
+    let cpu_has_fp16 = cpu_has_fp16 || CPU_FP16_BY_TEST.get();
+    let unfused = unfused(provider, model, cpu_has_fp16);
+    #[cfg(test)]
+    UNFUSED_LAST.set(unfused);
+    if let Some(optimizer) = unfused {
+        options = options.with_disabled_optimizers(optimizer)?;
     }
     if provider.takes_fixed() {
         for &(name, size) in fixed {
@@ -2250,6 +2513,9 @@ fn build_session(
             None => builder,
         })
     };
+    if let Some(graph) = graph {
+        return registered(options)?.commit_from_memory(graph);
+    }
     let table = weights.files();
     if !table.is_empty() {
         match with_table(registered(options.clone())?, &table, path) {
@@ -2359,6 +2625,28 @@ fn first_line(s: &str) -> &str {
 mod tests {
     use super::*;
 
+    /// A graph made over that fails is followed by the file, a device
+    /// lost by nothing, and a file nothing was made of is opened once.
+    #[test]
+    fn a_graph_made_over_that_fails_gives_way_to_the_file() {
+        let opened = |made_over: Option<&[u8]>, fails: Option<&str>| {
+            let mut tries = Vec::new();
+            let out = made_over_or_file(Path::new("a.onnx"), made_over, |graph| {
+                tries.push(graph.is_some());
+                match fails.filter(|_| graph.is_some()) {
+                    Some(why) => Err(why),
+                    None => Ok(()),
+                }
+            });
+            (tries, out.is_ok())
+        };
+        let graph = Some(&[1u8][..]);
+        assert_eq!(opened(graph, None), (vec![true], true));
+        assert_eq!(opened(graph, Some("a shader")), (vec![true, false], true));
+        assert_eq!(opened(graph, Some("device lost")), (vec![true], false));
+        assert_eq!(opened(None, None), (vec![false], true));
+    }
+
     /// Where ONNX Runtime comes from is decided again for a folder
     /// chosen for the models after the first decision, so a CPU-only
     /// runtime in that folder is found whichever was read first, at
@@ -2384,6 +2672,90 @@ mod tests {
         }
     }
 
+    /// Greycard's own library is tried ahead of a model on Windows on
+    /// x86-64 alone: elsewhere it is taken to load, with nothing tried
+    /// and nothing kept, as it always was.
+    #[cfg(not(all(windows, target_arch = "x86_64")))]
+    #[test]
+    fn our_library_is_tried_early_on_windows_alone() {
+        assert_eq!(ours_loads(Path::new("/nowhere/at/all")), Ok(()));
+        let _ = status();
+        assert!(OURS.get().is_none());
+    }
+
+    /// A library of ours that is junk is refused by the system's own
+    /// loader and gives way, and a good one still loads after it in the
+    /// same process, a session made on it. In a process of its own, as
+    /// `ort` keeps the first library that loads for all of it.
+    #[test]
+    fn a_junk_library_is_refused_and_a_good_one_loads_after_it() {
+        const CHILD: &str = "GREYCARD_TEST_JUNK_RUNTIME";
+        let Some(dir) = std::env::var_os(CHILD) else {
+            let dir =
+                std::env::temp_dir().join(format!("greycard-junk-runtime-{}", std::process::id()));
+            greycard_core::testing::remove_dir_retry(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join(LIBRARY),
+                b"not a library, and long enough to say so",
+            )
+            .unwrap();
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "--nocapture",
+                    "runtime::tests::a_junk_library_is_refused_and_a_good_one_loads_after_it",
+                ])
+                .env(CHILD, &dir)
+                .output()
+                .unwrap();
+            greycard_core::testing::remove_dir_retry(&dir);
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && said.contains("1 passed"),
+                "{said}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        };
+        let exe = Path::new(&dir).join("greycard-ui");
+        let runtime = Some(&crate::registry::ONNXRUNTIME_CPU_WINDOWS_X64);
+        let facts = dylib::Facts {
+            missing: Vec::new(),
+            processor: None,
+            env: None,
+            exe: Some(&exe),
+            runtime,
+            shipped: true,
+        };
+        let refusal = std::cell::RefCell::new(None);
+        let off = dylib::decide(
+            &facts,
+            Path::is_file,
+            |p| try_ours(p).inspect_err(|r| *refusal.borrow_mut() = Some(r.clone())),
+            || None,
+        );
+        assert_eq!(
+            off,
+            Err(Unavailable::OursWouldNotLoad {
+                blocked: false,
+                runtime
+            })
+        );
+        let refusal = refusal.into_inner().unwrap();
+        assert_eq!(refusal.number.is_some(), cfg!(windows), "{refusal:?}");
+        assert!(!loaded());
+        if let Err(why) = status() {
+            absent_in_test(why);
+            return;
+        }
+        init().unwrap();
+        assert!(loaded());
+        // Asks the library itself, which a handle to none would not
+        // survive.
+        Session::builder().unwrap();
+    }
+
     /// The card's free memory, where the backend says it, is no more
     /// than its whole memory; unified memory, a CPU adapter (lavapipe),
     /// and no adapter say nothing. Only the physical device is asked:
@@ -2403,6 +2775,61 @@ mod tests {
         assert_eq!(first.is_some(), second.is_some());
         if webgpu_unified() == Some(true) {
             assert!(first.is_none());
+        }
+    }
+
+    #[test]
+    fn free_is_the_budget_less_the_use() {
+        assert_eq!(free_of(16 << 30, 3 << 30), Some(13 << 30));
+        // Over its budget, a process has nothing free.
+        assert_eq!(free_of(1 << 30, 2 << 30), Some(0));
+        assert_eq!(free_of(0, 0), None);
+    }
+
+    /// The bytes are the struct's own, low part first.
+    #[cfg(all(webgpu_ep, windows))]
+    #[test]
+    fn a_luid_is_read_as_it_lies() {
+        let luid = luid_of([0x78, 0x56, 0x34, 0x12, 0xfe, 0xff, 0xff, 0xff]);
+        assert_eq!((luid.LowPart, luid.HighPart), (0x1234_5678, -2));
+    }
+
+    /// Each of the machine's Vulkan adapters DXGI finds is the same card
+    /// there, and the adapter the models run on, found so, is read from
+    /// DXGI, whose use counts D3D12's. A machine with none (CI) has
+    /// nothing to ask. No device is made.
+    #[cfg(all(webgpu_ep, windows))]
+    #[test]
+    fn a_vulkan_card_is_read_from_dxgi() {
+        use pollster::FutureExt as _;
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::VULKAN,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        for adapter in instance
+            .enumerate_adapters(wgpu::Backends::VULKAN)
+            .block_on()
+        {
+            let info = adapter.get_info();
+            let twin = dxgi_twin(&adapter);
+            eprintln!(
+                "{}: budget and use {:?}",
+                info.name,
+                twin.as_ref().and_then(dxgi_budget)
+            );
+            let Some(twin) = twin else { continue };
+            // SAFETY: the adapter is live, and is only described.
+            let desc = unsafe { twin.GetDesc1() }.expect("DXGI describes its adapter");
+            assert_eq!((desc.VendorId, desc.DeviceId), (info.vendor, info.device));
+        }
+        if let Some(a) = webgpu_adapter()
+            && a.dxgi
+                .as_ref()
+                .and_then(dxgi_budget)
+                .is_some_and(|b| b.0 > 0)
+            && let Some((_, from)) = webgpu_free_memory()
+        {
+            assert_eq!(from, DXGI_BUDGET);
         }
     }
 
@@ -2761,14 +3188,143 @@ mod tests {
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/external/named/add.onnx");
         let mut session = build_session(
             &model,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::Cpu,
             &[],
             &ExternalWeights::default(),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
         assert_eq!(add(&mut session), [11.0, 22.0, 33.0, 44.0]);
+    }
+
+    /// GELU fusion is kept off Subject's two files on the CPU where it
+    /// has fp16 kernels, and nothing else changes: every other session
+    /// has the optimizers it had, Core ML's own among them.
+    #[test]
+    fn gelu_fusion_is_off_for_subject_on_an_arm_cpu_alone() {
+        use crate::registry::{MODELS, SUBJECT, SUBJECT_WEBGPU};
+        let subject = [SUBJECT.id, SUBJECT_WEBGPU.id];
+        let models = MODELS.iter().map(|m| Some(m.id)).chain([None]);
+        for model in models {
+            for provider in [
+                Provider::Cuda,
+                Provider::CoreMl,
+                Provider::Npu,
+                Provider::WebGpu,
+                Provider::Cpu,
+            ] {
+                for cpu_has_fp16 in [false, true] {
+                    let is_subject = model.is_some_and(|m| subject.contains(&m));
+                    let expected = match provider {
+                        Provider::CoreMl => Some("MatMulAddFusion"),
+                        Provider::Cpu if cpu_has_fp16 && is_subject => Some("GeluFusionL2"),
+                        _ => None,
+                    };
+                    assert_eq!(
+                        unfused(provider, model, cpu_has_fp16),
+                        expected,
+                        "{model:?} on {} (fp16 on the CPU: {cpu_has_fp16})",
+                        provider.name()
+                    );
+                }
+            }
+        }
+        for id in subject {
+            assert!(MODELS.iter().any(|m| m.id == id), "{id} is a model");
+        }
+        assert_eq!(
+            CPU_HAS_FP16,
+            cfg!(any(
+                all(windows, target_arch = "aarch64"),
+                all(target_os = "linux", target_arch = "aarch64"),
+            ))
+        );
+    }
+
+    /// ONNX Runtime knows the optimizer by the name we give it (it says
+    /// nothing of one it does not): the fp32 fixture's Erf GELU, which
+    /// it fuses left alone, stays as written with the name disabled.
+    #[test]
+    fn gelu_fusion_goes_by_the_name_we_turn_off() {
+        if let Err(why) = init() {
+            absent_in_test(why);
+            return;
+        }
+        let scratch = greycard_core::testing::Scratch::new("gelu-fusion");
+        let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erf-gelu-fp32.onnx");
+        // Whether the graph ONNX Runtime ran holds a Gelu, and an Erf.
+        let ran = |name: &str, optimizer: Option<&str>| {
+            let written = scratch.path().join(name);
+            let mut options = Session::builder()
+                .unwrap()
+                .with_optimization_level(GraphOptimizationLevel::Level3)
+                .unwrap()
+                .with_optimized_model_path(&written)
+                .unwrap();
+            if let Some(optimizer) = optimizer {
+                options = options.with_disabled_optimizers(optimizer).unwrap();
+            }
+            drop(options.commit_from_file(&model).unwrap());
+            let graph = std::fs::read(&written).unwrap();
+            let holds = |op: &[u8]| graph.windows(op.len()).any(|w| w == op);
+            (holds(b"Gelu"), holds(b"Erf"))
+        };
+        assert_eq!(ran("fused.onnx", None), (true, false));
+        assert_eq!(
+            ran("unfused.onnx", Some(FP16_GELU_UNFUSED)),
+            (false, true),
+            "{FP16_GELU_UNFUSED} turned nothing off"
+        );
+    }
+
+    /// Opened as Subject is, by its id through [`open`], an fp16 Erf
+    /// GELU gets the fusion turned off where the CPU has fp16 kernels,
+    /// and answers. On ARM64 Linux and Windows it is the graph ONNX
+    /// Runtime 1.28 should refuse otherwise; elsewhere the test says the
+    /// CPU has them, to follow the id to the session, and the graph
+    /// opens either way.
+    #[test]
+    fn an_fp16_erf_gelu_opens_on_the_cpu_as_subject() {
+        if let Err(why) = init() {
+            absent_in_test(why);
+            return;
+        }
+        let scratch = greycard_core::testing::Scratch::new("gelu-as-subject");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/erf-gelu-fp16.onnx");
+        let opened = |model: &str| {
+            let remember = Remembered {
+                store_root: scratch.path(),
+                model,
+                hash: "erf-gelu-fp16",
+            };
+            CPU_FP16_BY_TEST.set(true);
+            let loaded = open(
+                &path,
+                GraphOptimizationLevel::Level3,
+                &[Provider::Cpu],
+                Some(remember),
+                |_| Ok(()),
+            );
+            CPU_FP16_BY_TEST.set(false);
+            (loaded, UNFUSED_LAST.take())
+        };
+        let (loaded, unfused) = opened(crate::registry::SUBJECT.id);
+        assert_eq!(unfused, Some(FP16_GELU_UNFUSED), "the id was lost");
+        let mut loaded = loaded.unwrap();
+        let x = [-2.0f32, -1.0, 0.0, 1.0].map(half::f16::from_f32).to_vec();
+        let x = ort::value::Tensor::from_array(([1usize, 4], x)).unwrap();
+        let outputs = loaded.session.run(ort::inputs!["x" => x]).unwrap();
+        let (_, y) = outputs["y"].try_extract_tensor::<half::f16>().unwrap();
+        assert_eq!(y.len(), 4);
+        // 2 * GELU of -1, 0, 1, and 2.
+        for (y, expected) in y.iter().zip([-0.31731f32, 0.0, 1.68269, 3.90900]) {
+            assert!((y.to_f32() - expected).abs() < 5e-3, "{y} for {expected}");
+        }
+        // Another model's session keeps the fusion.
+        assert_eq!(opened(crate::registry::DEPTH.id).1, None);
     }
 
     /// A build with the table that fails on WebGPU, and the fallback
@@ -2794,10 +3350,12 @@ mod tests {
         let none = ExternalWeights::default();
         let Ok(mut first) = build_session(
             &named,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
             &none,
+            None,
         ) else {
             eprintln!("skipped: WebGPU does not open the fixture here");
             return;
@@ -2807,10 +3365,12 @@ mod tests {
         // built again from the files.
         let mut fallback = build_session(
             &unoffered,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
             &table_of("other.onnx_data", &[0.0; 4]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut fallback), [11.0, 22.0, 33.0, 44.0]);
@@ -2818,10 +3378,12 @@ mod tests {
         assert_eq!(add(&mut fallback), [11.0, 22.0, 33.0, 44.0]);
         let mut later = build_session(
             &named,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::WebGpu,
             &[],
             &none,
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut later), [11.0, 22.0, 33.0, 44.0]);
@@ -2852,10 +3414,12 @@ mod tests {
             assert!(!weights.files().is_empty(), "{case}: something to offer");
             let mut session = build_session(
                 &model,
+                None,
                 GraphOptimizationLevel::Level1,
                 Provider::Cpu,
                 &[],
                 &weights,
+                None,
             )
             .unwrap_or_else(|e| panic!("{case}: {e}"));
             drop(weights);
@@ -2870,10 +3434,12 @@ mod tests {
         let model = fixtures.join("named").join("add.onnx");
         let mut session = build_session(
             &model,
+            None,
             GraphOptimizationLevel::Level1,
             Provider::Cpu,
             &[],
             &table_of("add.onnx_data", &[100.0, 200.0, 300.0, 400.0]),
+            None,
         )
         .unwrap();
         assert_eq!(add(&mut session), [101.0, 202.0, 303.0, 404.0]);

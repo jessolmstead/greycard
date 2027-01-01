@@ -1,9 +1,9 @@
 # §1079. Quick Brushes (2026-12-26)
 
 For [issue 458](https://github.com/jessolmstead/greycard/issues/458).
-The first two brushes, **Midtones (-)** and **Midtones (+)**, are built;
-the rest of the collection, the user's own brushes, and saved defaults
-are the design they are the start of.
+The twelve built-in brushes are done, a minus and a plus for each of six
+local sliders; the user's own brushes and saved defaults are the design
+they are the start of.
 
 ## Purpose
 
@@ -133,13 +133,25 @@ The work is proposed in two stages:
 The core behavior should not depend on which activation path invoked it.
 The first stage still needs a discoverable way to choose and manage brushes.
 
-### The first two brushes
+### The built-in brushes
 
-**Midtones (-)** and **Midtones (+)**, activated from **+ Quick Brush**,
-came before the collection and its management interface. They use local
-**Midtones** adjustments: greycard measures this in EV and it is not the
-same control or scale as Capture One's Brightness. They start at -2 and
-+2 EV. Shortcuts remain unassigned while available keys are reviewed.
+**Exposure**, **Highlights**, **Midtones**, **Shadows**, **Saturation**,
+and **Clarity**, each with a minus and a plus, are activated from
+**+ Quick Brush**, ahead of the user's own brushes and the management
+interface. Each sets one local slider and leaves the others alone:
+
+| Brushes | Start |
+|---|---|
+| Exposure (-) / (+) | -1 / +1 EV |
+| Highlights (-) / (+) | -2 / +2 EV |
+| Midtones (-) / (+) | -2 / +2 EV |
+| Shadows (-) / (+) | -2 / +2 EV |
+| Saturation (-) / (+) | -50% / +50% |
+| Clarity (-) / (+) | -50 / +50 |
+
+**Midtones** is measured in EV, and is not the same control or scale as
+Capture One's Brightness. Shortcuts remain unassigned while available
+keys are reviewed.
 
 They create and return to the same mask, and keep its settings per
 image. They are not the complete first stage: user-defined brushes,
@@ -166,7 +178,9 @@ Undo of a stroke that also put back the size would change the tool in
 hand. A change to the settings is written onto the current state in
 place, and an Undo, a Redo, a history row, or a snapshot restored carries
 the live settings over to the mask it arrives at. A mask that an Undo
-removed comes back with the settings it had when it went. A state's id
+removed comes back with the settings it had when it went, and so does a
+mask deleted: they are kept with it before it goes, since the save that
+follows has no mask to keep them with. A state's id
 does not cover the settings, since they change under it.
 
 ## Implementation considerations

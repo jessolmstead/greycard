@@ -1,0 +1,35 @@
+[package]
+name = "greycard-tether"
+version.workspace = true
+description = "Camera tethering for greycard: PTP, a USB transport, and the Canon, Fujifilm, Nikon, and Sony vendor operations"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log.workspace = true
+# USB in Rust alone, no libusb. The transport on Linux; macOS and
+# Windows compile it. Windows has its own below, and macOS wants one.
+nusb = "0.2.10"
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Windows' own camera driver, through WPD's COM interfaces, which
+# windows-sys does not have. The version the tree already carries.
+windows = { version = "0.62.2", features = [
+    "Win32_Devices_PortableDevices",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
+
+[dev-dependencies]
+# The probe example's arguments and log.
+clap.workspace = true
+tracing-subscriber.workspace = true

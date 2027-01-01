@@ -13,7 +13,7 @@ use greycard_core::develop::local_contrast::LocalContrastStats;
 use greycard_core::develop::sharpen::SharpenStats;
 use greycard_core::develop::{DemosaicMethod, DevelopSettings, Prepared, develop};
 use greycard_core::image::WorkingImage;
-use greycard_core::picture::{Picture, decode_picture_path, is_picture_path};
+use greycard_core::picture::{Opened, Picture, decode_picture_path_for, is_picture_path};
 use greycard_core::raw::{Shot, ShotSummary};
 use greycard_library::thumbs::{Tag, Thumb, Thumbs};
 
@@ -34,6 +34,8 @@ mod edges_tests;
 mod engine;
 mod export;
 #[cfg(test)]
+mod fill_aside_tests;
+#[cfg(test)]
 mod film_drag_tests;
 #[cfg(test)]
 mod film_keep_tests;
@@ -46,6 +48,9 @@ mod highlight_rounds;
 mod keep;
 mod let_go;
 mod masks;
+mod merge_memory;
+#[cfg(test)]
+mod merge_memory_tests;
 // One measurement, read from /proc: Linux only, its helpers with it.
 #[cfg(all(test, target_os = "linux"))]
 mod memory_tests;
@@ -66,7 +71,7 @@ mod shelf;
 mod stop_tests;
 mod supersede;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod thumbs;
 mod unified;
 mod writer;
@@ -89,10 +94,11 @@ use self::{
 
 pub use self::base::{cached, run_tiling};
 pub(crate) use self::base::{learned_failure, network};
+pub use self::merge_memory::MergeMemory;
 #[cfg(any(test, feature = "testing"))]
 pub use self::prefetch::{behind_prefetch, claim};
 pub use self::thumbs::{
-    THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipe, thumb_recipe,
+    THUMB_RECIPE, THUMB_WIDTH, count_thumb_cache, earlier_recipes, thumb_recipe,
 };
 pub use self::{
     handle::order_thumbnails,
@@ -432,6 +438,12 @@ pub struct FillReport {
     pub engines: Vec<(u64, crate::ai::Engine)>,
     /// Patches left as they were, and why: the model could not run.
     pub failed: Vec<(String, String)>,
+    /// Of those, the ones refused for the system's memory before the
+    /// model ran ([`crate::ai::NoFill::Memory`]).
+    pub no_memory: Vec<String>,
+    /// Of those, the ones whose making was cut short, greycard having
+    /// ended in it ([`crate::ai::NoFill::CutShort`]).
+    pub cut_short: Vec<String>,
     /// Of those, the ones no try again can help on this machine: no
     /// ONNX Runtime and none to fetch, a card whose whole memory is
     /// under the remove's need, or one whose shaders take no 16-bit
@@ -451,6 +463,10 @@ pub struct FillReport {
     /// walk ([`crate::ai::NoFill::TooLarge`]): the window says the fill
     /// is too large, with no free figure, since freeing would not help.
     pub too_large: Vec<String>,
+    /// The learned shapes and Depth shapes a film's light was read
+    /// without, or through the raster before the one asked for: the
+    /// film is printed again once each is answered.
+    pub film_waits: Vec<crate::ai::Key>,
     /// The regions slow to work out this develop (past a tenth of a
     /// second), by patch name, and the seconds: the develop's line.
     pub regions: Vec<(String, f64)>,
@@ -1018,6 +1034,12 @@ struct Queue {
     /// the window's wiring.
     #[cfg(any(test, feature = "testing"))]
     remote_checks_by_test: (usize, Option<prefetch::RemoteFs>),
+    /// Merges short of the machine's memory, for the worker to let go of
+    /// what it can make again ([`MergeMemory`]).
+    merge_asks: std::collections::VecDeque<merge_memory::Ask>,
+    /// How many merges under way were let have the editor's memory: no
+    /// neighbor is prefetched into it.
+    merges_hold: usize,
     /// The newest open or develop; an older one still queued is dropped.
     develop: Option<Job>,
     /// What the worker's thread is on, by `Job::kind`, and since when:
@@ -1100,8 +1122,12 @@ struct Queue {
     edits_changed: Vec<(PathBuf, Option<FileNow>)>,
     /// The open frame's fills made with no model, of this value
     /// (`Ai::fill_by_test`): for a test of the rounds.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     fill_by_test: Option<f32>,
+    /// The removals made by a test's own remove, an export's too: for a
+    /// test of one put aside.
+    #[cfg(test)]
+    remove_by_test: Option<engine::RemoveByTest>,
     /// The open frame's depth made with no model, by this stand-in
     /// (`Ai::depth_by_test`): for a test of the depth's rounds.
     #[cfg(test)]
@@ -1113,6 +1139,9 @@ struct Queue {
     /// The shelf's budget, as a test has it, for a shelf made anew.
     #[cfg(test)]
     shelf_by_test: Option<(shelf::Budget, Option<shelf::Machine>)>,
+    /// Where a test has the shelf give what it lets go of.
+    #[cfg(test)]
+    let_go_by_test: Option<let_go::LetGo<shelf::Gone>>,
     /// A develop a test sends as a fill round asks its hold first, as
     /// the window would send one while the round runs.
     #[cfg(test)]
@@ -1186,6 +1215,10 @@ struct Queue {
     /// ran at, for a test.
     #[cfg(test)]
     ran_at_by_test: Vec<(String, usize)>,
+    /// Each room lent for a develop or a mask of the open frame, for a
+    /// test.
+    #[cfg(test)]
+    rooms_lent_by_test: Vec<crate::memory::Beside>,
     /// The room each of the open frame's removals was fitted to, for a
     /// test.
     #[cfg(test)]
@@ -1200,7 +1233,7 @@ struct Queue {
     release_left_by_test: bool,
     /// The models' store, and the mask cache beside it, the open
     /// frame's masks are read from and made with, as a test has them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     models_by_test: Option<greycard_ai::Store>,
     /// The learned denoiser a prefetch asks, in place of the worker's.
     #[cfg(test)]
@@ -1281,6 +1314,9 @@ pub struct Worker {
     /// Which frames show their edit, and the pictures made from it, in
     /// the same cache (`edited`).
     edited: Arc<crate::edited_pictures::Edited>,
+    /// The masks' and the vignette's light the last develop sent of the
+    /// open frame prints its film with ([`Worker::film_light_sent`]).
+    film_light: Mutex<Option<greycard_edit::FilmLight>>,
 }
 
 /// The worker's background side: the thumbnails' own threads, shared
@@ -1489,6 +1525,11 @@ impl FrameDevelop {
     /// (`greycard_edit::baseline::FrameStart::of_frame`).
     pub fn lift(&self) -> Option<f32> {
         self.lift
+    }
+
+    /// The bytes the developed picture holds.
+    pub(crate) fn bytes(&self) -> u64 {
+        std::mem::size_of_val(self.image.data.as_slice()) as u64
     }
 
     /// Reduce the developed picture once in linear light to `long_edge`,

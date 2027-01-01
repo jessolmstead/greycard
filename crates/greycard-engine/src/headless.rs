@@ -14,6 +14,7 @@
 //! its own, so the editor's export and this one are one picture on one
 //! machine. Without one, every stage runs on the CPU.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -69,8 +70,9 @@ pub struct Request {
     pub sidecar_folder: bool,
     /// Write the `.xmp` with each sidecar, over the settings' choice.
     pub xmp_sidecars: bool,
-    /// The author each file names, over the settings' (and so over the
-    /// camera's); blank for none this run, the camera's standing.
+    /// The author each file names, over the frame's own and the settings'
+    /// (and so over the camera's); blank for none this run, the camera's
+    /// standing.
     pub author: Option<String>,
     /// The copyright each file carries, as `author`.
     pub copyright: Option<String>,
@@ -95,6 +97,18 @@ impl Request {
                 None => kept.copyright,
             },
             ..export::Rights::default()
+        }
+    }
+
+    /// What a frame's meta says for its exports ([`export::said_of`]),
+    /// but an author or a copyright the run gives a flag for, blank or
+    /// not: typed for the run, it wins over the frame's own.
+    fn said_of(&self, meta: &greycard_edit::Meta) -> export::Rights {
+        let said = export::said_of(meta);
+        export::Rights {
+            author: said.author.filter(|_| self.author.is_none()),
+            copyright: said.copyright.filter(|_| self.copyright.is_none()),
+            ..said
         }
     }
 }
@@ -228,7 +242,8 @@ pub fn plan(
     // settings remember one in it, else its first; several named are
     // each a frame of the set.
     let last_file = (!remembered.last_file.is_empty())
-        .then(|| PathBuf::from(&remembered.last_file))
+        // Up to 0.15 the window wrote it with Windows' `\\?\` prefix.
+        .then(|| dunce::simplified(Path::new(&remembered.last_file)).to_path_buf())
         .filter(|p| p.is_file());
     let several = req.paths.len() > 1;
     let (files, first) = match req.paths.as_slice() {
@@ -279,7 +294,7 @@ pub fn plan(
         Some(name) => Some(
             presets
                 .and_then(|s| {
-                    // The film presets, as the window's first run
+                    // The shipped presets, as the window's first run
                     // puts them there.
                     s.seed();
                     s.find(name)
@@ -556,7 +571,7 @@ pub fn plan(
             version: frame_version,
             turn: sidecar.turn,
             time_shift: sidecar.meta.time_shift,
-            said: Box::new(export::said_of(&sidecar.meta)),
+            said: Box::new(req.said_of(&sidecar.meta)),
             // The position a geotagger put in the XMP, read by the
             // worker as the sidecars are, or not at all.
             read_position: write_sidecars,
@@ -595,20 +610,39 @@ pub fn plan(
         // no window here, so a shot is read from each file.
         let shots = export_name::wants_shot(&sheet.name);
         let titles = export_name::wants_title(&sheet.name);
-        let shifted: Vec<_> = frames
+        let roots = export_name::wants_folder(&sheet.name)
+            .then(|| library_roots(index.as_deref()))
+            .transpose()?;
+        // The disk asked once a folder, not a frame.
+        let mut folders: HashMap<&Path, String> = HashMap::new();
+        let named: Vec<_> = frames
             .iter()
             .zip(&sidecars)
-            .map(|(f, sidecar)| {
-                let shot = shots.then(|| export_name::read_shot(&f.source));
-                let title = if titles {
+            .map(|(f, sidecar)| export_name::Frame {
+                source: f.source.clone(),
+                shot: shots.then(|| export_name::read_shot(&f.source)),
+                shift: f.time_shift,
+                title: if titles {
                     sidecar.meta.title.clone()
                 } else {
                     String::new()
-                };
-                (f.source.clone(), shot, f.time_shift, title)
+                },
+                folder: roots.as_ref().map_or_else(String::new, |roots| {
+                    let dir = f
+                        .source
+                        .parent()
+                        .filter(|d| !d.as_os_str().is_empty())
+                        .unwrap_or(Path::new("."));
+                    folders
+                        .entry(dir)
+                        .or_insert_with(|| {
+                            export_name::folder_of(roots, &greycard_library::key_folder(dir))
+                        })
+                        .clone()
+                }),
             })
             .collect();
-        let (stems, problem) = export_name::stems(&sheet.name, &shifted);
+        let (stems, problem) = export_name::stems(&sheet.name, &named);
         if let Some(problem) = problem {
             tracing::warn!("{problem}");
         }
@@ -669,6 +703,24 @@ pub fn plan(
         filtered,
         fresh,
     })
+}
+
+/// The library's roots, which an export's `{folder}` is read under: none
+/// with no library. A roots file that is there and will not read stops
+/// the run, which would otherwise make another tree than the window's.
+fn library_roots(index: Option<&Path>) -> Result<greycard_library::Roots> {
+    let Some(index) = index else {
+        return Ok(greycard_library::Roots::default());
+    };
+    let path = greycard_library::Roots::path_beside(index);
+    greycard_library::Roots::look(&path)
+        .with_context(|| format!("the library's roots, for {{folder}}: {}", path.display()))?
+        .with_context(|| {
+            format!(
+                "{}: not a roots file, and {{folder}} needs it",
+                path.display()
+            )
+        })
 }
 
 /// Why a frame's sidecar was not read, none when it was or there is
@@ -744,6 +796,9 @@ fn failed_of(unready: Vec<(PathBuf, &str)>) -> Vec<(String, String)> {
 /// frame's export noted in its sidecar's history as it lands, as the
 /// window notes it. The worker's ops run on `lent` where it is a
 /// context.
+///
+/// A worker still in a job once asked to stop is left in it, so the
+/// caller ends the process by `greycard_ai::runtime::end`.
 pub fn run(plan: Plan, lent: Lent) -> Finished {
     if plan.frames.is_empty() {
         // Every frame was left out before the run.
@@ -943,7 +998,11 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
             _ => {}
         }
     }
-    worker.stop();
+    if !worker.stop() {
+        // Its thread may be in the GPU's driver, which the C library's
+        // exit would take down under it.
+        tracing::debug!("export: the worker is left in its job, for the end to cut off");
+    }
     let seconds = set.started.elapsed().as_secs_f64();
     let Some(tally) = tally else {
         let line = "export: the worker stopped before the set was done".to_string();
@@ -1738,6 +1797,58 @@ mod tests {
         assert_eq!(named(&req), at(["a.jpg", "b.jpg", "c.jpg"]));
     }
 
+    /// `{folder}` is read under the library's roots, by the folder's
+    /// canonical path however the frame was named, and by the folder's
+    /// own name with no library. A roots file that will not read stops
+    /// the run.
+    #[test]
+    fn a_folder_in_the_name_is_the_frame_s_place_under_its_root() {
+        let scratch = Scratch::new("folder");
+        let shoot = scratch.0.join("photos/2026/Budapest");
+        std::fs::create_dir_all(&shoot).unwrap();
+        let deep = names(&shoot, 1).remove(0);
+        let top = names(&scratch.0.join("photos"), 1).remove(0);
+        let out = scratch.0.join("out");
+        std::fs::create_dir(&out).unwrap();
+        let index = scratch.0.join("library.sqlite");
+        let file = greycard_library::Roots::path_beside(&index);
+        let mut roots = greycard_library::Roots::default();
+        roots.add(&scratch.0.join("photos")).unwrap();
+        roots.save(&file).unwrap();
+
+        let mut remembered = Shared::default();
+        remembered.export.name = "{folder}/{name}".into();
+        // The scratch's own path has a `..` in it, so neither frame is
+        // named by the path the root is kept under.
+        let req = to(&[&deep, &top], &out);
+        let outs = |index: Option<PathBuf>| -> Vec<PathBuf> {
+            let planned = plan(&req, &remembered, None, index).unwrap();
+            planned.frames.into_iter().map(|f| f.out).collect()
+        };
+        let mut got = outs(Some(index.clone()));
+        got.sort();
+        assert_eq!(
+            got,
+            ["2026/Budapest/IMG_0000.jpg", "IMG_0000.jpg"].map(|n| out.join(n))
+        );
+        let mut got = outs(None);
+        got.sort();
+        assert_eq!(
+            got,
+            ["Budapest/IMG_0000.jpg", "photos/IMG_0000.jpg"].map(|n| out.join(n))
+        );
+
+        std::fs::write(&file, "not a roots file").unwrap();
+        let said = plan(&req, &remembered, None, Some(index.clone()))
+            .err()
+            .expect("refused")
+            .to_string();
+        assert!(said.contains("{folder}"), "{said}");
+        assert!(file.is_file(), "left where it is");
+        remembered.export.name = "{name}".into();
+        assert!(plan(&req, &remembered, None, Some(index)).is_ok());
+    }
+
     /// Under the sidecar's own edit the export is noted in the
     /// frame's history, as the window notes it; with sidecars off
     /// nothing is read or written beside the frame.
@@ -2349,6 +2460,48 @@ mod tests {
             let rights = plan(&flagged, &kept, None, None).unwrap().settings.rights;
             assert_eq!(rights.author.as_deref(), Some("Zoë Ångström"), "{choice}");
         }
+    }
+
+    /// A frame's own creator and copyright go over the settings', and a
+    /// flag typed for the run over them, each on its own; a blank flag
+    /// takes the frame's out too. Its usage terms stand throughout.
+    #[test]
+    fn a_flag_goes_over_the_frames_own_creator_and_copyright() {
+        let scratch = Scratch::new("rights-frame");
+        let files = names(&scratch.0, 1);
+        let mut sidecar = greycard_edit::Sidecar::default();
+        sidecar.meta.credit = greycard_edit::meta::Credit {
+            creator: vec!["Frame".into()],
+            copyright: "© Frame".into(),
+            usage_terms: "No resale".into(),
+            ..Default::default()
+        };
+        sidecar.save(&files[0]).unwrap();
+        let target = scratch.folder("out");
+        let remembered = Shared {
+            author: "Settings".into(),
+            copyright: "© Settings".into(),
+            ..Default::default()
+        };
+        let written = |author: Option<&str>, copyright: Option<&str>| {
+            let req = Request {
+                all: true,
+                author: author.map(Into::into),
+                copyright: copyright.map(Into::into),
+                ..to(&[&scratch.0], &target)
+            };
+            let planned = plan(&req, &remembered, None, None).unwrap();
+            let r = (*planned.frames[0].said)
+                .clone()
+                .over(&planned.settings.rights);
+            assert_eq!(r.usage_terms.as_deref(), Some("No resale"));
+            (r.author, r.copyright)
+        };
+        let of = |a: &str, c: &str| (Some(a.to_string()), Some(c.to_string()));
+        assert_eq!(written(None, None), of("Frame", "© Frame"));
+        assert_eq!(written(Some("Typed"), None), of("Typed", "© Frame"));
+        assert_eq!(written(None, Some("© Typed")), of("Frame", "© Typed"));
+        assert_eq!(written(Some(""), Some(" ")), (None, None));
     }
 
     /// `--also ROWS` into a folder: the frame opened and the rows, in

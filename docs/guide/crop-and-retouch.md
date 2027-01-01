@@ -23,18 +23,21 @@ arrow in a section's header puts back that section alone.
    spiral and the triangles. The choice is the editor's, not the
    picture's.
 2. Adjust the crop:
-   - Drag a corner or an edge to resize it.
+   - Drag a corner or an edge, or just outside one, to resize it.
    - Drag inside the rectangle to move it.
-   - Drag anywhere outside the rectangle to turn the picture about the
-     crop's center, as the **Angle** slider does; hold **Shift** to
-     turn it finer.
+   - Drag on the shaded part of the picture to draw a new crop from
+     where you press.
+   - Drag outside the picture, on the canvas around it, to turn the
+     picture about the crop's center, as the **Angle** slider does;
+     hold **Shift** to turn it finer. When you are zoomed in so far
+     that no canvas shows, use **Angle** or **Level**, or zoom out.
    - Click **Draw**, then drag anywhere on the picture, inside the
-     crop too, to draw a new one from where you press. This is the way
-     to start over when the crop already fills the frame. Draw lets go
+     crop too, to draw a new one the same way. This is the way to
+     start over when the crop already fills the frame. Draw lets go
      after the one drag, or when you press Esc.
-   - Hold **Alt** as you drag, inside the rectangle or outside it,
-     to draw a new crop the same way. Some desktops keep Alt and a
-     drag for moving windows; use **Draw** there.
+   - Hold **Alt** as you drag, inside the rectangle too, to draw a
+     new crop without the button. Some desktops keep Alt and a drag
+     for moving windows; use **Draw** there.
    - To move the picture, zoom in with the mouse wheel, then hold
      **Space** and drag, or drag with the middle button. The crop
      stays as it is.
@@ -150,12 +153,13 @@ and from one side:
 3. Drag along two edges that should run straight across.
 
 This sets the angle, **Vertical**, **Horizontal**, and **Shear**
-together, so that all four lines run true. **Stretch** stays where you
-set it. The line at the top of the picture says which edge is wanted
-next. If the lines cannot be used, the status line says why and you can
-draw again; when only the second pair was at fault, the first is kept.
-A tilt past 40° stops there, and the pair that asked for it still leans
-a little.
+together, so that all four lines run true. The order does not matter:
+you can also go round a window's frame, one side after another.
+**Stretch** stays where you set it. The line at the top of the picture
+says what to draw, then asks for each next line. If the lines cannot be
+used, the status line says why and you can draw again; when only the
+last two were at fault, the first two are kept. A tilt past 40° stops
+there, and the pair that asked for it still leans a little.
 
 **Auto** finds the lines by itself: the long straight edges near
 upright and near level, such as a building's sides and its windows'
@@ -184,6 +188,21 @@ too tall for the building under it. Two more sliders put that right:
   bottom toward each other, drawing it out along one diagonal.
 
 A stretch does not undo the correction: lines it stood up stay up.
+
+**Desqueeze** is for pictures shot with an anamorphic lens, which come
+out of the camera squeezed along the frame's long side. Pick the
+squeeze your lens is named by (**1.33×**, **1.5×**, **1.8×**, or
+**2×**), or **Custom** and type it, from 1 to 3. The picture is made
+exactly that much longer and its short side stays as it is: a 6000 ×
+4000 frame at 1.33× exports at 7980 × 4000. A frame shot upright is made
+taller instead. The crop, the masks, and the retouching stay where they
+are on the picture, and a crop with a fixed aspect is fitted to that
+aspect again. **Off** shows the frame as the camera recorded it.
+
+**Desqueeze** is copied with **Lens** in a paste, a sync, or a preset,
+since it belongs to the lens and not to the framing. A paste or a sync
+from a frame at **Off** turns it off; a preset saved at **Off** leaves
+each frame's own.
 
 Correcting perspective leaves empty corners. Crop them away
 afterward.

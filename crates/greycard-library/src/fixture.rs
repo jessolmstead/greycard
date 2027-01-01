@@ -89,6 +89,23 @@ pub fn write_frame_set(path: &Path, frame: &Frame<'_>, seed: u16) {
     write_frame_with(path, frame, 4, 3, &data, camera);
 }
 
+/// [`write_frame`] of an exposure bracket, as a camera set to bracket in
+/// manual exposure writes one: `ExposureMode` 2, the capture's fraction
+/// of a second.
+pub fn write_frame_of_a_bracket(path: &Path, frame: &Frame<'_>, seed: u16, subseconds: &str) {
+    let data: Vec<u16> = (0..36).map(|i| (i as u16).wrapping_add(seed)).collect();
+    let camera = Camera {
+        subseconds: Some(subseconds),
+        set: RawExif {
+            exposure_mode: Some(2),
+            exposure_program: Some(1),
+            ..RawExif::default()
+        },
+        ..Camera::default()
+    };
+    write_frame_with(path, frame, 4, 3, &data, camera);
+}
+
 fn write_frame_of_with_subseconds(
     path: &Path,
     frame: &Frame<'_>,
@@ -606,4 +623,58 @@ impl Drop for FakedDevices {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(d, _)| *d != self.0);
     }
+}
+
+/// A library at `db` of `rows` made-up rows, for a measurement: nothing
+/// is on the disk but the index. Under `at`, `roots` roots, one holding
+/// four rows in five, one a single row, and the rest an even share, in
+/// folders of 200. Of each ten rows, eight are four raws with the
+/// camera's JPEG beside each, one a raw alone, and one a JPEG alone.
+/// The roots, the largest first.
+pub fn write_index(
+    db: &Path,
+    at: &Path,
+    roots: usize,
+    rows: usize,
+) -> crate::Result<Vec<std::path::PathBuf>> {
+    assert!(roots > 2, "a large root, one of a single row, and others");
+    let lib = crate::Library::open(db)?;
+    let list: Vec<_> = (0..roots).map(|r| at.join(format!("root{r:02}"))).collect();
+    let large = rows * 4 / 5;
+    let each = (rows - large - 1) / (roots - 2);
+    let mut left = rows;
+    let tx = lib.conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash) \
+             VALUES (?, ?, ?, ?, 0, 0, ?)",
+        )?;
+        for (r, root) in list.iter().enumerate() {
+            let of = match r {
+                0 => large,
+                1 => 1,
+                _ if r + 1 == roots => left,
+                _ => each,
+            };
+            left -= of;
+            for i in 0..of {
+                let folder = root.join(format!("shoot{:04}", i / 200));
+                let name = match i % 10 {
+                    n @ 0..8 => format!("IMG_{:06}.{}", i / 2, ["CR3", "JPG"][n % 2]),
+                    8 => format!("RAW_{i:06}.CR3"),
+                    _ => format!("JPEG_{i:06}.JPG"),
+                };
+                stmt.execute(rusqlite::params![
+                    crate::path_bytes(&folder.join(&name)),
+                    crate::path_bytes(&folder),
+                    folder.to_string_lossy(),
+                    name,
+                    format!("{r}-{i}"),
+                ])?;
+            }
+        }
+    }
+    tx.commit()?;
+    lib.conn.execute_batch("ANALYZE")?;
+    Ok(list)
 }

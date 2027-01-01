@@ -246,7 +246,7 @@ fn open_root(
         // from its row stands in until its sidecar is wanted.
         st.window.write_sidecars = true;
         st.views.library.roots.add(&root).unwrap();
-        crate::roots::recount(&mut st);
+        crate::roots::recount(&mut st, &app);
     }
     open_view(&state, &app, &worker, View::Roots(Some(root.clone())));
     land_sent(&state, &app, &worker);
@@ -1544,6 +1544,7 @@ fn the_tiles_shift_the_cells_and_the_keys_skip_them() {
                     cols,
                     app.get_thumbs().row_count() as i32,
                     &[],
+                    app.get_grid_label(),
                     crate::panel::browser::grid_shape(&app),
                 )
                 .window(scroll, height, top);
@@ -2260,7 +2261,7 @@ fn a_folder_made_from_a_rows_menu_shows_in_the_tree_until_it_fills() {
         .unwrap();
     {
         let mut st = state.borrow_mut();
-        crate::roots::recount(&mut st);
+        crate::roots::recount(&mut st, &app);
         passed(&mut st, &made);
         want(&mut st, &app);
     }

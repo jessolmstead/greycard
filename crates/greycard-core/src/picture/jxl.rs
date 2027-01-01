@@ -39,7 +39,7 @@ use rayon::prelude::*;
 mod frames;
 mod patches;
 
-use super::{MAX_PICTURE_PIXELS, MatrixTrc, Trc};
+use super::{GreyTrc, MAX_PICTURE_PIXELS, MatrixTrc, Trc};
 use crate::decode::rating::Pieces;
 
 /// What a bare codestream opens with.
@@ -156,11 +156,6 @@ fn held(frames: &frames::Frames, threads: usize) -> u64 {
     let threads = (threads as u64).min(1 + frames.largest / PART);
     frames.largest * MAKING + frames.kept * KEPT + frames.patches * PATCH + threads * THREAD
 }
-
-/// The share of the machine's memory a decode may take, its picture
-/// counted: a half. The background's budget is a quarter, which on a
-/// 16 GB machine is under what an ordinary file of 150 MP is counted at.
-const SHARE: u64 = 2;
 
 /// What the decoder is asked for, holding no picture or frame of
 /// `samples` (pixels times channels) or more.
@@ -286,14 +281,8 @@ impl<R: Read + Seek> Decoder<R> {
     }
 
     /// The header of the JPEG XL in `reader`, from its start. No pixel is
-    /// read; refused past [`MAX_PICTURE_PIXELS`], as HDR, as CMYK, or as
-    /// more than its [`SHARE`] of the machine's memory.
-    pub(super) fn new(reader: R) -> crate::error::Result<Self> {
-        Self::within(reader, crate::decode::physical_memory() / SHARE)
-    }
-
-    /// [`Self::new`], in no more than `memory` bytes.
-    fn within(mut reader: R, memory: u64) -> crate::error::Result<Self> {
+    /// read; refused past [`MAX_PICTURE_PIXELS`], as HDR, or as CMYK.
+    pub(super) fn new(mut reader: R) -> crate::error::Result<Self> {
         use crate::error::Error;
         let len = reader.seek(SeekFrom::End(0))?;
         let exif = exif(&mut crate::decode::rating::Plain::new(&mut reader, len));
@@ -340,7 +329,8 @@ impl<R: Read + Seek> Decoder<R> {
         let working = held(&walked, rayon::current_num_threads());
         let grey = embedded.channels() == 1;
         // A grey under a curve that is not sRGB's comes in floats, out of
-        // it: past here a grey's integers are taken for sRGB's.
+        // it: past here a grey's integers are taken for sRGB's, unless an
+        // ICC profile goes with them.
         let grey_curve = grey
             && embedded
                 .transfer_function()
@@ -384,21 +374,10 @@ impl<R: Read + Seek> Decoder<R> {
             .then(|| curves(named, icc.as_deref()))
             .flatten();
         if grey && named.is_some() {
-            // sRGB's by now, curve and all, and we read no grey profile.
+            // sRGB's by now, curve and all.
             icc = JxlColorProfile::Simple(JxlColorEncoding::srgb(false))
                 .try_as_icc()
                 .map(|icc| icc.into_owned());
-        }
-        let picture = u64::from(size.0) * u64::from(size.1) * u64::from(color.bytes_per_pixel());
-        if picture + working > memory {
-            log::warn!(
-                "a JPEG XL counted at {} MiB, over the {} MiB one may take",
-                (picture + working) >> 20,
-                memory >> 20
-            );
-            return Err(super::decode_error(ImageError::Limits(
-                LimitError::from_kind(LimitErrorKind::InsufficientMemory),
-            )));
         }
         // Back to where the decoder left off.
         input.seek(SeekFrom::Start(read_to))?;
@@ -464,8 +443,12 @@ fn curves(named: Option<&JxlTransferFunction>, icc: Option<&[u8]>) -> Option<[Tr
         Some(_) => Trc::Srgb,
         None => {
             return Some(
-                icc.and_then(MatrixTrc::parse)
-                    .map_or([Trc::Srgb, Trc::Srgb, Trc::Srgb], |p| p.trc),
+                icc.and_then(|icc| {
+                    MatrixTrc::parse(icc)
+                        .map(|p| p.trc)
+                        .or_else(|| GreyTrc::parse(icc).map(GreyTrc::curves))
+                })
+                .unwrap_or([Trc::Srgb, Trc::Srgb, Trc::Srgb]),
             );
         }
     };

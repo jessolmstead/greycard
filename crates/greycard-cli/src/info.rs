@@ -3,7 +3,7 @@
 
 use anyhow::{Context, Result};
 use greycard_core::CalibrationIlluminant;
-use greycard_core::color::{as_shot_temp_tint, profile_from_frame};
+use greycard_core::color::{as_shot_temp_tint, profile_from_frame, temp_tint_of_gains};
 use greycard_core::raw::{
     SensorLayout, Shot, aperture_text, camera_name, focal_text, shutter_text,
 };
@@ -104,6 +104,24 @@ pub(crate) fn info(file: &std::path::Path) -> Result<()> {
             match as_shot_temp_tint(&frame, &profile) {
                 Ok(tt) => println!("as-shot white {:.0} K, Duv {:+.4}", tt.cct, tt.duv),
                 Err(e) => println!("as-shot white unavailable ({e})"),
+            }
+            let names = [
+                "Daylight",
+                "Cloudy",
+                "Shade",
+                "Tungsten",
+                "Fluorescent",
+                "Flash",
+            ];
+            for (name, gains) in names.into_iter().zip(frame.shot.camera_whites.each()) {
+                let Some(gains) = gains else { continue };
+                match temp_tint_of_gains(&profile, gains) {
+                    Ok(tt) => println!(
+                        "camera preset {name}: R {:.4}  B {:.4}, {:.0} K, Duv {:+.4}",
+                        gains[0], gains[2], tt.cct, tt.duv
+                    ),
+                    Err(e) => println!("camera preset {name}: unavailable ({e})"),
+                }
             }
         }
         Err(e) => println!("profile       unavailable ({e})"),
@@ -247,8 +265,11 @@ fn print_ifd(i: &greycard_core::decode::IfdFacts) {
 
 /// What a picture that is not a raw says about itself.
 pub(crate) fn info_picture(file: &std::path::Path) -> Result<()> {
-    let p = greycard_core::picture::decode_picture_path(file)
-        .with_context(|| format!("decoding {}", file.display()))?;
+    let p = greycard_core::picture::decode_picture_path_for(
+        file,
+        greycard_core::picture::Opened::ByHand,
+    )
+    .with_context(|| format!("decoding {}", file.display()))?;
     println!("picture       {}-bit, taken as {}", p.bits, p.space);
     println!("camera        {}", camera_name(&p.make, &p.model));
     print_exposure(&p.shot);

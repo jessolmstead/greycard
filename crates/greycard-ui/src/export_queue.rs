@@ -109,11 +109,15 @@ pub fn path_beside(settings: &Path) -> PathBuf {
     settings.with_file_name(FILE)
 }
 
+/// The largest queue read: an entry holds a frame's whole edit, which is
+/// some kilobytes, or a few MB with many painted masks.
+const MOST_FILE: u64 = 512 << 20;
+
 /// The queue in `path`. No file is an empty queue. One that will not
 /// read is moved aside, with a warning, so the next write does not
 /// lose it, and the queue starts empty.
 pub fn load(path: &Path) -> Vec<Entry> {
-    let bytes = match std::fs::read(path) {
+    let bytes = match greycard_core::fs::read_regular(path, MOST_FILE) {
         Ok(b) => b,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
         // Unreadable now is not empty: set aside, so the next write
@@ -158,11 +162,8 @@ fn set_aside(path: &Path, why: &str) {
     }
 }
 
-/// Write the queue to `path`, through a file beside it of this
-/// process's own renamed over the old one, so a crash mid-write leaves
-/// the last queue whole and a second editor writing at once does not
-/// write into this one's. Whole, read again by nobody: of two editors
-/// the last to write wins. An
+/// Write the queue to `path`, whole ([`greycard_edit::replace_synced`]).
+/// Read again by nobody: of two editors the last to write wins. An
 /// empty queue removes the file. Compact, not pretty: it is written
 /// after every frame of a running entry, edits and all.
 pub fn save(path: &Path, entries: &[Entry]) {
@@ -190,16 +191,7 @@ pub fn save(path: &Path, entries: &[Entry]) {
         tracing::warn!("export queue directory {}: {e}", dir.display());
         return;
     }
-    let partial = path.with_extension(format!("json.{}.partial", std::process::id()));
-    let written = (|| {
-        use std::io::Write;
-        let mut f = std::fs::File::create(&partial)?;
-        f.write_all(text.as_bytes())?;
-        // On the disk before it takes the old one's name.
-        greycard_core::fs::sync_file(&f, &partial, true)?;
-        std::fs::rename(&partial, path)
-    })();
-    if let Err(e) = written {
+    if let Err(e) = greycard_edit::replace_synced(path, text.as_bytes()) {
         tracing::warn!("export queue not saved to {}: {e}", path.display());
     }
 }
@@ -219,12 +211,14 @@ pub fn name(entry: &Entry) -> String {
 }
 
 /// Where a set goes, as a listed row says it: the folder with home as
-/// `~`, or the subfolder it goes into beside each file.
+/// `~`, the subfolder inside it when it has one, or beside each file,
+/// by the subfolder it goes into there.
 pub fn place_shown(entry: &Entry) -> String {
     match (&entry.folder, entry.sheet.subfolder().ok().flatten()) {
-        (Some(folder), _) => crate::files::path_shown(folder),
+        (Some(folder), Some(sub)) => crate::files::path_shown(&folder.join(sub)),
+        (Some(folder), None) => crate::files::path_shown(folder),
         (None, Some(sub)) => sub.display().to_string(),
-        (None, None) => String::new(),
+        (None, None) => tr!("Beside each original"),
     }
 }
 
@@ -317,6 +311,22 @@ mod tests {
         greycard_render::testing::remove_dir_retry(&dir);
     }
 
+    /// A write a full disk cuts short leaves the queue that was there.
+    #[test]
+    fn a_failed_write_leaves_the_last_queue() {
+        let dir = scratch("write-fails");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(FILE);
+        let q = vec![entry(1, None)];
+        save(&file, &q);
+        greycard_edit::fail_next_write(true);
+        save(&file, &[entry(1, None), entry(2, None)]);
+        assert!(!greycard_edit::fail_next_write(false), "it was tried");
+        assert_eq!(load(&file), q);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
     #[test]
     fn a_file_that_will_not_read_is_set_aside_not_lost() {
         let dir = scratch("bad");
@@ -370,6 +380,24 @@ mod tests {
         assert!(load(&file).is_empty());
         assert!(!file.exists());
         assert!(dir.join("export-queue.json.unread").exists());
+        greycard_render::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pipe in the queue's place is refused at once: an empty queue, and
+    /// the pipe moved aside as any file that will not read is.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_the_queues_place_is_set_aside() {
+        let dir = scratch("pipe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, path) = (dir.join(FILE), dir.join(FILE));
+        let queue = greycard_core::testing::read_of_a_pipe(&file, move || load(&path));
+        assert!(queue.is_empty());
+        assert!(
+            dir.join("export-queue.json.unread")
+                .symlink_metadata()
+                .is_ok()
+        );
         greycard_render::testing::remove_dir_retry(&dir);
     }
 }

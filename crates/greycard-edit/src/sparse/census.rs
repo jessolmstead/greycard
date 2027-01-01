@@ -60,11 +60,13 @@ use crate::{
     LookLut, Mixer, Noise, OutputSharpen, Parametric, Sharpen, Tint, Tone, VERSION, Vignette,
     WhiteBalance,
     camera::ProfileChoice,
+    grading::Range,
     grading::Wheel,
     grain::Grain,
+    harmony::{Harmony, Rule},
     levels::{
-        CURVATURE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, NEGATIVE_LEVEL,
-        PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
+        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -160,11 +162,28 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensFilter::Red", 32, "variant"),
     ("enum LensFilter::Green", 32, "variant"),
     ("enum LensFilter::Blue", 32, "variant"),
+    ("enum FilmFormat::Mm35", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixSix", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixSeven", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::SixNine", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::FourFive", FILM_FORMAT_LEVEL, "variant"),
+    ("enum FilmFormat::EightTen", FILM_FORMAT_LEVEL, "variant"),
     ("enum Demosaic::Markesteijn3Bilinear", 33, "variant"),
     ("enum Demosaic::MimizanBilinear", 33, "variant"),
     ("geometry.strength", PERSPECTIVE_STRENGTH_LEVEL, "100.0"),
+    ("geometry.desqueeze", DESQUEEZE_LEVEL, "1.0"),
     ("geometry.fill_edge", FILL_EDGE_LEVEL, "false"),
     ("adjustments[].masking_brush", QUICK_BRUSH_LEVEL, "null"),
+    ("grading.harmony", HARMONY_LEVEL, "null"),
+    ("adjustments[].look.grading.harmony", HARMONY_LEVEL, "null"),
+    ("enum Rule::Monochromatic", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Analogous", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Complementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::SplitComplementary", HARMONY_LEVEL, "variant"),
+    ("enum Rule::Triad", HARMONY_LEVEL, "variant"),
+    ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
+    ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
+    ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -741,6 +760,33 @@ fn grading_tree(g: &Grading) -> Value {
         midtones => wheel_tree,
         highlights => wheel_tree,
         balance,
+        harmony => opt_of(harmony_tree),
+    })
+}
+
+fn harmony_tree(h: &Harmony) -> Value {
+    take!(h, Harmony {
+        rule => en_of(rule_enum),
+        anchor => en_of(range_enum),
+        swapped,
+    })
+}
+
+fn rule_enum() -> Enum<Rule> {
+    variants!("Rule", Rule {
+        Rule::Monochromatic => "Monochromatic",
+        Rule::Analogous => "Analogous",
+        Rule::Complementary => "Complementary",
+        Rule::SplitComplementary => "SplitComplementary",
+        Rule::Triad => "Triad",
+    })
+}
+
+fn range_enum() -> Enum<Range> {
+    variants!("Range", Range {
+        Range::Shadows => "Shadows",
+        Range::Midtones => "Midtones",
+        Range::Highlights => "Highlights",
     })
 }
 
@@ -803,6 +849,7 @@ fn geometry_tree(g: &crate::Geometry) -> Value {
         stretch,
         shear,
         strength,
+        desqueeze,
         crop => opt_of(crop_tree),
         aspect => aspect_tree,
         portrait,
@@ -885,9 +932,23 @@ fn film_tree(f: &crate::Film) -> Value {
             grain,
             halation_amount,
             grain_amount,
+            grain_color_amount,
             filter => en_of(lens_filter_enum),
+            format => en_of(film_format_enum),
         }
     )
+}
+
+fn film_format_enum() -> Enum<crate::FilmFormat> {
+    use crate::FilmFormat;
+    variants!("FilmFormat", FilmFormat {
+        FilmFormat::Mm35 => "Mm35",
+        FilmFormat::SixSix => "SixSix",
+        FilmFormat::SixSeven => "SixSeven",
+        FilmFormat::SixNine => "SixNine",
+        FilmFormat::FourFive => "FourFive",
+        FilmFormat::EightTen => "EightTen",
+    })
 }
 
 fn lens_filter_enum() -> Enum<crate::LensFilter> {
@@ -1207,6 +1268,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         radius: 1.2,
         threshold: 0.3,
     };
+    e.grading.harmonize(Some(Rule::Triad), Range::Midtones);
+    e.grading.swap();
     e.tint.enabled = false;
     e.vignette.place = crate::vignette::Place::Display;
     e.vignette.center = [0.3, 0.6];
@@ -1249,7 +1312,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         grain: false,
         halation_amount: 0.5,
         grain_amount: 1.5,
+        grain_color_amount: Some(0.25),
         filter: crate::LensFilter::Red,
+        format: crate::FilmFormat::SixSeven,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
     e.look_lut.enabled = false;
@@ -1263,6 +1328,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.geometry.strength = 70.0;
+    e.geometry.desqueeze = 1.8;
     e.geometry.past_edge = true;
     e.geometry.fill_edge = true;
     e.negative = Negative {
@@ -1295,6 +1361,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     a.opacity = 0.5;
     a.mask.refine = 0.25;
     a.look.tint.enabled = false;
+    a.look
+        .grading
+        .harmonize(Some(Rule::Analogous), Range::Highlights);
     a.look.light.baseline = Some(0.2);
     a.look.light.tone.midtones = -0.1;
     a.look.detail = Detail {
@@ -1917,6 +1986,24 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
             "### Light, color, and curves",
             &[("Channels", "`channels`"), ("Agx", "`agx`")],
         ),
+        "Rule" => (
+            "### Light, color, and curves",
+            &[
+                ("Monochromatic", "`monochromatic`"),
+                ("Analogous", "`analogous`"),
+                ("Complementary", "`complementary`"),
+                ("SplitComplementary", "`split_complementary`"),
+                ("Triad", "`triad`"),
+            ],
+        ),
+        "Range" => (
+            "### Light, color, and curves",
+            &[
+                ("Shadows", "`shadows`"),
+                ("Midtones", "`midtones`"),
+                ("Highlights", "`highlights`"),
+            ],
+        ),
         "Demosaic" => (
             "### Lens, camera, look, and finish",
             &[
@@ -1968,6 +2055,17 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
                 ("Red", "`red`"),
                 ("Green", "`green`"),
                 ("Blue", "`blue`"),
+            ],
+        ),
+        "FilmFormat" => (
+            "### Lens, camera, look, and finish",
+            &[
+                ("Mm35", "`35mm`"),
+                ("SixSix", "`6x6`"),
+                ("SixSeven", "`6x7`"),
+                ("SixNine", "`6x9`"),
+                ("FourFive", "`4x5`"),
+                ("EightTen", "`8x10`"),
             ],
         ),
         "lens_blur::Shape" => (
@@ -2206,7 +2304,7 @@ fn preset_guide_check_rejects_unknown_nested_shape() {
 
 /// Writes the fixture again. Only before schema 10's cut.
 #[test]
-#[ignore]
+#[ignore = "writes the filled defaults fixture"]
 fn write_the_filled_defaults() {
     if !crate::testing::may_write_golden() {
         return;
@@ -2226,8 +2324,13 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.stretch = 0.0;
         e.geometry.shear = 0.0;
         e.geometry.strength = crate::geometry::FULL_STRENGTH;
+        e.geometry.desqueeze = 1.0;
         e.own_render = None;
         e.own_tone_curve = false;
+        e.grading.harmony = None;
+        for a in &mut e.adjustments {
+            a.look.grading.harmony = None;
+        }
         e.geometry.past_edge = false;
         e.geometry.fill_edge = false;
         e.effects = Effects::default();

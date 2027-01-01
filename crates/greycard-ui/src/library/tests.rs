@@ -121,7 +121,7 @@ fn odd_state(app: &App, dir: &Path) -> State {
     writer.index_folder(dir, &mut |_| {}).unwrap();
     drop(writer);
     let mut st = State::empty(files, app);
-    st.sidecars = vec![Sidecar::default(); 3];
+    st.sidecars = vec![Sidecar::default(); 3].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert!(
@@ -185,7 +185,7 @@ fn a_focal_stop_off_the_whole_millimeter_passes_its_own_terms() {
 fn state(app: &App, dir: &Path) -> State {
     let (files, sidecars, reader) = folder(dir);
     let mut st = State::empty(files, app);
-    st.sidecars = sidecars;
+    st.sidecars = sidecars.into();
     st.views.index_reader = Some(reader);
     refresh_ids(&mut st);
     st
@@ -262,6 +262,55 @@ fn a_facet_chip_filters_by_the_index_and_a_frame_without_a_row_stays() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A filter saved when a camera's JPEG and its raw were two chips still
+/// finds the camera: its one chip is on, by the name shown, and a press
+/// takes every spelling off.
+#[test]
+fn a_chip_picked_under_an_older_spelling_is_on_and_comes_off() {
+    let dir = scratch("respelled");
+    let app = crate::testing::window(5);
+    let mut st = state(&app, &dir);
+    let chips = |st: &mut State| -> Vec<(String, String, i32, bool)> {
+        counts(st, Facet::Camera);
+        narrowed_rows(st)
+            .into_iter()
+            .find(|r| r.code == filter::facet_slot(Facet::Camera) as i32)
+            .unwrap()
+            .chips
+            .iter()
+            .map(|c| (c.text.to_string(), c.key.to_string(), c.count, c.on))
+            .collect()
+    };
+    for old in ["Canon EOS R6m2", "Canon EOS R6 Mark II"] {
+        let at = filter::facet_slot(Facet::Camera);
+        st.views.filter.facets[at].push(old.into());
+    }
+    // The two R6s, and the fifth, which has no row.
+    assert_eq!(shown(&st), [0, 1, 4]);
+    let on: Vec<_> = chips(&mut st).into_iter().filter(|c| c.3).collect();
+    let [(text, key, 2, true)] = &on[..] else {
+        panic!("one chip on, of two frames: {on:?}");
+    };
+    assert_eq!(text, "Canon EOS R6 Mark II");
+    st.views.filter.toggle_facet(Facet::Camera, key);
+    assert!(st.views.filter.chosen(Facet::Camera).is_empty());
+    assert!(chips(&mut st).iter().all(|c| !c.3));
+
+    // `--filter` in the file's own spelling picks the chip.
+    st.launch.facets_wanted = vec![filter::Wanted {
+        facet: Facet::Camera,
+        value: "R6m2".into(),
+        exact: false,
+    }];
+    assert!(choose_wanted(&mut st));
+    assert_eq!(
+        st.views.filter.chosen(Facet::Camera),
+        ["Canon EOS R6 Mark II"]
+    );
+    drop(st);
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A facet's count is how many frames hold each value among the
 /// frames the other groups leave, its own set aside: the meta
 /// rows' rule, and what one chip pressed alone would list.
@@ -270,26 +319,20 @@ fn a_facet_counts_what_the_other_tests_leave_and_its_own_is_set_aside() {
     let dir = scratch("counts");
     let app = crate::testing::window(5);
     let mut st = state(&app, &dir);
-    let sony = st
-        .views
-        .index_reader
-        .as_ref()
-        .unwrap()
-        .by_path(&st.files[3])
-        .unwrap()
-        .unwrap()
-        .exif
-        .camera;
     assert_eq!(
         counts(&mut st, Facet::Camera),
-        pairs(&[("Canon EOS R6m2", 2), ("Canon EOS R5", 1), (&sony, 1)])
+        pairs(&[
+            ("Canon EOS R6 Mark II", 2),
+            ("Canon EOS R5", 1),
+            ("Sony ILCE-7M4", 1)
+        ])
     );
     assert_eq!(
         counts(&mut st, Facet::Lens),
         pairs(&[
-            ("RF50mm F1.8 STM", 2),
+            ("RF 50mm F1.8 STM", 2),
             ("FE 24-70mm F2.8 GM II", 1),
-            ("RF35mm F1.4 L VCM", 1)
+            ("RF 35mm F1.4L VCM", 1)
         ])
     );
     // ISO and the focal length are ranges, and are not counted.
@@ -304,7 +347,7 @@ fn a_facet_counts_what_the_other_tests_leave_and_its_own_is_set_aside() {
     st.views.filter.stars = filter::Stars::AtLeast(3);
     assert_eq!(
         counts(&mut st, Facet::Camera),
-        pairs(&[("Canon EOS R5", 1), ("Canon EOS R6m2", 1)])
+        pairs(&[("Canon EOS R5", 1), ("Canon EOS R6 Mark II", 1)])
     );
     st.views.filter.stars = filter::Stars::default();
 
@@ -312,14 +355,18 @@ fn a_facet_counts_what_the_other_tests_leave_and_its_own_is_set_aside() {
     // group is set aside; the others narrow to the R6s.
     st.views
         .filter
-        .toggle_facet(Facet::Camera, "Canon EOS R6m2");
+        .toggle_facet(Facet::Camera, "Canon EOS R6 Mark II");
     assert_eq!(
         counts(&mut st, Facet::Camera),
-        pairs(&[("Canon EOS R6m2", 2), ("Canon EOS R5", 1), (&sony, 1)])
+        pairs(&[
+            ("Canon EOS R6 Mark II", 2),
+            ("Canon EOS R5", 1),
+            ("Sony ILCE-7M4", 1)
+        ])
     );
     assert_eq!(
         counts(&mut st, Facet::Lens),
-        pairs(&[("RF50mm F1.8 STM", 2)])
+        pairs(&[("RF 50mm F1.8 STM", 2)])
     );
     assert_eq!(counts(&mut st, Facet::Keyword), pairs(&[("harbor", 1)]));
 
@@ -458,7 +505,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
         .unwrap();
     let app = crate::testing::window(4);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 4];
+    st.sidecars = vec![Sidecar::default(); 4].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     assert_eq!(st.views.index_ids[3], None, "the JPEG has no row");
@@ -526,7 +573,7 @@ fn the_kind_row_is_counted_from_the_paths_and_holds_a_frame_with_no_row() {
     drop(Library::open(&db).unwrap());
     let app = crate::testing::window(2);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); 2];
+    st.sidecars = vec![Sidecar::default(); 2].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     refresh_ids(&mut st);
     // The note is counted while a Metadata column is open.
@@ -551,7 +598,7 @@ fn a_chip_pressed_on_the_bar_narrows_the_browser() {
     let (state, _worker) = state_for(&app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         refresh_ids(&mut st);
         crate::panel::browser::rebuild_browser(&mut st, &app);
@@ -670,6 +717,84 @@ fn a_background_pass_held_waits_and_runs_when_let_go() {
     }
     assert_eq!(indexed_under(&dir, &root), 2);
     indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A root's first walk does not say how far it is; the next launch's
+/// does, of the files the index holds, and begins at the folder the last
+/// one had reached when a quit cut it short.
+#[test]
+fn a_root_walked_again_says_how_far_and_begins_where_a_quit_left_it() {
+    let dir = scratch("root-progress");
+    let root = dir.join("root");
+    for (i, d) in ["a", "b", "c"].iter().enumerate() {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+        write_frame(&root.join(d).join("x.tif"), &R6, i as u16);
+    }
+    let root = dunce::canonicalize(&root).unwrap();
+    let db = dir.join("data").join("library.sqlite");
+    let launch = || {
+        let (tx, rx) = mpsc::channel();
+        let looked = Arc::new(Mutex::new(Vec::new()));
+        let seen = looked.clone();
+        let indexer = Indexer::start_with(
+            db.clone(),
+            move |told| {
+                let _ = tx.send(told);
+            },
+            Guard {
+                each_file: Some(Arc::new(move |file: &Path| {
+                    seen.lock().unwrap().push(file.to_path_buf());
+                })),
+                ..Guard::default()
+            },
+        )
+        .expect("the indexer starts");
+        indexer.roots(vec![root.clone()]);
+        let mut said = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Told::RootProgress { root, done, total } => said.push((root, done, total)),
+                Told::Background { error, .. } => {
+                    assert_eq!(error, None);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        indexer.stop(Duration::from_secs(20));
+        let looked = std::mem::take(&mut *looked.lock().unwrap());
+        (said, looked)
+    };
+    let of =
+        |d: &[&str]| -> Vec<PathBuf> { d.iter().map(|d| root.join(d).join("x.tif")).collect() };
+    assert_eq!(launch(), (vec![], of(&["a", "b", "c"])), "a first walk");
+    let again = vec![(root.clone(), 0, 3)];
+    assert_eq!(launch(), (again.clone(), of(&["a", "b", "c"])));
+    // As a walk that had reached `b` leaves it.
+    #[cfg(unix)]
+    {
+        let hex = |p: &Path| -> String {
+            p.as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO meta (name, value) VALUES (?, ?)",
+            [format!("walk_place {}", hex(&root)), hex(&root.join("b"))],
+        )
+        .unwrap();
+        drop(conn);
+        assert_eq!(launch(), (again.clone(), of(&["b", "c", "a"])));
+        assert_eq!(
+            launch(),
+            (again, of(&["a", "b", "c"])),
+            "done, from its top"
+        );
+    }
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -1597,20 +1722,19 @@ fn a_moved_frame_that_never_reads_is_let_go_of() {
 }
 
 /// The indexer's pass over a folder of raws, and the thumbnail and
-/// the local preview the pool makes of each, map no raw: they walk
-/// shares, and a mapped raw whose volume drops while the machine
-/// sleeps is a SIGBUS nothing catches. The test DNGs carry no
+/// the local preview the pool makes of each, read each raw in
+/// its turn. The test DNGs carry no
 /// preview, so the thumbnail is the quick develop, read whole; it
 /// decodes, and stops at the color matrix the DNGs do not carry.
 #[test]
-fn the_indexers_pass_and_the_thumbnails_map_no_raw() {
+fn the_indexers_pass_and_the_thumbnails_read_raws_in_turn() {
     let dir = scratch("unmapped");
     let shoot = dir.join("shoot");
     std::fs::create_dir_all(&shoot).unwrap();
     let (a, b) = (shoot.join("a.dng"), shoot.join("b.DNG"));
     write_mosaic_dng(&a, "RGGB");
     write_mosaic_dng(&b, "RGGB");
-    greycard_core::decode::watch_maps_under(&shoot);
+    greycard_core::decode::watch_direct_reads_under(&shoot);
     let db = dir.join("data").join("library.sqlite");
     let (tx, rx) = std::sync::mpsc::channel();
     let indexer = Indexer::start(db.clone(), move |told| {
@@ -1637,7 +1761,11 @@ fn the_indexers_pass_and_the_thumbnails_map_no_raw() {
         assert!(e.contains("calibration"), "{e}");
         assert!(crate::cull::camera_picture(p).is_err(), "no preview in it");
     }
-    assert_eq!(greycard_core::decode::maps_under(&shoot), 0, "raws mapped");
+    assert_eq!(
+        greycard_core::decode::direct_reads_under(&shoot),
+        0,
+        "raws read out of turn"
+    );
     crate::testing::remove_dir_retry(&dir);
 }
 
@@ -5302,7 +5430,7 @@ fn columns_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.filter_columns = columns.to_vec();
         refresh_ids(&mut st);
@@ -5949,7 +6077,7 @@ fn narrowed_counts_over_a_hundred_thousand_frames_cost_the_refresh() {
     }
     let app = crate::testing::window(0);
     let mut st = State::empty(files, &app);
-    st.sidecars = vec![Sidecar::default(); N];
+    st.sidecars = vec![Sidecar::default(); N].into();
     st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
     st.views.index_ids = (1..=N as i64).map(Some).collect();
     let best = |f: &mut dyn FnMut() -> f64| {
@@ -6019,7 +6147,7 @@ fn threaded_state(
     let (state, worker) = crate::testing::state_for(app, files);
     {
         let mut st = state.borrow_mut();
-        st.sidecars = sidecars;
+        st.sidecars = sidecars.into();
         st.views.index_reader = Some(reader);
         st.views.index_path = Some(dir.join("index").join("library.sqlite"));
         st.views.filter_columns = columns.to_vec();
@@ -6099,7 +6227,7 @@ fn the_camera_column_is_counted_off_the_windows_thread() {
     assert_eq!(land_narrowed_sent(&state, &app), 1);
     assert_eq!(
         sorted(values_at(&app, 0)),
-        ["Canon EOS R5", "Canon EOS R6m2", "SONY ILCE-7M4"],
+        ["Canon EOS R5", "Canon EOS R6 Mark II", "Sony ILCE-7M4"],
         "the folder's, landed"
     );
     assert_eq!(note(), "");
@@ -6108,14 +6236,14 @@ fn the_camera_column_is_counted_off_the_windows_thread() {
     show_filter_now(&state, &app);
     assert_eq!(
         sorted(values_at(&app, 0)),
-        ["Canon EOS R5", "Canon EOS R6m2", "SONY ILCE-7M4"],
+        ["Canon EOS R5", "Canon EOS R6 Mark II", "Sony ILCE-7M4"],
         "the counts held, until the new ones land"
     );
     assert_eq!(narrowed_sent(), 1);
     assert_eq!(land_narrowed_sent(&state, &app), 1);
     assert_eq!(
         sorted(values_at(&app, 0)),
-        ["Canon EOS R5", "Canon EOS R6m2"],
+        ["Canon EOS R5", "Canon EOS R6 Mark II"],
         "narrowed by the stars"
     );
     assert_eq!(narrowed_sent(), 0, "nothing more to ask");
@@ -6136,6 +6264,49 @@ fn no_exif_column_shown_says_nothing_of_missing_exif() {
     show_filter_now(&state, &app);
     assert_eq!(narrowed_sent(), 0, "no EXIF column: nothing asked");
     assert_eq!(app.global::<FilterState>().get_facet_note(), "");
+    end_threaded(state, &dir);
+}
+
+/// An indexed folder whose files carry no EXIF still produces a
+/// single-chip GPS data row ("No GPS data"), marked inert. Landing
+/// that read off the window's thread leaves the missing-EXIF note in
+/// place rather than hiding it behind the inert row.
+#[test]
+fn an_inert_gps_row_does_not_hide_the_missing_exif_note() {
+    let dir = scratch("narrowed-inert-gps");
+    let files = vec![dir.join("a.jpg"), dir.join("b.jpg")];
+    for p in &files {
+        std::fs::write(p, greycard_core::testing::exports::plain_jpeg()).unwrap();
+    }
+    let db = dir.join("index").join("library.sqlite");
+    {
+        let mut lib = Library::open(&db).unwrap();
+        lib.index_folder(&dir, &mut |_| {}).unwrap();
+    }
+    let app = crate::testing::window(0);
+    metadata_on_screen(&app);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.sidecars = vec![Sidecar::default(); 2].into();
+        st.views.index_reader = Some(Library::open_read_only(&db).unwrap());
+        st.views.index_path = Some(db);
+        st.views.filter_columns = vec![Facet::Gps];
+        refresh_ids(&mut st);
+    }
+    crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+    show_filter_now(&state, &app);
+    assert_eq!(narrowed_sent(), 1);
+    assert_eq!(land_narrowed_sent(&state, &app), 1);
+    let gps = narrowed_rows(&state.borrow())
+        .into_iter()
+        .find(|r| r.code == slot(Facet::Gps))
+        .expect("a GPS data row");
+    assert!(gps.inert, "every frame has no position");
+    assert_eq!(
+        app.global::<FilterState>().get_facet_note(),
+        "No camera, lens, or date in these files' EXIF"
+    );
     end_threaded(state, &dir);
 }
 

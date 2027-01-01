@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use greycard_engine::settings::MOST_FILE;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use crate::filter::{Saved, SavedBar};
@@ -49,8 +50,8 @@ impl Store {
         let mut unread = false;
         let list = file
             .as_deref()
-            .and_then(|f| match std::fs::read_to_string(f) {
-                Ok(text) => match serde_json::from_str::<Vec<Preset>>(&text) {
+            .and_then(|f| match greycard_core::fs::read_regular(f, MOST_FILE) {
+                Ok(bytes) => match serde_json::from_slice::<Vec<Preset>>(&bytes) {
                     Ok(list) => Some(list),
                     Err(e) => {
                         tracing::warn!("saved filters {}: {e}", f.display());
@@ -69,8 +70,8 @@ impl Store {
         Store { list, file, unread }
     }
 
-    /// Kept to the file, through a file beside it renamed over the old
-    /// one, so a crash mid-write leaves the last list whole. A file that
+    /// Kept to the file, whole ([`greycard_edit::replace_synced`]), so a
+    /// crash mid-write leaves the last list. A file that
     /// would not read or parse is copied aside first, over an older
     /// copy; one that cannot be is not written over.
     fn save(&mut self) {
@@ -102,12 +103,10 @@ impl Store {
                 return;
             }
         };
-        let partial = file.with_extension("json.partial");
         let written = file
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&partial, text))
-            .and_then(|()| std::fs::rename(&partial, file));
+            .and_then(|()| greycard_edit::replace_synced(file, text.as_bytes()));
         if let Err(e) = written {
             tracing::warn!("saved filters not written to {}: {e}", file.display());
         }

@@ -12,6 +12,9 @@ export global Tips {
     /// Where the tip's bottom edge goes instead when it has no room
     /// under `y`; negative for a tip with no such place.
     out property <length> over: -1px;
+    /// The words are of a control on a sheet, and are drawn over it;
+    /// any others are not drawn while a sheet is up.
+    out property <bool> on-sheet;
     /// How far under the pointer's tip its arrow hangs, about, on the
     /// three systems at their usual size. Set by the window, by its UI
     /// scale, which the pointer does not follow.
@@ -24,6 +27,7 @@ export global Tips {
         self.y = at-y;
         self.up = false;
         self.over = -1px;
+        self.on-sheet = false;
         self.serial += 1;
     }
     /// Same as `show`, but with the tip's bottom edge at `over` when it
@@ -35,7 +39,13 @@ export global Tips {
         self.y = at-y;
         self.up = false;
         self.over = over;
+        self.on-sheet = false;
         self.serial += 1;
+    }
+    /// Same as `show-or-over`, for a control on a sheet.
+    public function show-on-sheet(words: string, at-x: length, at-y: length, over: length) {
+        self.show-or-over(words, at-x, at-y, over);
+        self.on-sheet = true;
     }
     /// Same as `show`, anchoring the tip's bottom edge at `at-y`.
     public function show-above(words: string, at-x: length, at-y: length) {
@@ -44,11 +54,24 @@ export global Tips {
         self.y = at-y;
         self.up = true;
         self.over = -1px;
+        self.on-sheet = false;
         self.serial += 1;
     }
     public function hide() {
         self.show("", 0, 0);
     }
+}
+
+// The clock of what turns or slides for a job that cannot say how far it
+// has got: a step ten times a second while there is one, moved by the
+// window. A pass over a large root runs for hours, and `animation-tick()`
+// draws the window at every refresh of the screen for as long as
+// anything on it reads it. One clock for all of it, so that the ring and
+// a bar beside it move in one drawing.
+export global JobsClock {
+    /// Goes round at 84: whole turns of the ring's 12 steps, and whole
+    /// slides of a bar's 28.
+    in-out property <int> step;
 }
 
 // Which of the mask shapes' models are not in the store: their buttons
@@ -248,6 +271,8 @@ export global Typing {
     // between boxes does not matter. While above zero, the pointer
     // crossing the picture leaves the keys with the box.
     in-out property <int> boxes: 0;
+    // The toggle buttons focused, counted as `boxes` are.
+    in-out property <int> toggles: 0;
     // The words that find a lens have the focus: a list of lenses that
     // comes meanwhile is held until they let go. Set by that box, and
     // let go of by `close-all` and when the panel's tab is taken away,
@@ -256,11 +281,15 @@ export global Typing {
     public function box-focus(has: bool) {
         self.boxes = has ? self.boxes + 1 : max(0, self.boxes - 1);
     }
+    public function toggle-focus(has: bool) {
+        self.toggles = has ? self.toggles + 1 : max(0, self.toggles - 1);
+    }
     // Close the open field, if any, typed text not counting: for a
     // click on a control that takes no focus (a tab, a swatch, the
     // curve, a section's header), and for a tab or a mask target
     // changed under the field.
-    // A focused slider or text box lets go of the keys the same way.
+    // A focused slider, text box, or toggle button lets go of the keys
+    // the same way.
     public function close-all() {
         self.lens-filter = false;
         if (self.editing) {
@@ -274,6 +303,10 @@ export global Typing {
             // A box taken away while focused says nothing itself.
             self.boxes = 0;
             self.done += 1;
+        } else if (self.toggles > 0) {
+            // A button removed while focused reports no focus change.
+            self.toggles = 0;
+            self.done += 1;
         }
     }
 }
@@ -285,6 +318,17 @@ export global BrushFeather {
     pure public function stepped(feather: float, steps: float) -> float {
         max(0, min(1, round((feather + steps * 0.05) * 100) / 100))
     }
+}
+
+// How a drag on a value starts and how Shift slows it, for every
+// control that drags one.
+export global ValueDrag {
+    /// How far the pointer moves from the press, either way, before
+    /// the drag starts. A click that slips is no edit.
+    out property <length> dead-zone: 4px;
+    /// How much of the pointer's travel moves the value while Shift
+    /// is held.
+    out property <float> fine-gain: 0.1;
 }
 
 // The keys as the window's own last saw them, counted up at each that

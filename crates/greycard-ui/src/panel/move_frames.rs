@@ -975,6 +975,7 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, dest: PathBuf, re
         }
         crate::tree::loose_changed(st, app);
         let _ = rebuild_browser(st, app);
+        crate::edited::note_editing(st, app, worker);
         app.set_status(status.clone().into());
     } else {
         let gone: Vec<usize> = matched.into_iter().map(|(i, _)| i).collect();
@@ -1436,7 +1437,7 @@ mod tests {
             st.sidecars[0].meta.rating = 4;
             crate::sidecars::write_file(&mut st, 0);
             st.files = vec![c.clone()];
-            st.sidecars = vec![Sidecar::default()];
+            st.sidecars = vec![Sidecar::default()].into();
         }
 
         land_all(&mut state.borrow_mut(), &app, &worker);
@@ -1490,7 +1491,7 @@ mod tests {
                 crate::sidecars::write_file(&mut st, 0);
                 if left {
                     st.files = vec![c.clone()];
-                    st.sidecars = vec![Sidecar::default()];
+                    st.sidecars = vec![Sidecar::default()].into();
                 }
             }
             land_all(&mut state.borrow_mut(), &app, &worker);
@@ -1993,7 +1994,7 @@ mod tests {
                 hear();
             }
             let files = vec![moved_a.clone()];
-            let held = files
+            let held: Vec<_> = files
                 .iter()
                 .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &Default::default()))
                 .collect();
@@ -2053,7 +2054,7 @@ mod tests {
                 hear();
             }
             let files = vec![moved_a.clone(), theirs.clone()];
-            let held = files
+            let held: Vec<_> = files
                 .iter()
                 .map(|f| crate::rows::from_disk(f, Some(Placement::Beside), &Default::default()))
                 .collect();

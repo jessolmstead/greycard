@@ -244,6 +244,37 @@ fn a_grey_float_file_reads_grey() {
     }
 }
 
+/// A grey float file under a grey profile opens as the profile's light:
+/// its own values out of the curve, and one in XYB, which comes as light
+/// already, not through the curve again. Under gamma 1.8, far enough
+/// from sRGB's curve to tell the two apart in a lossy file.
+#[test]
+fn a_grey_float_file_is_under_its_profiles_curve() {
+    use super::super::tests::grey_profile;
+    const GAMMA: f32 = 461.0 / 256.0;
+    let curve = b"curv\0\0\0\0\0\0\0\x01\x01\xcd";
+    let (w, h) = (40, 30);
+    let light: Vec<f32> = (0..w * h).map(|i| i as f32 / (w * h) as f32).collect();
+    let own: Vec<f32> = light.iter().map(|v| v.powf(1.0 / GAMMA)).collect();
+    let config = EncodeConfig::default()
+        .with_distance(0.05)
+        .with_icc_profile(grey_profile(curve, b"XYZ ", "Grey here"));
+    let in_ycbcr = config
+        .clone()
+        .with_coding_transform(jixel::CodingTransform::YCbCr);
+    let in_xyb = config.with_color_encoding(ColorEncoding::srgb_linear());
+    for (what, samples, config) in [("YCbCr", &own, in_ycbcr), ("XYB", &light, in_xyb)] {
+        let file = encode_image_gray_f32(samples, w, h, &config).unwrap();
+        let got = read(&file);
+        for (px, want) in got.image.data.as_chunks::<3>().0.iter().zip(&light) {
+            assert!(
+                px.iter().all(|c| (c - want).abs() < 0.01),
+                "{what}: {px:?} for {want}"
+            );
+        }
+    }
+}
+
 /// A grey under another curve than sRGB's opens as the light it is, and
 /// one under sRGB's says so.
 #[test]
@@ -384,18 +415,17 @@ fn the_patches_of_a_page_are_counted() {
     }
 }
 
-/// A picture is refused before its decode when what it is counted at,
-/// with the picture itself, is past the memory it may take.
+/// A picture's decode is counted at the picture and what the decoder has
+/// beside it, which is what it is judged by.
 #[test]
-fn a_picture_past_its_memory_is_refused() {
+fn a_decode_is_counted_with_what_the_decoder_holds() {
     let (w, h) = (300, 200);
     let file = encode_image(&vec![90; w * h * 3], w, h, &lossless()).unwrap();
     let decoder = Decoder::new(Cursor::new(&file[..])).unwrap();
     let counted = decoder.total_bytes() + decoder.working();
-    assert!(Decoder::within(Cursor::new(&file[..]), counted).is_ok());
-    let said = Decoder::within(Cursor::new(&file[..]), counted - 1);
-    let said = said.err().unwrap().to_string();
-    assert!(said.contains("Memory limit"), "{said}");
+    let reader = image::ImageReader::new(Cursor::new(&file[..]));
+    let decoder = crate::picture::picture_decoder(reader).unwrap();
+    assert_eq!(decoder.decoding(), counted);
 }
 
 /// A codestream in parts is read in the order they are numbered in; one

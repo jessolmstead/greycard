@@ -1,5 +1,5 @@
 //! `greycard export` of a frame whose sidecar holds a title, a caption,
-//! a location, stars, and a color label: what exiv2 reads of each
+//! a location, a credit, stars, and a color label: what exiv2 reads of each
 //! format's export, with no flag asked for them, what greycard's own
 //! XMP reader takes back of the stars and the label, and that Metadata
 //! None writes none of them. The source is a small TIFF of the test's
@@ -13,7 +13,7 @@ use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use greycard_core::exif::{Tags, write_rgb16_tiff_tagged};
-use greycard_edit::meta::{Label, Text};
+use greycard_edit::meta::{CopyrightStatus, Credit, Label, Text};
 
 /// A folder of the test's own, gone when the test is, however it ends.
 struct Scratch(PathBuf);
@@ -47,8 +47,28 @@ fn said() -> Vec<(Text, String)> {
 const STARS: u8 = 4;
 const LABEL: Label = Label::Purple;
 
-/// A 32 by 24 TIFF beside its sidecar, which holds [`said`], [`STARS`],
-/// and [`LABEL`].
+/// Who made the frame, its rights, and how to reach them.
+fn credit() -> Credit {
+    Credit {
+        creator: vec!["Zoë <Z>".into(), "Jo Doe".into()],
+        copyright: "© 2026 Zoë & Jo".into(),
+        status: CopyrightStatus::Copyrighted,
+        usage_terms: "Editorial use only".into(),
+        rights_url: "https://example.com/terms?a=1&b=2".into(),
+        email: "zoe@example.com".into(),
+        website: "https://example.com".into(),
+        phone: "+47 55 00 00 00".into(),
+        address: "Quay & Co".into(),
+        contact_city: "Bergenhus".into(),
+        contact_region: "Vestlandet".into(),
+        contact_postcode: "5003".into(),
+        contact_country: "Norway".into(),
+        data_mining: "http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED".into(),
+    }
+}
+
+/// A 32 by 24 TIFF beside its sidecar, which holds [`said`], [`credit`],
+/// [`STARS`], and [`LABEL`].
 fn source(path: &Path) {
     let (w, h) = (32u32, 24u32);
     let data: Vec<u16> = (0..w * h * 3)
@@ -63,6 +83,7 @@ fn source(path: &Path) {
     }
     sidecar.meta.set_rating(STARS);
     sidecar.meta.label = LABEL;
+    sidecar.meta.credit = credit();
     sidecar.save(path).unwrap();
 }
 
@@ -140,8 +161,35 @@ fn packet(bytes: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes[start..end]).into_owned())
 }
 
+/// The creator's e-mail and website as exiv2 names them in their struct.
+const CI_EMAIL: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiEmailWork";
+const CI_URL: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiUrlWork";
+/// Their phone and address.
+const CI_PHONE: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiTelWork";
+const CI_ADDRESS: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrExtadr";
+const CI_CITY: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrCity";
+const CI_REGION: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrRegion";
+const CI_POSTCODE: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrPcode";
+const CI_COUNTRY: &str = "Xmp.iptc.CreatorContactInfo/Iptc4xmpCore:CiAdrCtry";
+
 /// Every key in exiv2's lines that are for one of the frame's words.
-const KEYS: [&str; 10] = [
+const KEYS: [&str; 26] = [
+    "Exif.Image.Artist",
+    "Exif.Image.Copyright",
+    "Xmp.dc.creator",
+    "Xmp.dc.rights",
+    "Xmp.xmpRights.Marked",
+    "Xmp.xmpRights.UsageTerms",
+    "Xmp.xmpRights.WebStatement",
+    CI_EMAIL,
+    CI_URL,
+    CI_PHONE,
+    CI_ADDRESS,
+    CI_CITY,
+    CI_REGION,
+    CI_POSTCODE,
+    CI_COUNTRY,
+    "Xmp.plus.DataMining",
     "Exif.Image.ImageDescription",
     "Exif.Image.XPTitle",
     "Xmp.dc.title",
@@ -217,6 +265,37 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
         );
         assert_eq!(value(&px, "Xmp.xmp.Rating"), STARS.to_string(), "{name}");
         assert_eq!(value(&px, "Xmp.xmp.Label"), LABEL.name(), "{name}");
+        let credit = credit();
+        for (printed, key, want) in [
+            (&pa, "Exif.Image.Artist", "Zoë <Z>; Jo Doe".to_string()),
+            (&pa, "Exif.Image.Copyright", credit.copyright.clone()),
+            (&px, "Xmp.dc.creator", "Zoë <Z>, Jo Doe".into()),
+            (&px, "Xmp.dc.rights", default(credit.copyright.clone())),
+            (&px, "Xmp.xmpRights.Marked", "True".into()),
+            (
+                &px,
+                "Xmp.xmpRights.UsageTerms",
+                default(credit.usage_terms.clone()),
+            ),
+            (&px, "Xmp.xmpRights.WebStatement", credit.rights_url.clone()),
+            (&px, CI_EMAIL, credit.email.clone()),
+            (&px, CI_URL, credit.website.clone()),
+            (&px, CI_PHONE, credit.phone.clone()),
+            (&px, CI_ADDRESS, credit.address.clone()),
+            (&px, CI_CITY, credit.contact_city.clone()),
+            (&px, CI_REGION, credit.contact_region.clone()),
+            (&px, CI_POSTCODE, credit.contact_postcode.clone()),
+            (&px, CI_COUNTRY, credit.contact_country.clone()),
+        ] {
+            assert_eq!(value(printed, key), want, "{name}: {key}");
+        }
+        // An exiv2 that knows the PLUS vocabulary (0.28.9 does) prints
+        // the statement's word, an older one its address.
+        let mining = value(&px, "Xmp.plus.DataMining");
+        assert!(
+            mining == credit.data_mining || mining == "Prohibited",
+            "{name}: Xmp.plus.DataMining: {mining}"
+        );
         // greycard's own reading of the packet takes back what the
         // sidecar holds.
         let xml = packet(&std::fs::read(&out).unwrap()).expect("a packet");
@@ -226,7 +305,23 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
             (STARS, LABEL),
             "{name}"
         );
+        assert_eq!(back.meta.credit, credit, "{name}");
     }
+
+    // A copyright typed for the run goes over the frame's own, whose
+    // creator and terms stand.
+    let out = home.join("typed.jpg");
+    let args = [shot.as_os_str(), out.as_os_str(), "--cpu".as_ref()];
+    let typed = ["--copyright".as_ref(), "© Typed".as_ref()];
+    let done = export(home, &[&args[..], &typed[..]].concat());
+    assert!(done.status.success());
+    let px = exiv2("-px", &out);
+    assert_eq!(value(&px, "Xmp.dc.rights"), default("© Typed".into()));
+    assert_eq!(value(&px, "Xmp.dc.creator"), "Zoë <Z>, Jo Doe");
+    assert_eq!(
+        value(&px, "Xmp.xmpRights.UsageTerms"),
+        default(credit().usage_terms)
+    );
 
     // Metadata None: none of them, in any format.
     std::fs::write(
@@ -249,7 +344,19 @@ fn exiv2_reads_the_frames_words_stars_and_label_in_every_format() {
         }
         let bytes = std::fs::read(&out).unwrap();
         for word in [
-            "Fish", "Boats", "Bryggen", "Bergen", "Vestland", "Norge", "Rating", "Purple",
+            "Fish",
+            "Boats",
+            "Bryggen",
+            "Bergen",
+            "Vestland",
+            "Norge",
+            "Rating",
+            "Purple",
+            "Jo Doe",
+            "Editorial",
+            "example.com",
+            "Quay",
+            "DMI-",
         ] {
             assert!(
                 !bytes.windows(word.len()).any(|w| w == word.as_bytes()),

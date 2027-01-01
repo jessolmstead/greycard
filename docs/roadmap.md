@@ -100,15 +100,15 @@ What we mean to build, in no order within a theme.
 - [ ] A switch on the Camera section for a DCP's look table, so an
       old edit can take it without choosing another profile and back;
       new words (§639)
-- [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices, the tone curve, and the GainMap
-      in OpcodeList3 (§639, §962); a Pixel 9's own render stays 9 to
-      13 ΔE00 from its preview without it (§808). An Oppo's linear
-      DNG, likely a gain table with no tone curve as a Galaxy's is
-      (§839), wants checking on a file (issue 222)
-- [ ] A picture with a grey ICC profile read by its curve, not as
-      sRGB: it changes how such pictures already in a library develop
-      (§751)
+- [ ] An Oppo's linear DNG, likely a gain table with no tone curve as
+      a Galaxy's is (§839), wants checking on a file (issue 222); a
+      DNG's own hue map and look table now go on with its own render
+      (§1163), and three Pixel 9 frames did not come closer to their
+      previews with the look table on: 9 to 13 ΔE00 before (§808),
+      0.2 to 0.6 more after, greens righter, skies and yellows richer
+      than the preview; about half of the distance is misregistration,
+      not color; whether the phone makes its preview with that table
+      is not known (measured 2026-12-31)
 - [ ] A toned monochrome look (sepia, a split tone) passing a
       saturated color's part outside sRGB with its color, as a grey
       look did: told by its output varying little at one luminance;
@@ -126,14 +126,14 @@ What we mean to build, in no order within a theme.
       by a clean-room decoder from someone who has not read the DNG
       SDK's source, each fact's source written down; until then `.cube`
       is the way in (issue 334)
+- [ ] Fit this camera's look from a JPEG beside the raw for makers
+      other than Fujifilm (Digital Photo Professional, NX Studio);
+      X RAW Studio's are in (§1112; pixls 61420, issue 1059)
 
 ### Raw development: cameras, lenses, and image quality
 
 - [ ] The maker note's lens name upstream to rawler (§798), then our
       reader removed
-- [ ] A float raw's NaN or infinite photosite develops as a small
-      bright blotch: the normalize passes it and the hot-pixel pass
-      does not repair it (§759)
 - [ ] The profiled denoise's Strength reaching its wavelet stage,
       which runs at its own strength whatever the slider says, so the
       low end leaves the mottling and color noise it asks to keep;
@@ -157,13 +157,6 @@ What we mean to build, in no order within a theme.
       a 2x2-binned mosaic and bringing it back removed over 90% in a
       trial; the other way is weights trained on correlated noise.
       The profiled denoise copes better meanwhile (issue 278)
-- [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
-      RGB where the learned tier wants a mosaic, so a picture could
-      have it, luma and chroma both; the section says "raw only"
-      today (§602, 2026-11-07; wanted 2026-11-14; issue 446). A
-      picture carries
-      no noise model, so one is measured from its own flat areas,
-      after the camera's tone curve and its own smoothing
 - [ ] Learned highlight reconstruction (§719): a small model trained
       on unclipped frames clipped by the benchmark (§677), 0.063 there
       against opposed's 0.093 with no channel left. Built, and hidden
@@ -219,9 +212,8 @@ What we mean to build, in no order within a theme.
       since the distortion code assumes a rectilinear lens. First
       their vignetting and chromatic aberration from the profile, the
       projection left alone; then an optional straighten (issue 364)
-- [ ] A JPEG's lens found from its own tags and shown with its
-      corrections off, so an old camera's uncorrected JPEG is two
-      clicks from corrected, not a search (issue 343)
+- [ ] A JPEG's lens found from its own tags for older Canons, as it
+      now is for Panasonic, Olympus, and OM System (issue 343)
 
 ### Masks, fill, and models
 
@@ -333,6 +325,16 @@ What we mean to build, in no order within a theme.
 
 ### Develop tools and film
 
+- [ ] With Film on, the six tone sliders act on the scene, before the film
+      (issue 1004, agreed there; iblazhko builds it, asked on the issue
+      2026-12-28; the film print's speed is in, §1134): Contrast, Shadows, Midtones, Highlights,
+      Whites, and Blacks do the same job with Film on or off, global and
+      in a mask, and §1013's print readings go. The Film section gains a
+      slider for going past paper white, and perhaps one for going below
+      the film's black, since the paper's limits are the film's property;
+      Curves stay on the print. The cost is that every one of the six then
+      waits on the film's print, so it comes with whatever makes that
+      print quicker. PR 1011, its first part, is in (§1170).
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -371,8 +373,6 @@ What we mean to build, in no order within a theme.
       than the mixer's eight bands: one skin tone or one sky without
       its neighbors. A color-range mask does the picking already
       (the owner, 2026-11-29)
-- [ ] White balance presets from the camera's own, where a maker
-      note carries them (Canon, Nikon), under the fixed six (§636)
 - [ ] A Compress slider in the Light section: the guide plane of §85
       pulled toward mid grey by a strength, so bright regions come
       down and dark ones up together and the texture inside each rides
@@ -391,9 +391,6 @@ What we mean to build, in no order within a theme.
       table (issue 419)
 - [ ] Edits made to every selected frame as they are made, the
       sections chosen once (issue 110, 2026-11-09)
-- [ ] An anamorphic desqueeze: the lens's squeeze typed in or picked
-      (1.33, 1.5, 1.8, 2.0), stretching one axis exactly, apart from
-      the perspective's aspect adjust (issue 212)
 - [ ] A preset that carries metadata fields (caption, a manual
       lens's name) beside the develop settings (issue 343)
 - [ ] Presets compared before applying: two or four applied side by
@@ -547,14 +544,12 @@ What we mean to build, in no order within a theme.
       as it lands, with a preset if chosen, and a raw half written
       waits; the watch works today, the follow does not. Then our own
       PTP layer in Rust, with a transport for each system and no C
-      library; a prototype for Canon is unlanded and has met no camera
+      library; the library and a probe are in for Canon (§1095), tried
+      on one R6 Mark II, and for Nikon and Sony (§1100), which have met
+      no camera yet; the editor does not use them yet
 - [ ] A root on a bare mount point dimmed in the window: its look
       has no connection to the library's recorded mount points
       (§771, issue 231)
-- [ ] One camera, one name: a Sony's JPEG says SONY and its raw Sony,
-      so the Camera chip lists the body twice; a camera JPEG's make
-      and model through the same table as a raw's (issue 225,
-      2026-11-28)
 - [ ] Whole folders moved between roots, as frames are (§853): a
       sequence of frame moves with the subfolders made first, and a
       name already at the destination asks whether to merge (issue 99)
@@ -574,7 +569,7 @@ What we mean to build, in no order within a theme.
       selection go, as Camera Raw's Alt+click and Lightroom's click on
       a chosen frame do (issue 110, 2026-11-09)
 - [ ] A color label of its own for each version of a frame, kept in
-      our sidecar, the frame's own still the XMP's (issue 431)
+      our sidecar, the frame's own still the XMP's (issues 431 and 1083)
 - [ ] A time zone set for a camera that records none, so its frames'
       capture time carries an offset, beside the capture time shift
       (issue 326)
@@ -587,8 +582,6 @@ What we mean to build, in no order within a theme.
       channel at a time (§747)
 - [ ] A luminance range mask on a merge with headroom: lightness
       reads under the reference frame's, 0.49 of it at 3 stops (§741)
-- [ ] A bracket finder: a burst whose EXIF exposures step marked as a
-      bracket, so the merge can be asked of a whole card (§523)
 - [ ] A bracketed panorama in one step: the selection's frames
       grouped into brackets by their exposure steps, each bracket
       merged, and the results stitched; today each bracket is merged
@@ -596,9 +589,6 @@ What we mean to build, in no order within a theme.
 
 ### Export and interop with other apps
 
-- [ ] A frame whose export failed leaves the queue (§213) with its
-      reason only in the status line, when it is the one failure, and
-      in the log; nowhere to read why afterwards
 - [ ] A list of marks so text and a logo go on one export; a plate
       or shadow behind text; a bundled font so exports match across
       machines (§157)
@@ -609,10 +599,10 @@ What we mean to build, in no order within a theme.
       elsewhere, and the queued frames marked in the strip and the
       grid; the Folder row, the list, removal, Export the queue, and
       Clear landed (§409, §416, §430)
-- [ ] Check that Immich reads greycard's XMPs from an external library:
-      which fields land (keywords above all) and whether it writes back
-      into the sidecar; an Immich in a container over a copied shoot
-      (§195)
+- [ ] Edit in with a set of frames, for an outside focus stacker
+      (Helicon Focus, Shine Stacker), and its result back beside them
+      as a merge's DNG is; also for a panorama tool or a keywording
+      script (asked by a tester, issue 1056)
 - [ ] Edit in on the picture itself, for a TIFF, PSD, JPEG, or PNG:
       a second entry an app, chosen at each send and never a
       setting, that hands over the file and no copy, so layers stay
@@ -624,8 +614,8 @@ What we mean to build, in no order within a theme.
 - [ ] Several export presets checked at once in the Export menu, in
       groups that check together, each written as its own set on the
       selection (discussion 774, PR 908)
-- [ ] The export's Folder row offers the frame's own folder again
-      once a folder was chosen (issues 389, 343)
+- [ ] The Output folder kept per export preset (discussion 774,
+      offered to opengeek on PR 1094)
 
 ### Speed and memory
 
@@ -637,11 +627,6 @@ What we mean to build, in no order within a theme.
       timing. One tester's: on a Zen 3's graphics a LaMa fill takes
       5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
       1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
-- [ ] On unified memory the guards of every model but the generative
-      remove, which counts a capped share since §871, see no free
-      figure and let it run; count a share for them too (issue 181)
-- [ ] On Windows the models' memory guard reads Vulkan's budget while
-      the models run on D3D12 (§431); read DXGI's (issue 195)
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
       RAM at 102 MP, likely the retouched picture as a second
       full-size copy with its upload; hold one where possible
@@ -691,9 +676,9 @@ What we mean to build, in no order within a theme.
       to the CPU; tiles at full size, with the CPU as the fallback and
       the reference (an outside review, 2026-11-02)
 - [ ] One memory policy: the shelf budget, the focus stack, the
-      denoiser's tiles, and the remove each size themselves, HDR and
-      panorama check no room, and unified memory is told from
-      discrete two ways (an outside review, 2026-11-28)
+      denoiser's tiles, the remove, and each merge (§1108, §1129) size
+      themselves, and unified memory is told from discrete two ways
+      (an outside review, 2026-11-28)
 - [ ] A new frame read off the card once at import: its probe maps
       and reads the whole ORF or NEF, then the copy reads it again; a
       TIFF-directory head for the probe, or the probe taken from the
@@ -707,9 +692,6 @@ What we mean to build, in no order within a theme.
 - [ ] An export batch timed in the window's own queue and on a small
       or integrated GPU, where a tester's job took days (discussion
       59, 2026-11-06); a batch from the command line is timed (§761)
-- [ ] The walk of the looks folder off the window's thread, or its
-      listing held as the profile listing is: it runs at each open of
-      LOOK (§708, §790)
 - [ ] Mimizan stays on the processor where the GPU is the slower of the
       two: an integrated Radeon took about 20 s against the processor's 7
       (§935)
@@ -718,6 +700,17 @@ What we mean to build, in no order within a theme.
 
 ### Platforms, packaging, and code health
 
+- [ ] Inline tests of over 1,000 lines move to files of their own, the
+      ten largest first (index.rs is 19,139 lines, 13,425 of them one
+      test module); a pure move, after the branches in review land
+- [ ] index.rs split into about ten files under index/, index_paths
+      (560 lines, 13 parameters) kept whole in that step; after its
+      tests move
+- [ ] deliver() in panel/deliver.rs (1,679 lines) as one function an
+      outcome, Developed and Opened first
+- [ ] The worker's run (worker/engine.rs, 3,355 lines, up 610 in nine
+      days) given a struct for the open frame, then its job arms moved
+      out; alone, in small steps
 - [ ] On Metal the window parts from the CPU by up to 33 levels at one
       to five pixels of the parity sweep's small frames, each with
       Black & White, a look table, and masks; skipping Light, the
@@ -762,6 +755,12 @@ What we mean to build, in no order within a theme.
       stale request for information closed
 - [ ] A scope page, what greycard is not, written with the roadmap's
       tidy; and the items a pull request is welcome for marked
+- [ ] Before anyone else gets write access: the signing and notary
+      secrets in a GitHub environment that asks for the maintainer's
+      approval, used by the release and package workflows
+- [ ] Before anyone else gets write access: master takes changes by pull
+      request with a code owner's approval, and a `CODEOWNERS` file
+      names who owns which area
 - [ ] The AppImage offering to install its desktop file and icon, as
       the tarball's `install.sh` does: without one GNOME has nothing
       to match the window to, shows no icon, and may group it under
@@ -948,7 +947,7 @@ What we mean to build, in no order within a theme.
       is, so the section is a row shorter
 - [ ] Shortcuts under the Korean input: a table from the 2-set letters
       to the keys under them (issue 720)
-- [ ] A Favorites tab: a star in a section's heading puts it in a tab
+- [ ] A Favorites tab: a right-click on a section's heading puts it in a tab
       of the user's own, in an order of its own, remembered between
       sessions (discussion 771, PR 776)
 - [ ] Sections switched off in Settings: a list of the Develop panel's
@@ -977,7 +976,7 @@ What we mean to build, in no order within a theme.
       toggle shows its difference at once under the wipe instead of
       after the whole chain runs again; two snapshots side by side
       asked for too (pixls, 2026-11-01; issue 107, 2026-11-09; issue
-      100, 2026-11-13; issue 339)
+      100, 2026-11-13; issues 339 and 1092)
 
 ## Waiting
 
@@ -1313,7 +1312,8 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
 - [ ] A post-export command in an export preset, run with the exported
       paths, so `immich upload` (or any other tool, a Flickr uploader
       among them: issue 265) takes the developed picture; the destination folder for a watched library is the
-      pool's naming-and-destination item. Waits on the XMP check (§195)
+      pool's naming-and-destination item. The XMP check (§195) is done
+      (discussion 292); the command is being built there, in steps
 - [ ] Edit in, the rest of it (§499, §577): the edited TIFF's watch
       kept while the file is listed rather than an hour; a DNG any app
       writes within the hour is taken, Lightroom's Enhance among them;
@@ -1322,7 +1322,10 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       the Mac launch on the machine first: nobody has run PR 322 there
       (issue 208)
 - [ ] A paragraph in `where-greycard-fits.md` on greycard as the raw
-      developer for an Immich library. Waits on the XMP check (§195)
+      developer for an Immich library, from the XMP check's results in
+      discussion 292: Immich finds the sidecars itself, nests keywords
+      split at `/`, and leaves greycard's fields alone when it writes
+      back; a tag added in Immich stays in Immich (§973)
 
 ### Speed and memory
 
@@ -1460,7 +1463,7 @@ Blocked on something outside the code: a file, a hand run, an upstream answer. E
       filter's flag chips share the frame menu's verbs ("Pick",
       "Reject"): a "flag" context of their own
 - [ ] The draft catalogs (de, es, it, ja, ko, pl, pt_BR, zh_CN,
-      zh_TW) read by native speakers; each has its glossary and the
+      zh_HK, zh_TW) read by native speakers; each has its glossary and the
       choices most in doubt listed for the reader. Spanish first in
       doubt: "sección" for a section of the develop panel, where a
       reader expected "herramienta" (a tester, 2026-12-02); changed

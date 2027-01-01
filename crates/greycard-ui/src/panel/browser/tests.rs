@@ -472,13 +472,21 @@ fn the_badges_read_the_meta() {
         ..Meta::default()
     };
     // A rating past the range does not draw two hundred stars.
-    let thumb = thumb_for(Path::new("/tmp/IMG_0001.CR3"), &meta, (true, false));
+    let thumb = thumb_for(
+        &Title::of(Path::new("/tmp/IMG_0001.CR3")),
+        &meta,
+        (true, false),
+    );
     assert_eq!(thumb.name, "IMG_0001.CR3");
     assert_eq!(thumb.rating, 5);
     assert_eq!(thumb.flag, 2);
     assert_eq!(thumb.label, 5);
     assert_eq!((thumb.edited, thumb.exported), (true, false));
-    let bare = thumb_for(Path::new("/tmp/a.CR3"), &Meta::default(), (false, false));
+    let bare = thumb_for(
+        &Title::of(Path::new("/tmp/a.CR3")),
+        &Meta::default(),
+        (false, false),
+    );
     assert_eq!((bare.rating, bare.flag, bare.label), (0, 0, 0));
     assert_eq!((bare.edited, bare.exported), (false, false));
     assert_eq!(Flag::Pick.code(), 1);
@@ -583,14 +591,16 @@ fn a_file_with_no_picture_marks_its_cell_and_fills_the_grid() {
 }
 
 /// Under Library's grid the strip's report gives its rows their cells
-/// and says nothing to the worker: what is near and that no frame is
-/// being edited are the grid's to say. Out of the grid it says both.
+/// and says nothing to the worker: what is near is the grid's to say.
+/// Out of the grid it says it. Which frame is open is neither's: the
+/// grid's opening and closing say it.
 #[test]
 fn the_strip_under_the_grid_leaves_the_worker_to_the_grid() {
     let app = window(1000);
     let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(1000));
     state.borrow_mut().current = Some(0);
     app.set_grid_open(true);
+    crate::testing::settle(&app);
     app.invoke_grid_range(0.0, 773.0, 8, 0.0);
     let near = state.borrow().views.near_rows;
     assert!(near.is_some());
@@ -602,6 +612,7 @@ fn the_strip_under_the_grid_leaves_the_worker_to_the_grid() {
     app.set_grid_open(false);
     app.invoke_strip_range(295, 305);
     assert_eq!(state.borrow().views.near_rows, Some((295, 305)));
+    crate::testing::settle(&app);
     assert!(worker.edited().any_open(), "the editor's frame");
 }
 
@@ -690,7 +701,7 @@ fn pictures_that_came_while_hidden_wait_for_a_cell_when_the_filter_clears() {
     let (state, _worker) = crate::testing::state_for(&app, files.clone());
     {
         let mut st = state.borrow_mut();
-        for s in &mut st.sidecars[500..1000] {
+        for s in st.sidecars.iter_mut().skip(500).take(500) {
             s.meta.flag = meta::Flag::Reject;
         }
         st.views.filter = filter::Filter::from_name("No rejects").expect("it parses");
@@ -742,14 +753,22 @@ fn a_batch_left_over_a_turn_is_taken_on_the_next() {
 /// The grid of the tests' window, six 176 cells across, over
 /// `count` frames, every row square.
 fn sheet(count: i32) -> grid::Layout {
-    grid::Layout::square(176.0, 6, count, &[])
+    grid::Layout::square(176.0, 6, count, &[], grid::LABEL)
 }
 
 /// The top of the grid row frame `frame` is on, from the sheet's
 /// top, as the window lays the rows out now in `cols` columns.
 fn row_top(app: &App, cols: i32, frame: i32) -> f32 {
     let count = app.get_thumbs().row_count() as i32;
-    let layout = cells::layout(app, app.get_tile_cell(), cols, count, &[], grid_shape(app));
+    let layout = cells::layout(
+        app,
+        app.get_tile_cell(),
+        cols,
+        count,
+        &[],
+        app.get_grid_label(),
+        grid_shape(app),
+    );
     grid::PAD + layout.place(frame).expect("a frame").y
 }
 
@@ -817,7 +836,16 @@ fn the_grids_rows_stay_square_as_the_shapes_come_in() {
     app.set_selected(0);
     press(&app, "g");
     assert_eq!(grid::columns(app.get_grid_w(), 176.0), 6);
-    let place = |i: i32| app.invoke_grid_place(i, 176.0, 6, ModelRc::default(), grid_shape(&app));
+    let place = |i: i32| {
+        app.invoke_grid_place(
+            i,
+            176.0,
+            6,
+            ModelRc::default(),
+            grid::LABEL,
+            grid_shape(&app),
+        )
+    };
     let before: Vec<_> = (0..120).map(|i| (place(i).y, place(i).pic)).collect();
     // Scrolled to the eleventh row, landscapes and a portrait come in,
     // above the screen and on it.
@@ -2085,7 +2113,8 @@ fn the_culling_keys_reach_the_browser_in_both_views() {
     for key in ["1", "5", "0", "p", "X", "u", "6", "9"] {
         press(&app, key);
     }
-    assert_eq!(*pressed.borrow(), ["1", "5", "0", "p", "X", "u", "6", "9"]);
+    // A flag's key sends the flag's letter, whatever its own text is.
+    assert_eq!(*pressed.borrow(), ["1", "5", "0", "P", "X", "U", "6", "9"]);
     // And the grid, where the plus and minus are still its own.
     press(&app, "g");
     press(&app, "3");
@@ -2401,6 +2430,7 @@ fn cells_from_reports(app: &App) -> Reports {
             cols,
             count,
             &[],
+            app.get_grid_label(),
             grid_shape(&app),
         );
         let (at, wanted) = layout.window(scroll, height, top);

@@ -86,6 +86,18 @@
 //! does not know it. Being somebody else's properties, a rewrite
 //! splices them through as it does the rest.
 //!
+//! **The credit.** Who made the frame and its rights
+//! ([`greycard_edit::meta::Credit`]) go where IPTC and Lightroom have
+//! them: `dc:creator` (an `rdf:Seq`), `dc:rights` and
+//! `xmpRights:UsageTerms` (`rdf:Alt`s with an `x-default`),
+//! `xmpRights:Marked` (`True` under copyright, `False` in the public
+//! domain, absent when unknown), `xmpRights:WebStatement`,
+//! `plus:DataMining`, and the e-mail, the website, the phone, and the
+//! postal address in `Iptc4xmpCore:CreatorContactInfo`
+//! ([`CONTACT_OURS`]), however that struct is written. A field of the
+//! struct that is none of them is not ours, and stays in it through a
+//! rewrite of the others.
+//!
 //! **Everything else in the file is kept.** [`write`] does not
 //! rebuild a packet: it finds the properties above, rewrites those
 //! and splices the rest of the bytes through untouched, so
@@ -154,11 +166,14 @@ use greycard_core::exif;
 use greycard_core::raw::Orientation;
 
 use greycard_edit::meta::{
-    Flag, Label, Meta, Place, Position, Rebased, STARS, flat_words, join_parts, keyword,
-    lightroom_paths, literal, parts, same,
+    CopyrightStatus, Credit, Flag, Label, Meta, Place, Position, Rebased, STARS, flat_words,
+    join_parts, keyword, lightroom_paths, literal, parts, same,
 };
 pub use greycard_edit::xmp::{Adopted, Base, Culled, Taken};
 use greycard_edit::{Error, Result};
+
+use crate::encoding::{declared, text_of};
+use greycard_edit::meta::Text;
 
 /// The XMP basic namespace: `xmp:Rating` and `xmp:Label`.
 const XMP: &str = "http://ns.adobe.com/xap/1.0/";
@@ -180,6 +195,11 @@ const EXIF: &str = "http://ns.adobe.com/exif/1.0/";
 const PHOTOSHOP: &str = "http://ns.adobe.com/photoshop/1.0/";
 /// IPTC Core's, for the sublocation, `Iptc4xmpCore:Location`.
 const IPTC_CORE: &str = "http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+/// The XMP rights management namespace, for the copyright's status, the
+/// usage terms, and where they are on the web.
+const XMP_RIGHTS: &str = "http://ns.adobe.com/xap/1.0/rights/";
+/// PLUS's, for the data mining.
+const PLUS: &str = greycard_core::exif::PLUS;
 /// Greycard's own, shared with the packet an export carries (§51).
 /// The pick flag lives here because standard XMP has nowhere for it.
 pub const GREYCARD: &str = greycard_core::exif::NAMESPACE;
@@ -227,10 +247,23 @@ enum Prop {
     /// was written over them, under greycard's own namespace: put back
     /// when the position goes.
     OtherGps,
+    /// Who made the frame: `dc:creator`.
+    Creator,
+    /// The copyright notice, `dc:rights`.
+    Rights,
+    /// The copyright's status, `xmpRights:Marked`.
+    Marked,
+    UsageTerms,
+    WebStatement,
+    /// The creator's contact, `Iptc4xmpCore:CreatorContactInfo`, of
+    /// which [`CONTACT_OURS`] are ours.
+    Contact,
+    /// Whether the frame may be used for data mining, `plus:DataMining`.
+    DataMining,
 }
 
 impl Prop {
-    const ALL: [Prop; 24] = [
+    const ALL: [Prop; 31] = [
         Prop::Rating,
         Prop::Label,
         Prop::Flag,
@@ -255,6 +288,24 @@ impl Prop {
         Prop::GpsAltitudeRef,
         Prop::GpsAltitude,
         Prop::OtherGps,
+        Prop::Creator,
+        Prop::Rights,
+        Prop::Marked,
+        Prop::UsageTerms,
+        Prop::WebStatement,
+        Prop::Contact,
+        Prop::DataMining,
+    ];
+
+    /// The credit's.
+    const CREDIT: [Prop; 7] = [
+        Prop::Creator,
+        Prop::Rights,
+        Prop::Marked,
+        Prop::UsageTerms,
+        Prop::WebStatement,
+        Prop::Contact,
+        Prop::DataMining,
     ];
 
     /// The location's four.
@@ -272,10 +323,12 @@ impl Prop {
             | Prop::GpsAltitudeRef
             | Prop::GpsAltitude => EXIF,
             Prop::DateCreated | Prop::City | Prop::State | Prop::Country => PHOTOSHOP,
-            Prop::Sublocation => IPTC_CORE,
-            Prop::Subject | Prop::Title | Prop::Description => DC,
+            Prop::Sublocation | Prop::Contact => IPTC_CORE,
+            Prop::Marked | Prop::UsageTerms | Prop::WebStatement => XMP_RIGHTS,
+            Prop::Subject | Prop::Title | Prop::Description | Prop::Creator | Prop::Rights => DC,
             Prop::Hierarchical => LR,
             Prop::TagsList => DIGIKAM,
+            Prop::DataMining => PLUS,
         }
     }
 
@@ -288,8 +341,10 @@ impl Prop {
             EXIF => "exif",
             PHOTOSHOP => "photoshop",
             IPTC_CORE => "Iptc4xmpCore",
+            XMP_RIGHTS => "xmpRights",
             LR => "lr",
             DIGIKAM => "digiKam",
+            PLUS => "plus",
             _ => "dc",
         }
     }
@@ -320,6 +375,13 @@ impl Prop {
             Prop::GpsAltitudeRef => "GPSAltitudeRef",
             Prop::GpsAltitude => "GPSAltitude",
             Prop::OtherGps => "OtherGPS",
+            Prop::Creator => "creator",
+            Prop::Rights => "rights",
+            Prop::Marked => "Marked",
+            Prop::UsageTerms => "UsageTerms",
+            Prop::WebStatement => "WebStatement",
+            Prop::Contact => "CreatorContactInfo",
+            Prop::DataMining => "DataMining",
         }
     }
 
@@ -336,9 +398,37 @@ impl Prop {
     }
 
     /// Whether the value is one word, so it can sit in an attribute.
-    /// The others are `rdf:Bag`s and `rdf:Alt`s and cannot.
+    /// The others are `rdf:Bag`s, `rdf:Seq`s, `rdf:Alt`s, and a struct,
+    /// and cannot.
     fn scalar(self) -> bool {
-        !matches!(self, Prop::Title | Prop::Description) && !self.is_keywords()
+        !matches!(
+            self,
+            Prop::Title
+                | Prop::Description
+                | Prop::Creator
+                | Prop::Rights
+                | Prop::UsageTerms
+                | Prop::Contact
+        ) && !self.is_keywords()
+    }
+
+    /// One of the credit's.
+    fn is_credit(self) -> bool {
+        Prop::CREDIT.contains(&self)
+    }
+
+    /// Whether `credit` has a value under this property, one of its own.
+    fn credited(self, credit: &Credit) -> bool {
+        match self {
+            Prop::Creator => !credit.creator.is_empty(),
+            Prop::Rights => !credit.copyright.is_empty(),
+            Prop::Marked => credit.status != CopyrightStatus::Unknown,
+            Prop::UsageTerms => !credit.usage_terms.is_empty(),
+            Prop::WebStatement => !credit.rights_url.is_empty(),
+            Prop::Contact => contact_of(credit).iter().any(|text| !text.is_empty()),
+            Prop::DataMining => !credit.data_mining.is_empty(),
+            _ => false,
+        }
     }
 
     /// One of the three the keywords are written to.
@@ -447,7 +537,7 @@ fn scalar_value(
             .place()
             .map(|t| meta.text(t))
             .filter(|t| !t.is_empty())
-            .map(str::to_string),
+            .map(|t| t.into_owned()),
         Prop::Flag => match meta.flag {
             Flag::None => None,
             Flag::Pick => Some("pick".into()),
@@ -463,6 +553,12 @@ fn scalar_value(
         Prop::GpsAltitudeRef => gps.tags.alt_ref.clone(),
         Prop::GpsAltitude => gps.tags.alt.clone(),
         Prop::OtherGps => gps.kept.as_ref().map(GpsTags::text),
+        Prop::Marked => meta.credit.status.marked().map(|m| {
+            // XMP's Boolean, capitalized as its specification has it.
+            if m { "True" } else { "False" }.into()
+        }),
+        Prop::WebStatement => Some(meta.credit.rights_url.clone()).filter(|url| !url.is_empty()),
+        Prop::DataMining => Some(meta.credit.data_mining.clone()).filter(|url| !url.is_empty()),
         _ => None,
     }
 }
@@ -1121,6 +1217,27 @@ impl Packet {
         keywords_read(&said)
     }
 
+    /// What the packet carried of the credit, into `credit`.
+    fn credit_over(&self, credit: &mut Credit) {
+        let said = &self.meta.credit;
+        for prop in Prop::CREDIT.into_iter().filter(|p| self.has(*p)) {
+            match prop {
+                Prop::Creator => credit.creator.clone_from(&said.creator),
+                Prop::Rights => credit.copyright.clone_from(&said.copyright),
+                Prop::Marked => credit.status = said.status,
+                Prop::UsageTerms => credit.usage_terms.clone_from(&said.usage_terms),
+                Prop::WebStatement => credit.rights_url.clone_from(&said.rights_url),
+                Prop::Contact => {
+                    for (to, from) in contact_mut(credit).into_iter().zip(contact_of(said)) {
+                        from.clone_into(to);
+                    }
+                }
+                Prop::DataMining => credit.data_mining.clone_from(&said.data_mining),
+                _ => {}
+            }
+        }
+    }
+
     /// This packet's word laid over `base`: the fields it carried
     /// replace `base`'s, and the ones it was silent about keep
     /// theirs.
@@ -1154,9 +1271,10 @@ impl Packet {
             if self.has(prop)
                 && let Some(field) = prop.place()
             {
-                out.put_text(field, self.meta.text(field));
+                out.put_text(field, &self.meta.text(field));
             }
         }
+        self.credit_over(&mut out.credit);
         out
     }
 }
@@ -1257,7 +1375,7 @@ fn stars_of(n: i64) -> Option<u8> {
 /// nothing, and the tag stands.
 pub fn camera_stars(found: &greycard_core::decode::CameraRating) -> Option<u8> {
     let said = found.packet.as_deref().and_then(|bytes| {
-        let text = String::from_utf8_lossy(bytes);
+        let text = text_of(bytes);
         read(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n']))
             .ok()?
             .camera_stars()
@@ -1287,9 +1405,9 @@ pub struct Inside {
 /// three, a packet that will not parse giving no words, no mark, and
 /// the tag's stars.
 pub fn inside(found: &greycard_core::decode::CameraRating) -> Inside {
-    let text = found.packet.as_deref().map(String::from_utf8_lossy);
+    let text = found.packet.as_deref().map(text_of);
     let doc = text.as_deref().and_then(|text| {
-        roxmltree::Document::parse(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
+        greycard_core::xml::parse(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
     });
     let packet = doc.as_ref().map(read_doc);
     let stars = packet
@@ -1336,8 +1454,31 @@ pub fn made_from(doc: &roxmltree::Document<'_>) -> Option<String> {
 /// default, as the `.gcd`'s does (§117): a label spelled a way this
 /// build does not know costs that field and nothing else.
 pub fn read(xml: &str) -> Result<Packet> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
+    let doc = greycard_core::xml::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     Ok(read_doc(&doc))
+}
+
+/// The title [`read`] finds in a packet already parsed, empty for none.
+/// None of its other fields is read: a packet's keywords are most of the
+/// work of it.
+pub fn title_of(doc: &roxmltree::Document<'_>) -> String {
+    let mut title = "";
+    for desc in descriptions(doc) {
+        for a in desc.attributes() {
+            if prop_of(a.namespace(), a.name()) == Some(Prop::Title) {
+                title = a.value();
+            }
+        }
+        for child in desc.children().filter(|n| n.is_element()) {
+            let tag = child.tag_name();
+            if prop_of(tag.namespace(), tag.name()) == Some(Prop::Title) {
+                title = default_text(&child);
+            }
+        }
+    }
+    let mut meta = Meta::default();
+    meta.set_title(title);
+    meta.title
 }
 
 /// The position a packet holds ([`exif::Position::from_xmp`]), each of the
@@ -1386,7 +1527,7 @@ fn position_in(path: &Path) -> Option<exif::Position> {
     let bytes = bytes_of(path)
         .map_err(|e| log::debug!("{}: {e}", path.display()))
         .ok()?;
-    said_position(&String::from_utf8_lossy(&bytes)).unwrap_or_else(|why| {
+    said_position(&text_of(&bytes)).unwrap_or_else(|why| {
         log::debug!("{}: {why}", path.display());
         None
     })
@@ -1400,7 +1541,7 @@ fn said_position(xml: &str) -> std::result::Result<Option<exif::Position>, &'sta
         "GPSAltitude",
         "GPSAltitudeRef",
     ];
-    let doc = roxmltree::Document::parse(xml).map_err(|_| "an XMP that does not parse")?;
+    let doc = greycard_core::xml::parse(xml).map_err(|_| "an XMP that does not parse")?;
     let mut found: [Option<String>; 4] = Default::default();
     let mut take = |ns: Option<&str>, name: &str, value: Option<&str>| {
         if ns == Some(EXIF)
@@ -1470,8 +1611,30 @@ fn read_doc(doc: &roxmltree::Document<'_>) -> Packet {
                 Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
                     packet.said.take(prop, items(&child));
                 }
-                Prop::Title | Prop::Description => {
+                Prop::Title | Prop::Description | Prop::Rights | Prop::UsageTerms => {
                     put(&mut packet, prop, default_text(&child), &mut flag_is_ours);
+                }
+                Prop::Creator => {
+                    packet.meta.credit.set_creator(items(&child));
+                    packet.mark(prop);
+                }
+                Prop::Contact => {
+                    for (to, from) in contact_mut(&mut packet.meta.credit)
+                        .into_iter()
+                        .zip(contact(&child))
+                    {
+                        *to = from;
+                    }
+                    packet.mark(prop);
+                }
+                // A URL, which RDF may have as a resource in place of
+                // the text. A form with neither is not read, and a write
+                // leaves it.
+                Prop::DataMining => {
+                    let url = child.attribute((RDF, "resource")).or(child.text());
+                    if let Some(url) = url.filter(|url| !url.trim().is_empty()) {
+                        put(&mut packet, prop, url, &mut flag_is_ours);
+                    }
                 }
                 _ => {
                     if let Some(text) = child.text() {
@@ -1603,7 +1766,132 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
         Prop::GpsAltitudeRef => packet.gps_said.alt_ref = Some(trimmed.to_string()),
         Prop::GpsVersionId => packet.gps_said.version = Some(trimmed.to_string()),
         Prop::OtherGps => packet.gps_kept = GpsTags::read(trimmed),
+        // A creator as bare text is one creator.
+        Prop::Creator => {
+            meta.credit.set_creator(vec![value.to_string()]);
+            packet.mark(prop);
+        }
+        Prop::Rights => {
+            meta.credit.copyright = trimmed.to_string();
+            packet.mark(prop);
+        }
+        Prop::UsageTerms => {
+            meta.credit.usage_terms = trimmed.to_string();
+            packet.mark(prop);
+        }
+        Prop::WebStatement => {
+            meta.credit.rights_url = trimmed.to_string();
+            packet.mark(prop);
+        }
+        Prop::DataMining => {
+            meta.credit.data_mining = trimmed.to_string();
+            packet.mark(prop);
+        }
+        // A Boolean; anything else is not a status that was said. An
+        // empty one says it is unknown.
+        Prop::Marked => {
+            let status = match trimmed.to_ascii_lowercase().as_str() {
+                "true" => CopyrightStatus::of_marked(true),
+                "false" => CopyrightStatus::of_marked(false),
+                "" => CopyrightStatus::Unknown,
+                _ => return,
+            };
+            meta.credit.status = status;
+            packet.mark(prop);
+        }
+        // A struct, read from its element ([`contact`]).
+        Prop::Contact => {}
     }
+}
+
+/// The fields of a `CreatorContactInfo` struct by name: its attributes,
+/// its elements (under `rdf:parseType="Resource"`), and those of an
+/// `rdf:Description` within it, each trimmed.
+fn contact_fields<'a, 'input: 'a>(node: &roxmltree::Node<'a, 'input>) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let within = node
+        .children()
+        .filter(|n| n.has_tag_name((RDF, "Description")));
+    for holder in std::iter::once(*node).chain(within) {
+        for a in holder.attributes() {
+            if a.namespace() == Some(IPTC_CORE) {
+                out.push((a.name(), a.value().trim()));
+            }
+        }
+        for field in holder.children().filter(|n| n.is_element()) {
+            if field.tag_name().namespace() == Some(IPTC_CORE) {
+                let text = field.text().unwrap_or_default();
+                out.push((field.tag_name().name(), text.trim()));
+            }
+        }
+    }
+    out
+}
+
+/// The contact's fields that are ours, in the order [`contact`],
+/// [`contact_of`], and [`contact_mut`] have them. The first
+/// [`CONTACT_FIRST`] are the ones the credit began with.
+const CONTACT_OURS: [&str; 8] = [
+    "CiEmailWork",
+    "CiUrlWork",
+    "CiTelWork",
+    "CiAdrExtadr",
+    "CiAdrCity",
+    "CiAdrRegion",
+    "CiAdrPcode",
+    "CiAdrCtry",
+];
+
+/// How many of [`CONTACT_OURS`] a build before [`Adopted::contact`] read.
+const CONTACT_FIRST: usize = 2;
+
+/// What a `CreatorContactInfo` struct says of [`CONTACT_OURS`].
+fn contact(node: &roxmltree::Node<'_, '_>) -> [String; CONTACT_OURS.len()] {
+    let fields = contact_fields(node);
+    CONTACT_OURS.map(|name| {
+        let found = fields.iter().find(|(n, _)| *n == name);
+        found.map(|(_, text)| text.to_string()).unwrap_or_default()
+    })
+}
+
+/// What `credit` says of [`CONTACT_OURS`].
+fn contact_of(credit: &Credit) -> [&str; CONTACT_OURS.len()] {
+    [
+        &credit.email,
+        &credit.website,
+        &credit.phone,
+        &credit.address,
+        &credit.contact_city,
+        &credit.contact_region,
+        &credit.contact_postcode,
+        &credit.contact_country,
+    ]
+}
+
+/// The fields [`contact_of`] reads, to be set.
+fn contact_mut(credit: &mut Credit) -> [&mut String; CONTACT_OURS.len()] {
+    [
+        &mut credit.email,
+        &mut credit.website,
+        &mut credit.phone,
+        &mut credit.address,
+        &mut credit.contact_city,
+        &mut credit.contact_region,
+        &mut credit.contact_postcode,
+        &mut credit.contact_country,
+    ]
+}
+
+/// The struct's fields that are not ours, each once: carried over when
+/// the struct is written again.
+fn contact_rest(node: &roxmltree::Node<'_, '_>) -> Vec<(String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    contact_fields(node)
+        .into_iter()
+        .filter(|(name, text)| !CONTACT_OURS.contains(name) && !text.is_empty())
+        .filter(|(name, _)| seen.insert(*name))
+        .map(|(name, text)| (name.to_string(), text.to_string()))
+        .collect()
 }
 
 /// The packet's top-level descriptions: those inside no other. A
@@ -1616,13 +1904,42 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
 pub(crate) fn descriptions<'a, 'input: 'a>(
     doc: &'a roxmltree::Document<'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
-    let is_description = |n: &roxmltree::Node<'_, '_>| {
-        n.is_element()
-            && n.tag_name().namespace() == Some(RDF)
-            && n.tag_name().name() == "Description"
-    };
-    doc.descendants()
-        .filter(move |n| is_description(n) && !n.ancestors().skip(1).any(|a| is_description(&a)))
+    outermost(doc, is_description)
+}
+
+fn is_description(n: &roxmltree::Node<'_, '_>) -> bool {
+    n.is_element() && n.tag_name().namespace() == Some(RDF) && n.tag_name().name() == "Description"
+}
+
+/// The nodes `is` takes that are inside no other it takes, in the order
+/// of the text. Each node is asked about once at most: past one taken,
+/// the walk goes on after all it holds.
+fn outermost<'a, 'input: 'a>(
+    doc: &'a roxmltree::Document<'input>,
+    mut is: impl FnMut(&roxmltree::Node<'a, 'input>) -> bool,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
+    let mut walk = doc.descendants();
+    std::iter::from_fn(move || {
+        let taken = walk.find(|n| is(n))?;
+        // Itself first among them, already passed.
+        if let Some(last) = taken.descendants().len().checked_sub(2) {
+            walk.nth(last);
+        }
+        Some(taken)
+    })
+}
+
+/// [`descriptions`] against the plain sense of it, for the tests here and
+/// the presets': how many `text` has.
+#[cfg(test)]
+pub(crate) fn check_descriptions(text: &str) -> usize {
+    let doc = roxmltree::Document::parse(text).unwrap();
+    let plain: Vec<_> = doc
+        .descendants()
+        .filter(|n| is_description(n) && !n.ancestors().skip(1).any(|a| is_description(&a)))
+        .collect();
+    assert_eq!(descriptions(&doc).collect::<Vec<_>>(), plain, "{text}");
+    plain.len()
 }
 
 /// The `rdf:li` texts under a property, whichever container it uses.
@@ -1750,7 +2067,7 @@ fn write_had(
     had: Option<&Adopted>,
     label_was: Option<Label>,
 ) -> Result<String> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
+    let doc = greycard_core::xml::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     let descs: Vec<_> = descriptions(&doc).collect();
     let carries = |prop: Prop| {
         descs.iter().any(|d| {
@@ -1824,6 +2141,32 @@ fn write_had(
     if label_kept {
         done[Prop::Label.index()] = true;
     }
+    // A credit an earlier build passed over unread is not ours to take
+    // out: under its mark, only what the meta says of it is written.
+    let unread = |p: Prop| {
+        let read = |m: &Adopted| m.credit && (m.contact || p != Prop::DataMining);
+        let strange = p == Prop::DataMining && !before.has(p);
+        p.is_credit() && !p.credited(&meta.credit) && (strange || had.is_some_and(|m| !read(m)))
+    };
+    for prop in Prop::CREDIT.into_iter().filter(|p| unread(*p)) {
+        done[prop.index()] = true;
+    }
+    // Nor are the contact's later fields, which stay in the struct.
+    let contact_node = descs
+        .iter()
+        .flat_map(|d| d.children())
+        .find(|n| n.has_tag_name((IPTC_CORE, Prop::Contact.name())));
+    let mut contact_ours = contact_of(&meta.credit).map(str::to_string);
+    if had.is_some_and(|m| !m.contact)
+        && let Some(node) = &contact_node
+    {
+        let file = contact(node);
+        for (ours, theirs) in contact_ours.iter_mut().zip(file).skip(CONTACT_FIRST) {
+            if ours.is_empty() {
+                *ours = theirs;
+            }
+        }
+    }
     // digiKam's copy is rewritten where it is, never added.
     if before.said.digikam.is_none() {
         done[Prop::TagsList.index()] = true;
@@ -1857,7 +2200,7 @@ fn write_had(
         }
         let text = child.first_child().filter(|n| n.is_text());
         if !prop.scalar() {
-            if unchanged(prop, &child, meta, &before.said) {
+            if unchanged(prop, &child, meta, &before.said, &contact_ours) {
                 done[prop.index()] = true;
                 kept.push(child.range().start);
             }
@@ -1882,6 +2225,7 @@ fn write_had(
         Some(p) if p.is_gps() => gps,
         Some(p) if p.is_keywords() => !keywords_same,
         Some(Prop::Label) => !label_kept,
+        Some(p) if unread(p) => false,
         Some(_) => true,
         None => false,
     };
@@ -1909,6 +2253,7 @@ fn write_had(
         .ok_or_else(|| Error::Xmp("the rdf:Description has no start tag".into()))?;
     let indent = line_indent(xml, range.start);
     let inner = format!("{indent} ");
+    let contact_kept = contact_node.map(|n| contact_rest(&n)).unwrap_or_default();
     let mut decls: Vec<(String, String)> = Vec::new();
     let mut body = String::new();
     for prop in Prop::ALL {
@@ -1922,6 +2267,8 @@ fn write_had(
             when,
             gps: &gps_write,
             before: Some(&before.said),
+            contact_ours: &contact_ours,
+            contact_kept: &contact_kept,
         };
         if let Some(text) = element(prop, &said, &mut bind, &inner) {
             body.push('\n');
@@ -1996,6 +2343,8 @@ pub fn fresh_dated(
         when,
         gps: &gps,
         before: None,
+        contact_ours: &contact_of(&meta.credit).map(str::to_string),
+        contact_kept: &[],
     };
     let mut decls: Vec<(String, String)> = Vec::new();
     let mut body = String::new();
@@ -2043,13 +2392,17 @@ fn ours(desc: &roxmltree::Node<'_, '_>) -> bool {
 
 /// What a write says, as [`scalar_value`] takes it, and what the file
 /// being written over said of the keywords, whose other tools' tags
-/// are kept ([`keyword_items`]): None for a new file.
+/// are kept ([`keyword_items`]): None for a new file. `contact_ours` is
+/// what is written under [`CONTACT_OURS`], and `contact_kept` what that
+/// file's contact holds beyond them ([`contact_rest`]).
 struct Writing<'a> {
     meta: &'a Meta,
     turn: Option<Turn>,
     when: Option<&'a str>,
     gps: &'a GpsWrite,
     before: Option<&'a Said>,
+    contact_ours: &'a [String; CONTACT_OURS.len()],
+    contact_kept: &'a [(String, String)],
 }
 
 /// One property as an element. `bind` hands back the prefix to use
@@ -2067,6 +2420,33 @@ fn element(
         let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
         return Some(format!("<{name}>{}</{name}>", escape(&value, false)));
     }
+    let credit = &meta.credit;
+    if prop == Prop::Contact {
+        let ours = CONTACT_OURS
+            .into_iter()
+            .zip(said.contact_ours.iter().map(String::as_str));
+        let kept = said
+            .contact_kept
+            .iter()
+            .map(|(n, t)| (n.as_str(), t.as_str()));
+        let fields: Vec<(&str, &str)> = ours.chain(kept).filter(|(_, t)| !t.is_empty()).collect();
+        if fields.is_empty() {
+            return None;
+        }
+        let iptc = bind(prop.ns(), prop.prefix());
+        let rdf = bind(RDF, "rdf");
+        let name = format!("{iptc}:{}", prop.name());
+        let fields: String = fields
+            .iter()
+            .map(|(field, text)| {
+                let text = escape(text, false);
+                format!("\n{indent} <{iptc}:{field}>{text}</{iptc}:{field}>")
+            })
+            .collect();
+        return Some(format!(
+            "<{name} {rdf}:parseType=\"Resource\">{fields}\n{indent}</{name}>"
+        ));
+    }
     let (container, words): (&str, Vec<String>) = match prop {
         Prop::Subject | Prop::Hierarchical | Prop::TagsList => {
             let mut words = keyword_items(prop, meta, before);
@@ -2078,6 +2458,11 @@ fn element(
         }
         Prop::Title if !meta.title.is_empty() => ("Alt", vec![meta.title.clone()]),
         Prop::Description if !meta.caption.is_empty() => ("Alt", vec![meta.caption.clone()]),
+        Prop::Creator if !credit.creator.is_empty() => ("Seq", credit.creator.clone()),
+        Prop::Rights if !credit.copyright.is_empty() => ("Alt", vec![credit.copyright.clone()]),
+        Prop::UsageTerms if !credit.usage_terms.is_empty() => {
+            ("Alt", vec![credit.usage_terms.clone()])
+        }
         _ => return None,
     };
     let name = format!("{}:{}", bind(prop.ns(), prop.prefix()), prop.name());
@@ -2224,7 +2609,13 @@ fn theirs(prop: Prop, meta: &Meta, before: Option<&Said>) -> Vec<String> {
 /// and so can be left exactly as it is. Only the ones that are not
 /// scalars need asking: a scalar's value is rewritten in place
 /// whatever it was.
-fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta, before: &Said) -> bool {
+fn unchanged(
+    prop: Prop,
+    node: &roxmltree::Node<'_, '_>,
+    meta: &Meta,
+    before: &Said,
+    contact_ours: &[String; CONTACT_OURS.len()],
+) -> bool {
     let mut file = Meta::default();
     match prop {
         // What the file keeps of its own aside ([`theirs`]), which
@@ -2245,6 +2636,19 @@ fn unchanged(prop: Prop, node: &roxmltree::Node<'_, '_>, meta: &Meta, before: &S
             file.set_caption(default_text(node));
             !meta.caption.is_empty() && file.caption == meta.caption
         }
+        Prop::Creator => {
+            file.credit.set_creator(items(node));
+            !meta.credit.creator.is_empty() && file.credit.creator == meta.credit.creator
+        }
+        Prop::Rights | Prop::UsageTerms => {
+            let ours = match prop {
+                Prop::Rights => &meta.credit.copyright,
+                _ => &meta.credit.usage_terms,
+            };
+            !ours.is_empty() && default_text(node).trim() == ours
+        }
+        // Another tool's, with none of our fields, too.
+        Prop::Contact => contact(node) == *contact_ours,
         _ => false,
     }
 }
@@ -2505,14 +2909,80 @@ pub fn path_of(frame: &Path) -> Option<PathBuf> {
     newest(paths_of(frame))
 }
 
-/// What is beside a frame to read: its own XMP ([`path_of`]), and a
-/// culling tool's `IMG.xmp` it shares with its JPEGs when there is one
-/// ([`culled_for`]), read and parsed. One listing of the folder at
-/// most, and only when the short name is there.
+/// What is beside a frame to read: its own XMP ([`path_of`]), read,
+/// and a culling tool's `IMG.xmp` it shares with its JPEGs when there
+/// is one ([`culled_for`]), read and parsed. One listing of the folder
+/// at most, and only when the short name is there.
+///
+/// Whoever wants a word from the frame's XMP asks it here, so a look
+/// at the frame reads each file once and parses it once, whoever asks
+/// after.
 #[derive(Debug, Clone, Default)]
 pub struct Beside {
-    pub own: Option<PathBuf>,
+    pub own: Option<Own>,
     pub shared: Option<Shared>,
+}
+
+/// A frame's own XMP, as read: its bytes, and its packet once somebody
+/// asks for it. A file whose mark says it was taken already is never
+/// parsed ([`adopt_beside`]).
+#[derive(Debug, Clone)]
+pub struct Own {
+    pub path: PathBuf,
+    /// The bytes [`bytes_of`] gave, or why it gave none.
+    bytes: std::result::Result<Vec<u8>, String>,
+    /// What [`read`] made of the bytes, or why it made nothing.
+    packet: std::sync::OnceLock<std::result::Result<Packet, String>>,
+}
+
+impl Own {
+    /// The XMP at `path`, read.
+    pub fn at(path: PathBuf) -> Self {
+        let bytes = bytes_of(&path).map_err(|e| e.to_string());
+        Own {
+            path,
+            bytes,
+            packet: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// A file of `bytes`, read from nowhere.
+    #[cfg(test)]
+    fn of(bytes: &[u8]) -> Self {
+        Own {
+            path: PathBuf::new(),
+            bytes: Ok(bytes.to_vec()),
+            packet: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The file's bytes, none for one that would not read.
+    pub fn bytes(&self) -> Option<&[u8]> {
+        self.bytes.as_deref().ok()
+    }
+
+    /// The file's packet, parsed the first time it is asked for, or why
+    /// there is none.
+    fn packet(&self) -> std::result::Result<&Packet, &str> {
+        let bytes = self.bytes.as_deref().map_err(String::as_str)?;
+        self.packet
+            .get_or_init(|| read(&text_of(bytes)).map_err(|e| e.to_string()))
+            .as_ref()
+            .map_err(String::as_str)
+    }
+
+    /// The position EXIF's GPS tags give in the file: another tool's
+    /// word on where the frame was taken, shown while none is set here
+    /// ([`Packet::gps`]). None when the file will not read, or says
+    /// nowhere.
+    pub fn gps(&self) -> Option<Position> {
+        let packet = self.packet().ok()?;
+        // A position withheld here holds back whatever GPS the file has.
+        if packet.meta.position == Some(Place::Withheld) {
+            return None;
+        }
+        packet.gps()
+    }
 }
 
 /// A culling tool's `IMG.xmp` shared by a raw and its JPEGs, as read.
@@ -2548,7 +3018,7 @@ pub fn beside(frame: &Path) -> Beside {
         Short::Unasked | Short::Theirs => (None, None),
     };
     Beside {
-        own: newest(there(long_path(frame), short)),
+        own: newest(there(long_path(frame), short)).map(Own::at),
         shared,
     }
 }
@@ -2565,8 +3035,8 @@ fn culled_for(frame: &Path, short: PathBuf, others: &[PathBuf]) -> Option<Shared
         return None;
     }
     let bytes = bytes_of(&short).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let doc = roxmltree::Document::parse(&text).ok()?;
+    let text = text_of(&bytes);
+    let doc = greycard_core::xml::parse(&text).ok()?;
     let extension = frame.extension().and_then(|x| x.to_str()).unwrap_or("");
     if !culled_only(&doc, extension) {
         return None;
@@ -2858,7 +3328,7 @@ fn adopt_beside_said(
     shape: impl FnMut(u8) -> Option<f32>,
     say: bool,
 ) -> Adoption {
-    let mut took = adopt_own(found.own.as_deref(), sidecar, camera, shape, say);
+    let mut took = adopt_own(found.own.as_ref(), sidecar, camera, shape, say);
     if let Some(shared) = &found.shared {
         took.rated |= shared.packet.has(Prop::Rating);
         let now = shared.culled();
@@ -2920,6 +3390,39 @@ fn taken_over(meta: &Meta, said: &Packet, now: &Culled, was: Option<&Culled>) ->
     out
 }
 
+/// The letters an earlier build lost from an XMP that is not UTF-8, put
+/// back: it read each as U+FFFD, and a word still exactly as it read it
+/// is read again. One changed here since stands. True when any moved.
+/// The file is parsed only while a word of the frame's holds a U+FFFD.
+fn letters_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let Some(bytes) = own.bytes() else {
+        return false;
+    };
+    let lost = |s: &str| s.contains(char::REPLACEMENT_CHARACTER);
+    // No build that lost letters read the credit.
+    let words = || Text::ALL.into_iter().filter(|f| !f.is_credit());
+    let meta = &mut sidecar.meta;
+    if !words().any(|f| lost(&meta.text(f))) && !meta.keywords.iter().any(|k| lost(k)) {
+        return false;
+    }
+    let (Ok(was), Ok(now)) = (read(&String::from_utf8_lossy(bytes)), own.packet()) else {
+        return false;
+    };
+    let (was, now) = (was.meta, &now.meta);
+    let mut moved = false;
+    for field in words() {
+        if meta.text(field) == was.text(field) && was.text(field) != now.text(field) {
+            meta.put_text(field, &now.text(field));
+            moved = true;
+        }
+    }
+    if meta.keywords == was.keywords && was.keywords != now.keywords {
+        meta.keywords.clone_from(&now.keywords);
+        moved = true;
+    }
+    moved
+}
+
 /// The location a packet an earlier build took carries, put into the
 /// parts of it the frame has never set; true when any moved. That build
 /// took the packet under the mark it still has, so it is not read again
@@ -2928,7 +3431,10 @@ fn taken_over(meta: &Meta, said: &Packet, now: &Culled, was: Option<&Culled>) ->
 /// out a property of ours the meta does not say, would take it out of
 /// the file. Asked once a mark ([`Adopted::place`]), and parsed only
 /// when the bytes name one of the four by its qualified name.
-fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
+fn place_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let Some(bytes) = own.bytes() else {
+        return false;
+    };
     let open: Vec<Prop> = Prop::PLACE
         .into_iter()
         .filter_map(|p| Some((p, p.place()?)))
@@ -2952,7 +3458,7 @@ fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
     if !open.iter().any(named) {
         return false;
     }
-    let Ok(packet) = read(&String::from_utf8_lossy(bytes)) else {
+    let Ok(packet) = own.packet() else {
         return false;
     };
     let mut moved = false;
@@ -2961,7 +3467,7 @@ fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
             && let Some(field) = prop.place()
             && !packet.meta.text(field).is_empty()
         {
-            sidecar.meta.put_text(field, packet.meta.text(field));
+            sidecar.meta.put_text(field, &packet.meta.text(field));
             moved = true;
         }
     }
@@ -2979,13 +3485,16 @@ fn place_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
 /// ([`Adopted::paths`]), and parsed only when the bytes name a path
 /// property or a keyword the frame holds has a slash, the two things
 /// this build reads otherwise.
-fn paths_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
+fn paths_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let Some(bytes) = own.bytes() else {
+        return false;
+    };
     let named = |name: &[u8]| bytes.windows(name.len()).any(|w| w == name);
     let slashed = sidecar.meta.keywords.iter().any(|k| k.contains('/'));
     if !slashed && !named(b"hierarchicalSubject") && !named(b"TagsList") {
         return false;
     }
-    let Ok(packet) = read(&String::from_utf8_lossy(bytes)) else {
+    let Ok(packet) = own.packet() else {
         return false;
     };
     let was = packet.said.flat_only().unwrap_or_default();
@@ -2996,8 +3505,66 @@ fn paths_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
     true
 }
 
+/// The credit a packet an earlier build took carries, put on a frame
+/// whose own was never set; true when it moved: as
+/// [`place_caught_up`]'s location, and for the same. Asked once a mark
+/// ([`Adopted::credit`]), and parsed only when the text names one of its
+/// properties.
+fn credit_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
+    if !sidecar.meta.credit.is_empty() || !sidecar.meta_at.credit.is_unset() {
+        return false;
+    }
+    let Some(bytes) = own.bytes() else {
+        return false;
+    };
+    let text = text_of(bytes);
+    let named = |p: &Prop| text.contains(&format!(":{}", p.name()));
+    if !Prop::CREDIT.iter().any(named) {
+        return false;
+    }
+    let Ok(packet) = own.packet() else {
+        return false;
+    };
+    packet.credit_over(&mut sidecar.meta.credit);
+    !sidecar.meta.credit.is_empty()
+}
+
+/// The creator's phone and address and the data mining a packet carries,
+/// put on a frame whose mark says they were not read; true when it
+/// moved. An earlier build left them in the file, so each is taken where
+/// the frame says none, whether or not the credit was set here.
+/// Asked once a mark ([`Adopted::contact`]), as [`credit_caught_up`].
+fn contact_caught_up(own: &Own, sidecar: &mut greycard_edit::Sidecar) -> bool {
+    let Some(bytes) = own.bytes() else {
+        return false;
+    };
+    let text = text_of(bytes);
+    let named = |p: &Prop| text.contains(&format!(":{}", p.name()));
+    if ![Prop::Contact, Prop::DataMining].iter().any(named) {
+        return false;
+    }
+    let Ok(packet) = own.packet() else {
+        return false;
+    };
+    let said = &packet.meta.credit;
+    let credit = &mut sidecar.meta.credit;
+    let mut moved = false;
+    let mut take = |to: &mut String, from: &str| {
+        if to.is_empty() && !from.is_empty() {
+            from.clone_into(to);
+            moved = true;
+        }
+    };
+    take(&mut credit.data_mining, &said.data_mining);
+    let fields = contact_mut(credit).into_iter().zip(contact_of(said));
+    for (to, from) in fields.skip(CONTACT_FIRST) {
+        take(to, from);
+    }
+    moved
+}
+
 fn adopt_own(
-    path: Option<&Path>,
+    own: Option<&Own>,
     sidecar: &mut greycard_edit::Sidecar,
     camera: impl FnOnce() -> Option<Orientation>,
     mut shape: impl FnMut(u8) -> Option<f32>,
@@ -3012,13 +3579,14 @@ fn adopt_own(
     {
         took.turned = Some(by);
     }
-    let Some(path) = path else {
+    let Some(own) = own else {
         // Nothing there to have a mark about.
         sidecar.xmp = None;
         return took;
     };
+    let path = own.path.as_path();
     took.beside = true;
-    let bytes = match bytes_of(path) {
+    let bytes = match &own.bytes {
         Ok(b) => b,
         Err(e) => {
             crate::on_disk::said(
@@ -3030,29 +3598,40 @@ fn adopt_own(
             return took;
         }
     };
-    let mut mark = Adopted::of(path, &bytes);
+    let mut mark = Adopted::of(path, bytes);
     if let Some(had) = sidecar.xmp.as_ref().filter(|m| m.same_file(&mark)) {
-        // Taken before by a build that read no location, or no keyword
-        // paths: what it missed, once, and the mark is this build's
-        // from then on.
-        let (place, paths, unturned) = (had.place, had.paths, had.unturned);
+        // Taken before by a build that read no location, no keyword
+        // paths, no credit, or not all of it: what it missed, once, and
+        // the mark is this build's from then on.
+        let (place, paths, credit) = (had.place, had.paths, had.credit);
+        let contact = had.contact;
+        let unturned = had.unturned;
         if !place {
-            took.meta |= place_caught_up(&bytes, sidecar);
+            took.meta |= place_caught_up(own, sidecar);
         }
         if !paths {
-            took.meta |= paths_caught_up(&bytes, sidecar);
+            took.meta |= paths_caught_up(own, sidecar);
         }
-        if !place || !paths {
+        if !credit {
+            took.meta |= credit_caught_up(own, sidecar);
+        }
+        // Not where a credit never read was cleared here. One that was
+        // read and then cleared had these in the file still, never shown.
+        if !contact && (credit || !sidecar.meta.credit.is_empty()) {
+            took.meta |= contact_caught_up(own, sidecar);
+        }
+        if !place || !paths || !credit || !contact {
             mark.unturned = unturned;
             sidecar.xmp = Some(mark);
         }
+        took.meta |= letters_caught_up(own, sidecar);
         // A turn it says that could not be told before, unless the frame
         // was turned here since.
         if let Some(was) = unturned
             && let Some(camera) = camera()
         {
             if sidecar.xmp_turn() == was % 4
-                && let Ok(packet) = read(&String::from_utf8_lossy(&bytes))
+                && let Ok(packet) = own.packet()
                 && let Some(turn) = packet.turn_over(camera)
             {
                 turn_taken(path, sidecar, turn, &mut shape, say, &mut took);
@@ -3063,7 +3642,7 @@ fn adopt_own(
         }
         return took;
     }
-    let packet = match read(&String::from_utf8_lossy(&bytes)) {
+    let packet = match own.packet() {
         Ok(p) => p,
         Err(e) => {
             crate::on_disk::said(
@@ -3217,13 +3796,7 @@ pub fn inside_over_ours(
 /// shown and exported while none is set here ([`Packet::gps`]). None
 /// when there is no XMP, or it will not read, or it says nowhere.
 pub fn gps_beside(frame: &Path) -> Option<Position> {
-    let bytes = bytes_of(&path_of(frame)?).ok()?;
-    let packet = read(&String::from_utf8_lossy(&bytes)).ok()?;
-    // A position withheld here holds back whatever GPS the file has.
-    if packet.meta.position == Some(Place::Withheld) {
-        return None;
-    }
-    packet.gps()
+    Own::at(path_of(frame)?).gps()
 }
 
 /// Put `meta` into the XMP beside `frame`, making one if there is
@@ -3362,7 +3935,7 @@ pub fn remember(frame: &Path, sidecar: &mut greycard_edit::Sidecar) {
         && let path = frame.with_file_name(name)
         && let Ok(bytes) = bytes_of(&path)
         && mark.same_file(&Adopted::of(&path, &bytes))
-        && let Some((said, stood)) = said_of(&String::from_utf8_lossy(&bytes), &sidecar.meta)
+        && let Some((said, stood)) = said_of(&text_of(&bytes), &sidecar.meta)
     {
         mark.said = Some(said);
         mark.stood = stood.filter(|_| mark.unturned.is_none());
@@ -3392,7 +3965,7 @@ fn met(
     if known.is_some_and(|m| m.unturned.is_none()) && base.stood.is_none() {
         return Ok(None);
     }
-    let packet = read(&String::from_utf8_lossy(bytes))?;
+    let packet = read(&text_of(bytes))?;
     let quarters = turn.and_then(|turn| turned_there(path, &packet, turn, base));
     let taken = |meta: &Meta| Taken {
         meta: meta.clone(),
@@ -3454,20 +4027,11 @@ fn turned_there(path: &Path, packet: &Packet, turn: Turn, base: &Base) -> Option
 
 /// The text of an XMP that is to be written into. One that is not UTF-8,
 /// by its bytes or by what it says of itself, is an error, and is left as
-/// it is: we write no other encoding, and its letters read as UTF-8 would
-/// be lost in the file.
+/// it is: we write no other encoding.
 fn as_utf8(bytes: &[u8]) -> Result<&str> {
-    let declared = |xml: &str| {
-        let xml = xml.trim_start_matches('\u{feff}');
-        let head = xml.strip_prefix("<?xml")?.split("?>").next()?;
-        let said = head.split_once("encoding")?.1.trim_start();
-        let said = said.strip_prefix('=')?.trim_start();
-        let quote = said.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-        Some(said[1..].split(quote).next()?.to_ascii_lowercase())
-    };
     std::str::from_utf8(bytes)
         .ok()
-        .filter(|xml| declared(xml).is_none_or(|e| matches!(&*e, "utf-8" | "utf8" | "us-ascii")))
+        .filter(|_| declared(bytes).is_none_or(|e| matches!(&*e, "utf-8" | "utf8" | "us-ascii")))
         .ok_or_else(|| Error::Xmp("it is not in UTF-8; left as it is".into()))
 }
 
@@ -3706,6 +4270,124 @@ mod tests {
         assert_eq!(meta.caption, "n");
         let written = write(xml, &meta, None).unwrap();
         assert_eq!(meta_of(&written), meta, "{written}");
+    }
+
+    /// The descriptions inside no other are the ones we take, in files
+    /// as programs write them and in trees of any shape.
+    #[test]
+    fn the_descriptions_taken_are_those_inside_no_other() {
+        for text in [DIGIKAM_GEOTAGGED, THEIRS, GEOTAGGED] {
+            assert!(check_descriptions(text) > 0);
+        }
+        let ours = fresh(&Meta::default(), None);
+        assert_eq!(check_descriptions(&ours), 1);
+        // The sidecars and presets the fuzz targets begin with.
+        let mut read = 0;
+        // Each path is whole, for tools/affected to find what we read.
+        for dir in [
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/xmp_meta"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/lightroom_xmp"),
+        ] {
+            for file in std::fs::read_dir(dir).unwrap() {
+                let bytes = std::fs::read(file.unwrap().path()).unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                if roxmltree::Document::parse(&text).is_ok() {
+                    check_descriptions(&text);
+                    read += 1;
+                }
+            }
+        }
+        assert!(read >= 15, "{read}");
+        let (mut seed, mut found) = (1u64, 0);
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for _ in 0..20_000 {
+            let mut text = format!("<r xmlns:rdf='{RDF}'>");
+            let mut open = Vec::new();
+            for _ in 0..next(24) {
+                match next(6) {
+                    0 | 1 => {
+                        let name = ["rdf:Description", "b", "Description"][next(3) as usize];
+                        text += &format!("<{name}>");
+                        open.push(name);
+                    }
+                    2 => text += "<rdf:Description/>",
+                    3 => text += "<b/>word<!-- c -->",
+                    _ => {
+                        if let Some(name) = open.pop() {
+                            text += &format!("</{name}>");
+                        }
+                    }
+                }
+            }
+            while let Some(name) = open.pop() {
+                text += &format!("</{name}>");
+            }
+            found += check_descriptions(&(text + "</r>"));
+        }
+        assert!(found > 20_000, "{found}");
+    }
+
+    /// A packet's title read alone is the one the whole read has.
+    #[test]
+    fn a_title_read_alone_is_the_whole_reads() {
+        let titled = |inside: &str| {
+            format!(
+                "<rdf:RDF xmlns:rdf='{RDF}' xmlns:dc='{DC}'>\
+                 <rdf:Description dc:title=' first '/>{inside}</rdf:RDF>"
+            )
+        };
+        let of = |inside: &str| format!("<rdf:Description>{inside}</rdf:Description>");
+        let alt = |items: &str| of(&format!("<dc:title><rdf:Alt>{items}</rdf:Alt></dc:title>"));
+        for (text, want) in [
+            (titled(""), "first"),
+            (titled(&of("<dc:title> two </dc:title>")), "two"),
+            (titled(&of("<dc:title/>")), ""),
+            (titled(&of("<b><dc:title>two</dc:title></b>")), "first"),
+            (
+                titled(&alt(
+                    "<rdf:li>a</rdf:li><rdf:li xml:lang='x-default'>b</rdf:li>",
+                )),
+                "b",
+            ),
+            (titled(&alt("<rdf:li>a</rdf:li><rdf:li>b</rdf:li>")), "a"),
+            (THEIRS.to_string(), &meta_of(THEIRS).title),
+            (fresh(&full(), None), "Low tide"),
+        ] {
+            let doc = greycard_core::xml::parse(&text).unwrap();
+            assert_eq!(title_of(&doc), want, "{text}");
+            assert_eq!(meta_of(&text).title, want, "{text}");
+        }
+    }
+
+    /// Finding the descriptions asks about each node once at most, however
+    /// the text nests.
+    #[test]
+    fn each_node_is_asked_about_once() {
+        let (open, shut) = ("<b>".repeat(300), "</b>".repeat(300));
+        let one = "<rdf:Description/>";
+        for (inside, taken) in [
+            (one.repeat(300), 300),
+            (
+                format!("<rdf:Description>{}</rdf:Description>", one.repeat(300)),
+                1,
+            ),
+        ] {
+            let text = format!("<r xmlns:rdf='{RDF}'>{open}{inside}{shut}</r>");
+            let doc = roxmltree::Document::parse(&text).unwrap();
+            let mut asked = 0;
+            let found = outermost(&doc, |n| {
+                asked += 1;
+                is_description(n)
+            })
+            .count();
+            assert_eq!(found, taken);
+            assert!(asked <= doc.descendants().len(), "{asked}");
+        }
     }
 
     #[test]
@@ -4111,6 +4793,32 @@ mod tests {
         assert!(gps_beside(&raw).is_some());
         std::fs::write(short_path(&raw), "<x:xmpmeta>").unwrap();
         assert_eq!(gps_beside(&raw), None, "one that will not read");
+    }
+
+    /// One look at a frame reads its XMP once, whoever asks it what:
+    /// the adoption its meta, and a caller after it its position. A
+    /// file taken already under its mark is not parsed for the asking.
+    #[test]
+    fn a_look_at_a_frame_reads_its_xmp_once() {
+        let dir = greycard_core::testing::Scratch::new("xmp-once");
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(short_path(&raw), DIGIKAM_GEOTAGGED).unwrap();
+        let mut sidecar = greycard_edit::Sidecar::default();
+        greycard_core::kept::watch_reads_under(&dir, std::time::Duration::ZERO);
+        let found = beside(&raw);
+        let took = adopt_beside(&found, &mut sidecar, || None, |_| None);
+        let gps = found.own.as_ref().and_then(Own::gps);
+        let reads = greycard_core::kept::reads_of(&short_path(&raw));
+        greycard_core::kept::unwatch_reads_under(&dir);
+        assert_eq!(reads, 1);
+        assert!(took.beside);
+        assert_eq!(gps, read(DIGIKAM_GEOTAGGED).unwrap().gps());
+        assert!(gps.is_some());
+
+        let again = beside(&raw);
+        assert!(!adopt_beside(&again, &mut sidecar, || None, |_| None).moved());
+        assert!(again.own.unwrap().packet.get().is_none(), "not parsed");
     }
 
     #[test]
@@ -4780,7 +5488,7 @@ mod tests {
         std::fs::write(short_path(&orf), fresh(&full(), None)).unwrap();
         assert_eq!(paths_of(&orf), [short_path(&orf)]);
         assert!(paths_of(&ori).is_empty());
-        assert_eq!(beside(&ori).own, None);
+        assert!(beside(&ori).own.is_none());
         std::fs::write(long_path(&ori), fresh(&Meta::default(), None)).unwrap();
         assert_eq!(paths_of(&ori), [long_path(&ori)]);
         // The ORF gone: the short name is nobody's.
@@ -5722,14 +6430,321 @@ mod tests {
     fn only_the_four_names_ask_for_a_parse() {
         let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/" xmlns:Iptc4xmpExt="http://iptc.org/std/Iptc4xmpExt/2008-02-29/"><Iptc4xmpCore:CreatorContactInfo Iptc4xmpCore:CiAdrCity="Bergen"/><Iptc4xmpExt:LocationCreated>Oslo</Iptc4xmpExt:LocationCreated></rdf:Description></rdf:RDF></x:xmpmeta>"#;
         let mut sidecar = greycard_edit::Sidecar::default();
-        assert!(!place_caught_up(xml.as_bytes(), &mut sidecar));
+        assert!(!place_caught_up(&Own::of(xml.as_bytes()), &mut sidecar));
         assert!(sidecar.meta.is_empty());
         let named = xml.replace(
             r#"<rdf:Description rdf:about="""#,
             r#"<rdf:Description rdf:about="" xmlns:photoshop="http://ns.adobe.com/photoshop/1.0/" photoshop:City="Bergen""#,
         );
-        assert!(place_caught_up(named.as_bytes(), &mut sidecar));
+        assert!(place_caught_up(&Own::of(named.as_bytes()), &mut sidecar));
         assert_eq!(sidecar.meta.city, "Bergen");
+    }
+
+    fn credited() -> Meta {
+        Meta {
+            rating: 2,
+            credit: Credit {
+                creator: vec!["Zoë <Z>".into(), "Jo & Co".into()],
+                copyright: "© 2026 Zoë & Jo".into(),
+                status: CopyrightStatus::Copyrighted,
+                usage_terms: "Editorial use only.\nNo resale.".into(),
+                rights_url: "https://example.com/t?a=1&b=2".into(),
+                email: "zoe@example.com".into(),
+                website: "https://example.com".into(),
+                phone: "+47 55 00 00 00".into(),
+                address: "Quay & Co\nBryggen 1".into(),
+                contact_city: "Bergen".into(),
+                contact_region: "Vestland".into(),
+                contact_postcode: "5003".into(),
+                contact_country: "Norway".into(),
+                data_mining: "http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED".into(),
+            },
+            ..Meta::default()
+        }
+    }
+
+    /// The credit goes where IPTC and Lightroom have it and reads back
+    /// whole; written over itself nothing moves; a part taken off is
+    /// taken out of the file, and all of it leaves nothing behind.
+    #[test]
+    fn the_credit_round_trips_where_other_tools_look_for_it() {
+        let mut meta = credited();
+        let xml = fresh(&meta, None);
+        for want in [
+            "<dc:creator>",
+            "<rdf:Seq>",
+            "<rdf:li>Jo &amp; Co</rdf:li>",
+            "<rdf:li xml:lang=\"x-default\">© 2026 Zoë &amp; Jo</rdf:li>",
+            "<xmpRights:Marked>True</xmpRights:Marked>",
+            "<xmpRights:UsageTerms>",
+            "<xmpRights:WebStatement>https://example.com/t?a=1&amp;b=2</xmpRights:WebStatement>",
+            "<Iptc4xmpCore:CreatorContactInfo rdf:parseType=\"Resource\">",
+            "<Iptc4xmpCore:CiEmailWork>zoe@example.com</Iptc4xmpCore:CiEmailWork>",
+            "<Iptc4xmpCore:CiUrlWork>https://example.com</Iptc4xmpCore:CiUrlWork>",
+            "<Iptc4xmpCore:CiTelWork>+47 55 00 00 00</Iptc4xmpCore:CiTelWork>",
+            "<Iptc4xmpCore:CiAdrExtadr>Quay &amp; Co\nBryggen 1</Iptc4xmpCore:CiAdrExtadr>",
+            "<Iptc4xmpCore:CiAdrCity>Bergen</Iptc4xmpCore:CiAdrCity>",
+            "<Iptc4xmpCore:CiAdrRegion>Vestland</Iptc4xmpCore:CiAdrRegion>",
+            "<Iptc4xmpCore:CiAdrPcode>5003</Iptc4xmpCore:CiAdrPcode>",
+            "<Iptc4xmpCore:CiAdrCtry>Norway</Iptc4xmpCore:CiAdrCtry>",
+            "<plus:DataMining>http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED</plus:DataMining>",
+        ] {
+            assert!(xml.contains(want), "{want} in\n{xml}");
+        }
+        assert_eq!(meta_of(&xml), meta, "{xml}");
+        assert_eq!(write(&xml, &meta, None).unwrap(), xml, "unchanged");
+        meta.credit.copyright.clear();
+        meta.credit.status = CopyrightStatus::PublicDomain;
+        meta.credit.email = "jo@example.com".into();
+        let written = write(&xml, &meta, None).unwrap();
+        assert!(!written.contains("dc:rights"), "{written}");
+        assert!(written.contains(">False<"), "{written}");
+        assert_eq!(meta_of(&written), meta, "{written}");
+        meta.credit = Credit::default();
+        let written = write(&written, &meta, None).unwrap();
+        for gone in [
+            "creator",
+            "xmpRights:M",
+            "UsageTerms>",
+            "WebS",
+            "Contact",
+            "DataMining",
+        ] {
+            assert!(!written.contains(gone), "{gone} in\n{written}");
+        }
+        assert_eq!(meta_of(&written), meta);
+    }
+
+    /// Lightroom's credit, its contact in attributes with a city and a
+    /// phone beside the e-mail, and a field that is none of ours.
+    const THEIR_CREDIT: &str = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about=""
+    xmlns:xmp="http://ns.adobe.com/xap/1.0/"
+    xmlns:dc="http://purl.org/dc/elements/1.1/"
+    xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/"
+    xmlns:Iptc4xmpCore="http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/"
+    xmp:Rating="2"
+    xmpRights:Marked="False">
+   <dc:creator>
+    <rdf:Seq>
+     <rdf:li>C. Someone</rdf:li>
+    </rdf:Seq>
+   </dc:creator>
+   <dc:rights>
+    <rdf:Alt>
+     <rdf:li xml:lang="sv-SE">Fri</rdf:li>
+     <rdf:li xml:lang="x-default">CC0</rdf:li>
+    </rdf:Alt>
+   </dc:rights>
+   <Iptc4xmpCore:CreatorContactInfo
+    Iptc4xmpCore:CiAdrCity="Porto"
+    Iptc4xmpCore:CiEmailWork="c@example.org">
+    <Iptc4xmpCore:CiTelWork>+351 1</Iptc4xmpCore:CiTelWork>
+    <Iptc4xmpCore:CiNote>Ring twice</Iptc4xmpCore:CiNote>
+   </Iptc4xmpCore:CreatorContactInfo>
+  </rdf:Description>
+ </rdf:RDF>
+</x:xmpmeta>
+"#;
+
+    /// Another tool's credit is read; a star pressed on the frame moves
+    /// that one character; and an e-mail changed, or taken off, leaves
+    /// the contact's other fields in the file.
+    #[test]
+    fn another_tools_credit_is_read_and_its_contact_kept() {
+        let mut meta = meta_of(THEIR_CREDIT);
+        assert_eq!(meta.credit.creator, ["C. Someone"]);
+        assert_eq!(meta.credit.copyright, "CC0");
+        assert_eq!(meta.credit.status, CopyrightStatus::PublicDomain);
+        assert_eq!(meta.credit.email, "c@example.org");
+        assert_eq!(meta.credit.website, "");
+        assert_eq!(meta.credit.phone, "+351 1");
+        assert_eq!(meta.credit.contact_city, "Porto");
+        assert_eq!(meta.city, "", "not where it was taken");
+        meta.set_rating(4);
+        assert_eq!(
+            write(THEIR_CREDIT, &meta, None).unwrap(),
+            THEIR_CREDIT.replace(r#"Rating="2""#, r#"Rating="4""#)
+        );
+        for email in ["d@example.org", ""] {
+            meta.credit.email = email.into();
+            let out = write(THEIR_CREDIT, &meta, None).unwrap();
+            for kept in [">Porto<", ">+351 1<", ">Ring twice<"] {
+                assert!(out.contains(kept), "{kept} in\n{out}");
+            }
+            assert!(!out.contains("c@example.org"), "{out}");
+            assert_eq!(out.matches("CreatorContactInfo").count(), 2, "{out}");
+            assert_eq!(meta_of(&out), meta, "{out}");
+        }
+    }
+
+    /// An XMP an older build took, which read no credit: it reaches the
+    /// frame once, and the next write keeps it in the file. One set here
+    /// and cleared is not put back, and a write under the old mark that
+    /// never read it leaves it where it is.
+    #[test]
+    fn a_credit_under_an_old_mark_still_reaches_the_frame() {
+        let dir = tempdir("credit-mark");
+        let frame = dir.join("IMG_0400.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        std::fs::write(short_path(&frame), THEIR_CREDIT).unwrap();
+        let old = Adopted {
+            credit: false,
+            ..Adopted::of(&short_path(&frame), THEIR_CREDIT.as_bytes())
+        };
+        let taken = |set: bool| {
+            let mut sidecar = greycard_edit::Sidecar {
+                xmp: Some(old.clone()),
+                ..greycard_edit::Sidecar::default()
+            };
+            sidecar.meta.set_rating(2);
+            if set {
+                sidecar.meta_at.credit = greycard_edit::meta::Set {
+                    at: 5,
+                    rev: "aa".into(),
+                    was: String::new(),
+                };
+            }
+            sidecar
+        };
+        let mut cleared = taken(true);
+        assert!(!adopt(&frame, &mut cleared, || None).moved());
+        assert!(cleared.meta.credit.is_empty(), "cleared here, not put back");
+
+        let mut sidecar = taken(false);
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.credit.copyright, "CC0");
+        assert!(!adopt(&frame, &mut sidecar, || None).moved(), "once");
+        assert!(sidecar.xmp.as_ref().is_some_and(|m| m.credit), "ours now");
+
+        let unread = taken(false);
+        let rated = Meta {
+            rating: 5,
+            ..unread.meta
+        };
+        save_dated(&frame, &rated, None, || None, Some(&old)).unwrap();
+        let text = std::fs::read_to_string(short_path(&frame)).unwrap();
+        assert_eq!(
+            text,
+            THEIR_CREDIT.replace(r#"Rating="2""#, r#"Rating="5""#),
+            "unread, so left"
+        );
+    }
+
+    /// The data mining is read from an attribute, an element, and RDF's
+    /// resource, and a star pressed leaves what it says.
+    #[test]
+    fn the_data_mining_is_read_however_it_is_written() {
+        const URL: &str = "http://ns.useplus.org/ldf/vocab/DMI-PROHIBITED";
+        let packet = |attribute: &str, element: &str| {
+            format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:p="http://ns.useplus.org/ldf/xmp/1.0/"{attribute}>{element}</rdf:Description></rdf:RDF></x:xmpmeta>"#
+            )
+        };
+        for xml in [
+            packet(&format!(r#" p:DataMining="{URL}""#), ""),
+            packet("", &format!("<p:DataMining>{URL}</p:DataMining>")),
+            packet("", &format!(r#"<p:DataMining rdf:resource="{URL}"/>"#)),
+        ] {
+            let mut meta = meta_of(&xml);
+            assert_eq!(meta.credit.data_mining, URL, "{xml}");
+            meta.set_rating(4);
+            let out = write(&xml, &meta, None).unwrap();
+            assert_eq!(meta_of(&out), meta, "{out}");
+            assert_eq!(out.matches(URL).count(), 1, "{out}");
+        }
+        // A form not read is not ours to take out.
+        let odd = format!("<p:DataMining> <rdf:Description rdf:value=\"{URL}\"/></p:DataMining>");
+        let xml = packet("", &odd);
+        let mut meta = meta_of(&xml);
+        assert_eq!(meta.credit.data_mining, "");
+        meta.set_rating(4);
+        assert!(write(&xml, &meta, None).unwrap().contains(&odd));
+    }
+
+    /// An XMP taken by a build that read the credit but not the creator's
+    /// phone and address nor the data mining: they reach the frame once,
+    /// beside an e-mail changed since, and a write under the old mark
+    /// leaves them in the file.
+    #[test]
+    fn a_contact_under_an_old_mark_still_reaches_the_frame() {
+        let theirs = THEIR_CREDIT.replace(
+            r#"xmp:Rating="2""#,
+            r#"xmp:Rating="2" xmlns:plus="http://ns.useplus.org/ldf/xmp/1.0/" plus:DataMining="DMI""#,
+        );
+        let dir = tempdir("contact-mark");
+        let frame = dir.join("IMG_0401.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        std::fs::write(short_path(&frame), &theirs).unwrap();
+        let old = Adopted {
+            contact: false,
+            ..Adopted::of(&short_path(&frame), theirs.as_bytes())
+        };
+        // What that build took, and an e-mail typed over the file's.
+        let whole = meta_of(&theirs);
+        let mut meta = whole.clone();
+        meta.credit.phone.clear();
+        meta.credit.contact_city.clear();
+        meta.credit.data_mining.clear();
+        meta.credit.email = "typed@example.org".into();
+
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(old.clone()),
+            meta: meta.clone(),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta_at.credit.at = 5;
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        let credit = &sidecar.meta.credit;
+        assert_eq!(credit.phone, "+351 1");
+        assert_eq!(credit.contact_city, "Porto");
+        assert_eq!(credit.data_mining, "DMI");
+        assert_eq!(credit.email, "typed@example.org", "ours stands");
+        assert!(sidecar.xmp.as_ref().is_some_and(|m| m.contact), "ours now");
+        assert!(!adopt(&frame, &mut sidecar, || None).moved(), "once");
+
+        // Under a mark from before any of the credit was read, too, on a
+        // frame that has one.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                credit: false,
+                ..old.clone()
+            }),
+            meta: meta.clone(),
+            ..greycard_edit::Sidecar::default()
+        };
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.credit.phone, "+351 1");
+
+        // But not on one whose whole credit was cleared here.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(Adopted {
+                credit: false,
+                ..old.clone()
+            }),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta_at.credit.at = 5;
+        adopt(&frame, &mut sidecar, || None);
+        assert!(sidecar.meta.credit.is_empty(), "cleared here");
+
+        // One read and then cleared never had these to clear.
+        let mut sidecar = greycard_edit::Sidecar {
+            xmp: Some(old.clone()),
+            ..greycard_edit::Sidecar::default()
+        };
+        sidecar.meta_at.credit.at = 5;
+        assert!(adopt(&frame, &mut sidecar, || None).moved());
+        assert_eq!(sidecar.meta.credit.data_mining, "DMI");
+        assert_eq!(sidecar.meta.credit.email, "", "cleared here");
+
+        save_dated(&frame, &meta, None, || None, Some(&old)).unwrap();
+        let text = std::fs::read_to_string(short_path(&frame)).unwrap();
+        let mut want = whole;
+        want.credit.email = "typed@example.org".into();
+        assert_eq!(meta_of(&text), want, "unread, so left:\n{text}");
+        assert!(text.contains(">Ring twice<"), "{text}");
     }
 
     /// GeoSetter's sidecar of a raw: the position as attributes, beside
@@ -7795,6 +8810,113 @@ mod tests {
             (said.title.as_str(), said.label),
             ("Z\u{fc}rich", Label::Red)
         );
+    }
+
+    /// `text` as another program would write it: UTF-16 with a mark, and
+    /// Latin-1 that says so and that does not.
+    fn in_other_encodings(text: &str) -> [Vec<u8>; 3] {
+        let latin =
+            |text: &str| -> Vec<u8> { text.chars().map(|c| u8::try_from(c).unwrap()).collect() };
+        let body = &text[text.find("<x:xmpmeta").unwrap()..];
+        let body = &body[..body.rfind("</x:xmpmeta>").unwrap() + "</x:xmpmeta>".len()];
+        let said = format!("<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?>\n{body}");
+        let wide = format!("\u{feff}{body}");
+        [
+            wide.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            latin(&said),
+            latin(body),
+        ]
+    }
+
+    /// The words of an XMP in another encoding are taken with their
+    /// letters, by the frame and by what is inside a file, and the file is
+    /// left as it is.
+    #[test]
+    fn an_xmp_in_another_encoding_keeps_its_letters() {
+        let mut meta = with_keywords(&["Åre", "Malmö"]);
+        meta.rating = 4;
+        meta.set_title("Blåbär i Småland");
+        meta.set_caption("Älg på väg");
+        meta.set_text(Text::City, "Jönköping");
+        for (i, bytes) in in_other_encodings(&fresh(&meta, None))
+            .into_iter()
+            .enumerate()
+        {
+            let dir = greycard_core::testing::Scratch::new(&format!("xmp-encoding-{i}"));
+            let raw = dir.join("IMG.CR3");
+            std::fs::write(&raw, b"not a raw").unwrap();
+            let path = long_path(&raw);
+            std::fs::write(&path, &bytes).unwrap();
+            let mut s = greycard_edit::Sidecar::default();
+            assert!(adopt(&raw, &mut s, || None).moved(), "{i}");
+            assert_eq!(s.meta, meta, "{i}");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+
+            let inside = inside(&greycard_core::decode::CameraRating {
+                packet: Some(bytes),
+                tag: None,
+            });
+            assert_eq!(inside.stars, Some(4), "{i}");
+            assert_eq!(inside.words.title, meta.title, "{i}");
+            assert_eq!(inside.words.keywords, meta.keywords, "{i}");
+        }
+    }
+
+    /// Letters an earlier build lost come back at the next look, and a
+    /// word changed here since stands.
+    #[test]
+    fn letters_an_earlier_build_lost_come_back() {
+        let mut meta = with_keywords(&["Åre"]);
+        meta.set_title("Blåbär");
+        meta.set_caption("Älg");
+        let [_, latin, _] = in_other_encodings(&fresh(&meta, None));
+        let dir = greycard_core::testing::Scratch::new("xmp-encoding-lost");
+        let raw = dir.join("IMG.CR3");
+        std::fs::write(&raw, b"not a raw").unwrap();
+        let path = long_path(&raw);
+        std::fs::write(&path, &latin).unwrap();
+        let mut s = greycard_edit::Sidecar {
+            meta: read(&String::from_utf8_lossy(&latin)).unwrap().meta,
+            xmp: Some(Adopted::of(&path, &latin)),
+            ..Default::default()
+        };
+        assert_eq!(s.meta.title, "Bl\u{fffd}b\u{fffd}r");
+        s.meta.set_caption("Mine \u{fffd}");
+        assert!(adopt(&raw, &mut s, || None).moved());
+        assert_eq!(s.meta.title, "Blåbär");
+        assert_eq!(s.meta.keywords, ["Åre"]);
+        assert_eq!(s.meta.caption, "Mine \u{fffd}");
+        assert!(!adopt(&raw, &mut s, || None).moved(), "once");
+    }
+
+    /// The credit of an XMP in another encoding that a build with no
+    /// credit took comes in with its letters.
+    #[test]
+    fn a_credit_under_an_old_mark_keeps_its_letters() {
+        let mut meta = Meta::default();
+        meta.credit.set_creator(vec!["Åsa Nykänen".into()]);
+        meta.credit.copyright = "© Åsa Nykänen".into();
+        meta.credit.usage_terms = "Får ej användas".into();
+        for (i, bytes) in in_other_encodings(&fresh(&meta, None))
+            .into_iter()
+            .enumerate()
+        {
+            let dir = greycard_core::testing::Scratch::new(&format!("xmp-encoding-credit-{i}"));
+            let raw = dir.join("IMG.CR3");
+            std::fs::write(&raw, b"not a raw").unwrap();
+            let path = long_path(&raw);
+            std::fs::write(&path, &bytes).unwrap();
+            let mut s = greycard_edit::Sidecar {
+                xmp: Some(Adopted {
+                    credit: false,
+                    ..Adopted::of(&path, &bytes)
+                }),
+                ..Default::default()
+            };
+            assert!(adopt(&raw, &mut s, || None).moved(), "{i}");
+            assert_eq!(s.meta.credit, meta.credit, "{i}");
+            assert!(!adopt(&raw, &mut s, || None).moved(), "{i}: once");
+        }
     }
 
     /// A raw and its JPEG with one `IMG.xmp` between them, a culling

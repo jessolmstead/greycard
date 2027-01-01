@@ -14,6 +14,8 @@ fn mark() -> crate::xmp::Adopted {
         hash: "m".into(),
         place: true,
         paths: true,
+        credit: true,
+        contact: true,
         unturned: None,
         said: None,
         stood: None,

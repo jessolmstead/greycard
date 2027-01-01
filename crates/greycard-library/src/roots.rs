@@ -121,6 +121,10 @@ enum Parsed {
     Not,
 }
 
+/// The largest roots file read: far past the thousands of paths a
+/// library could have.
+const MOST_FILE: u64 = 64 << 20;
+
 /// What adding a folder did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Added {
@@ -197,7 +201,7 @@ impl Roots {
     /// file that will not parse for no roots: `None` for one, which is
     /// left where it is.
     pub fn look(path: &Path) -> std::io::Result<Option<Roots>> {
-        let bytes = match std::fs::read(path) {
+        let bytes = match greycard_core::fs::read_regular(path, MOST_FILE) {
             Ok(b) => b,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Some(Roots::default()));
@@ -1207,10 +1211,15 @@ mod tests {
         roots.add(&b).unwrap();
         roots.save(&path).unwrap();
         assert_eq!(Roots::load(&path).unwrap(), roots);
+        // Written again on a full disk: the list that was there stays,
+        // and no temporary file does.
+        greycard_edit::fail_next_write(true);
+        assert!(Roots::default().save(&path).is_err());
+        assert_eq!(Roots::load(&path).unwrap(), roots);
         let parts: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
-            .filter(|e| e.file_name().to_string_lossy().ends_with(".part"))
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(parts.is_empty(), "{parts:?}");
         // The library's own file can go, and the roots stay.
@@ -2241,6 +2250,19 @@ mod tests {
         // The root out: the pairings from folders under it go.
         assert!(roots.remove(&local));
         assert!(roots.backups().is_empty());
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A pipe in the place of the roots file is refused at once and left
+    /// where it is.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_is_no_roots_file_is_refused() {
+        let dir = scratch("refused");
+        let (file, path) = (dir.join(FILE_NAME), dir.join(FILE_NAME));
+        let read = move || Roots::load(&path).is_err();
+        assert!(greycard_core::testing::read_of_a_pipe(&file, read));
+        assert!(file.symlink_metadata().is_ok());
         greycard_core::testing::remove_dir_retry(&dir);
     }
 }
