@@ -984,10 +984,10 @@ fn develop_learned_with_answer(
     }
 }
 
-/// The file's gain maps and warps on the network's answer, as core's
-/// develop runs them between its demosaic and its finish: the profile's
-/// vignetting stands down for a file with gain maps, so a develop that
-/// left them out would correct the shading nowhere.
+/// The file's shading opcodes and warps on the network's answer, as
+/// core's develop runs them between its demosaic and its finish: the
+/// profile's vignetting stands down for a file with shading opcodes, so
+/// a develop that left them out would correct the shading nowhere.
 fn warp_answer(
     frame: &RawFrame,
     prepared: &greycard_core::develop::Prepared,

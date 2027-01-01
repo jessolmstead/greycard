@@ -118,10 +118,11 @@ pub struct DevelopSettings {
     /// chosen, the file's own hue map and look table go on with it, the
     /// look table read at these stops where they are over zero.
     pub gain_table: Option<f32>,
-    /// Whether a DNG's own `GainMap` opcodes (`OpcodeList2` and
-    /// `OpcodeList3`), its correction of the lens's shading, are
-    /// applied. On by default; off leaves the vignetting as shot. The
-    /// file's other opcodes run either way.
+    /// Whether a DNG's own shading opcodes (`GainMap` in `OpcodeList2`
+    /// or `OpcodeList3`, and `FixVignetteRadial` in `OpcodeList3`), its
+    /// correction of the lens's shading, are applied. On by default;
+    /// off leaves the vignetting as shot. The file's other opcodes run
+    /// either way.
     pub file_shading: bool,
 }
 
@@ -700,12 +701,12 @@ impl Prepared {
         self.noise.map(|e| e.model.after_gains(self.gains))
     }
 
-    /// The limit the file's gain maps hold each camera channel to
+    /// The limit the file's shading opcodes hold each camera channel to
     /// ([`apply_dng_warps`]): the cut's level when the samples were
     /// cut, else each channel's own balanced clip, its gain, as
     /// [`demosaic`] holds them. Under the largest gain alone, a channel
-    /// that saturated below it would not be held, and a map's gain
-    /// under one would take it off its clip.
+    /// that saturated below it would not be held, and a gain under one
+    /// would take it off its clip.
     pub fn warp_limit(&self) -> [f32; 3] {
         if self.clipped {
             [self.ceiling * self.headroom; 3]
@@ -1346,13 +1347,14 @@ pub fn develop_with(
     finish(prepared, rgb, dual, denoise, settings)
 }
 
-/// The frame's `OpcodeList3` corrections (gain maps and warps) on its
-/// demosaiced camera RGB, binned by `bin`: the lens's shading and
-/// distortion as the file corrects them, in file order, on the camera's
-/// own geometry, before the move into the working space turns it.
-/// `limit` caps gain map outputs per camera channel so clipped samples
-/// stay clipped and neutral. Without `shading` the gain maps are left
-/// out ([`DevelopSettings::file_shading`]) and the warps run alone.
+/// The frame's `OpcodeList3` corrections (gain maps, radial vignettes,
+/// and warps) on its demosaiced camera RGB, binned by `bin`: the lens's
+/// shading and distortion as the file corrects them, in file order, on
+/// the camera's own geometry, before the move into the working space
+/// turns it. `limit` caps shading outputs per camera channel so clipped
+/// samples stay clipped and neutral. Without `shading` the gain maps
+/// and radial vignettes are left out ([`DevelopSettings::file_shading`])
+/// and the warps run alone.
 pub fn apply_dng_warps(
     frame: &RawFrame,
     rgb: &mut Vec<f32>,
@@ -2744,9 +2746,19 @@ pub(crate) mod tests {
             bits(&demosaic_of(&vignetted, &off)),
             bits(&demosaic_of(&plain, &on))
         );
+        assert_ne!(
+            bits(&demosaic_of(&vignetted, &on)),
+            bits(&demosaic_of(&plain, &on)),
+            "the radial vignette acts on demosaic when on"
+        );
         assert_eq!(
             bits(&reduced_of(&vignetted, &off)),
             bits(&reduced_of(&plain, &on))
+        );
+        assert_ne!(
+            bits(&reduced_of(&vignetted, &on)),
+            bits(&reduced_of(&plain, &on)),
+            "the radial vignette acts on reduced develop when on"
         );
     }
 

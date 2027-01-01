@@ -1,9 +1,9 @@
 //! A DNG's opcode list, read as each of the three lists and what it
 //! asks applied to a small buffer: the gain maps and the sample maps to
 //! one plane and three, the bad photosites to a mosaic and to a
-//! monochrome plane, the third list's gain maps and warps to RGB, binned
-//! and not, under a limit and under one that is no number. Never a
-//! panic, and samples that start between 0 and 1 stay finite, the
+//! monochrome plane, the third list's gain maps, radial vignettes, and
+//! warps to RGB, binned and not, under a limit and under one that is no
+//! number. Never a panic, and samples that start between 0 and 1 stay finite, the
 //! sample maps' within 0 and 1. The first four bytes place the buffer
 //! in the lists' image; the rest is the list.
 #![no_main]
@@ -12,7 +12,9 @@ use greycard_core::develop::bad_pixels::{mark_listed, repair};
 use greycard_core::develop::gain_map::{MapPlacement, apply_gain_maps};
 use greycard_core::develop::remap::apply_remap;
 use greycard_core::develop::warp::apply_post_ops;
-use greycard_core::opcodes::{MAX_POST_GAIN_MAPS, MAX_WARPS, MosaicOp, corrections};
+use greycard_core::opcodes::{
+    MAX_POST_GAIN_MAPS, MAX_VIGNETTES, MAX_WARPS, MosaicOp, corrections,
+};
 use greycard_core::raw::CfaPattern;
 use libfuzzer_sys::fuzz_target;
 
@@ -22,6 +24,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let read = corrections(Some(list), Some(list), Some(list));
     assert!(read.post_gain_maps().count() <= MAX_POST_GAIN_MAPS);
+    assert!(read.vignettes().count() <= MAX_VIGNETTES);
     assert!(read.warps().count() <= MAX_WARPS);
     let (width, height) = (7, 5);
     let at = MapPlacement {

@@ -831,8 +831,9 @@ pub struct DngTags {
     /// area's) and the second's gain maps, on the linear mosaic before
     /// the demosaic.
     pub mosaic: Vec<crate::opcodes::MosaicOp>,
-    /// `OpcodeList3`'s gain maps and rectilinear warps, in file order,
-    /// run on the demosaiced camera RGB of the active area.
+    /// `OpcodeList3`'s gain maps, radial vignettes, and rectilinear
+    /// warps, in file order, run on the demosaiced camera RGB of the
+    /// active area.
     pub post: Vec<crate::opcodes::PostOp>,
     /// The image `OpcodeList2`'s and `OpcodeList3`'s coordinates are
     /// measured in, in sensor samples: the DNG's `ActiveArea`, or the

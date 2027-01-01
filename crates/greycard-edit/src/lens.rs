@@ -225,10 +225,10 @@ impl Lens {
     /// The section as it applies over a file that corrects its own lens
     /// as `file` says: the file's lens's profile leaves the distortion,
     /// the lateral aberration when the file corrects each color, and
-    /// the vignetting when the file carries a shading map, to the file,
-    /// which is the authority on its own lens. A lens picked by hand
-    /// keeps all it asks for, and the corrections set by hand are kept
-    /// either way.
+    /// the vignetting when the file carries a shading opcode, to the
+    /// file, which is the authority on its own lens. A lens picked by
+    /// hand keeps all it asks for, and the corrections set by hand are
+    /// kept either way.
     pub fn over_file(&self, file: FileCorrects) -> Lens {
         let mut out = self.clone();
         if self.chosen.is_from_file() {

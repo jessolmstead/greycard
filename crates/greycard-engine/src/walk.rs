@@ -5881,6 +5881,84 @@ pub(crate) mod tests {
         }
     }
 
+    /// `FixVignetteRadial` is walked identically to `greycard_core::develop`
+    /// on Auto and stripped on Vignetting Off, both full and reduced.
+    #[test]
+    fn a_files_radial_vignette_is_walked_as_cores_develop_and_honors_vignetting_off() {
+        use greycard_core::opcodes::{PostOp, VignetteRadial, Warp, WarpPlane};
+        let (w, h) = (96, 64);
+        let mut frame = (*frame_of(w, h, [1.0, 1.0])).clone();
+        let mut lens = WarpPlane::identity();
+        (lens.radial[0], lens.radial[2]) = (0.97, 0.06);
+        let warp = PostOp::Warp(Warp {
+            planes: vec![lens],
+            center_x: 0.48,
+            center_y: 0.53,
+            reciprocal: false,
+        });
+        let vig = PostOp::VignetteRadial(VignetteRadial {
+            k: [1.5, -0.5, 0.3, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        });
+        frame.dng.post = vec![warp.clone()];
+        let unshaded = Arc::new(frame.clone());
+        frame.dng.post = vec![vig, warp];
+        let shaded = Arc::new(frame);
+
+        let mut auto = Edit::default();
+        auto.sharpen.enabled = false;
+        let mut off = auto.clone();
+        off.lens.vignetting = false;
+
+        let steps = stages::stages(
+            &auto,
+            &Purpose::Viewport,
+            &Input::Raw(shaded.clone()).facts(0),
+            None,
+        );
+        let Some(Stage::Prepare(prepare)) = steps.ops().next() else {
+            unreachable!("a raw's list starts at its prepare")
+        };
+        let ca = steps.ops().find_map(|s| match s {
+            Stage::Ca(o) => Some(*o),
+            _ => None,
+        });
+        let settings = DevelopSettings {
+            chromatic_aberration: ca,
+            ..prepare.settings.clone()
+        };
+        let want = core_develop::develop(&shaded, &settings).unwrap().image;
+        let got = walk_cpu(
+            &auto,
+            &Purpose::Viewport,
+            &Input::Raw(shaded.clone()),
+            0,
+            &mut Kept::new(),
+        );
+        assert!(
+            picture(&got).data == want.data,
+            "the walk matches core's develop bit-for-bit"
+        );
+
+        let shaded_in = Input::Raw(shaded);
+        let unshaded_in = Input::Raw(unshaded);
+        for purpose in [Purpose::Viewport, Purpose::Reduced] {
+            let mut kept = Kept::new();
+            let on_pic = walk_cpu(&auto, &purpose, &shaded_in, 0, &mut kept);
+            let off_pic = walk_cpu(&off, &purpose, &shaded_in, 0, &mut kept);
+            let plain_pic = walk_cpu(&off, &purpose, &unshaded_in, 0, &mut Kept::new());
+            assert!(
+                picture(&off_pic).data == picture(&plain_pic).data,
+                "{purpose:?}: Vignetting Off matches the file without FixVignetteRadial"
+            );
+            assert!(
+                picture(&on_pic).data != picture(&off_pic).data,
+                "{purpose:?}: FixVignetteRadial acts under Auto"
+            );
+        }
+    }
+
     /// The give-way is asked before each stage, and a walk told to
     /// stop says before which.
     #[test]

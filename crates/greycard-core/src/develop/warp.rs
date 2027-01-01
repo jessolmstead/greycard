@@ -144,11 +144,18 @@ pub fn apply_vignette_radial_rgb(
     limit: [f32; 3],
     vig: &VignetteRadial,
 ) {
-    if width == 0 || at.image_width == 0 || at.image_height == 0 || vig.is_identity() {
+    if width == 0
+        || at.image_width == 0
+        || at.image_height == 0
+        || vig.is_identity()
+        || !vig.center_x.is_finite()
+        || !vig.center_y.is_finite()
+    {
         return;
     }
     let bin = bin.max(1);
-    let half_bin = 0.5 * bin as f64;
+    let bin_f = bin as f64;
+    let half_bin = 0.5 * bin_f;
     let w_img = at.image_width as f64;
     let h_img = at.image_height as f64;
     let cx = vig.center_x * w_img;
@@ -158,7 +165,7 @@ pub fn apply_vignette_radial_rgb(
     let inv_m = 1.0 / far_x.hypot(far_y).max(f64::MIN_POSITIVE);
     let dx2: Vec<f64> = (0..width)
         .map(|x| {
-            let px = at.x as f64 + (x * bin) as f64 + half_bin;
+            let px = at.x as f64 + x as f64 * bin_f + half_bin;
             let dx = (px - cx) * inv_m;
             dx * dx
         })
@@ -173,17 +180,16 @@ pub fn apply_vignette_radial_rgb(
     rgb.par_chunks_mut(width * 3)
         .enumerate()
         .for_each(|(y, row)| {
-            let py = at.y as f64 + (y * bin) as f64 + half_bin;
+            let py = at.y as f64 + y as f64 * bin_f + half_bin;
             let dy = (py - cy) * inv_m;
             let dy2 = dy * dy;
             for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
                 let r2 = (dx2[x] + dy2).min(1.0);
                 let g = vig.gain(r2);
-                let gain = if g.is_finite() {
-                    let g32 = g.max(0.0) as f32;
-                    if g32.is_finite() { g32 } else { f32::MAX }
-                } else {
+                let gain = if g.is_nan() {
                     1.0
+                } else {
+                    g.clamp(0.0, f32::MAX as f64) as f32
                 };
                 for (s, &top) in px.iter_mut().zip(&tops) {
                     *s = if *s >= top {
@@ -749,8 +755,88 @@ mod tests {
 
         // `shaded(_, false)` leaves out VignetteRadial while keeping Warp.
         let lens = warp(vec![radial(&[(0, 0.9), (2, 0.1)])]);
-        let ops = vec![PostOp::VignetteRadial(vig), PostOp::Warp(lens.clone())];
+        let ops = vec![
+            PostOp::VignetteRadial(vig.clone()),
+            PostOp::Warp(lens.clone()),
+        ];
         assert_eq!(shaded(&ops, true).as_ref(), ops.as_slice());
-        assert_eq!(shaded(&ops, false).as_ref(), &[PostOp::Warp(lens)]);
+        assert_eq!(shaded(&ops, false).as_ref(), &[PostOp::Warp(lens.clone())]);
+
+        // Overflowing f64 polynomial stays continuous (saturates to limit / 0)
+        // and a non-finite center is a no-op.
+        let huge_pos = VignetteRadial {
+            k: [1e308, 1e308, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let mut sat = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut sat, w, area, 1, [2.0; 3], &huge_pos);
+        assert_eq!(sat[0], 2.0);
+        let huge_neg = VignetteRadial {
+            k: [-1e308, -1e308, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let mut zeroed = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut zeroed, w, area, 1, [2.0; 3], &huge_neg);
+        assert_eq!(zeroed[0], 0.0);
+        let bad_center = VignetteRadial {
+            k: [1.0, 0.0, 0.0, 0.0, 0.0],
+            center_x: f64::NAN,
+            center_y: 0.5,
+        };
+        let mut untouched = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut untouched, w, area, 1, [2.0; 3], &bad_center);
+        assert!(untouched.iter().all(|&v| v == 0.25));
+
+        // `apply_post_ops` preserves list order between VignetteRadial and Warp.
+        let mut vig_then_warp = vec![0.4f32; w * h * 3];
+        apply_post_ops(
+            &mut vig_then_warp,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[
+                PostOp::VignetteRadial(vig.clone()),
+                PostOp::Warp(lens.clone()),
+            ],
+        );
+        let mut warp_then_vig = vec![0.4f32; w * h * 3];
+        apply_post_ops(
+            &mut warp_then_vig,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::Warp(lens), PostOp::VignetteRadial(vig.clone())],
+        );
+        let max_diff = vig_then_warp
+            .iter()
+            .zip(&warp_then_vig)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff > 0.01, "expected order to matter: {max_diff}");
+
+        // Monochrome frames keep VignetteRadial through `post_ops_of` and stay neutral.
+        let mut mono = crate::develop::tests::flat_frame();
+        mono.layout = SensorLayout::Monochrome;
+        mono.dng.post = vec![PostOp::VignetteRadial(vig)];
+        let mono_ops = post_ops_of(&mono);
+        assert_eq!(mono_ops.len(), 1);
+        let mut mono_rgb = vec![0.25f32; 4 * 4 * 3];
+        apply_post_ops(
+            &mut mono_rgb,
+            4,
+            4,
+            area_of(&mono).unwrap(),
+            1,
+            [2.0; 3],
+            &mono_ops,
+        );
+        assert!(mono_rgb.iter().any(|&v| v > 0.3));
+        assert!(mono_rgb.chunks(3).all(|p| p[0] == p[1] && p[1] == p[2]));
     }
 }
