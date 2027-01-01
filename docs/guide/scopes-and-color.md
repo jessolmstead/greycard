@@ -57,6 +57,7 @@ value at the bottom left. The matching slider in LIGHT updates live,
 each drag records a single history step, and holding **Alt** (**Option**
 on a Mac) shows the clipping preview for that zone. Hold **Shift**
 while dragging to move the zone a tenth as far, like a slider.
+It works on the Favorites tab too when LIGHT is one of your favorites.
 Histogram dragging is inactive while LIGHT is off or a mask is selected.
 
 ### Pinned RGB readouts

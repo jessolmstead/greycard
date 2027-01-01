@@ -1966,3 +1966,21 @@ fn a_drag_on_the_histogram_moves_the_tone_it_starts_on() {
         assert_eq!(read(), before, "target {target}, LIGHT {light}");
     }
 }
+
+/// On Favorites the RGB histogram drags only while LIGHT is one of them.
+#[test]
+fn the_histogram_drags_on_favorites_only_with_light_there() {
+    let (app, _state) = open_with(Edit::default());
+    app.set_scope("RGB".into());
+    for (favorites, drags) in [(["light", "grain"], true), (["color", "grain"], false)] {
+        crate::panel::order::show_favorites(&app, &favorites.map(String::from));
+        app.set_panel_tab("Favorites".into());
+        crate::testing::settle(&app);
+        assert_eq!(app.get_shown_tab(), "Favorites");
+        let (at, size) = crate::testing::by_id(&app, "PanelHead::scope-box");
+        let (x, y) = (at.x + size.width * 0.5, at.y + size.height / 2.0);
+        let before = app.get_exposure();
+        crate::testing::drag(&app, &[(x, y), (x + 40.0, y)]);
+        assert_eq!(app.get_exposure() > before, drags, "{favorites:?}");
+    }
+}

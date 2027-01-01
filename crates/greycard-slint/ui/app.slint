@@ -7489,8 +7489,9 @@ export component App inherits Window {
                         blacks <=> root.blacks;
                         // RGB histogram dragging only applies to whole-frame LIGHT edits.
                         light-draggable: root.develop-view && root.selected >= 0
-                            && root.shown-tab == "Develop" && root.target == 0
-                            && root.light-enabled;
+                            && (root.shown-tab == "Develop"
+                                || (root.shown-tab == "Favorites" && root.is-favorite("light")))
+                            && root.target == 0 && root.light-enabled;
                         light-dragged => { root.view-changed(); }
                         can-undo: root.can-undo && !root.frozen;
                         can-redo: root.can-redo && !root.frozen;
