@@ -45,6 +45,7 @@ use greycard_edit::{Edit, Preset, WhiteBalance};
 use slint::{ComponentHandle, ModelRc};
 
 use crate::clipboard::Clipboard;
+use crate::panel::assets::preset_shown;
 use crate::panel::browser::{
     chosen_frames, file_name, migrate_frame, show_badges, show_thumb, thumb_turns,
 };
@@ -1556,6 +1557,21 @@ pub(crate) fn apply_preset_to(
     probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
 ) {
     let preset = &curve_settled(preset, profiles);
+    crate::panel::mask::offer_for_preset(st, app, preset);
+    let before = crate::panel::mask::learned_rows(&st.develop.edit);
+    lay_preset(st, app, worker, preset, frames, profiles, probe);
+    crate::panel::mask::laid(st, &before);
+}
+
+fn lay_preset(
+    st: &mut State,
+    app: &App,
+    worker: &Worker,
+    preset: &Preset,
+    frames: &[usize],
+    profiles: &[camera::Entry],
+    probe: impl Fn(&State, usize) -> Option<greycard_core::decode::Probe>,
+) {
     let Some(c) = st.current.filter(|c| frames.contains(c)) else {
         // The pressed-on frames, none of them on screen: as a sync's
         // targets, every one.
@@ -1648,7 +1664,7 @@ pub(crate) fn apply_preset_to(
             if applied == edit {
                 let said = tr!(
                     "{} is on already{left_off_tail}",
-                    preset.name,
+                    preset_shown(&preset.name),
                     left_off_tail = left_off_tail
                 );
                 let tail = !left_off_tail.is_empty();
@@ -1670,7 +1686,7 @@ pub(crate) fn apply_preset_to(
             leave_cull(st, app, worker, None);
             let said = tr!(
                 "{} applied{left_off_tail}",
-                preset.name,
+                preset_shown(&preset.name),
                 left_off_tail = left_off_tail
             );
             let tail = !left_off_tail.is_empty();
@@ -1684,7 +1700,7 @@ pub(crate) fn apply_preset_to(
         if applied == edit {
             let said = tr!(
                 "{} is on already{left_off_tail}",
-                preset.name,
+                preset_shown(&preset.name),
                 left_off_tail = left_off_tail
             );
             let tail = !left_off_tail.is_empty();
@@ -1701,7 +1717,7 @@ pub(crate) fn apply_preset_to(
         }
         let said = tr!(
             "{} applied{left_off_tail}",
-            preset.name,
+            preset_shown(&preset.name),
             left_off_tail = left_off_tail
         );
         // With the left-off tail it is a warning, and stays.
@@ -1902,6 +1918,7 @@ pub(crate) fn preset_onto_words(
     total: usize,
     synced: &Synced,
 ) -> String {
+    let name = preset_shown(name);
     let mut said = if moved == 0 {
         tr!("{name} is on already", name = name)
     } else {

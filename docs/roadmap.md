@@ -100,12 +100,15 @@ What we mean to build, in no order within a theme.
 - [ ] A switch on the Camera section for a DCP's look table, so an
       old edit can take it without choosing another profile and back;
       new words (§639)
-- [ ] A DNG's own embedded hue map and look table on the embedded
-      route, which reads the matrices, the tone curve, and the GainMap
-      in OpcodeList3 (§639, §962); a Pixel 9's own render stays 9 to
-      13 ΔE00 from its preview without it (§808). An Oppo's linear
-      DNG, likely a gain table with no tone curve as a Galaxy's is
-      (§839), wants checking on a file (issue 222)
+- [ ] An Oppo's linear DNG, likely a gain table with no tone curve as
+      a Galaxy's is (§839), wants checking on a file (issue 222); a
+      DNG's own hue map and look table now go on with its own render
+      (§1163), and three Pixel 9 frames did not come closer to their
+      previews with the look table on: 9 to 13 ΔE00 before (§808),
+      0.2 to 0.6 more after, greens righter, skies and yellows richer
+      than the preview; about half of the distance is misregistration,
+      not color; whether the phone makes its preview with that table
+      is not known (measured 2026-12-31)
 - [ ] A toned monochrome look (sepia, a split tone) passing a
       saturated color's part outside sRGB with its color, as a grey
       look did: told by its output varying little at one luminance;
@@ -154,13 +157,6 @@ What we mean to build, in no order within a theme.
       a 2x2-binned mosaic and bringing it back removed over 90% in a
       trial; the other way is weights trained on correlated noise.
       The profiled denoise copes better meanwhile (issue 278)
-- [ ] The profiled denoise on a picture (a JPEG, a TIFF): it works on
-      RGB where the learned tier wants a mosaic, so a picture could
-      have it, luma and chroma both; the section says "raw only"
-      today (§602, 2026-11-07; wanted 2026-11-14; issue 446). A
-      picture carries
-      no noise model, so one is measured from its own flat areas,
-      after the camera's tone curve and its own smoothing
 - [ ] Learned highlight reconstruction (§719): a small model trained
       on unclipped frames clipped by the benchmark (§677), 0.063 there
       against opposed's 0.093 with no channel left. Built, and hidden
@@ -338,7 +334,7 @@ What we mean to build, in no order within a theme.
       the film's black, since the paper's limits are the film's property;
       Curves stay on the print. The cost is that every one of the six then
       waits on the film's print, so it comes with whatever makes that
-      print quicker. After PR 1011, which is its first part.
+      print quicker. PR 1011, its first part, is in (§1170).
 - [ ] Grain rebuilt to be the best there is (the owner, 2026-11-29,
       who saw light and dark dots, not crystals, at a high Amount and
       Size). Measured against flat-field scans of four stocks: ours
@@ -631,8 +627,6 @@ What we mean to build, in no order within a theme.
       timing. One tester's: on a Zen 3's graphics a LaMa fill takes
       5.0 s on WebGPU after 5.6 s to open the model, against 1.0 to
       1.5 s and 0.4 s on its eight cores (pixls 61420, 2026-12-07)
-- [ ] On Windows the models' memory guard reads Vulkan's budget while
-      the models run on D3D12 (§431); read DXGI's (issue 195)
 - [ ] After a fill about 2.5 GB more stays on the card and 0.5 GB in
       RAM at 102 MP, likely the retouched picture as a second
       full-size copy with its upload; hold one where possible
