@@ -279,8 +279,8 @@ pub(crate) fn show_shape(st: &State, app: &App, edit: &Edit) {
             (angle, rx, ry) = ellipse_of((ax, ay), (bx, by));
         }
         Shape::Brush { .. }
-        | Shape::Subject {}
-        | Shape::Background {}
+        | Shape::Subject { .. }
+        | Shape::Background { .. }
         | Shape::Sky { .. }
         | Shape::Landscape { .. }
         | Shape::Object { .. }
@@ -344,8 +344,8 @@ fn has_size(shape: &Shape) -> bool {
         Shape::Linear { from, to, .. } => (to[0] - from[0]).hypot(to[1] - from[1]) > MIN_RADIUS,
         Shape::Radial { radius, .. } => radius[0] > MIN_RADIUS || radius[1] > MIN_RADIUS,
         Shape::Brush { .. }
-        | Shape::Subject {}
-        | Shape::Background {}
+        | Shape::Subject { .. }
+        | Shape::Background { .. }
         | Shape::Sky { .. }
         | Shape::Landscape { .. }
         | Shape::Object { .. }
@@ -601,6 +601,12 @@ pub(crate) fn show_component(mask: &Mask, app: &App) {
                 Shape::Linear { curvature, .. } => curvature,
                 _ => 0.0,
             });
+            app.set_mask_fine(matches!(
+                c.shape,
+                Shape::Object { fine: true, .. }
+                    | Shape::Subject { fine: true }
+                    | Shape::Background { fine: true }
+            ));
             show_range(&c.shape, app);
             app.set_component_kind(c.shape.name().into());
             app.global::<crate::MasksState>()
@@ -773,7 +779,7 @@ fn kind_of(shape: &Shape) -> &'static str {
 /// Sky's SAM beside its own where the store has the Sky model.
 fn offered_for(shape: &Shape) -> &'static [&'static greycard_ai::Model] {
     match shape {
-        Shape::Subject {} | Shape::Background {} => {
+        Shape::Subject { .. } | Shape::Background { .. } => {
             &[&greycard_ai::SUBJECT_WEBGPU, &greycard_ai::SUBJECT]
         }
         Shape::Sky { .. } => &[&greycard_ai::SKY, &greycard_ai::SAM],
@@ -797,6 +803,77 @@ pub(crate) fn take_fresh_for(st: &mut State, model: &greycard_ai::Model) -> Opti
         .and_then(|a| a.mask.components.get(fresh.component))
         .is_some_and(|c| offered_for(&c.shape).iter().any(|m| m.id == model.id));
     ours.then(|| st.develop.fresh_learned.take()).flatten()
+}
+
+/// The settings file's two on fine edges, on the state: read at launch.
+pub(crate) fn take_settings(st: &mut State, kept: &crate::settings::Settings) {
+    st.develop.object_fine = kept.object_fine;
+    st.develop.subject_fine = kept.subject_fine;
+}
+
+/// The chosen Object, Subject, or Background given fine edges or its
+/// plainer ones, from the switch in its card, and the next of its kind
+/// with it, this session and the next. The Subject model an Object's are
+/// from not in the store is offered once the mask is asked for, even where
+/// it was declined earlier this session: the press asks for it.
+pub(crate) fn pick_fine(st: &mut State, app: &App, fine: bool) {
+    app.set_mask_fine(fine);
+    let edit = read_edit(app, &st.develop.edit, st.develop.target);
+    st.develop.edit = edit;
+    if app.get_component_kind() != "Object" {
+        st.develop.subject_fine = fine;
+        crate::panel::crop::keep_in_file(st, |s| s.subject_fine = fine);
+        return;
+    }
+    st.develop.object_fine = fine;
+    crate::panel::crop::keep_in_file(st, |s| s.object_fine = fine);
+    if fine {
+        st.sheets.edge_declined = false;
+        if let Some(index) = st.develop.target {
+            edge_by_hand(st, app, index, app.get_component().max(0) as usize);
+        }
+    }
+}
+
+/// The Object `which` of mask `index` was just clicked, boxed, or given
+/// fine edges: the Subject model they are from is offered, at once where
+/// the mask is asked for or made already, else as it is asked for
+/// ([`ask_for`]). Not for one with nothing to be found by yet.
+fn edge_by_hand(st: &mut State, app: &App, index: usize, which: usize) {
+    let Some((key, shape)) = st.develop.edit.adjustments.get(index).and_then(|a| {
+        let c = a.mask.components.get(which)?;
+        Some(((a.id, which), c.shape.clone()))
+    }) else {
+        return;
+    };
+    if !crate::ai::takes_subject_edge(&shape) || !prompted(&shape) {
+        return;
+    }
+    st.sheets.edge_offer_due = true;
+    let d = &st.develop;
+    if d.asked.get(&key) == Some(&shape) || d.learned.get(&key).is_some_and(|(s, _)| *s == shape) {
+        offer_edge_due(st, app, &shape);
+    }
+}
+
+/// The Subject model offered for the finer edge of `shape`, where one is
+/// due (`edge_offer_due`): once, and not while the sheet is taken.
+fn offer_edge_due(st: &mut State, app: &App, shape: &Shape) {
+    let due = std::mem::take(&mut st.sheets.edge_offer_due);
+    let sheet_free = st.sheets.fetch.is_none() && !st.sheets.fetching;
+    let store = st.develop.store.as_ref();
+    let subject = edge_offer(
+        shape,
+        |m: &greycard_ai::Model| store.is_some_and(|s| s.have(m)),
+        crate::ai::providers(),
+        &st.sheets.declined,
+        &st.sheets.fetch_failed,
+        due && !st.sheets.edge_declined && sheet_free,
+        |_: &greycard_ai::Model| store.is_some_and(crate::ai::subject_original_failed_on_webgpu),
+    );
+    if let Some(subject) = subject {
+        crate::panel::assets::offer_edge(st, app, subject);
+    }
 }
 
 /// Whether a shape of `kind` has no model in the store to run on. Not
@@ -928,6 +1005,8 @@ pub(crate) fn drop_fresh(
         crate::panel::deliver::drop_hint(app, st);
     }
     shape_removed(st, fresh.id, fresh.component);
+    // Nor is there an edge left to offer the Subject model for.
+    st.sheets.edge_offer_due = false;
     app.set_component(fresh.component.saturating_sub(1) as i32);
     show_edit(st, &st.develop.edit, app, st.develop.target);
     true
@@ -988,9 +1067,97 @@ pub(crate) struct MaskDrag {
     held: bool,
 }
 
+/// Whether the mask made for `was` stays drawn while the one for `now`, in
+/// its place, is made: the same Object with a click or a box more or less,
+/// and any shape with its fine edges switched. An Object is the same one
+/// while its first click is, or its first box.
+fn stays_up(was: &Shape, now: &Shape) -> bool {
+    fn same<T: PartialEq>(a: &[T], b: &[T]) -> bool {
+        a.first().is_some_and(|a| b.first() == Some(a))
+    }
+    match (was, now) {
+        (
+            Shape::Object {
+                picks: p, boxes: b, ..
+            },
+            Shape::Object {
+                picks: q, boxes: c, ..
+            },
+        ) => same(p, q) || same(b, c),
+        (Shape::Subject { .. }, Shape::Subject { .. })
+        | (Shape::Background { .. }, Shape::Background { .. }) => true,
+        _ => false,
+    }
+}
+
+/// Whether a mask is drawn at `key` while the one for `shape` is made: the
+/// one last made there, or made so far ([`stays_up`]).
+fn last_is_up(st: &State, key: Key, shape: &Shape) -> bool {
+    let up = |(was, _): &(Shape, _)| was != shape && stays_up(was, shape);
+    let d = &st.develop;
+    d.learned.get(&key).is_some_and(up) || d.so_far.get(&key).is_some_and(up)
+}
+
+/// The shape at `key` of `edit`.
+fn shape_in(edit: &Edit, key: Key) -> Option<&Shape> {
+    let of = edit.adjustments.iter().find(|a| a.id == key.0)?;
+    of.mask.components.get(key.1).map(|c| &c.shape)
+}
+
+/// What the shape at `key` of the open edit is by now, where a mask made for
+/// what it was, `shape`, is drawn until its own is made ([`stays_up`]).
+fn stands_in(st: &State, key: Key, shape: &Shape) -> Option<Shape> {
+    let now = shape_in(&st.develop.edit, key)?;
+    let made = st.develop.learned.get(&key).is_some_and(|(s, _)| s == now);
+    (!made && prompted(now) && stays_up(shape, now)).then(|| now.clone())
+}
+
+/// A mask landed for a shape clicked on since: drawn until the one for the
+/// shape as it is now is made. Says whether it is.
+pub(crate) fn landed_late(st: &mut State, key: Key, shape: Shape, raster: Arc<Raster>) -> bool {
+    let Some(now) = stands_in(st, key, &shape) else {
+        return false;
+    };
+    if !raster.data().iter().any(|&v| v > 0) {
+        return false;
+    }
+    let d = &mut st.develop;
+    // What is there of the shape as it is now is ahead of it.
+    if d.so_far.get(&key).is_some_and(|(s, _)| *s != now) {
+        d.so_far.remove(&key);
+    }
+    d.learned.insert(key, (shape, raster));
+    true
+}
+
+/// A mask as far as it is made: shown while the finer edge is drawn, as the
+/// ask is still out, and its own answer says the find. One with only some of
+/// the clicks in it (not `whole`) is not, over the mask before the last of
+/// them; and one of a shape clicked on since is, where nothing else is up.
+/// Says whether it is.
+pub(crate) fn landed_so_far(
+    st: &mut State,
+    key: Key,
+    shape: Shape,
+    raster: Arc<Raster>,
+    whole: bool,
+) -> bool {
+    let shown = if st.develop.asked.get(&key) == Some(&shape) && holds(st, key, &shape) {
+        whole || !last_is_up(st, key, &shape)
+    } else {
+        stands_in(st, key, &shape)
+            .is_some_and(|now| !st.develop.so_far.contains_key(&key) && !last_is_up(st, key, &now))
+    };
+    if shown {
+        st.develop.so_far.insert(key, (shape, raster));
+    }
+    shown
+}
+
 /// The adjustments baked for the viewport, their brushes' rasters
 /// from `rasters`, brought up to their strokes, their learned masks
-/// from `learned` where made for the shape as it is; a raster no
+/// from `learned` where made for the shape as it is, or for what it was
+/// until the new one is made ([`stays_up`]); a raster no
 /// shape has any more is dropped. Also the learned shapes still
 /// wanting their raster. `white` is what their own white balances are
 /// made matrices from (`panel::color::local_white_shift`).
@@ -1018,7 +1185,7 @@ pub(crate) fn bake_locals(
                         live.insert((a.id, i));
                         return match learned.get(&(a.id, i)) {
                             Some((s, r)) if *s == c.shape => Some(RasterRef(r.clone())),
-                            _ => {
+                            last => {
                                 // A shape switched off is not worth a
                                 // model's seconds; one it already has
                                 // is kept, so the switch comes back
@@ -1026,7 +1193,10 @@ pub(crate) fn bake_locals(
                                 if c.enabled && prompted(&c.shape) {
                                     wants.push(((a.id, i), c.shape.clone()));
                                 }
-                                None
+                                last.filter(|(was, _)| {
+                                    prompted(&c.shape) && stays_up(was, &c.shape)
+                                })
+                                .map(|(_, r)| RasterRef(r.clone()))
                             }
                         };
                     }
@@ -1084,9 +1254,18 @@ impl HeldMasks {
 /// lets them go (`learned_for`). Another file's, or none, keep nothing.
 pub(crate) fn hold_masks(st: &mut State, file: Option<&Path>) {
     let d = &mut st.develop;
+    let held = d.held.as_ref();
+    let off = |key: &Key, shape: &Shape| {
+        let failed = d.masks_failed.get(key).map(|(s, _)| s);
+        failed.is_some_and(|s| s != shape && held.and_then(|e| shape_in(e, *key)) == Some(s))
+    };
     d.held_masks = if file.is_some() && d.learned_of.as_deref() == file {
+        let mut learned = d.learned.clone();
+        learned.extend(d.so_far.clone());
+        // Not one that is off the picture (`failed_locals`).
+        learned.retain(|key, (shape, _)| !off(key, shape));
         HeldMasks {
-            learned: d.learned.clone(),
+            learned,
             rasters: HashMap::new(),
             depth: d.depth.clone(),
         }
@@ -1099,6 +1278,46 @@ pub(crate) fn hold_masks(st: &mut State, file: Option<&Path>) {
 pub(crate) fn held_let_go(st: &mut State) {
     st.develop.held = None;
     st.develop.held_masks = HeldMasks::default();
+}
+
+/// The masks as far as they are made (`develop.so_far`) into `locals`,
+/// each where its shape's own is still wanted, or that of what its shape is
+/// by now ([`stays_up`]): it stays in `wants`, so whatever becomes of that
+/// ask, the one drawn is never taken for its answer. Those wanted no more
+/// are let go.
+fn so_far_locals(
+    edit: &Edit,
+    locals: &mut [Local],
+    so_far: &mut HashMap<Key, (Shape, Arc<Raster>)>,
+    wants: &[(Key, Shape)],
+) {
+    so_far.retain(|key, (was, _)| {
+        let wanted = |(k, s): &(Key, Shape)| k == key && (s == was || stays_up(was, s));
+        wants.iter().any(wanted)
+    });
+    for (a, local) in edit.adjustments.iter().zip(locals) {
+        for (i, raster) in local.rasters.iter_mut().enumerate() {
+            if let Some((_, made)) = so_far.get(&(a.id, i)) {
+                *raster = Some(RasterRef(made.clone()));
+            }
+        }
+    }
+}
+
+/// A mask made for what a shape was is taken off `locals` where the one for
+/// what it is now failed: nothing is on its way there, and an export has no
+/// such mask. It is up again while the new one is tried again.
+fn failed_locals(edit: &Edit, locals: &mut [Local], d: &crate::owners::Develop) {
+    for (a, local) in edit.adjustments.iter().zip(locals) {
+        for (i, c) in a.mask.components.iter().enumerate() {
+            let key = (a.id, i);
+            let own = |of: Option<&(Shape, Arc<Raster>)>| of.is_some_and(|(s, _)| *s == c.shape);
+            let failed = d.masks_failed.get(&key).is_some_and(|f| f.0 == c.shape);
+            if failed && !own(d.learned.get(&key)) && !own(d.so_far.get(&key)) {
+                local.rasters[i] = None;
+            }
+        }
+    }
 }
 
 /// The baked locals of `edit`, the edit the viewport draws under
@@ -1128,6 +1347,8 @@ pub(crate) fn bake_drawn(
     let depth = depth_held(st);
     let d = &mut st.develop;
     let (mut locals, mut wants) = bake_locals(edit, &mut d.rasters, &mut d.learned, aspect, white);
+    so_far_locals(edit, &mut locals, &mut d.so_far, &wants);
+    failed_locals(edit, &mut locals, d);
     wants.extend(depth_locals(edit, &mut locals, depth.as_ref()));
     // A shape with no model to make it, or whose model failed, leaves
     // the picture alone where it would have decided, as in an export.
@@ -1372,6 +1593,7 @@ pub(crate) fn picture_wanted(st: &State, edit: &Edit) -> bool {
 pub(crate) fn learned_for(st: &mut State, file: &Path) {
     if st.develop.learned_of.as_deref() != Some(file) {
         st.develop.learned.clear();
+        st.develop.so_far.clear();
         st.develop.depth = None;
         // The lens blur's map and Show focus's overlay are the frame's
         // too: Pick focus and Show focus wait for the next frame's own.
@@ -1475,6 +1697,7 @@ pub(crate) fn learned_anew(st: &mut State, version: Option<Arc<str>>) {
     let same = st.develop.learned_version.as_ref() == Some(&version);
     if !same {
         st.develop.learned.clear();
+        st.develop.so_far.clear();
         st.develop.depth = None;
     }
     st.develop.reasks = st.develop.learned.keys().copied().collect();
@@ -1589,7 +1812,8 @@ pub(crate) fn show_failed(st: &State, app: &App, edit: &Edit) {
 
 /// Whether the mask of `shape` at `key` is asked of the worker and not
 /// yet answered: its model is at work, and until it answers the shape
-/// draws as nothing. Not one that failed, which its row's warning says;
+/// draws as nothing, as the mask last made for it ([`stays_up`]), or as an
+/// Object's mask so far. Not one that failed, which its row's warning says;
 /// nor a quiet ask, a raster drawn meanwhile asked for again or a try
 /// again of one that failed, which the user is shown nothing of.
 ///
@@ -1952,6 +2176,7 @@ pub(crate) fn shapes_renumbered(st: &mut State, id: u64, to: impl Fn(usize) -> O
         })
         .collect();
     shift(&mut d.learned, row);
+    shift(&mut d.so_far, row);
     shift(&mut d.rasters, row);
     shift(&mut d.asked, row);
     shift(&mut d.masks_failed, row);
@@ -1992,9 +2217,14 @@ pub(crate) fn answer_row(st: &mut State, sent: Key, shape: &Shape) -> Key {
     key
 }
 
-/// The status line while the first Whole person of a session loads the
-/// Subject model for its edge.
-pub(crate) fn edge_loading() -> String {
+/// The status line while the first Object or Whole person of a session
+/// loads the Subject model for its edge.
+pub(crate) fn edge_loading(shape: &Shape) -> String {
+    if matches!(shape, Shape::Object { .. }) {
+        return tr!(
+            "finding the object; loading Subject for its edge takes a few seconds the first time"
+        );
+    }
     tr!("finding the whole person; loading Subject for its edge takes a few seconds the first time")
 }
 
@@ -2138,15 +2368,6 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
         {
             continue;
         }
-        let store = st.develop.store.clone();
-        let have = |m: &greycard_ai::Model| store.as_ref().is_some_and(|s| s.have(m));
-        let providers = crate::ai::providers();
-        let original_failed_on_webgpu = |_: &greycard_ai::Model| {
-            store
-                .as_ref()
-                .is_some_and(crate::ai::subject_original_failed_on_webgpu)
-        };
-        let sheet_free = st.sheets.fetch.is_none() && !st.sheets.fetching;
         let Some(next) = step_now(st, &shape) else {
             continue;
         };
@@ -2182,29 +2403,20 @@ pub(crate) fn ask_for(st: &mut State, app: &App, mut wants: Vec<(Key, Shape)>) {
             if mask_sent(st, key, &shape) {
                 app.window().request_redraw();
             }
-            // A Whole person goes ahead with SAM's edge; asked for from
-            // the menu just now, the Subject model its finer edge runs
-            // is offered beside it, once. The first with Subject in the
-            // store loads it, some seconds: said.
+            // An Object with fine edges or a Whole person goes ahead
+            // with SAM's edge; just asked for by hand, the Subject model
+            // its finer edge runs is offered beside it, once. The first
+            // with Subject in the store loads it, some seconds: said.
             if crate::ai::takes_subject_edge(&shape) {
+                let store = st.develop.store.as_ref();
+                let have = |m| store.is_some_and(|s| s.have(m));
                 if !st.sheets.edge_loaded
                     && !retry
                     && (have(&greycard_ai::SUBJECT) || have(&greycard_ai::SUBJECT_WEBGPU))
                 {
-                    app.set_status(edge_loading().into());
+                    app.set_status(edge_loading(&shape).into());
                 }
-                let due = std::mem::take(&mut st.sheets.edge_offer_due);
-                if let Some(subject) = edge_offer(
-                    &shape,
-                    have,
-                    providers,
-                    &st.sheets.declined,
-                    &st.sheets.fetch_failed,
-                    due && !st.sheets.edge_declined && sheet_free,
-                    original_failed_on_webgpu,
-                ) {
-                    crate::panel::assets::offer_edge(st, app, subject);
-                }
+                offer_edge_due(st, app, &shape);
             }
             st.develop.asked.insert(key, shape);
         } else if let Step::Offer(model, falls_back) = next {
@@ -3299,13 +3511,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 Mode::from_name(mode.as_str()).unwrap_or_default()
             };
             if made_at_once(kind.as_str()) {
+                let starts_fine = st.develop.subject_fine;
                 let edit = read_edit(&app, &st.develop.edit, st.develop.target);
                 st.develop.edit = edit;
                 let Some(a) = st.develop.edit.adjustments.get_mut(index) else {
                     return;
                 };
                 let (id, name) = (a.id, a.name.clone());
-                let shape = Shape::of_kind(kind.as_str());
+                let mut shape = Shape::of_kind(kind.as_str());
+                if let Shape::Subject { fine } | Shape::Background { fine } = &mut shape {
+                    *fine = starts_fine;
+                }
                 a.mask.components.push(Component {
                     shape: shape.clone(),
                     mode: joined,
@@ -3489,6 +3705,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.set_component_on(component_on(&a.mask));
             }
             drop(st);
+            app.invoke_view_changed();
+        });
+    }
+    // The Fine edges switch in a shape's card.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_mask_fine_picked(move |fine| {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            pick_fine(&mut state.borrow_mut(), &app, fine);
             app.invoke_view_changed();
         });
     }
@@ -3816,9 +4043,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         positive: !right,
                     }],
                     boxes: Vec::new(),
+                    fine: st.develop.object_fine,
                 },
-                s @ (Shape::Subject {}
-                | Shape::Background {}
+                s @ (Shape::Subject { .. }
+                | Shape::Background { .. }
                 | Shape::Sky { .. }
                 | Shape::Landscape { .. }
                 | Shape::Part { .. }
@@ -3957,7 +4185,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     }
                 }
                 // A press that travels is a box, not a pick.
-                Shape::Object { picks, boxes } => {
+                Shape::Object { picks, boxes, .. } => {
                     if placing.boxed {
                         if let Some(b) = boxes.last_mut() {
                             b[1] = [at.0, at.1];
@@ -3968,8 +4196,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         placing.boxed = true;
                     }
                 }
-                Shape::Subject {}
-                | Shape::Background {}
+                Shape::Subject { .. }
+                | Shape::Background { .. }
                 | Shape::Sky { .. }
                 | Shape::Landscape { .. }
                 | Shape::Part { .. }
@@ -4054,6 +4282,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     placing.drawn.push(last.clone());
                 }
                 placing.boxed = false;
+                // At the release, not the press: the sheet would open
+                // under a box still being drawn.
+                edge_by_hand(&mut st, &app, placing.index, which);
                 st.develop.placing = Some(placing);
                 shape_drawn(&mut st, &app);
                 drop(st);

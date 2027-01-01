@@ -7452,7 +7452,7 @@ pub(crate) mod tests {
             id: 1,
             mask: greycard_edit::Mask {
                 components: vec![Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -7493,7 +7493,7 @@ pub(crate) mod tests {
         let whole = with_whole_mask(&on, look);
         let mut less = whole.clone();
         less.adjustments[0].mask.components.push(Component {
-            shape: Shape::Subject {},
+            shape: Shape::Subject { fine: false },
             mode: Mode::Subtract,
             ..Default::default()
         });
@@ -9386,7 +9386,7 @@ pub(crate) mod tests {
             id: 11,
             mask: greycard_edit::mask::Mask {
                 components: vec![greycard_edit::mask::Component {
-                    shape: greycard_edit::mask::Shape::Subject {},
+                    shape: greycard_edit::mask::Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 invert: false,

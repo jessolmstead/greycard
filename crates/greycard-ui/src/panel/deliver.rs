@@ -1591,8 +1591,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             part,
         } => {
             let mut st = state.borrow_mut();
-            // A Whole person run with Subject's edge: the worker has
-            // Subject loaded.
+            // A Whole person or an Object run with Subject's edge: the
+            // worker has Subject loaded.
             if crate::ai::takes_subject_edge(&shape) && provider.is_some() && note.is_none() {
                 st.sheets.edge_loaded = true;
             }
@@ -1609,14 +1609,25 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             let key = crate::panel::mask::answer_row(&mut st, key, &shape);
             // Made for a shape the open frame's edit does not hold
-            // (changed since, or another frame's): nothing to draw it
-            // for, and no find to say.
+            // (changed since, or another frame's): no find to say, and
+            // nothing to draw it for but the same shape clicked on since,
+            // until its own mask is made.
             if !crate::panel::mask::holds(&st, key, &shape) {
+                let asked = st.develop.asked.get(&key) == Some(&shape);
+                let name = shape.name();
+                let drawn = crate::panel::mask::landed_late(&mut st, key, shape, raster);
                 tracing::debug!(
-                    "mask: a {} raster at {key:?} is of no shape the open edit holds; let go",
-                    shape.name()
+                    "mask: a {name} raster at {key:?} is of no shape the open edit holds; {}",
+                    if drawn {
+                        "drawn until its own is made"
+                    } else {
+                        "let go"
+                    }
                 );
-                if st.develop.asked.get(&key) == Some(&shape) {
+                if drawn {
+                    app.window().request_redraw();
+                }
+                if asked {
                     st.develop.asked.remove(&key);
                     st.develop.quiet.remove(&key);
                     st.develop.sent_from.remove(&key);
@@ -1689,6 +1700,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // The find's red is up already where its mask has no edit
             // (`mask::shape_landed`, at the ask). Show overlay turned off
             // since, by a slider or by hand, stays off as it lands.
+            st.develop.so_far.remove(&key);
             st.develop.learned.insert(key, (shape, raster));
             film_mask_landed(&mut st, |k| k == key);
             // A sky the gate did not find is said every time, cached or
@@ -1779,6 +1791,20 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 crate::panel::parts_all::landed(&mut state.borrow_mut(), app, batch, frame, found);
             if landed == crate::panel::parts_all::Landed::Open {
                 app.invoke_view_changed();
+            }
+        }
+        Outcome::MaskSoFar {
+            key,
+            shape,
+            file,
+            raster,
+            whole,
+        } => {
+            let mut st = state.borrow_mut();
+            if masks_file(&st, file.as_deref())
+                && crate::panel::mask::landed_so_far(&mut st, key, shape, raster, whole)
+            {
+                app.window().request_redraw();
             }
         }
         // The card short of a learned mask asked for: it runs on the
@@ -1985,8 +2011,8 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // so the next Subject mask picks up the new choice rather
             // than running on the session's first one until restart.
             if model.id == greycard_ai::SUBJECT.id || model.id == greycard_ai::SUBJECT_WEBGPU.id {
-                // A Whole person made meanwhile with SAM's edge is
-                // asked for again, for Subject's.
+                // A Whole person or an Object made meanwhile with SAM's
+                // edge is asked for again, for Subject's.
                 st.develop
                     .learned
                     .retain(|_, (s, _)| !crate::ai::takes_subject_edge(s));

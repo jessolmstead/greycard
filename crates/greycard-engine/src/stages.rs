@@ -2340,7 +2340,9 @@ pub fn quarters(turn: u8) -> Option<Orientation> {
     }
 }
 
-/// Whether the shape has anything for a model to go on.
+/// Whether the shape has anything for a model to go on: an Object, a box
+/// or a click that adds, since clicks that take away have nothing to take
+/// from alone (`greycard_ai::sam::objects`).
 pub fn prompted(shape: &greycard_edit::mask::Shape) -> bool {
     shape.is_prompted()
 }
@@ -4906,7 +4908,7 @@ mod tests {
         let mut edit = Edit::default();
         let mut a = Adjustment::default();
         a.mask.components.push(greycard_edit::mask::Component {
-            shape: Shape::Subject {},
+            shape: Shape::Subject { fine: false },
             ..Default::default()
         });
         edit.adjustments.push(a);
@@ -5052,7 +5054,8 @@ mod tests {
         assert!(same(&wide, &wider), "Structure's amount");
         assert!(same(&masked(0.0, 0.0), &masked(0.0, 0.3)), "a refined edge");
         let mut subject = masked(0.0, 0.0);
-        subject.adjustments[0].mask.components[0].shape = greycard_edit::mask::Shape::Subject {};
+        subject.adjustments[0].mask.components[0].shape =
+            greycard_edit::mask::Shape::Subject { fine: false };
         assert!(
             stages(&subject, &Purpose::Viewport, &facts, None)
                 .steps

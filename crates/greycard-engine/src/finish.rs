@@ -296,7 +296,7 @@ mod tests {
                 Shape::Brush {
                     strokes: vec![stroke],
                 },
-                Shape::Subject {},
+                Shape::Subject { fine: false },
             ] {
                 let mut edit = Edit::default();
                 let mut a = greycard_edit::Adjustment {

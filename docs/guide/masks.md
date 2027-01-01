@@ -336,6 +336,14 @@ the opacity.
 is everything the Subject mask leaves out. Neither needs drawing: one
 click makes it. A mask with both costs one run of the model.
 
+**Fine edges**, in the shape's settings, is off to start. Turned on, it
+gives solid things a crisp outline, and tells loose hair and fur from
+what is behind them by color. A subject that is small in the frame gets
+a second, closer look, which takes a few seconds longer. The mask you
+have stays up meanwhile. Each shape has its own switch. How you leave it
+is remembered: the next new Subject or Background starts the same way,
+also after you restart greycard.
+
 ### Sky
 
 **Sky** finds the sky. It refuses a frame where it finds none rather
@@ -370,9 +378,37 @@ another shape.
 
 ### Object
 
-Choose **Object**, then click the thing you want, right-click to
-exclude something, or drag a box around it. To add more clicks to an
-Object shape later, select it and press **Pick** in its settings.
+Choose **Object**, then click the thing you want or drag a box around it,
+and right-click what should not be in it. A right-click takes away from
+what is selected already, so alone it does nothing. To add more clicks to
+an Object shape later, select it and press **Pick** in its settings. The
+first click leans toward the whole of a thing: for a part of it, drag a
+box around that part, or right-click the rest.
+
+Each click after the first changes the place it is on and leaves the
+rest of the mask alone. Click a piece that is missing, a gap that was
+cut out by mistake, or a second thing, small or large, to add it;
+right-click a piece that should not be there to take it off. On
+something a later click added, up to about a third of the mask, a
+right-click takes off all of it, and another click there brings it
+back; for a part of it, subtract a **Brush**. The mask you have stays
+up until the new one is ready. Where a click brings in too much, such
+as the person behind a bag, undo it. Then, or where a click gets
+nothing, drag a box around the piece, or paint it in with a **Brush**.
+
+**Fine edges**, in the shape's settings, is off to start. Turned on, it
+draws the outline again with the **Subject** model, from a close look at
+the part of the picture the object is in, and finds twigs, hair, and the
+sky between branches, which the Object model alone fills over. It does
+the same for each piece a later click adds. It takes a few seconds
+longer each time. How you leave the switch is remembered for the next
+new Object, also after you restart greycard. If you do not have the
+Subject model yet, it is offered when you turn Fine edges on, and once
+each time you start greycard while it stays on; without it the outline
+stays as the Object model drew it, and so it does where the Subject
+model cannot make out the object. Now and then it cuts out something
+that belongs, a dark window or a side in the shade: click that piece to
+have it back, or turn Fine edges off for the plainer outline.
 
 ### People
 
@@ -632,7 +668,7 @@ first used.
 |---|---|
 | Subject, Background | about 114 MB |
 | Sky, Landscape | about 96 MB, plus the Object model for a finer edge on Sky |
-| Object | about 184 MB |
+| Object | about 184 MB, plus the Subject model for Fine edges |
 | People | about 1.04 GB, plus the Subject model for Whole person's edge |
 | Depth | about 1.34 GB, plus 669 MB more on a Mac |
 

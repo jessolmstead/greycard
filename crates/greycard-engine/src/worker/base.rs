@@ -1827,7 +1827,7 @@ mod film_raster_tests {
             id: 7,
             mask: greycard_edit::Mask {
                 components: vec![Component {
-                    shape: Shape::Subject {},
+                    shape: Shape::Subject { fine: false },
                     ..Default::default()
                 }],
                 ..Default::default()
@@ -1836,7 +1836,7 @@ mod film_raster_tests {
             ..Default::default()
         });
         let light = edit.film_light().expect("a mask's exposure");
-        let (key, shape) = ((7, 0), Shape::Subject {});
+        let (key, shape) = ((7, 0), Shape::Subject { fine: false });
         let base = Arc::new(WorkingImage::new(30, 20));
         let raster = |v: u8| {
             let h = greycard_edit::brush::raster_height(64, 20.0 / 30.0);

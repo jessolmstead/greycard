@@ -66,7 +66,8 @@ use crate::{
     harmony::{Harmony, Rule},
     levels::{
         CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL,
-        HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
+        FINE_EDGES_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
+        QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -184,6 +185,21 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
     ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
     ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
+    (
+        "adjustments[].mask.components[].shape{object}.fine",
+        FINE_EDGES_LEVEL,
+        "false",
+    ),
+    (
+        "adjustments[].mask.components[].shape{subject}.fine",
+        FINE_EDGES_LEVEL,
+        "false",
+    ),
+    (
+        "adjustments[].mask.components[].shape{background}.fine",
+        FINE_EDGES_LEVEL,
+        "false",
+    ),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -526,8 +542,8 @@ fn shape_enum() -> Enum<Shape> {
         Shape::Linear { .. } => "Linear {..}",
         Shape::Radial { .. } => "Radial {..}",
         Shape::Brush { .. } => "Brush {..}",
-        Shape::Subject {} => "Subject",
-        Shape::Background {} => "Background",
+        Shape::Subject { .. } => "Subject",
+        Shape::Background { .. } => "Background",
         Shape::Sky { .. } => "Sky {..}",
         Shape::Landscape { .. } => "Landscape {..}",
         Shape::Object { .. } => "Object {..}",
@@ -1124,12 +1140,17 @@ fn shape_tree(s: &Shape) -> Value {
             ],
         ),
         Shape::Brush { strokes } => tagged(s, [("strokes", list_of(stroke_tree)(strokes))]),
-        Shape::Subject {} | Shape::Background {} | Shape::FillFrame {} => tagged(s, []),
+        Shape::Subject { fine } | Shape::Background { fine } => tagged(s, [("fine", leaf(fine))]),
+        Shape::FillFrame {} => tagged(s, []),
         Shape::Sky { picks } => tagged(s, [("picks", list_of(pick_tree)(picks))]),
         Shape::Landscape { group } => tagged(s, [("group", en_of(landscape_group_enum)(group))]),
-        Shape::Object { picks, boxes } => tagged(
+        Shape::Object { picks, boxes, fine } => tagged(
             s,
-            [("picks", list_of(pick_tree)(picks)), ("boxes", leaf(boxes))],
+            [
+                ("picks", list_of(pick_tree)(picks)),
+                ("boxes", leaf(boxes)),
+                ("fine", leaf(fine)),
+            ],
         ),
         Shape::Part {
             phrase,
@@ -1386,6 +1407,11 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         }
         if let Shape::Linear { curvature, .. } = &mut c.shape {
             *curvature = -0.6;
+        }
+        if let Shape::Subject { fine } | Shape::Background { fine } | Shape::Object { fine, .. } =
+            &mut c.shape
+        {
+            *fine = true;
         }
     }
     let shape = |shape| Component {
@@ -2350,6 +2376,12 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         {
             if let Shape::Linear { curvature, .. } = &mut c.shape {
                 *curvature = 0.0;
+            }
+            if let Shape::Subject { fine }
+            | Shape::Background { fine }
+            | Shape::Object { fine, .. } = &mut c.shape
+            {
+                *fine = false;
             }
         }
         // The census's own edit holds the Negative level on its own;
