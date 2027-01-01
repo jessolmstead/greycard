@@ -262,6 +262,9 @@ pub const VERSION: u32 = 10;
 /// DNG's own hue map and look table go on with its own render,
 /// 2026-12-31; and a noisy Bayer raw whose noise comes in clumps, in any
 /// color, has it read at the clumps' strength by both denoisers,
+/// 2026-12-31; and a mask with a shape no model has made is held to the
+/// least it could be with the shape made, where the shape was read as
+/// nothing, which left a Subtract or an inversion of it masking more,
 /// 2026-12-31; and a DNG's `FixVignetteRadial` opcode in `OpcodeList3`
 /// runs after the demosaic alongside `GainMap`, 2027-01-01.
 /// A picture whose aberration is not measured on a Bayer mosaic, and
@@ -272,7 +275,7 @@ pub const VERSION: u32 = 10;
 /// and no `FixVignetteRadial` opcode, and is no picture file under the
 /// profiled denoise, and no denoised raw with such clumps, and whose
 /// lens correction moves no pixel, and with no straighten or
-/// perspective, renders as at 17.
+/// perspective, and whose masks are all made, renders as at 17.
 pub const PROCESS: u32 = 18;
 
 /// The process a state the user makes now takes: [`PROCESS`], or in a
