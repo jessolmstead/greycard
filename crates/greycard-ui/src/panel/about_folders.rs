@@ -328,13 +328,19 @@ fn start_move(app: &App, asked: Asked) {
 /// running editor pointed at the new folder. When the move fails, what
 /// moved goes back and the old folder stays.
 #[cfg(not(test))]
-fn finished(app: &App, kind: Kind, from: PathBuf, to: PathBuf, moved: Result<usize, String>) {
+fn finished(
+    app: &App,
+    kind: Kind,
+    from: PathBuf,
+    to: PathBuf,
+    moved: Result<Vec<std::ffi::OsString>, String>,
+) {
     MOVING.with(|m| m.set(false));
     app.set_about_folders_busy(false);
     let saved = SAVED.with(|s| s.borrow_mut().take());
     let asked = Asked { kind, from, to };
     match moved {
-        Ok(count) => {
+        Ok(names) => {
             if let Err(e) = remember(asked.kind, &asked.to) {
                 tracing::warn!(
                     "folders: {}: the choice of {} not saved: {e}; moving the files back",
@@ -342,8 +348,8 @@ fn finished(app: &App, kind: Kind, from: PathBuf, to: PathBuf, moved: Result<usi
                     asked.to.display()
                 );
                 let back = match asked.kind {
-                    Kind::Log => crate::log::move_to(&asked.to, &asked.from),
-                    _ => greycard_folders::move_entries(asked.kind, &asked.to, &asked.from),
+                    Kind::Log => crate::log::move_back(&asked.to, &asked.from, &names),
+                    _ => greycard_folders::move_back(&asked.to, &asked.from, &names),
                 };
                 if let Err(r) = back {
                     tracing::warn!(
@@ -357,8 +363,9 @@ fn finished(app: &App, kind: Kind, from: PathBuf, to: PathBuf, moved: Result<usi
                 return;
             }
             tracing::info!(
-                "folders: {}: {count} entries moved from {} to {}; the new folder is used",
+                "folders: {}: {} entries moved from {} to {}; the new folder is used",
                 asked.kind.key(),
+                names.len(),
                 asked.from.display(),
                 asked.to.display()
             );
@@ -488,7 +495,7 @@ fn rebind(app: &App, asked: &Asked, saved: &Saved, moved: bool) -> Result<(), st
             rebind_caches(&mut st, app);
         }
         Kind::Settings => {
-            rebind_settings(&mut st, app, &asked.from, &asked.to);
+            rebind_settings(&mut st, app, &asked.from, &asked.to)?;
             #[cfg(windows)]
             crate::panel::assets::folders_moved(&mut st, app);
         }
@@ -568,9 +575,15 @@ fn rebind_caches(st: &mut crate::State, app: &App) {
 /// The Settings folder's running paths moved: the settings file, saved
 /// filters, the preset store and the export queue.
 #[cfg(not(test))]
-fn rebind_settings(st: &mut crate::State, app: &App, from: &Path, to: &Path) {
+fn rebind_settings(
+    st: &mut crate::State,
+    app: &App,
+    from: &Path,
+    to: &Path,
+) -> Result<(), std::io::Error> {
     let old_file = from.join("settings.json");
     let new_file = to.join("settings.json");
+    carry_settings(&old_file, &new_file)?;
     if st.window.settings_file.as_deref() == Some(old_file.as_path()) {
         st.window.settings_file = Some(new_file.clone());
     }
@@ -587,6 +600,21 @@ fn rebind_settings(st: &mut crate::State, app: &App, from: &Path, to: &Path) {
         st.develop.preset_store = greycard_edit::preset::Store::user();
         crate::panel::assets::refresh_presets(st, app);
     }
+    Ok(())
+}
+
+/// Leave them for Settings keeps the old folder's files where they are,
+/// but the active settings file must be in the new folder: otherwise the
+/// next change reads a missing file as defaults and saves only that
+/// change. A copy of the current settings file goes to the new folder.
+fn carry_settings(old_file: &Path, new_file: &Path) -> std::io::Result<()> {
+    if new_file.exists() || !old_file.exists() {
+        return Ok(());
+    }
+    if let Some(dir) = new_file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::copy(old_file, new_file).map(drop)
 }
 
 /// Give the next Change... in a test `answer`, `None` for a cancel.
@@ -618,4 +646,31 @@ pub(crate) fn forget_for_test() {
     ASKED.with(|a| *a.borrow_mut() = None);
     NOTE.with(|n| *n.borrow_mut() = None);
     MOVING.with(|m| m.set(false));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use greycard_core::testing::Scratch;
+
+    #[test]
+    fn leaving_settings_keeps_a_copy_of_the_settings_file_in_the_new_folder() {
+        let scratch = Scratch::new("folders-carry-settings");
+        let old = scratch.path().join("old");
+        let new = scratch.path().join("new");
+        std::fs::create_dir_all(&old).unwrap();
+        let old_file = old.join("settings.json");
+        let new_file = new.join("settings.json");
+        std::fs::write(&old_file, "{\"language\":\"zh_TW\"}").unwrap();
+        carry_settings(&old_file, &new_file).unwrap();
+        assert!(old_file.exists());
+        assert_eq!(
+            std::fs::read_to_string(&new_file).unwrap(),
+            "{\"language\":\"zh_TW\"}"
+        );
+        // A settings file already in the new folder is not overwritten.
+        std::fs::write(&new_file, "{}").unwrap();
+        carry_settings(&old_file, &new_file).unwrap();
+        assert_eq!(std::fs::read_to_string(&new_file).unwrap(), "{}");
+    }
 }

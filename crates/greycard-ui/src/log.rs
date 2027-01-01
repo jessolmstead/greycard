@@ -369,7 +369,7 @@ fn open_at(dir: &Path) -> std::io::Result<()> {
 /// runs kept beside it move from `from` to `to` with the folder's other
 /// files, and the editor goes on writing at the new folder. On a failed
 /// move, what moved goes back and the log is written at `from` again.
-pub fn move_to(from: &Path, to: &Path) -> Result<usize, String> {
+pub fn move_to(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>, String> {
     close_open();
     match greycard_folders::move_entries(greycard_folders::Kind::Log, from, to) {
         Ok(moved) => {
@@ -377,9 +377,7 @@ pub fn move_to(from: &Path, to: &Path) -> Result<usize, String> {
                 // The files are at `to` but the log cannot be written
                 // there: put them back, so they stay where the editor
                 // says they are, and write at `from` again.
-                if let Err(r) =
-                    greycard_folders::move_entries(greycard_folders::Kind::Log, to, from)
-                {
+                if let Err(r) = greycard_folders::move_back(to, from, &moved) {
                     tracing::warn!("log: the files moved back from {}: {r}", to.display());
                 }
                 if let Err(r) = open_at(from) {
@@ -388,6 +386,25 @@ pub fn move_to(from: &Path, to: &Path) -> Result<usize, String> {
                 return Err(format!("{}: {e}", to.join(FILE).display()));
             }
             Ok(moved)
+        }
+        Err(why) => {
+            if let Err(e) = open_at(from) {
+                eprintln!("log: {}: {e}", from.join(FILE).display());
+            }
+            Err(why)
+        }
+    }
+}
+
+/// Put back the log files named `names` from `from` to `to` while the
+/// editor runs: write at `to` again, or at `from` if the files could not
+/// move back.
+pub fn move_back(from: &Path, to: &Path, names: &[std::ffi::OsString]) -> Result<(), String> {
+    close_open();
+    match greycard_folders::move_back(from, to, names) {
+        Ok(()) => {
+            open_at(to).map_err(|e| format!("{}: {e}", to.join(FILE).display()))?;
+            Ok(())
         }
         Err(why) => {
             if let Err(e) = open_at(from) {

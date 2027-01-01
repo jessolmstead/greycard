@@ -461,17 +461,17 @@ fn entries(kind: Kind) -> Entries {
     }
 }
 
-/// Move what `from` holds of `kind` to `to`, returning how many top-level
-/// entries moved. Nothing moves if the destination already holds any of
-/// them; if a move fails partway, what moved goes back.
-pub fn move_entries(kind: Kind, from: &Path, to: &Path) -> Result<usize, String> {
+/// Move what `from` holds of `kind` to `to`, returning the names of the
+/// top-level entries moved. Nothing moves if the destination already
+/// holds any of them; if a move fails partway, what moved goes back.
+pub fn move_entries(kind: Kind, from: &Path, to: &Path) -> Result<Vec<OsString>, String> {
     if from == to {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let create = |p: &Path| fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()));
     if !from.exists() {
         create(to)?;
-        return Ok(0);
+        return Ok(Vec::new());
     }
     let names: Vec<OsString> = match entries(kind) {
         Entries::All => fs::read_dir(from)
@@ -501,19 +501,32 @@ pub fn move_entries(kind: Kind, from: &Path, to: &Path) -> Result<usize, String>
             names
         }
     };
-    if names.is_empty() {
-        create(to)?;
-        return Ok(0);
+    move_named(from, to, &names)
+}
+
+/// Put back exactly the entries `names` that `move_entries` moved from
+/// `from` to `to`, without touching any other files in `from`.
+pub fn move_back(from: &Path, to: &Path, names: &[OsString]) -> Result<(), String> {
+    if from == to {
+        return Ok(());
     }
+    move_named(from, to, names).map(drop)
+}
+
+fn move_named(from: &Path, to: &Path, names: &[OsString]) -> Result<Vec<OsString>, String> {
+    let create = |p: &Path| fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()));
     create(to)?;
-    for name in &names {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    for name in names {
         let dst = to.join(name);
         if fs::symlink_metadata(&dst).is_ok() {
             return Err(format!("{} is already there", dst.display()));
         }
     }
     let mut done: Vec<OsString> = Vec::new();
-    for name in &names {
+    for name in names {
         match move_entry(&from.join(name), &to.join(name)) {
             Ok(()) => done.push(name.clone()),
             Err(e) => {
@@ -531,7 +544,7 @@ pub fn move_entries(kind: Kind, from: &Path, to: &Path) -> Result<usize, String>
             }
         }
     }
-    Ok(done.len())
+    Ok(done)
 }
 
 /// Move one file or folder, by rename, or by a copy and a removal when
@@ -541,7 +554,11 @@ fn move_entry(src: &Path, dst: &Path) -> io::Result<()> {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
             copy_tree(src, dst)?;
-            remove_any(src)
+            if let Err(e) = remove_any(src) {
+                let _ = remove_any(dst);
+                return Err(e);
+            }
+            Ok(())
         }
         Err(e) => Err(e),
     }
@@ -677,7 +694,8 @@ mod tests {
         write(&old.join(FILE), "{}");
 
         let moved = move_entries(Kind::Settings, &old, &new).unwrap();
-        assert_eq!(moved, if cfg!(windows) { 7 } else { 6 });
+        assert_eq!(moved.len(), if cfg!(windows) { 7 } else { 6 });
+        assert!(moved.iter().any(|name| name == "settings.json"));
         assert!(new.join("settings.json").exists());
         assert!(new.join("presets").join("mine.json").exists());
         assert!(!old.join("settings.json").exists());
@@ -718,7 +736,7 @@ mod tests {
         write(&old.join("unrelated.txt"), "left");
 
         let moved = move_entries(Kind::Library, &old, &new).unwrap();
-        assert_eq!(moved, if cfg!(windows) { 7 } else { 9 });
+        assert_eq!(moved.len(), if cfg!(windows) { 7 } else { 9 });
         for name in [
             "library.sqlite",
             "library.sqlite-wal",
@@ -744,7 +762,7 @@ mod tests {
         write(&old.join("greycard-ui.log.1"), "two");
         write(&old.join("other.txt"), "three");
         let moved = move_entries(Kind::Log, &old, &new).unwrap();
-        assert_eq!(moved, 3);
+        assert_eq!(moved.len(), 3);
         assert_eq!(
             fs::read_to_string(new.join("greycard-ui.log")).unwrap(),
             "one"
@@ -755,11 +773,45 @@ mod tests {
     }
 
     #[test]
+    fn a_log_move_back_leaves_the_new_folder_s_other_files_alone() {
+        let scratch = Scratch::new("folders-log-back");
+        let old = scratch.path().join("old");
+        let new = scratch.path().join("new");
+        write(&old.join("greycard-ui.log"), "one");
+        write(&old.join("greycard-ui.log.1"), "two");
+        write(&new.join("kept.txt"), "not ours");
+        let moved = move_entries(Kind::Log, &old, &new).unwrap();
+        assert_eq!(moved.len(), 2);
+        move_back(&new, &old, &moved).unwrap();
+        assert!(old.join("greycard-ui.log").exists());
+        assert!(old.join("greycard-ui.log.1").exists());
+        assert!(!new.join("greycard-ui.log").exists());
+        assert!(new.join("kept.txt").exists());
+        assert!(!old.join("kept.txt").exists());
+    }
+
+    #[test]
+    fn a_caches_move_carries_only_the_named_folders() {
+        let scratch = Scratch::new("folders-caches-move");
+        let old = scratch.path().join("old");
+        let new = scratch.path().join("new");
+        write(&old.join("thumbs").join("a.thumb"), "thumb");
+        write(&old.join("models").join("m.onnx"), "model");
+        write(&old.join("other").join("x.bin"), "not ours");
+        let moved = move_entries(Kind::Caches, &old, &new).unwrap();
+        assert_eq!(moved.len(), 2);
+        assert!(new.join("thumbs").join("a.thumb").exists());
+        assert!(new.join("models").join("m.onnx").exists());
+        assert!(old.join("other").join("x.bin").exists());
+        assert!(!new.join("other").exists());
+    }
+
+    #[test]
     fn a_folder_that_is_not_there_moves_no_files() {
         let scratch = Scratch::new("folders-missing-source");
         let old = scratch.path().join("old");
         let new = scratch.path().join("new");
-        assert_eq!(move_entries(Kind::Caches, &old, &new).unwrap(), 0);
+        assert!(move_entries(Kind::Caches, &old, &new).unwrap().is_empty());
         assert!(new.is_dir());
     }
 

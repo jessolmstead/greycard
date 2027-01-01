@@ -536,9 +536,11 @@ files in (see
 folder for it. After you pick one, greycard asks whether to move the
 old folder's files to the new folder now. **Move** moves them at once,
 and the running editor uses the new folder from then on. **Leave them**
-uses the new folder and leaves the old files where they are. When a
-folder is not the one greycard uses by default, **Use default** beside
-it goes back to that folder and asks the same question.
+uses the new folder and leaves the old files where they are; for
+Settings, a copy of `settings.json` goes to the new folder so your
+preferences carry on. When a folder is not the one greycard uses by
+default, **Use default** beside it goes back to that folder and asks
+the same question.
 
 ### Updates
 
