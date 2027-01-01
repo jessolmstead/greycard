@@ -77,9 +77,11 @@ default and calling its handler.
 
 ## Not done
 
-- **Move**, **Leave them**, and every rollback path were not tried in the
-  running editor. Only the question, its answers and **Use default** were
-  checked on screen.
+- **Move**, **Leave them** for Settings, Library, and Caches, and every
+  rollback path were not tried in the running editor. On screen, **Use
+  default** and the question were checked, and **Leave them** was answered
+  for Log: the running editor opened its log at the default folder, the old
+  log stayed, and **Use default** went away.
 - A move of Settings, Library, or Caches while the editor holds files open
   was not tried on Windows; the library quiesce and log closing were written
   for its file locks.
