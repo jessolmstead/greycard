@@ -226,6 +226,12 @@ struct Params {
     // Over a film's print, w is 1 and z is what the Film section's Paper
     // white adds to its stops over mid grey (`Source::paper_lift`).
     tone: vec4<f32>,
+    // Over a film's print the tone sliders are still on
+    // (`Source::tone_on_print`): 1 in x, in y the stops the film took of
+    // the scene, which its regions are read at (`Source::region_stops`),
+    // and in z where the white point pivots on the print
+    // (`Source::whites_pivot`). Nothing on any other picture.
+    on_print: vec4<f32>,
     // The output sharpen (`output_sharpen.rs`): the picture's amount
     // (none while its section is off and a mask's share runs it) in x,
     // in y whether the last pass paints where it acts (Show mask), and
@@ -932,13 +938,12 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
         c = mix_color(c, look, ab, wide, by_mean, bands);
     }
     // #endif
-    // A film's print was toned before the film took the scene, so it
-    // takes no tone slider: what it has left is how bright its paper is
-    // shown.
-    var shaped = vec3<f32>(0.0);
-    if (p.tone.w > 0.5) {
-        shaped = paper_white(max(c, vec3<f32>(0.0)), p.tone.z);
-    } else {
+    // A film's print was toned before the film took the scene, and takes
+    // no tone slider; an edit made while they shaped the print has them
+    // here, its regions the scene's still and read at what the film took
+    // of it.
+    var shaped = max(c, vec3<f32>(0.0));
+    if (p.tone.w < 0.5 || p.on_print.x > 0.5) {
         // The guide is the scene's, before any exposure, as `local_ab`
         // is: the exposure here is a shift of it in stops and the contrast
         // a scale. Nothing to read means the pixel's own luminance, as
@@ -950,12 +955,14 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             if (look.shadows != 0.0 || look.midtones != 0.0 || look.highlights != 0.0) {
                 g = guide_at(guide, p.guide.x, full_at, t);
             }
-            g = look.contrast * (g + look.exposure);
+            g = look.contrast * (g + look.exposure + p.on_print.y);
         }
         // The frame's range at the picture's own exposure and contrast,
         // not this pixel's, as `finish_pixel_with` has it.
-        let span = highlights_span(p.frame_range.xy, p.exposure, p.contrast);
-        let kept = kept_of(p.frame_range.xy, p.exposure, p.contrast, p.frame_range.z, p.white.y);
+        let read_at = p.exposure + p.on_print.y;
+        let span = highlights_span(p.frame_range.xy, read_at, p.contrast);
+        let kept = kept_of(p.frame_range.xy, read_at, p.contrast, p.frame_range.z, p.white.y);
+        let pivot = select(whites_pivot(span), p.on_print.z, p.on_print.x > 0.5);
         let sliders = ToneSliders(
             look.contrast,
             look.highlights,
@@ -964,7 +971,11 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             look.whites,
             look.blacks,
         );
-        shaped = shape(c, sliders, g, has_guide, span, kept, p.white.y);
+        shaped = shape(c, sliders, g, has_guide, span, kept, pivot, p.white.y);
+    }
+    // What a print has left is how bright its paper is shown.
+    if (p.tone.w > 0.5) {
+        shaped = paper_white(shaped, p.tone.z);
     }
     // 1: a picture already rendered for a display, which takes the
     // shape and a clip at white, not a second curve.

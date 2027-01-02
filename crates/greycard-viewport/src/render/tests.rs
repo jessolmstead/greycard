@@ -1866,6 +1866,20 @@ fn a_fitted_table_is_off_under_another_curve_on_both_sides() {
 /// under one mask and under two overlapping, either sign.
 #[test]
 fn midtones_on_the_gpu_is_the_cpus() {
+    midtones_parity(Source::SCENE);
+}
+
+/// The same over a film's print the tone sliders are still on, which
+/// takes no baseline, no Exposure, and no curve in the finish.
+#[test]
+fn tone_on_a_films_print_on_the_gpu_is_the_cpus() {
+    use greycard_render::finish::FilmPrint;
+    // Exposed over a stop up, its blacks lifted and its greys bright.
+    let print = FilmPrint::of(1.3, 2.2).toned(FilmPrint::GREYS.map(|g| 0.8 * g + 0.55));
+    midtones_parity(Source::Film(print));
+}
+
+fn midtones_parity(source: Source) {
     use greycard_render::finish::{finish_with, guide_plane};
     let Some((device, queue)) = device("the midtones check") else {
         return;
@@ -1900,7 +1914,7 @@ fn midtones_on_the_gpu_is_the_cpus() {
             center: (w as f32 / 2.0, h as f32 / 2.0),
             plane: (w as f32, h as f32),
             frame_size: (w as f32, h as f32),
-            source: Source::SCENE,
+            source,
             ..View::with_look(&greycard_edit::Edit::default())
         };
         let target = renderer.render(w as u32, h as u32, &view).0;
@@ -1946,7 +1960,16 @@ fn midtones_on_the_gpu_is_the_cpus() {
         (-2.0, (1.0, 1.3, 0.0, 0.0, 0.0, vec![])),
         (1.0, (0.5, 0.7, 0.5, 1.0, -1.0, vec![[0.5, 0.5, 0.5]])),
     ]);
-    for (whites, (exposure, contrast, midtones, shadows, highlights, local)) in cases {
+    // The masks with an Exposure too, which the regions are read at.
+    let cases = cases.flat_map(|(whites, case)| {
+        let lit: &[f32] = if case.5.is_empty() {
+            &[0.0]
+        } else {
+            &[0.0, 1.5]
+        };
+        lit.iter().map(move |&lit| (lit, whites, case.clone()))
+    });
+    for (lit, whites, (exposure, contrast, midtones, shadows, highlights, local)) in cases {
         let mut edit = greycard_edit::Edit::default();
         edit.light.tone.whites = whites;
         edit.light.exposure = exposure;
@@ -1956,6 +1979,7 @@ fn midtones_on_the_gpu_is_the_cpus() {
         edit.light.tone.highlights = highlights;
         for (i, [m, s, hl]) in local.iter().copied().enumerate() {
             let mut look = Look::default();
+            look.light.exposure = lit;
             look.light.tone.midtones = m;
             look.light.tone.shadows = s;
             look.light.tone.highlights = hl;
@@ -1983,12 +2007,12 @@ fn midtones_on_the_gpu_is_the_cpus() {
             .iter()
             .map(|a| Local::of(a, 1.0, vec![None; a.mask.components.len()], Some(&shift)))
             .collect();
-        let global = Baked::global(&edit, Source::SCENE);
+        let global = Baked::global(&edit, source);
         let view = View {
             center: (w as f32 / 2.0, h as f32 / 2.0),
             plane: (w as f32, h as f32),
             frame_size: (w as f32, h as f32),
-            source: Source::SCENE,
+            source,
             locals: locals.clone(),
             ..View::with_look(&edit)
         };
@@ -2029,13 +2053,14 @@ fn midtones_on_the_gpu_is_the_cpus() {
         assert!(moved > 0, "the case moves the picture");
         assert!(
             worst.0 < 1.5 / 255.0,
-            "exposure {exposure}, contrast {contrast}, midtones {midtones}, mask {local:?}: {worst:?}"
+            "exposure {exposure}, contrast {contrast}, midtones {midtones}, mask {local:?} at {lit}: {worst:?}"
         );
     }
 }
 
 /// Paper white over a film's print on the GPU is the CPU's, along its
-/// travel, and the tone sliders beside it move neither.
+/// travel, over a print toned before the film and over one the tone
+/// sliders are still on, which takes them first.
 #[test]
 fn paper_white_over_a_films_print_on_the_gpu_is_the_cpus() {
     use greycard_render::finish::{FilmPrint, finish_with};
@@ -2056,9 +2081,15 @@ fn paper_white_over_a_films_print_on_the_gpu_is_the_cpus() {
     let mut renderer = Renderer::new(&device, &queue);
     renderer.upload(&Halves::from_image(&image, None));
     let to_out = greycard_render::export::Space::Srgb.matrix();
-    let source = Source::Film(FilmPrint::of(1.3, 2.0));
+    let print = FilmPrint::of(1.3, 2.0);
+    let toned = print.toned(FilmPrint::GREYS.map(|g| 0.8 * g + 0.55));
     let mut last: Option<Vec<u8>> = None;
-    for amount in [0.0f32, 0.3, 0.7, 1.0] {
+    for (print, amount) in [print, toned]
+        .into_iter()
+        .flat_map(|p| [0.0f32, 0.3, 0.7, 1.0].map(|a| (p, a)))
+    {
+        let source = Source::Film(print);
+        last = last.filter(|_| amount > 0.0);
         let mut edit = greycard_edit::Edit::default();
         edit.film.paper_white = amount;
         edit.light.tone.shadows = 1.0;
@@ -2091,7 +2122,10 @@ fn paper_white_over_a_films_print_on_the_gpu_is_the_cpus() {
             .fold(0.0f32, f32::max);
         assert!(worst < 1.5 / 255.0, "{amount}: {worst}");
         if let Some(last) = &last {
-            assert!(gpu.iter().zip(last).all(|(a, b)| a >= b), "{amount}");
+            // Not where the sliders took a color to the gamut's edge, which
+            // gives a channel up a little as it brightens.
+            let risen = gpu.iter().zip(last).all(|(a, b)| a >= b);
+            assert!(risen || source.tone_on_print(), "{amount}");
             assert!(&gpu != last, "{amount}: it acts");
         }
         last = Some(gpu);
@@ -9091,6 +9125,10 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // Reaches the finish as the case's profile tone, same as
         // `camera.tone_curve`.
         own_tone_curve: _,
+        // Reaches the finish through the source, a print the tone
+        // sliders are on (`Source::tone_on_print`); covered by
+        // `tone_on_a_films_print_on_the_gpu_is_the_cpus`.
+        tone_before_film: _,
         // Where a state as written was placed; a copy shown has none.
         placed_under: _,
         // A mark on a copy that waits on the frame's shape, never

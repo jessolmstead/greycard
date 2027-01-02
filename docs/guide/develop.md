@@ -1069,6 +1069,13 @@ the print keeps the paper's own white and black: to take its white
 further, use **Paper white** below. A mask's **Output sharpen** acts on
 the print.
 
+A picture edited with **Film** on before greycard 0.16.0 keeps its
+look: its Contrast, Highlights, Midtones, Shadows, Whites, and Blacks
+still act on the print. Once any of the six changes, in LIGHT or in a
+mask, by hand or by **Auto**, a preset, or a paste, all of them act
+before the film, and the picture can change more than that slider alone
+would change it. Undo brings the old look back.
+
 It is made for an ordinary photograph. Only middle grey is matched to
 the picture without it; contrast, blacks, and color are the stock's and
 the paper's own. On a frame that **Negative** converts, the converted

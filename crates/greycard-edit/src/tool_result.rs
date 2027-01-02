@@ -113,6 +113,7 @@ pub fn tool_result(sent: &Edit, start: Edit, corrects_lens: bool) -> Edit {
     out.noise.enabled = false;
     out.noise.learned = crate::sections::Learned::Off;
     out.sharpen.enabled = false;
+    out.take_tone_order(sent);
     out
 }
 

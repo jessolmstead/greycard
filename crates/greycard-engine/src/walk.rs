@@ -4222,7 +4222,7 @@ fn cpu_op(
             };
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
                 crate::film::Applied::Printed(print, read) => {
-                    scene_beside(st, before);
+                    scene_beside(st, before, stage, stage.tone_on_print.then_some(&print));
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -4252,10 +4252,37 @@ fn is_held(steps: &Steps) -> bool {
 }
 
 /// The scene a film printed, beside the regions' plane: Auto reads it.
-/// Nothing reads the regions over a print.
-fn scene_beside(st: &mut Carried, before: BeforeFilm) {
-    st.taps.guide =
-        (st.taps.guide.take()).map(|g| Arc::new(Arc::unwrap_or_clone(g).with_before_film(before)));
+/// Nothing reads the regions over a print, but tone sliders on it
+/// ([`crate::film::FilmStage::tone_on_print`]): the plane's cells, which
+/// place a pixel in them, are then those of `print`, which `stage` made
+/// ([`greycard_render::finish::Guide::over`]).
+fn scene_beside(
+    st: &mut Carried,
+    before: BeforeFilm,
+    stage: &crate::film::FilmStage,
+    print: Option<&WorkingImage>,
+) {
+    let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
+    st.taps.guide = st.taps.guide.take().map(|g| {
+        let g = match (print, stage.reduced_by) {
+            (Some(print), 1) => g.over(print),
+            (Some(print), k) => g.over_reduced(print, k as usize, full),
+            (None, _) => Arc::unwrap_or_clone(g),
+        };
+        Arc::new(g.with_before_film(before))
+    });
+}
+
+/// The print of `stage` left on the device, in memory too where its cells
+/// are asked ([`scene_beside`]).
+fn print_read_back(
+    ctx: &greycard_gpu::Context,
+    texture: &greycard_gpu::wgpu::Texture,
+    stage: &crate::film::FilmStage,
+) -> greycard_gpu::Result<Option<WorkingImage>> {
+    (stage.tone_on_print)
+        .then(|| crate::worker::edges::of_texture(ctx, texture))
+        .transpose()
 }
 
 /// What the Negative stage used, in one line of the log: the base,
@@ -4590,7 +4617,8 @@ fn device_run(
                 else {
                     return Err(greycard_gpu::Error::GaveWay);
                 };
-                scene_beside(st, before);
+                let print = print_read_back(ctx, &drawn.texture, stage)?;
+                scene_beside(st, before, stage, print.as_ref());
                 st.buf = Buf::Texture(drawn.texture);
                 st.meta.source = Source::Film(drawn.print);
                 seconds.push(StageTime::since("film", On::Gpu, started));
@@ -4613,13 +4641,20 @@ fn device_run(
                 &give_way,
                 &mut let_go,
             )?;
-            let (buf, read) = match made {
-                crate::film::OnDevice::Shown(texture, read) => (Buf::Texture(texture), read),
-                crate::film::OnDevice::Read(print, read) => (Buf::Working(Arc::new(print)), read),
+            let read = match made {
+                crate::film::OnDevice::Shown(texture, read) => {
+                    let print = print_read_back(ctx, &texture, stage)?;
+                    scene_beside(st, before, stage, print.as_ref());
+                    st.buf = Buf::Texture(texture);
+                    read
+                }
+                crate::film::OnDevice::Read(print, read) => {
+                    scene_beside(st, before, stage, stage.tone_on_print.then_some(&print));
+                    st.buf = Buf::Working(Arc::new(print));
+                    read
+                }
                 crate::film::OnDevice::GaveWay => return Err(greycard_gpu::Error::GaveWay),
             };
-            scene_beside(st, before);
-            st.buf = buf;
             st.meta.source = Source::Film(read);
             seconds.push(StageTime::since("film", On::Gpu, started));
             places.push(Place::Gpu);
@@ -7243,6 +7278,7 @@ pub(crate) mod tests {
         cornered.vignette.amount = -2.0;
         let mut toned = on.clone();
         toned.light.tone.shadows = 1.5;
+        toned.tone_before_film = true;
         toned.light.tone.whites = -1.0;
         let lit = [
             ("the tone sliders", toned),
@@ -7304,6 +7340,7 @@ pub(crate) mod tests {
         use greycard_edit::Tone;
         let input = Input::Raw(frame());
         let mut on = film_edit();
+        on.tone_before_film = true;
         on.film.grain = false;
         on.film.halation = false;
         let apart = |a: &WorkingImage, b: &WorkingImage| {
@@ -7401,6 +7438,95 @@ pub(crate) mod tests {
         .expect("the walk with a card short");
         assert_eq!(walked.places[at - 1..=at], [Place::Cpu; 2]);
         assert!(picture(&walked).data == reference.data);
+    }
+
+    /// An edit made while the tone sliders shaped the print is printed as
+    /// with none of them, its own and a mask's, and hands the finish a
+    /// print to put them on, its regions placed on the print: on the CPU
+    /// and with a device, for an export, the viewport, and a held slider.
+    #[test]
+    fn an_old_edits_tone_sliders_are_left_to_the_finish() {
+        use greycard_render::finish::FilmPrint;
+        let pack = crate::film::use_made_pack();
+        let input = Input::Raw(frame());
+        let mut bare = film_edit();
+        bare.film.grain = false;
+        let mut look = greycard_edit::Look::default();
+        look.light.tone.shadows = 1.0;
+        let mut old = with_whole_mask(&bare, look);
+        old.light.tone.contrast = 1.3;
+        old.light.tone.whites = -1.0;
+        old.tone_before_film = false;
+        assert!(old.tone_on_print());
+        let film_of = |steps: &Steps| {
+            let film = steps.ops().find_map(|s| match s {
+                Stage::Film(f) => Some(f.clone()),
+                _ => None,
+            });
+            film.expect("the film is a step")
+        };
+        let mut gpu = device();
+        for purpose in [
+            Purpose::Export(Box::default()),
+            Purpose::Viewport,
+            Purpose::Held(2),
+        ] {
+            let steps = stages::stages(&old, &purpose, &input.facts(0), None);
+            let light = |s: &Stage| matches!(s, Stage::FilmLight(_));
+            assert!(!steps.ops().any(light), "no light for the film");
+            let stage = film_of(&steps);
+            assert!(stage.tone_on_print);
+            let plain = walk_cpu(&bare, &purpose, &input, 0, &mut Kept::new());
+            let walked = walk_cpu(&old, &purpose, &input, 0, &mut Kept::new());
+            let print = picture(&walked);
+            assert!(
+                print.data == picture(&plain).data,
+                "the print is the film's"
+            );
+            let read = crate::film::tests::print_with(&pack, &stage);
+            assert_eq!(walked.meta.source, Source::Film(read));
+            assert!(walked.meta.source.tone_on_print());
+            assert!(!plain.meta.source.tone_on_print());
+            let scene = plain.taps.guide.clone().expect("a guide plane");
+            let full = (walked.meta.full.0 as usize, walked.meta.full.1 as usize);
+            let want = match stage.reduced_by {
+                1 => scene.over(&print),
+                k => scene.over_reduced(&print, k as usize, full),
+            };
+            let guide = walked.taps.guide.clone().expect("a guide plane");
+            assert_eq!(guide.data, scene.data, "the scene's regions");
+            assert_ne!(guide.cells, scene.cells);
+            assert_eq!((&guide.cells, &guide.hold), (&want.cells, &want.hold));
+            assert!(guide.before_film.is_some(), "Auto's scene");
+
+            let Some(gpu) = gpu.as_mut() else {
+                continue;
+            };
+            let lent = plan(&steps, &purpose, true);
+            let on_device = walk(
+                &steps,
+                &lent,
+                &input,
+                &mut Kept::new(),
+                &mut NoModels,
+                gpu,
+                &NoHold,
+            )
+            .expect("the walk with a device");
+            let Source::Film(got) = on_device.meta.source else {
+                panic!("a film's print");
+            };
+            assert!(got.near(&read, 0.01) && got != FilmPrint::default());
+            let theirs = on_device.taps.guide.clone().expect("a guide plane");
+            let off = (theirs.cells.iter().zip(&guide.cells))
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(off < 0.05, "{purpose:?}: the cells {off} stops off");
+            let far = (picture_on(&on_device, gpu).data.iter().zip(&print.data))
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0f32, f32::max);
+            assert!(far < 0.02, "{purpose:?}: the print {far} off");
+        }
     }
 
     /// Auto white balance under a film finds the white it finds with no

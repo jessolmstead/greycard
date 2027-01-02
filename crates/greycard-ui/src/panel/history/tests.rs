@@ -2444,6 +2444,85 @@ fn clear_history_back_at_the_original_takes_what_was_undone() {
     assert_eq!(app.get_exposure(), 0.0);
 }
 
+/// An edit made while the tone sliders shaped a film's print opens with
+/// them there and keeps them there through other controls; a tone slider
+/// moved takes them before the film, and the undo brings the look back.
+#[test]
+fn an_old_edits_look_is_kept_to_the_first_tone_slider_and_back_at_the_undo() {
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let mut old = Edit::default();
+    old.film.enabled = true;
+    old.film.negative = "n".into();
+    old.film.paper = "p".into();
+    old.light.tone.contrast = 1.3;
+    state.borrow_mut().sidecars[0].record(old.clone());
+    app.invoke_select(0);
+    let now = || state.borrow().sidecars[0].current().clone();
+    save(&app, &state);
+    assert_eq!(now(), old, "opened and saved, it is no other edit");
+
+    app.set_exposure(0.4);
+    save(&app, &state);
+    app.set_film_exposure(0.5);
+    save(&app, &state);
+    let kept = now();
+    assert_eq!((kept.light.exposure, kept.film.exposure), (0.4, 0.5));
+    assert!(kept.tone_on_print());
+
+    app.set_shadows(0.6);
+    save(&app, &state);
+    let gone_over = now();
+    assert!(gone_over.tone_before_film && !gone_over.tone_on_print());
+    assert_eq!(gone_over.light.tone.contrast, 1.3);
+    assert!(!same_develop(&kept, &gone_over));
+
+    app.invoke_undo();
+    assert_eq!(now(), kept);
+    assert!(state.borrow().develop.edit.tone_on_print());
+    // The panel's sliders are the state's: read again, nothing moves.
+    save(&app, &state);
+    assert_eq!(now(), kept);
+    app.invoke_redo();
+    assert_eq!(now(), gone_over);
+}
+
+/// With the film or the Light section off nothing is developed for a tone
+/// slider: one moved and moved back has still taken an old edit's before
+/// the film.
+#[test]
+fn an_old_edits_slider_moved_and_back_with_a_switch_off_goes_over() {
+    for film in [false, true] {
+        let app = crate::testing::window(1);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+        let mut old = Edit::default();
+        old.film.enabled = film;
+        old.film.negative = "n".into();
+        old.film.paper = "p".into();
+        old.light.enabled = !film;
+        old.light.tone.contrast = 1.3;
+        state.borrow_mut().sidecars[0].record(old.clone());
+        app.invoke_select(0);
+        let now = || state.borrow().sidecars[0].current().clone();
+        app.set_exposure(0.4);
+        app.invoke_view_changed();
+        save(&app, &state);
+        assert!(!now().tone_before_film);
+        for contrast in [1.5, 1.0, 1.3] {
+            app.set_contrast(contrast);
+            app.invoke_view_changed();
+            save(&app, &state);
+        }
+        assert_eq!(now().light.tone, old.light.tone);
+        assert!(now().tone_before_film, "film {film}");
+        app.set_film_enabled(true);
+        app.set_light_enabled(true);
+        app.invoke_develop_changed();
+        save(&app, &state);
+        assert!(now().film.acts() && !now().tone_on_print());
+    }
+}
+
 /// A mark made before Clear history is older than the clear: the first
 /// undo takes back the clear, the mark after it. And back at the
 /// Original, with only undone steps cleared, the clear is still the

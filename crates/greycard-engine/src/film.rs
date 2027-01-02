@@ -738,6 +738,12 @@ pub struct FilmStage {
     /// passes are the whole frame's, seen as small ([`film_for`]). One
     /// for the frame's own.
     pub reduced_by: u32,
+    /// The finish puts the tone sliders on the print
+    /// ([`Edit::tone_on_print`]), so it is told where the print has each
+    /// grey ([`FilmPrint::toned`]).
+    ///
+    /// [`Edit::tone_on_print`]: greycard_edit::Edit::tone_on_print
+    pub tone_on_print: bool,
 }
 
 impl FilmStage {
@@ -835,6 +841,7 @@ pub fn stage_with(
         one_color,
         size: None,
         reduced_by: 1,
+        tone_on_print: false,
     })
 }
 
@@ -856,15 +863,23 @@ const WHITE_AT: f64 = 12.0;
 /// What the finish reads of `stage`'s film ([`FilmPrint`]): the stops it
 /// was exposed at, and its print's white, a grey far over the scene's on
 /// the `model` it is printed by, its spatial passes, which leave a flat
-/// field as it is, left out.
+/// field as it is, left out. Every grey of [`FilmPrint::GREYS`] with it
+/// where the tone sliders go on the print.
 fn read_print(model: &Model, stage: &FilmStage) -> FilmPrint {
     let luma = stage_params(stage).output.to_xyz()[1];
-    // As the scene has it before the film's exposure.
-    let grey = MID_GREY * (WHITE_AT - f64::from(stage.scene_stops)).exp2();
-    let o = model.render([grey; 3], PATH);
-    let y = luma[0] * o[0] + luma[1] * o[1] + luma[2] * o[2];
-    let white = (y.max(1e-6) / MID_GREY).log2() as f32;
-    FilmPrint::of(stage.scene_stops, white).in_one_color(stage.one_color)
+    let printed = |stops: f64| {
+        // As the scene has it before the film's exposure.
+        let grey = MID_GREY * (stops - f64::from(stage.scene_stops)).exp2();
+        let o = model.render([grey; 3], PATH);
+        let y = luma[0] * o[0] + luma[1] * o[1] + luma[2] * o[2];
+        (y.max(1e-6) / MID_GREY).log2() as f32
+    };
+    let print = FilmPrint::of(stage.scene_stops, printed(WHITE_AT)).in_one_color(stage.one_color);
+    if stage.tone_on_print {
+        print.toned(FilmPrint::GREYS.map(|stops| printed(stops.into())))
+    } else {
+        print
+    }
 }
 
 /// The film with its passes for a frame `w` by `h` under `stage`.

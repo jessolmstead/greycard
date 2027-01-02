@@ -1065,6 +1065,7 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) -> bool {
     };
     let mut auto = edit.clone();
     auto.light = set.applied(&edit.light);
+    auto.settle_tone_order(&edit);
     if auto != edit {
         record_auto_light(st, c, edit, auto);
         crate::panel::history::take_current(st, app, worker);
@@ -2746,12 +2747,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // mask's Light and white balance under a film are asked of
             // on the frame drawn next (`edit::film_light_when_due`), as
             // its shape and the vignette are.
-            let light = (st.develop.target.is_none())
-                .then(|| read_edit(&app, &st.develop.edit, None).light)
-                .filter(|l| l.effective() != st.develop.edit.light.effective());
-            if let Some(light) = light {
+            let panel = (st.develop.target.is_none())
+                .then(|| read_edit(&app, &st.develop.edit, None))
+                .filter(|e| e.light.effective() != st.develop.edit.light.effective());
+            if let Some(panel) = panel {
                 let mut moved = st.develop.edit.clone();
-                moved.light = light;
+                moved.light = panel.light;
+                moved.tone_before_film = panel.tone_before_film;
                 if !crate::panel::history::same_develop(&moved, &st.develop.edit)
                     && !crate::panel::beside::develops_alike(&st, &app, &moved, &st.develop.edit)
                 {
@@ -2783,6 +2785,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.as_weak(),
                 );
                 return;
+            }
+            // With the film, the Light section, or the mask off nothing is
+            // developed for a tone slider, and the next one is told from
+            // where this one is, not from the last develop's: an old
+            // edit's go before the film at the first.
+            if st.develop.edit.film.chosen() {
+                let panel = read_edit(&app, &st.develop.edit, st.develop.target);
+                let mut moved = st.develop.edit.clone();
+                moved.take_tones(&panel);
+                if moved.film_light() == st.develop.edit.film_light() {
+                    st.develop.edit = moved;
+                }
             }
             // A geometry change that shows a Fill otherwise, its crop
             // over the Fill's window moved: the develop's geometry is

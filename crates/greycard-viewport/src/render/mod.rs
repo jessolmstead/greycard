@@ -364,30 +364,38 @@ impl View {
     /// film took the scene with the Exposure and the tone sliders on it,
     /// the picture's own and the masks' ([`greycard_edit::FilmLight`]),
     /// with none of them, so a move of one is the same view until the
-    /// print it asks for lands. The picture's Exposure stays where a
-    /// mask's shape reads the picture (a range window, over lightness or
-    /// color): the shader reads it at the Exposure (`Params::range`),
-    /// whatever the source. A refined mask's raster is made at the
-    /// Exposure too, and is in [`View::locals`].
+    /// print it asks for lands. Where the tone sliders are on the print
+    /// ([`Source::tone_on_print`]) they stay, and so does a mask's
+    /// Exposure, which they read the regions at; and the picture's Exposure
+    /// where a mask's shape reads the picture (a range window, over
+    /// lightness or color): the shader reads it at the Exposure
+    /// (`Params::range`), whatever the source. A refined mask's raster is
+    /// made at the Exposure too, and is in [`View::locals`].
     fn as_drawn(&self) -> std::borrow::Cow<'_, View> {
         if !self.source.is_film() {
             return std::borrow::Cow::Borrowed(self);
         }
+        let on_print = self.source.tone_on_print();
         let spent = |light: &Light, exposure: f32| Light {
             exposure,
-            tone: Default::default(),
+            tone: if on_print {
+                light.tone
+            } else {
+                Default::default()
+            },
             ..*light
         };
         let read = range_reads(&self.locals) != 0.0;
         let light = spent(&self.light, if read { self.light.exposure } else { 0.0 });
-        let lit = |l: &Local| l.baked.light != spent(&l.baked.light, 0.0);
+        let own = |l: &Light| spent(l, if on_print { l.exposure } else { 0.0 });
+        let lit = |l: &Local| l.baked.light != own(&l.baked.light);
         if light != self.light || self.locals.iter().any(lit) {
             let mut view = View {
                 light,
                 ..self.clone()
             };
             for local in &mut view.locals {
-                local.baked.light = spent(&local.baked.light, 0.0);
+                local.baked.light = own(&local.baked.light);
             }
             return std::borrow::Cow::Owned(view);
         }

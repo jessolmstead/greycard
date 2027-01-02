@@ -576,6 +576,7 @@ mod tests {
             one_color: false,
             size: None,
             reduced_by: 1,
+            tone_on_print: false,
         };
         let steps = Steps {
             steps: vec![

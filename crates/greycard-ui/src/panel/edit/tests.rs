@@ -3825,6 +3825,7 @@ fn a_masks_tone_slider_dragged_under_a_film_prints_reduced_then_in_full() {
     panel.film.enabled = true;
     panel.film.negative = "n".into();
     panel.film.paper = "p".into();
+    panel.tone_before_film = true;
     panel.adjustments.push(greycard_edit::Adjustment {
         id: 1,
         mask: greycard_edit::Mask {

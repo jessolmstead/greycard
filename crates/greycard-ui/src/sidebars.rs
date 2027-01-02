@@ -161,6 +161,9 @@ pub(crate) fn tool_dots(
         rest.lens_blur = plain.lens_blur;
         rest.film = plain.film.clone();
         rest.negative = plain.negative.clone();
+        // Which side of the film the tone sliders are on is no change of
+        // the Edit tab's.
+        rest.tone_before_film = plain.tone_before_film;
         !greycard_library::is_untouched(&rest, start, path, iso)
     };
     DEVELOP_TOOLS
@@ -880,6 +883,11 @@ mod tests {
         assert_eq!(dots(&e), [false; 6]);
         e.film.enabled = true;
         assert_eq!(dots(&e), [false, false, false, false, false, true]);
+        // A mask's tone slider under it is the mask's.
+        e.adjustments.push(Adjustment::default());
+        e.adjustments[0].look.light.tone.shadows = 0.5;
+        e.tone_before_film = true;
+        assert_eq!(dots(&e), [false, false, true, false, false, true]);
         // The Negative section is the Film tab's: switched on, or a
         // setting moved, it lights the Film tab's dot and not Edit's.
         let negatives: [fn(&mut Edit); 2] =

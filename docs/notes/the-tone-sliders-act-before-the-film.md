@@ -22,10 +22,36 @@ the shape with it; a film reads one as a more saturated color, so here
 it is kept, at the gain the pixel's luminance took. The regions are the
 scene's, as with Film off, and a reduced print reads the whole
 picture's. Under a film Auto is therefore what it is without one, and
-§1013's table of the print's greys, its pivot, its cells under the
-regions, and Auto's own rules for a print are gone. With nothing left to
-measure on it, a print for the window is no longer read back from the
-device, as §1134 had it.
+its own rules for a print are gone. With nothing left to measure on it,
+a print for the window is no longer read back from the device, as §1134
+had it.
+
+**Older edits.** An edit with Film on and a tone slider set, made before
+this, keeps its look. `Edit::tone_before_film` marks the new order, and
+an edit without it has its sliders put on the print by the finish, as
+§1013 has it: the table of the print's greys, the pivot on the print's
+white, and the regions' cells measured over the print stay for that. The
+print for the window is then read back for those cells from the texture
+it leaves on the device.
+
+Such an edit goes over as soon as one of the six changes, the picture's
+or a mask's, by hand, by Auto, by a preset, or by a paste. All six go
+together, since two orders in one picture could not be told apart by
+looking at it, so that first move can show as a jump. Anything else
+leaves the order alone, the film's own controls, the switches, and a
+mask duplicated in the picture included, and an undo brings the old look
+back with the old state. Moving the sliders' numbers over was not tried:
+the print's look has no equal on the scene (the table below).
+
+The order is settled where an edit is changed (`settle_tone_order`, with
+the edit before it), not where it is recorded, so the picture under a
+slider held is the one that is kept. Compress history gives each state
+it makes the order of the states it stands for. The marker is taken off
+an edit with no film chosen or no tone slider set, where it says
+nothing. A preset and copied settings hold no order: laid on a picture,
+a tone slider or a mask with one comes in before the film, whenever it
+was saved. An older greycard leaves a file with the marker alone, by its
+level, rather than show it another way.
 
 **Paper white.** A film's paper sets how bright a print gets, about 219
 of 255, and no light on the film takes it further. Whites and Contrast
@@ -54,12 +80,12 @@ frame drawn next (`film_light_when_due`). Any slider held there now
 prints reduced too, which §1170 had left in full; its Exposure and the
 vignette gain by it.
 
-**What moves.** An edit with Film on and a tone slider set renders
-differently, whenever it was made. `key::FILM_TONE` is in those edits'
-keys and no others. With Film off every picture is the same to the byte.
-With Film on and no tone slider, an export moves by one level in a few
-samples of four million, since the print now skips a shape that does
-nothing.
+**What moves.** No edit made before this. Nine of them, written and
+exported by the build before it, export the same by this one: to the bit
+with Film off and with a global tone slider on a print, on the CPU and
+the device, and within one level of 65535 where no tone slider reaches,
+in some four hundred samples of four million, since the print there now
+skips a shape that does nothing.
 
 **Measured.** sRGB levels from exports at 1400 pixels, Gold 200 on Supra
 Endura, grain off. The first two rows are the brick outside a window,
@@ -92,5 +118,6 @@ before a curve, the picture's and a mask's. The engine holds the
 device's to that one, for each slider both ways, at three exposures, on
 a merge, and on a reduced picture. The walk holds the CPU's and the
 device's paths to each other through a made film. The viewport holds
-Paper white to the finish's. The window's tests drag the sliders under a
-film, global and in a mask.
+Paper white, and an older edit's sliders on the print, to the finish's.
+A session under a film holds both orders to a fresh open. The window's
+tests drag the sliders under a film, global and in a mask.

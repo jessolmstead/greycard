@@ -149,6 +149,12 @@ struct Params {
     /// to (`Grain::drawn`). Over a film's print, 1 in w and in z
     /// what Paper white adds to its stops (`Source::paper_lift`).
     tone: [f32; 4],
+    /// Over a film's print the tone sliders are still on
+    /// (`Source::tone_on_print`): 1 in x, in y the stops the film took of
+    /// the scene, which its regions are read at (`Source::region_stops`),
+    /// and in z where the white point pivots on the print
+    /// (`Source::whites_pivot`). Nothing on any other picture.
+    on_print: [f32; 4],
     /// The output sharpen: the picture's amount in x, and the draw's
     /// part in it in w (0 none, 1 the luminance, 2 the sharpened
     /// picture); the taps' spacing, the blurs' count, the luminance's
@@ -698,6 +704,19 @@ impl Renderer {
                 v.source.paper_lift(v.paper_white),
                 f32::from(v.source.is_film()),
             ],
+            on_print: if v.source.tone_on_print() {
+                let took = v.source.region_stops();
+                let exposure = v.source.baseline(&v.light) + v.light.exposure;
+                let span = greycard_render::finish::highlights_span(
+                    [self.frame_range[0], self.frame_range[1]],
+                    exposure + took,
+                    v.light.tone.contrast,
+                );
+                let pivot = v.source.whites_pivot(span, v.light.tone.contrast);
+                [1.0, took, pivot, 0.0]
+            } else {
+                [0.0; 4]
+            },
             osharp: [0.0; 4],
             osharp_taps: [0.0; 4],
             osharp_sigma: [0.0; 4],
@@ -1878,6 +1897,7 @@ mod tests {
             ("range_sample", offset_of!(Params, range_sample)),
             ("minify", offset_of!(Params, minify)),
             ("tone", offset_of!(Params, tone)),
+            ("on_print", offset_of!(Params, on_print)),
             ("osharp", offset_of!(Params, osharp)),
             ("osharp_taps", offset_of!(Params, osharp_taps)),
             ("osharp_sigma", offset_of!(Params, osharp_sigma)),

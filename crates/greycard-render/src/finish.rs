@@ -112,7 +112,9 @@ pub enum Source {
     /// puts none on it again ([`Source::baseline`] cancels it). The
     /// film takes the display curve's place: no curve, no AgX, no
     /// profile tone curve, and no look table. The tone sliders shaped the
-    /// scene it printed ([`SceneTone`]), so it takes none of them either.
+    /// scene it printed ([`SceneTone`]), so it takes none of them either,
+    /// but on an edit made while they shaped the print
+    /// ([`Source::tone_on_print`]).
     Film(FilmPrint),
 }
 
@@ -127,6 +129,11 @@ pub struct FilmPrint {
     /// The print's white, in stops over mid grey: a paper's own, or a
     /// slide's clear film, which no light on the film takes it past.
     white: i16,
+    /// For an edit whose tone sliders still act on the print
+    /// ([`greycard_edit::Edit::tone_on_print`]), where the print has a
+    /// grey [`FilmPrint::GREYS`] stops over mid grey at the film's
+    /// exposure, in stops over mid grey; none where they shaped the scene.
+    greys: Option<[i16; FilmPrint::GREYS.len()]>,
     /// The print is of one color: black and white film, or paper.
     one_color: bool,
 }
@@ -143,6 +150,14 @@ impl FilmPrint {
     /// print.
     pub const DISPLAY_WHITE: f32 = 2.473_931;
 
+    /// The greys a print is read at for tone sliders on it, half a stop
+    /// apart: from the reach of [`WHITES_PIVOT`] at the least contrast the
+    /// slider gives to well over scene white.
+    pub const GREYS: [f32; 23] = [
+        -5.0, -4.5, -4.0, -3.5, -3.0, -2.5, -2.0, -1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5,
+        3.0, 3.5, 4.0, 4.5, 5.0, 5.5, 6.0,
+    ];
+
     /// A film exposed at `stops`, whose print is `white` stops over mid
     /// grey at its brightest.
     pub fn of(stops: f32, white: f32) -> Self {
@@ -150,8 +165,16 @@ impl FilmPrint {
         FilmPrint {
             stops: whole(stops),
             white: whole(white),
+            greys: None,
             one_color: false,
         }
+    }
+
+    /// This print with the tone sliders on it, each of
+    /// [`FilmPrint::GREYS`] at `greys` on it.
+    pub fn toned(self, greys: [f32; FilmPrint::GREYS.len()]) -> Self {
+        let greys = Some(greys.map(|v| (v * 1000.0).round() as i16));
+        FilmPrint { greys, ..self }
     }
 
     /// This print, of one color or not.
@@ -159,9 +182,31 @@ impl FilmPrint {
         FilmPrint { one_color, ..self }
     }
 
+    /// Whether this is `other` to within `stops` everywhere.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn near(&self, other: &FilmPrint, stops: f32) -> bool {
+        let apart = |a: i16, b: i16| f32::from(a.abs_diff(b)) / 1000.0;
+        apart(self.stops, other.stops) <= stops
+            && apart(self.white, other.white) <= stops
+            && match (&self.greys, &other.greys) {
+                (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| apart(*a, *b) <= stops),
+                (a, b) => a == b,
+            }
+    }
+
     /// The stops the film was exposed at.
     fn stops(self) -> f32 {
         f32::from(self.stops) / 1000.0
+    }
+
+    /// Where a print `greys` has one `stops` over mid grey, held to the
+    /// ends of [`FilmPrint::GREYS`].
+    fn at(greys: &[i16; Self::GREYS.len()], stops: f32) -> f32 {
+        let last = greys.len() - 1;
+        let x = ((stops - Self::GREYS[0]) * 2.0).clamp(0.0, last as f32);
+        let i = (x as usize).min(last - 1);
+        let [a, b] = [greys[i], greys[i + 1]].map(|v| f32::from(v) / 1000.0);
+        a + (b - a) * (x - i as f32)
     }
 
     /// The print's white, in stops over mid grey.
@@ -457,12 +502,37 @@ impl Source {
 
     /// The stops over the exposure the finish puts on that the scene was
     /// shown at: what a film's exposure took of it, which a mask's Refine
-    /// edge is made at; nothing for any other.
+    /// edge is made at, and the regions are read at for tone sliders on
+    /// the print; nothing for any other.
     pub fn region_stops(self) -> f32 {
         match self {
             Source::Film(print) => print.stops(),
             Source::Scene(_) | Source::Display => 0.0,
         }
+    }
+
+    /// Where the white point pivots on a pixel's luminance, for a frame's
+    /// `span` under the picture's `contrast`: [`whites_pivot`], and for
+    /// tone sliders on a film's print where the print has the scene's
+    /// tone there, held under [`PRINT_PIVOT_TOP`].
+    pub fn whites_pivot(self, span: [f32; 2], contrast: f32) -> f32 {
+        let pivot = whites_pivot(span);
+        match self {
+            Source::Film(FilmPrint {
+                greys: Some(greys), ..
+            }) => {
+                let contrast = contrast.max(MIN_CONTRAST);
+                (contrast * FilmPrint::at(&greys, pivot / contrast)).min(PRINT_PIVOT_TOP)
+            }
+            _ => pivot,
+        }
+    }
+
+    /// Whether this is a film's print that takes the tone sliders itself:
+    /// an edit's made while they acted there
+    /// ([`greycard_edit::Edit::tone_on_print`]).
+    pub fn tone_on_print(self) -> bool {
+        matches!(self, Source::Film(FilmPrint { greys: Some(_), .. }))
     }
 
     /// Whether this is a film's print ([`Source::Film`]).
@@ -990,9 +1060,10 @@ pub struct Guide {
     /// Source pixels to a guide texel each way.
     pub scale: usize,
     pub data: Vec<f32>,
-    /// The cells ([`GuideCells`]) of the picture, which [`Guide::at`]
-    /// places a pixel's own luminance among: the plane's own before its
-    /// filter.
+    /// The cells ([`GuideCells`]) of the picture the tone sliders are on,
+    /// which [`Guide::at`] places a pixel's own luminance among: the
+    /// plane's own before its filter, or a film's print's
+    /// ([`Guide::over`]).
     pub cells: Vec<f32>,
     /// The regularizer of [`Guide::at`]'s line about each cell
     /// ([`GuideCells::hold`]), of the same picture as the cells.
@@ -1136,6 +1207,42 @@ impl Guide {
         about + g + slope * (own - about - c)
     }
 
+    /// This plane under a later picture of the same frame, a film's
+    /// print with the tone sliders on it: the regions stay the scene's,
+    /// and the cells are the print's, since a pixel is placed among cells
+    /// of its own picture.
+    pub fn over(&self, print: &WorkingImage) -> Self {
+        self.over_cells(GuideCells::of_image(print))
+    }
+
+    /// [`Guide::over`] for a print made of the picture reduced by
+    /// `factor` ([`crate::reduce::reduce_to_cover`]), `full` the
+    /// picture's own size: the cells are this plane's, each the mean of
+    /// the print's pixels it lies over, as of the print laid up on the
+    /// picture's pixels.
+    pub fn over_reduced(&self, print: &WorkingImage, factor: usize, full: (usize, usize)) -> Self {
+        self.over_cells(GuideCells::of_reduced(print, factor, full))
+    }
+
+    /// [`Guide::over`] by the print's `cells`.
+    fn over_cells(&self, cells: GuideCells) -> Self {
+        if (cells.width, cells.height) != (self.width, self.height) {
+            debug_assert!(self.data.is_empty(), "a print of another size");
+            return self.clone();
+        }
+        Self {
+            width: self.width,
+            height: self.height,
+            scale: self.scale,
+            data: self.data.clone(),
+            hold: cells.hold(),
+            cells: cells.data,
+            range: self.range,
+            picture: self.picture.clone(),
+            before_film: self.before_film.clone(),
+        }
+    }
+
     /// The plane alone at a continuous source position, bilinear, the
     /// edges clamped: a source position of `scale * (i + 0.5)` is texel
     /// `i`'s center. No render reads it so.
@@ -1255,6 +1362,44 @@ impl GuideCells {
             spread,
             ..cells
         }
+    }
+
+    /// The cells of a `full` picture of which `image` is the reduced one
+    /// by `factor`: those of `image` with each pixel laid over the block
+    /// it stands for, read once a pixel and weighed by its share of the
+    /// cell.
+    fn of_reduced(image: &WorkingImage, factor: usize, full: (usize, usize)) -> Self {
+        let factor = factor.max(1);
+        let mut cells = Self::of(0, 0, &|_, _| [0.0; 3]);
+        cells.picture = full;
+        (cells.scale, (cells.width, cells.height)) = Self::grid(full.0, full.1);
+        // The reduced pixels under a span of the picture's, and how many
+        // of the span's each covers.
+        let under = |span: std::ops::Range<usize>, most: usize| {
+            (span.start / factor..=(span.end - 1) / factor).map(move |i| {
+                let n = ((i + 1) * factor).min(span.end) - (i * factor).max(span.start);
+                (i.min(most - 1), n as f32)
+            })
+        };
+        let measured: Vec<(f32, f32)> = (0..cells.width * cells.height)
+            .into_par_iter()
+            .map(|i| {
+                let (xs, ys) = cells.span(i % cells.width, i / cells.width);
+                let n = (xs.len() * ys.len()) as f32;
+                let (mut acc, mut squares) = (0.0f32, 0.0f32);
+                for (y, wy) in under(ys, image.height) {
+                    for (x, wx) in under(xs.clone(), image.width) {
+                        let v = guide_luminance(image.pixel(x, y));
+                        acc += wx * wy * v;
+                        squares += wx * wy * v * v;
+                    }
+                }
+                let mean = acc / n;
+                (mean, (squares / n - mean * mean).max(0.0))
+            })
+            .collect();
+        (cells.data, cells.spread) = measured.into_iter().unzip();
+        cells
     }
 
     /// The grid over a `w` by `h` picture: source pixels to a cell each
@@ -1490,12 +1635,11 @@ impl Placed {
         // moves it up the highlights ramp.
         let range = range.unwrap_or(FRAME_TYPICAL);
         let contrast = global.light.tone.contrast;
-        let headroom = global.source.headroom();
         Placed {
             exposure,
             gain: 2f32.powf(exposure),
             white,
-            tone: TonePlaced::of(range, exposure, contrast, headroom, white.stops),
+            tone: TonePlaced::on(global.source, range, exposure, contrast, white.stops),
         }
     }
 }
@@ -1622,13 +1766,16 @@ fn finish_pixel_placed(
     // The guide is the scene's, before any exposure: the exposure at
     // this pixel is a shift of it in stops and the contrast a scale,
     // which is what the power about mid grey is in stops.
-    // A print was toned before the film took the scene; what it has left is
-    // how bright its paper is shown.
-    let shaped = if spent {
-        paper_white(c.map(|v| v.max(0.0)), global.paper_lift)
+    // A print was toned before the film took the scene, or is toned here,
+    // its regions the scene's still and read at what the film took of it;
+    // what it has left is how bright its paper is shown.
+    let shaped = if spent && !global.source.tone_on_print() {
+        c.map(|v| v.max(0.0))
     } else {
-        placed.tone.shape(c, &t, guide.map(|g| g + exposure))
+        let read_at = exposure + global.source.region_stops();
+        placed.tone.shape(c, &t, guide.map(|g| g + read_at))
     };
+    let shaped = paper_white(shaped, global.paper_lift);
     c = match profile {
         Some(p) => p.apply(shaped),
         None => global.source.curve_at(shaped, global.display_curve, &white),
@@ -1876,15 +2023,19 @@ pub fn pick(
         c = mix_with(c, &mixer, &color, &bw, &tint, None);
     }
     let white = White::of(source, light).under(profile);
-    // A film's print was toned before the film took the scene, as
-    // `finish_pixel_placed` has it.
-    let shaped = if source.is_film() {
-        paper_white(c.map(|v| v.max(0.0)), paper_lift)
+    // A film's print was toned before the film took the scene, or is
+    // toned here, as `finish_pixel_placed` has it.
+    let shaped = if source.is_film() && !source.tone_on_print() {
+        c.map(|v| v.max(0.0))
     } else {
         let exposure = source.baseline(light) + light.exposure;
-        let (contrast, headroom) = (light.tone.contrast, source.headroom());
-        TonePlaced::of(range, exposure, contrast, headroom, white.stops).shape(c, &light.tone, None)
+        TonePlaced::on(source, range, exposure, light.tone.contrast, white.stops).shape(
+            c,
+            &light.tone,
+            None,
+        )
     };
+    let shaped = paper_white(shaped, paper_lift);
     c = match profile {
         Some(p) => p.apply(shaped),
         None => source.curve_at(shaped, display_curve, &white),
@@ -2673,6 +2824,13 @@ const WHITES_POLE_GAP: f32 = SCENE_WHITE_STOPS - WHITES_RANGE.1;
 /// never more than two and a half stops under it, so a low-key frame's
 /// whites stays off its shadows.
 const WHITES_PIVOT: (f32, f32) = (-2.5, 0.0);
+/// The highest the white point pivots on a film's print, in stops over
+/// mid grey: a print has mid grey over mid grey, so its pivot can sit
+/// there where a scene's cannot. At 0.8 Whites at its least has an
+/// exponent of 0.414, still over the 0.407 that folds the curve
+/// ([`WHITES_RANGE`]); a pivot any higher would come to it.
+const PRINT_PIVOT_TOP: f32 = 0.8;
+
 /// The white point's pivot for a frame's span: [`WHITES_PIVOT`] holds
 /// its foot.
 fn whites_pivot(span: [f32; 2]) -> f32 {
@@ -2687,7 +2845,10 @@ fn whites_pivot(span: [f32; 2]) -> f32 {
 /// pivot is grey; with the pivot `f` stops over it the stops are
 /// counted from `f`, and the exponent is `(3.27 - f) / (3.27 - f -
 /// whites)`, which over [`WHITES_PIVOT`] is never steeper than at grey,
-/// so [`WHITES_RANGE`] still holds the pole off. A luminance `whites` stops under display white, where the
+/// so [`WHITES_RANGE`] still holds the pole off. On a film's print the
+/// pivot may sit over grey, up to [`PRINT_PIVOT_TOP`], and the exponent
+/// is steeper there: 5.3 at the slider's top against 2.6 at grey, with
+/// [`WHITES_POLE_GAP`] holding the pole off. A luminance `whites` stops under display white, where the
 /// raw clips and the shoulder reaches white (§145), is brought to
 /// display white, and everything over mid grey with it, by a power
 /// about mid grey on the luminance: nothing below mid grey, and above
@@ -2802,6 +2963,8 @@ struct TonePlaced {
     /// Where the highlights ramp sits, and what a merge keeps over it.
     span: [f32; 2],
     kept: Option<Kept>,
+    /// Where the white point pivots.
+    pivot: f32,
     /// The display white the Whites aim at, in stops over mid grey.
     white_stops: f32,
 }
@@ -2815,7 +2978,20 @@ impl TonePlaced {
         TonePlaced {
             span,
             kept: Kept::of(range, exposure, contrast, headroom, white_stops),
+            pivot: whites_pivot(span),
             white_stops,
+        }
+    }
+
+    /// [`TonePlaced::of`] for the picture of `source` the finish has at
+    /// `exposure`: over a film's print, by the scene at what the film took
+    /// of it, and the white point where the print has that tone.
+    fn on(source: Source, range: [f32; 2], exposure: f32, contrast: f32, white_stops: f32) -> Self {
+        let read_at = exposure + source.region_stops();
+        let placed = Self::of(range, read_at, contrast, source.headroom(), white_stops);
+        TonePlaced {
+            pivot: source.whites_pivot(placed.span, contrast),
+            ..placed
         }
     }
 
@@ -2825,7 +3001,8 @@ impl TonePlaced {
     #[inline]
     fn shape(&self, c: [f32; 3], t: &greycard_edit::Tone, region: Option<f32>) -> [f32; 3] {
         let g = region.map(|g| t.contrast * g);
-        shape_rolled(c, t, g, self.span, self.kept, self.white_stops, true)
+        let (span, kept, white) = (self.span, self.kept, self.white_stops);
+        shape_pivoted(c, t, g, span, self.pivot, kept, white, true)
     }
 }
 
@@ -2939,10 +3116,10 @@ fn under_black(c: [f32; 3], shaped: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|i| shaped[i] + c[i].min(0.0) * gain)
 }
 
-/// The shape itself ([`shape`]), its roll over white taken or not: not,
-/// it is the white point alone, as 0.12 had it, which the tests hold the
-/// roll against.
+/// [`shape_at`], its roll over white taken or not: not, it is the white
+/// point alone, as 0.12 had it, which the tests hold the roll against.
 #[inline]
+#[cfg(test)]
 fn shape_rolled(
     c: [f32; 3],
     t: &greycard_edit::Tone,
@@ -2953,6 +3130,24 @@ fn shape_rolled(
     roll: bool,
 ) -> [f32; 3] {
     let pivot = whites_pivot(span);
+    shape_pivoted(c, t, guide, span, pivot, kept, white_stops, roll)
+}
+
+/// The shape itself ([`shape`]), its white point pivoted at `pivot`
+/// ([`Source::whites_pivot`]).
+// One pixel's own inputs, in the hot loop.
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn shape_pivoted(
+    c: [f32; 3],
+    t: &greycard_edit::Tone,
+    guide: Option<f32>,
+    span: [f32; 2],
+    pivot: f32,
+    kept: Option<Kept>,
+    white_stops: f32,
+    roll: bool,
+) -> [f32; 3] {
     // A contrast of one is the power that gives each channel back.
     let c = if t.contrast == 1.0 {
         c.map(|v| MID_GREY * (v.max(0.0) / MID_GREY))
@@ -3789,7 +3984,7 @@ pub fn not_previewed(
         out.push("film");
     }
     let exposure = |e: &Edit| e.light.effective().exposure;
-    let light = |e: &Edit| (exposure(e), e.film_light());
+    let light = |e: &Edit| (exposure(e), e.film_light(), e.tone_on_print());
     if printed && on && was && light(edit) != light(shown) {
         out.push("light");
     }
@@ -6112,6 +6307,163 @@ mod tests {
         assert!((FilmPrint::DISPLAY_WHITE - (1.0 / MID_GREY).log2()).abs() < 1e-5);
     }
 
+    /// The greys our display curve prints, as a film at `stops` would.
+    fn print_like_ours(stops: f32) -> Source {
+        let greys = FilmPrint::GREYS.map(|g| (tone(MID_GREY * g.exp2()) / MID_GREY).log2());
+        Source::Film(FilmPrint::of(stops, 2.4).toned(greys))
+    }
+
+    /// Shadows and Whites over a film's print move the regions they
+    /// move with no film, at the Exposure the film was given: on a dark
+    /// room, its regions in stops before any exposure, printed by our
+    /// own display curve, a print with a real one's contrast.
+    #[test]
+    fn shadows_and_whites_act_on_a_print_where_they_do_on_the_scene() {
+        let range = [-3.18, 0.7];
+        let m = crate::export::Space::Srgb.matrix();
+        for exposure in [0.0f32, 1.0] {
+            let mut edit = Edit::default();
+            edit.light.exposure = exposure;
+            let stops = Source::SCENE.baseline(&edit.light) + exposure;
+            for (what, tone_of) in [
+                (
+                    "shadows",
+                    Tone {
+                        shadows: 2.0,
+                        ..Tone::default()
+                    },
+                ),
+                (
+                    "whites",
+                    Tone {
+                        whites: 2.0,
+                        ..Tone::default()
+                    },
+                ),
+            ] {
+                for region in [-5.0f32, -3.6, -2.0, -0.3, 0.7] {
+                    let moved = |source: Source, px: [f32; 3]| {
+                        let shown = |t: Tone| {
+                            let mut e = edit.clone();
+                            e.light.tone = t;
+                            let global = Baked::global(&e, source);
+                            let guide = Some((region, range));
+                            finish_pixel_with(
+                                px,
+                                &global,
+                                &[],
+                                0.0,
+                                None,
+                                None,
+                                guide,
+                                None,
+                                None,
+                                &m,
+                            )[1]
+                        };
+                        (shown(tone_of) - shown(Tone::default())) * 255.0
+                    };
+                    let scene = moved(Source::SCENE, grey_at(region));
+                    let printed = grey_at(region + stops).map(tone);
+                    let print = moved(print_like_ours(stops), printed);
+                    assert_eq!(
+                        scene > 2.0,
+                        print > 2.0,
+                        "{what} at {region}, exposure {exposure}: {scene} {print}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A mask that changes the contrast reads its region on a film's
+    /// print as with no film: the reading takes the mask's contrast and
+    /// the span the picture's, the film's stops in both. Over a film
+    /// that only exposed the picture, each slider makes what it makes
+    /// of the picture under that Exposure.
+    #[test]
+    fn a_masks_contrast_reads_a_print_as_it_reads_the_picture() {
+        let m = crate::export::Space::Srgb.matrix();
+        let range = [-3.18, 0.7];
+        let stops = 1.3f32;
+        let film = Source::Film(FilmPrint::of(stops, 6.0).toned(FilmPrint::GREYS));
+        let mut moved = [0; 4];
+        for contrast in [0.6f32, 1.5] {
+            for (slider, moved) in moved.iter_mut().enumerate() {
+                for region in [-5.0f32, -3.6, -2.0, -0.9, -0.3, 0.7] {
+                    let shown = |source: Source, by: f32| {
+                        let mut e = Edit::default();
+                        let mut px = grey_at(region);
+                        if source.is_film() {
+                            px = grey_at(region + stops);
+                        } else {
+                            e.light.exposure = stops;
+                        }
+                        e.light.tone.contrast = 1.2;
+                        let mut look = Look::default();
+                        look.light.tone.contrast = contrast;
+                        let t = &mut look.light.tone;
+                        *[
+                            &mut t.shadows,
+                            &mut t.midtones,
+                            &mut t.highlights,
+                            &mut t.whites,
+                        ][slider] = by;
+                        let (global, local) = (Baked::global(&e, source), Baked::of(&look));
+                        let guide = Some((region, range));
+                        let locals = [(&local, 1.0)];
+                        finish_pixel_with(
+                            px, &global, &locals, 0.0, None, None, guide, None, None, &m,
+                        )[1]
+                    };
+                    let (off, on) = (shown(Source::Display, 1.0), shown(film, 1.0));
+                    assert!(
+                        (off - on).abs() < 1e-4,
+                        "slider {slider}, contrast {contrast}, at {region}: {off} {on}"
+                    );
+                    if (on - shown(film, 0.0)).abs() > 0.01 {
+                        *moved += 1;
+                    }
+                }
+            }
+        }
+        assert!(moved.iter().all(|n| *n > 0), "{moved:?}");
+    }
+
+    /// Whites down over a print never folds the tones, wherever the
+    /// print has the scene's pivot.
+    #[test]
+    fn whites_down_on_a_print_keeps_the_tones_in_order() {
+        for lift in [0.0f32, 0.6, 3.0] {
+            let source =
+                Source::Film(FilmPrint::of(0.8, 2.4).toned(FilmPrint::GREYS.map(|g| g + lift)));
+            for contrast in [0.5f32, 1.0, 2.0] {
+                let pivot = source.whites_pivot([0.0, 1.6], contrast);
+                assert!(pivot <= PRINT_PIVOT_TOP);
+                let t = Tone {
+                    whites: WHITES_RANGE.0,
+                    ..Tone::default()
+                };
+                let mut last = f32::MIN;
+                for i in -600..=330 {
+                    let px = grey_at(i as f32 / 100.0);
+                    let v = shape_pivoted(
+                        px,
+                        &t,
+                        None,
+                        [0.0, 1.6],
+                        pivot,
+                        None,
+                        DISPLAY_WHITE_STOPS,
+                        false,
+                    )[1];
+                    assert!(v >= last, "{lift} {contrast} at {i}: {v} under {last}");
+                    last = v;
+                }
+            }
+        }
+    }
+
     /// The finish and the picked pixel show a print with the edit's Paper
     /// white, and nothing but a print with it.
     #[test]
@@ -6939,11 +7291,16 @@ mod tests {
     }
 
     /// A dark jagged ridge under a bright smooth sky, in stops, as the
-    /// tone sliders take it, and the gain a tone takes through `read` at
-    /// sky pixels close to the ridge: the most it differs from the gain
-    /// twenty pixels up, and the most lighter it leaves the sky than the
-    /// sky read alone, in stops.
-    fn glow(tone: &Tone, read: impl Fn(&Guide, f32, f32, f32) -> f32) -> [f32; 2] {
+    /// finish takes it through `print` (itself, or a film's), and the
+    /// gain a tone takes through `read` at sky pixels close to the
+    /// ridge: the most it differs from the gain twenty pixels up, and
+    /// the most lighter it leaves the sky than the sky read alone, in
+    /// stops.
+    fn glow(
+        tone: &Tone,
+        print: impl Fn(f32) -> f32,
+        read: impl Fn(&Guide, f32, f32, f32) -> f32,
+    ) -> [f32; 2] {
         // A cell is six pixels here, as on a 24 MP frame.
         let (w, h) = (6144usize, 660usize);
         let ridge = |x: usize| {
@@ -6958,10 +7315,13 @@ mod tests {
                 -4.5
             }
         };
-        let data = (0..w * h)
-            .flat_map(|i| [MID_GREY * 2f32.powf(stops(i % w, i / w)); 3])
-            .collect();
-        let guide = guide_plane(&WorkingImage::from_data(w, h, data).expect("the ridge"));
+        let picture = |of: &dyn Fn(f32) -> f32| {
+            let data = (0..w * h)
+                .flat_map(|i| [MID_GREY * 2f32.powf(of(stops(i % w, i / w))); 3])
+                .collect();
+            WorkingImage::from_data(w, h, data).expect("the ridge")
+        };
+        let guide = guide_plane(&picture(&|s| s)).over(&picture(&print));
         let span = highlights_span(guide.range, 0.0, 1.0);
         let gain = |g: f32| shape([MID_GREY; 3], tone, Some(g), span)[1].log2();
         let (mut band, mut lighter) = (0.0f32, f32::MIN);
@@ -6969,7 +7329,7 @@ mod tests {
             let at = |up: usize| {
                 let y = ridge(x) as usize - up;
                 let scene = stops(x, y);
-                let g = read(&guide, x as f32 + 0.5, y as f32 + 0.5, scene);
+                let g = read(&guide, x as f32 + 0.5, y as f32 + 0.5, print(scene));
                 (gain(g), gain(scene))
             };
             let above = at(20).0;
@@ -6980,6 +7340,40 @@ mod tests {
             }
         }
         [band, lighter]
+    }
+
+    /// The plane under a reduced print has the cells of that print laid
+    /// up on the picture's own pixels: the whole picture's grid, where a
+    /// block straddles two cells or the picture's edge cuts it too.
+    #[test]
+    fn a_reduced_print_s_cells_are_those_of_it_laid_up() {
+        // Cells of three and of one pixel, by factors that split them.
+        for (w, h) in [(2600usize, 47usize), (61, 83)] {
+            let data = (0..w * h)
+                .flat_map(|i| {
+                    let v = 0.02 + 0.9 * ((i * 7919) % 1013) as f32 / 1013.0;
+                    [v, 0.8 * v, 0.5 * v + 0.1]
+                })
+                .collect();
+            let image = WorkingImage::from_data(w, h, data).expect("a picture");
+            let guide = guide_plane(&image);
+            for k in [1usize, 2, 3, 5] {
+                let small = crate::reduce::reduce_to_cover(&image, k);
+                let up = (0..w * h)
+                    .flat_map(|i| small.pixel(i % w / k, i / w / k))
+                    .collect();
+                let up = WorkingImage::from_data(w, h, up).expect("laid up");
+                let (got, want) = (guide.over_reduced(&small, k, (w, h)), guide.over(&up));
+                assert_eq!((got.width, got.height), (want.width, want.height));
+                assert_eq!((got.scale, &got.data), (want.scale, &want.data));
+                for (got, want) in [(&got.cells, &want.cells), (&got.hold, &want.hold)] {
+                    assert_eq!(got.len(), want.len());
+                    let off = got.iter().zip(want).map(|(a, b)| (a - b).abs());
+                    let worst = off.fold(0.0, f32::max);
+                    assert!(worst < 1e-3, "{w}x{h} by {k}: {worst}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -6997,11 +7391,20 @@ mod tests {
                 ..Tone::default()
             },
         ] {
-            let [band, lighter] = glow(&tone, |g, x, y, own| g.at(x, y, own));
+            let [band, lighter] = glow(&tone, |s| s, |g, x, y, own| g.at(x, y, own));
             assert!(band < 0.2, "{tone:?}: a band of {band} stops");
             assert!(lighter < 0.05, "{tone:?}: the sky glows by {lighter} stops");
+            // And over a film's print, whose blacks lift and whose
+            // lights roll off, by the print's own cells.
+            let film = |s: f32| 3.5 * (1.2 * s / 3.5).tanh();
+            let [band, lighter] = glow(&tone, film, |g, x, y, own| g.at(x, y, own));
+            assert!(band < 0.25, "{tone:?}: a band of {band} stops on a print");
+            assert!(
+                lighter < 0.05,
+                "{tone:?}: the print glows by {lighter} stops"
+            );
             // Between the cells alone it does: the picture asks for it.
-            let [band, lighter] = glow(&tone, |g, x, y, _| g.between(x, y));
+            let [band, lighter] = glow(&tone, |s| s, |g, x, y, _| g.between(x, y));
             assert!(band > 0.4 && lighter > 0.2, "{tone:?}: {band}, {lighter}");
         }
     }

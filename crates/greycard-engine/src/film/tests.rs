@@ -205,6 +205,14 @@ fn the_white_read_is_the_white_printed() {
         let white = print_with(&pack, &stage).white();
         let at = printed(12.0);
         assert!((white - at).abs() < 0.01, "{what}: {white} against {at}");
+        // And every grey, where the tone sliders go on the print.
+        let toned = FilmStage {
+            tone_on_print: true,
+            ..stage.clone()
+        };
+        let read = print_with(&pack, &toned);
+        let want = FilmPrint::of(1.25, white).toned(FilmPrint::GREYS.map(printed));
+        assert!(read.near(&want, 0.01), "{what}: {read:?} against {want:?}");
         // No light prints over it, to what the table's ends leave.
         for stops in [-4.0f32, 0.0, 2.0, 4.0, 6.0, 8.0] {
             let under = printed(stops);

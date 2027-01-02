@@ -8,6 +8,10 @@
 //! the finish, so its light is put on the picture before it, as a filter
 //! over part of the lens or a darker lens corner is, and the finish over
 //! the print leaves it out.
+//!
+//! An edit whose tone sliders still act on the print
+//! ([`Edit::tone_on_print`]) has none of them here: the finish puts them
+//! on.
 
 use crate::{
     Adjustment, Detail, Edit, Geometry, Light, LocalWhite, Look, MAX_MASKS, Tone, Vignette,
@@ -105,16 +109,20 @@ fn tone_of(light: &Light) -> Tone {
 }
 
 /// What of `a` goes on before the film: the mask with its Exposure, tone
-/// sliders, white balance, and Detail alone, or none where it has none of
-/// them or does nothing.
-fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
+/// sliders (`toned`), white balance, and Detail alone, or none where it
+/// has none of them or does nothing.
+fn light_of(a: &Adjustment, sharpened: bool, toned: bool) -> Option<Adjustment> {
     let exposure = number(a.look.light.effective().exposure);
     let detail = detail_of(&a.look.detail, sharpened);
     let white = match a.look.white_balance {
         on @ (LocalWhite::Absolute { .. } | LocalWhite::Relative { .. }) => on,
         _ => LocalWhite::Off,
     };
-    let tone = tone_of(&a.look.light);
+    let tone = if toned {
+        tone_of(&a.look.light)
+    } else {
+        Tone::default()
+    };
     let lit = exposure != 0.0
         || tone != Tone::default()
         || white != LocalWhite::Off
@@ -145,11 +153,12 @@ impl Edit {
         if !self.film.acts() {
             return None;
         }
+        let toned = !self.tone_on_print();
         let masks: Vec<Adjustment> = self
             .adjustments
             .iter()
             .take(MAX_MASKS)
-            .filter_map(|a| light_of(a, self.sharpen.enabled))
+            .filter_map(|a| light_of(a, self.sharpen.enabled, toned))
             .collect();
         let vignette = (!self.vignette.is_off() && !self.vignette.on_display())
             .then(|| (self.vignette, self.geometry.clone()));
@@ -158,7 +167,11 @@ impl Edit {
         } else {
             0.0
         };
-        let tone = tone_of(&self.light);
+        let tone = if toned {
+            tone_of(&self.light)
+        } else {
+            Tone::default()
+        };
         let on = !masks.is_empty() || vignette.is_some() || tone != Tone::default();
         on.then_some(FilmLight {
             masks,
@@ -218,6 +231,7 @@ mod tests {
         edit.adjustments[0].look.light.exposure = -1.35;
         edit.vignette.enabled = true;
         edit.vignette.amount = -1.0;
+        edit.tone_before_film = true;
         assert_eq!(edit.film_light(), None, "no film");
         edit.film.enabled = true;
         edit.film.negative = "n".into();
@@ -281,6 +295,7 @@ mod tests {
     #[test]
     fn the_tone_sliders_are_the_films() {
         let mut edit = masked();
+        edit.tone_before_film = true;
         edit.light.tone.shadows = 1.0;
         assert!(edit.film_light().is_none() && !edit.film_takes_tone());
         edit.light.tone.shadows = 0.0;
@@ -303,6 +318,9 @@ mod tests {
                 set(&mut of(&mut on).tone, 0.2);
                 assert!(on.film_light().is_some_and(|l| l.tones()));
                 assert!(on.film_takes_tone());
+                let mut old = on.clone();
+                old.tone_before_film = false;
+                assert!(old.film_light().is_none() && !old.film_takes_tone());
                 of(&mut on).enabled = false;
                 assert_eq!(on.film_light(), None, "the section off");
                 let mut none = edit.clone();
@@ -381,6 +399,7 @@ mod tests {
         edit.film.paper = "p".into();
         edit.adjustments[0].look.color.saturation = 0.5;
         edit.light.tone.shadows = 1.0;
+        edit.tone_before_film = true;
         assert!(
             !edit.film_reads_masks(),
             "the picture's own tone has its own"
@@ -397,5 +416,8 @@ mod tests {
         let mut toned = edit.clone();
         toned.adjustments[0].look.light.tone.shadows = 1.0;
         assert!(toned.film_reads_masks());
+        // With the sliders on the print they are no light of the film's.
+        toned.tone_before_film = false;
+        assert!(!toned.film_reads_masks() && !toned.film_takes_tone());
     }
 }

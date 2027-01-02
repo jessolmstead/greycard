@@ -1235,6 +1235,7 @@ fn only_the_print(was: &Edit, now: &Edit) -> bool {
     let mut moved = was.clone();
     moved.light.exposure = now.light.exposure;
     moved.light.tone = now.light.tone;
+    moved.tone_before_film = now.tone_before_film;
     moved.effects = now.effects;
     moved.film = now.film.clone();
     was.film.acts() && now.film.acts() && was != now && moved == *now
@@ -1827,6 +1828,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.look_lut.lut = greycard_edit::look::LutChoice::from_name(app.get_look_name().as_str());
     edit.look_lut.strength = app.get_look_strength().clamp(0.0, 1.0);
     edit.retouch.enabled = app.get_retouch_enabled();
+    edit.settle_tone_order(base);
     edit
 }
 

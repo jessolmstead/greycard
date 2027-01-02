@@ -151,6 +151,16 @@ fn an_exposure_the_film_spent_draws_nothing_again() {
         other.paper_white = 0.5;
         assert!(r.render(W, H, &other).1, "{what}: the Paper white");
 
+        // On a print the tone sliders are still on, the Exposure alone
+        // is spent.
+        let toned = Source::Film(FilmPrint::of(1.3, 2.2).toned(FilmPrint::GREYS));
+        let on = |e: f32| view(edit, toned, e, locals.clone());
+        r.render(W, H, &on(0.0));
+        assert!(!r.render(W, H, &on(0.5)).1, "{what}: an old print's");
+        let mut moved = on(0.5);
+        moved.light.tone.contrast += 0.1;
+        assert!(r.render(W, H, &moved).1, "{what}: its Contrast");
+
         let scene = |e: f32| view(edit, Source::SCENE, e, locals.clone());
         r.render(W, H, &scene(0.0));
         assert!(r.render(W, H, &scene(0.5)).1, "{what}: a scene's");

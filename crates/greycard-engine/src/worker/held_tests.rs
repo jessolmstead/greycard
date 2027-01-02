@@ -655,10 +655,24 @@ fn a_session_under_a_film_shows_what_a_fresh_open_does() {
     };
     type Change = fn(&mut Edit);
     // Whether the scene the film prints is another one.
-    let changes: [(&str, bool, Change); 30] = [
+    let changes: [(&str, bool, Change); 32] = [
         ("Exposure", false, |e| e.light.exposure = 0.7),
-        ("Contrast", false, |e| e.light.tone.contrast = 0.4),
-        ("Highlights", false, |e| e.light.tone.highlights = -0.6),
+        ("Contrast", false, |e| {
+            e.light.tone.contrast = 0.4;
+            e.tone_before_film = true;
+        }),
+        ("Highlights", false, |e| {
+            e.light.tone.highlights = -0.6;
+            e.tone_before_film = true;
+        }),
+        ("an old edit's Contrast", false, |e| {
+            e.light.tone.contrast = 0.4
+        }),
+        ("an old edit's mask's Shadows", false, |e| {
+            let mut a = range_mask();
+            a.look.light.tone.shadows = 0.8;
+            e.adjustments.push(a);
+        }),
         ("the film's Exposure", false, |e| e.film.exposure = 0.5),
         ("the film's filter", false, |e| {
             e.film.filter = greycard_edit::LensFilter::Red
@@ -1045,6 +1059,7 @@ fn a_held_print_takes_the_tone_on_the_scene() {
         let mut edit = printed(exposure);
         edit.film.grain = false;
         edit.film.halation = false;
+        edit.tone_before_film = true;
         edit
     };
     let own = |exposure: f32| {

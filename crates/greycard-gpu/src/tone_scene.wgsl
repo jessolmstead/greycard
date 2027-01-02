@@ -82,7 +82,7 @@ fn tone_scene(@builtin(global_invocation_id) id: vec3<u32>) {
     let span = highlights_span(p.range, p.exposure, p.contrast);
     let kept = kept_of(p.range, p.exposure, p.contrast, p.headroom, p.white);
     let shown = px * gain;
-    let shaped = shape(shown, sliders, g, p.has_guide != 0u, span, kept, p.white);
+    let shaped = shape(shown, sliders, g, p.has_guide != 0u, span, kept, whites_pivot(span), p.white);
     let c = under_black(shown, shaped) / gain;
     textureStore(dst, at, 0, vec4<f32>(c.r, 0.0, 0.0, 1.0));
     textureStore(dst, at, 1, vec4<f32>(c.g, 0.0, 0.0, 1.0));

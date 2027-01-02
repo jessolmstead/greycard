@@ -704,6 +704,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         lift,
         own_render,
         own_tone_curve: _,
+        tone_before_film: _, // where it means something: below
         placed_under: _,
         unturned: _,
     } = a;
@@ -735,6 +736,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && (!(exposure_read(a) || exposure_read(b))
             || a.light.effective().exposure == b.light.effective().exposure)
         && a.film_light() == b.film_light()
+        && a.tone_on_print() == b.tone_on_print()
 }
 
 /// The mark an undo (`back`) or a redo out of culling would step, as

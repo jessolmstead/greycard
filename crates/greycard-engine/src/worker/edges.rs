@@ -74,7 +74,17 @@ fn picture(
     let (Some(shown), Some(ctx)) = (shown.filter(|s| !s.quick), gpu) else {
         return Err("no developed picture in hand".into());
     };
-    let texture = &shown.texture;
+    of_texture(ctx, &shown.texture)
+        .map(Arc::new)
+        .map_err(|e| format!("the read back failed: {e}"))
+}
+
+/// A picture the viewport draws (`Halves`' texture) read back, its alpha
+/// left out.
+pub(crate) fn of_texture(
+    ctx: &greycard_gpu::Context,
+    texture: &greycard_gpu::wgpu::Texture,
+) -> greycard_gpu::Result<WorkingImage> {
     let (w, h) = (texture.width(), texture.height());
     let mut image = WorkingImage::new(w as usize, h as usize);
     // About 64 MB a band.
@@ -85,12 +95,10 @@ fn picture(
         .enumerate()
     {
         let y = i as u32 * rows;
-        let bytes = ctx
-            .read_viewport_rows(texture, y, rows.min(h - y))
-            .map_err(|e| format!("the read back failed: {e}"))?;
+        let bytes = ctx.read_viewport_rows(texture, y, rows.min(h - y))?;
         rgb_of(bytemuck::cast_slice(&bytes), band);
     }
-    Ok(Arc::new(image))
+    Ok(image)
 }
 
 fn of_halves(halves: &greycard_render::halves::Halves) -> WorkingImage {

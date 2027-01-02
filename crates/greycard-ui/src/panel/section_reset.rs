@@ -390,6 +390,7 @@ pub(crate) fn reset_on_screen(st: &mut State, app: &App, worker: &Worker, name: 
     if !reset_section(&mut reset, &original, target, name) || reset == edit {
         return;
     }
+    reset.settle_tone_order(&edit);
     // A turn or a keystone put back with a crop kept: the crop fitted
     // to the plane it now lies on, as a turn or a slider fits it.
     if target.is_none() && matches!(name, "rotate" | "perspective") && reset.geometry.crop.is_some()

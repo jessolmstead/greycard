@@ -287,6 +287,11 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.retouch != a.retouch {
         out.push(retouch(b, a));
     }
+    // The sliders came back to where they were, or were laid on again as
+    // they were, and went before the film on the way.
+    if out.is_empty() && b.tone_before_film != a.tone_before_film {
+        out.push("Light".to_string());
+    }
     out
 }
 

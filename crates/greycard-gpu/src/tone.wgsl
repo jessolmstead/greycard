@@ -169,6 +169,10 @@ const WHITES_POLE_GAP: f32 = 0.47;
 // this, as `WHITES_PIVOT` in `finish.rs`.
 const WHITES_PIVOT: vec2<f32> = vec2<f32>(-2.5, 0.0);
 
+fn whites_pivot(span: vec2<f32>) -> f32 {
+    return clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y);
+}
+
 // The whites control, as `white_point` in `finish.rs`: a power about
 // the pivot (the foot of the frame's span, held; `whites_pivot`) on the luminance
 // over it, its exponent eased in over the
@@ -238,9 +242,9 @@ fn whites_roll(c: vec3<f32>, whites: f32, white: f32) -> vec3<f32> {
 // texture inside a region keeps its contrast and its hue holds;
 // shadows first, midtones on where shadows put the region, and
 // highlights on where midtones put it, so the three never turn the
-// curve back; then the white point, pivoted at
-// the foot of the frame's span, and down, its roll over white; then the
-// black point with scene white held.
+// curve back; then the white point, pivoted at `pivot` (`whites_pivot`),
+// and down, its roll over white; then the black point with scene white
+// held.
 fn shape(
     x: vec3<f32>,
     look: ToneSliders,
@@ -248,6 +252,7 @@ fn shape(
     has_guide: bool,
     span: vec2<f32>,
     kept: vec4<f32>,
+    pivot: f32,
     white: f32,
 ) -> vec3<f32> {
     let c = MID_GREY * pow(max(x, vec3<f32>(0.0)) / MID_GREY, vec3<f32>(look.contrast));
@@ -270,7 +275,6 @@ fn shape(
         ramp_span = vec2<f32>(top - width, width);
     }
     let shifted = read + highlights * highlights_weight(read, ramp_span);
-    let pivot = clamp(span.x, WHITES_PIVOT.x, WHITES_PIVOT.y);
     return black_point(whites_roll(white_point(c * exp2(shifted - l), look.whites, pivot, white), look.whites, white), look.blacks);
 }
 

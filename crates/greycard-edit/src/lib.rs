@@ -44,6 +44,7 @@ pub mod retouch;
 pub mod setting;
 pub mod sync;
 pub mod tint;
+mod tone_order;
 pub mod tool_result;
 pub mod versions;
 pub mod vignette;

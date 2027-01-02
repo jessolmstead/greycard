@@ -647,11 +647,12 @@ pub(crate) struct Redo {
 /// A run of the history Compress history makes shorter
 /// ([`Line::compress_history`]): the states after `from` up to `to`,
 /// indices among the history with the current state last, made of one
-/// state for each of `groups` but the last, and the state at `to`.
+/// state for each of `groups` but the last, and the state at `to`. A
+/// group is with the index of the state its step made.
 struct Compressed {
     from: usize,
     to: usize,
-    groups: Vec<Vec<setting::Setting>>,
+    groups: Vec<(usize, Vec<setting::Setting>)>,
 }
 
 /// The settings the run from state `from` to state `to` is compressed
@@ -667,7 +668,7 @@ fn plan_run(
     moved: &[Vec<setting::Setting>],
     from: usize,
     to: usize,
-) -> Option<Vec<Vec<setting::Setting>>> {
+) -> Option<Vec<(usize, Vec<setting::Setting>)>> {
     let (base, end) = (states[from].0, states[to].0);
     let settings = setting::outermost(moved[from + 1..=to].iter().flatten().cloned());
     // What the run moved and left moved, so a setting brought back
@@ -683,28 +684,37 @@ fn plan_run(
             .find(|&j| moved[j].iter().any(|m| s.meets(m)))?;
         last.entry(at).or_default().push(s);
     }
-    let groups: Vec<Vec<setting::Setting>> = last.into_values().collect();
+    let groups: Vec<_> = last.into_iter().collect();
     (groups.len() < to - from).then_some(groups)
 }
 
 /// The states a run planned by [`plan_run`] is made of, before the state
-/// at its end, `end`, which ends it as it is; `base` is the state that
-/// starts it. Each is the end with the settings still to move put back
-/// at the start's values ([`setting::put_back`], a round trip of the
-/// whole edit each). None when a state would not be made whole, which
+/// at its end, the last of `run`, which ends it as it is; the first is
+/// the state that starts it, at `from`. Each is the end with the
+/// settings still to move put back at the start's values
+/// ([`setting::put_back`], a round trip of the whole edit each). None when a state would not be made whole, which
 /// `put_back` never fails at for two states with the same masks and
 /// patches; checked all the same, with all of them put back making the
-/// start again.
-fn build_run(base: &Edit, end: &Edit, groups: &[Vec<setting::Setting>]) -> Option<Vec<Edit>> {
-    let all: Vec<setting::Setting> = groups.iter().flatten().cloned().collect();
-    let start = setting::put_back(end, &all, base)?;
+/// start again. The tone sliders' order under a film is the one the run
+/// had ([`Edit::take_tone_order_in`]).
+fn build_run(
+    run: &[&Edit],
+    from: usize,
+    groups: &[(usize, Vec<setting::Setting>)],
+) -> Option<Vec<Edit>> {
+    let (base, end) = (*run.first()?, *run.last()?);
+    let of = |groups: &[(usize, Vec<setting::Setting>)]| -> Vec<setting::Setting> {
+        groups.iter().flat_map(|(_, g)| g).cloned().collect()
+    };
+    let start = setting::put_back(end, &of(groups), base)?;
     if !setting::moved(&start, base).is_empty() {
         return None;
     }
     (1..groups.len())
         .map(|i| {
-            let later: Vec<setting::Setting> = groups[i..].iter().flatten().cloned().collect();
-            setting::put_back(end, &later, base)
+            let mut made = setting::put_back(end, &of(&groups[i..]), base)?;
+            made.take_tone_order_in(run, groups[i - 1].0 - from);
+            Some(made)
         })
         .collect()
 }
@@ -2508,6 +2518,7 @@ impl Line {
         }
         let mut edit = edit;
         edit.placed_under = 0;
+        edit.tidy_tone_order();
         // A step is a state the user makes: this build's process, though
         // the edit came from a state made under another. Only the
         // process differing is no step.
@@ -3114,8 +3125,8 @@ impl Line {
             .compressed(held, false)
             .into_iter()
             .filter_map(|r| {
-                let Some(made) = build_run(self.state_at(r.from), self.state_at(r.to), &r.groups)
-                else {
+                let run: Vec<&Edit> = (r.from..=r.to).map(|i| self.state_at(i)).collect();
+                let Some(made) = build_run(&run, r.from, &r.groups) else {
                     log::warn!(
                         "compress history: the states from {} to {} would not be made whole; the run is left",
                         r.from,

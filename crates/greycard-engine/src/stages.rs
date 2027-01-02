@@ -1931,7 +1931,10 @@ fn film(edit: &Edit, facts: &Facts, s: &mut Steps) -> Option<crate::film::FilmSt
         return None;
     }
     match crate::film::stage(&edit.film, effects_stops(edit, facts))? {
-        Ok(stage) => Some(stage),
+        Ok(stage) => Some(crate::film::FilmStage {
+            tone_on_print: edit.tone_on_print(),
+            ..stage
+        }),
         Err(why) => {
             tracing::info!("film: {why}");
             s.skip(

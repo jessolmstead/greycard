@@ -30,7 +30,7 @@ mod depth_tests;
 mod develop;
 #[cfg(test)]
 mod drag_tests;
-mod edges;
+pub(crate) mod edges;
 #[cfg(test)]
 mod edges_tests;
 mod engine;
