@@ -1065,6 +1065,31 @@ pub fn named_as<'a>(
     on_exists: OnExists,
     known: &dyn Fn(usize) -> Option<Known<'a>>,
 ) -> Vec<(PathBuf, Option<PathBuf>)> {
+    named_after(
+        sources,
+        stems,
+        folder,
+        sub,
+        settings,
+        on_exists,
+        known,
+        |_| false,
+    )
+}
+
+/// Like [`named_as`], treating earlier sets' outputs as already on disk
+/// for Increment. Other policies leave those paths to the caller to check.
+#[allow(clippy::too_many_arguments)]
+pub fn named_after<'a>(
+    sources: &[(PathBuf, Option<String>)],
+    stems: &[String],
+    folder: Option<&Path>,
+    sub: Option<&Path>,
+    settings: &Settings,
+    on_exists: OnExists,
+    known: &dyn Fn(usize) -> Option<Known<'a>>,
+    reserved: impl Fn(&Path) -> bool,
+) -> Vec<(PathBuf, Option<PathBuf>)> {
     // Every source of the set is taken before any name is given: a
     // frame's export must never land on another frame's file (a raw's
     // `X.jpg` on the camera's `X.JPG`, which a case-blind file system
@@ -1087,6 +1112,7 @@ pub fn named_as<'a>(
     // Overwrite and Skip leave the name to the policy.
     let claimed =
         |path: &Path, taken: &HashSet<String>| taken.contains(&name_key(path)) || a_source(path);
+    let earlier = |path: &Path| on_exists == OnExists::Increment && reserved(path);
     // A JPEG the camera's would be told from by nothing in it.
     let unmarked = settings.metadata == Metadata::None && settings.format == Format::Jpeg;
     let mut listed: HashMap<PathBuf, Rc<Others>> = HashMap::new();
@@ -1158,7 +1184,8 @@ pub fn named_as<'a>(
                         0 => base.clone(),
                         n => greycard_core::output::numbered(&base, n),
                     };
-                    let there = on_exists == OnExists::Increment && occupied(&path);
+                    let there =
+                        earlier(&path) || (on_exists == OnExists::Increment && occupied(&path));
                     if !there && !claimed(&path, &taken) {
                         break path;
                     }
@@ -1169,6 +1196,7 @@ pub fn named_as<'a>(
                 taken.insert(name_key(&path));
                 return (path, moved.then_some(base));
             }
+            let there = |path: &Path| there(path) || earlier(path);
             let free = |base: &Path| !there(base) && !claimed(base, &taken);
             let said = if unmarked || !free(&base) {
                 known(position)

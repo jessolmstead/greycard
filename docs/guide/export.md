@@ -184,18 +184,62 @@ The border is not shown in the viewport. An export preset keeps it.
 A preset keeps every choice on the menu under a name, such as "Web
 2048" or "Print".
 
-- **Save as...** at the top of the menu asks for a name. Press
-  **Save**. If a preset of that name is there, the button reads
-  **Replace**.
-- **Preset** picks a saved one. **None** is no preset.
-- **Delete** removes the preset shown.
-- "(edited)" beside the name means the menu no longer matches the
-  saved preset. Save it again to keep the change.
+Before you have any presets, **Export...** opens directly to the settings.
+Choose **Save as...** and enter a name to save your first preset. If the
+name is taken, the button reads **Replace**.
+
+Once you have presets, **Export...** opens with the list. Click a name
+or its pencil to open the settings. Click the **×** beside the name to
+return to the list. On a narrow window the settings take the list's place
+until you close them.
+
+- Choose **Custom** for a one-off export. To make a new preset, use
+  **+** and **New preset...** or **Save as...** in the settings.
+- **(edited)** marks temporary changes. You can switch rows and come
+  back to them. **Revert** restores the saved settings for that row.
+  **Save** updates the preset.
+- Right-click a preset name and choose **Delete** to remove it.
 
 A preset keeps its **Subfolder** too, so a Web preset can write into
 `web` and a Print one into `print`, and whether the files go beside each
 original or in the **Output folder**. Which folder that is belongs to
 the menu, not to the preset. Presets are kept in the settings file.
+
+### Export with several presets
+
+Check each row you want to export, including **Custom** if you want
+its settings. Opening a row leaves the checks alone. Both **Export**
+and **Add to queue** use the checked rows with any temporary changes.
+Both buttons stay disabled until you check at least one row.
+
+To group presets, check them, click **+**, choose **Move checked to
+group...**, enter the group name and click **Move**. Use an existing
+name to add to that group. Capitalization does not matter. **Ungroup
+checked** moves presets out of their groups.
+
+To move a single preset, right-click its name and choose **Move to
+group**. Pick a group or choose **New group...**. Choose **Ungroup**
+to take it out of its group. Each preset belongs to at most one group.
+Empty groups disappear.
+
+Check a group to include every preset in it. A dash means some are
+checked. Click the group name to fold or unfold it. Folding keeps the
+checks. Groups are saved, and checks last until you quit.
+
+With three frames and two presets checked, **Export** sends two sets of
+three straight away. Earlier batches and anything added while those sets
+run stay queued. If the output folder is missing, choose a replacement
+before the sets start. Cancel adds nothing. Each preset joins the recent
+ones in the Export button as its set starts. **Add to queue** keeps both
+sets for later. The file count is before skips or failures.
+
+If a preset would overwrite another set in the same batch, change its
+name pattern or subfolder, or use **Increment**. For files already on disk,
+**Export** asks once about all the files that need confirmation.
+With **Overwrite if changed**, **Keep both** writes numbered copies only
+for the files in the question. Unchanged exports are still skipped.
+**Add to queue** keeps each preset's **If it exists** choice without
+asking. Neither action changes the saved presets.
 
 ## Where the files go
 
@@ -416,9 +460,10 @@ without it, and the status line says so.
 The queue keeps exports to run later, such as a day's picks to send
 once you are done editing.
 
-1. Set up the menu as for an export.
-2. Click **Add to queue**. The batch goes where **Output folder** and
-   **Subfolder** say now. Nothing is exported yet.
+1. Set up the menu as for an export and check the rows to queue if
+   the list is shown.
+2. Click **Add to queue**. The window closes. Each batch goes where
+   **Output folder** and **Subfolder** say now. Nothing is exported yet.
 3. Repeat for other frames or other presets.
 4. When ready, open the Export menu and click **Export the queue**.
 

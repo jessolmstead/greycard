@@ -4,8 +4,10 @@
 // everything until a choice is made.
 
 import { Theme } from "../theme.slint";
-import { EditSlider, Steps, Toggle, PanelButton, Segmented, ScrollPane, SliderKeys, Heading, Rule, NamePreview, IconChoice, TextField } from "../controls.slint";
-import { QueueRow } from "../structs.slint";
+import { EditSlider, Steps, Toggle, PanelButton, Segmented, ScrollPane, SliderKeys, Heading, Rule, NamePreview, TextField } from "../controls.slint";
+import { IconButton } from "../kit/button.slint";
+import { ExportTree } from "export-tree.slint";
+import { ExportTreeRow, QueueRow } from "../structs.slint";
 
 // Nine places for a watermark, three by three, one chosen.
 component PositionGrid inherits Rectangle {
@@ -188,7 +190,13 @@ export component ExportSheet inherits Rectangle {
     /// The sheet is up: what the line under Name read of the files
     /// before is read again.
     callback sheet-opened();
-    init => { root.sheet-opened(); }
+    // Keep both can reveal a collision after the overwrite question.
+    in-out property <bool> retry-expanded;
+    init => {
+        root.expanded = root.retry-expanded && root.export-tree-problem != "";
+        root.retry-expanded = false;
+        root.sheet-opened();
+    }
     property <string> name-example: root.export-name-example(root.export-name, root.export-subfolder, root.export-place, root.export-format, root.export-metadata, root.file-name, root.frame-index, root.set-count, root.export-folder-turn);
     in-out property <string> export-metadata;
     in-out property <string> export-mark;
@@ -208,18 +216,24 @@ export component ExportSheet inherits Rectangle {
         return max(1, round(max(root.export-width(), root.export-height()) * clamp(root.export-border-width, 0.5, 25) / 100));
     }
     callback export-mark-choose();
-    /// The picker's entries, "None" first, and the one on show: keys,
-    /// compared and kept. The picker shows `export-preset-labels`, the
-    /// same list with no preset's word in the window's language, and
-    /// chooses by place, so a preset named that word is still itself.
-    in-out property <[string]> export-presets;
-    in property <[string]> export-preset-labels;
-    in-out property <int> export-preset-index;
     in-out property <string> export-preset;
     in-out property <bool> export-preset-edited;
+    in property <[ExportTreeRow]> export-tree-rows;
+    in property <string> export-tree-problem;
+    in property <int> export-tree-count;
+    in property <ExportTreeRow> export-custom-row;
+    in property <[string]> export-tree-groups;
+    in property <bool> ctrl-click-menu;
+    callback export-tree-move(string, string);
+    callback export-preset-revert();
+    callback export-tree-toggle(string, bool);
+    callback export-tree-fold(string);
+    callback export-tree-group(string);
+    callback export-tree-clear();
+    callback export-checked(bool);
     callback export-preset-chosen(string);
     callback export-preset-saved(string);
-    callback export-preset-deleted();
+    callback export-preset-deleted(string);
     /// Whether a preset of that name, in any case, is there already:
     /// Save then says Replace.
     pure callback export-preset-exists(string) -> bool;
@@ -241,13 +255,39 @@ export component ExportSheet inherits Rectangle {
     // label column in a narrow window would push the card off its edges.
     property <length> sheet-width: min(540px + root.label-column - 68px, root.width - 2 * Theme.space-2);
 
+    property <bool> has-tree: root.export-tree-rows.length > 0;
+    property <bool> expanded;
+    property <bool> grouping;
+    property <bool> details: !root.has-tree || root.expanded;
+    property <bool> side-by-side: root.width >= root.sheet-width + 300px;
+    property <bool> show-tree: root.has-tree && (!root.expanded || root.side-by-side);
+    property <bool> custom: root.export-preset == "None" || root.export-preset == "";
+    property <bool> ready: root.has-tree ? root.export-tree-count > 0 : root.sub-problem == "";
+    property <bool> can-submit: !root.exporting && root.ready;
+    function inspect(n: string) {
+        root.naming = false;
+        root.grouping = false;
+        root.export-preset-chosen(n);
+        root.expanded = true;
+    }
+    function submit(run: bool) {
+        if root.has-tree {
+            // Keep the editor mounted through sidecar and folder checks.
+            root.retry-expanded = root.expanded;
+            root.export-checked(run);
+        } else {
+            root.export-open = false;
+            if run { root.export(); }
+            else { root.queue-add(); }
+        }
+    }
     background: #000000a0;
     TouchArea { clicked => { root.export-open = false; } }
     card := Rectangle {
-        width: root.sheet-width;
+        width: min(root.details ? root.sheet-width + (root.show-tree ? 360px : 0px) : 424px, root.width - 2 * Theme.space-2);
         // The header and the buttons always show; the choices between
         // them scroll when the window is too short for all of them.
-        height: min(header.preferred-height + body.preferred-height + footer.preferred-height + 2px,
+        height: min(header.preferred-height + (root.details ? middle.preferred-height : 480px) + footer.preferred-height + 2px,
                     root.height - 2 * Theme.space-5);
         background: Theme.surface;
         border-radius: Theme.radius-lg;
@@ -271,6 +311,8 @@ export component ExportSheet inherits Rectangle {
                 if (e.text == Key.Escape) {
                     if (root.naming) {
                         root.naming = false;
+                    } else if (root.grouping) {
+                        root.grouping = false;
                     } else if (root.confirm-clear) {
                         root.confirm-clear = false;
                     } else {
@@ -278,21 +320,18 @@ export component ExportSheet inherits Rectangle {
                     }
                     return accept;
                 }
-                // The preset list opens on Enter and still lets the
-                // press come up: the list's, not Export's.
-                // The preset list takes no keys of its own now: nothing to hold Return for.
                 if (e.text == Key.Return) {
                     // Not while the queue's Clear is asked, nor while
                     // Export is off.
-                    if (!e.repeat && !root.confirm-clear && root.sub-problem == "") {
-                        root.export-open = false;
-                        root.export();
+                    if (!e.repeat && !root.naming && !root.grouping && !root.confirm-clear && root.can-submit) {
+                        root.submit(true);
                     }
                     return accept;
                 }
                 return reject;
             }
             VerticalLayout {
+                width: parent.width;
                 header := VerticalLayout {
                     padding: Theme.space-5;
                     padding-bottom: Theme.space-3;
@@ -313,501 +352,563 @@ export component ExportSheet inherits Rectangle {
                         font-size: Theme.font-sm;
                         color: Theme.text-secondary;
                     }
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        preset-words := Text { accessible-role: none; text: @tr("Preset"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                        presets := IconChoice {
-                            name: preset-words.text;
-                            horizontal-stretch: 1;
-                            by-index: true;
-                            options: root.export-preset-labels;
-                            current-index <=> root.export-preset-index;
-                            selected-index(i) => { root.naming = false; root.export-preset = root.export-presets[i]; root.export-preset-chosen(root.export-preset); }
-                        }
-                        Text {
-                            // Export sheet: after a preset's name once its settings were changed
-                            text: root.export-preset-edited ? @tr("(edited)") : "";
-                            width: 52px;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            vertical-alignment: center;
-                        }
-                    }
-                    if !root.naming: HorizontalLayout {
-                        spacing: Theme.space-2;
-                        padding-left: root.label-column + Theme.space-2;
-                        save-as-button := PanelButton {
-                            text: @tr("Save as...");
-                            clicked => {
-                                root.new-name = root.export-preset == "None" ? "" : root.export-preset;
-                                root.naming = true;
-                            }
-                        }
-                        delete-button := PanelButton {
-                            text: @tr("Delete");
-                            destructive: true;
-                            enabled: root.export-preset != "None" && root.export-preset != "";
-                            clicked => { root.export-preset-deleted(); }
-                        }
-                        Rectangle { horizontal-stretch: 1; }
-                    }
-                    if root.naming: HorizontalLayout {
-                        spacing: Theme.space-2;
-                        name-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                        name-field := TextField {
-                            name: name-words.text;
-                            horizontal-stretch: 1;
-                            text <=> root.new-name;
-                            // Export sheet: the built-in preset's name
-                            placeholder-text: @tr("Web 2048");
-                            accepted(t) => {
-                                if (t.to-lowercase() != "none" && t != "") { root.naming = false; root.export-preset-saved(t); }
-                            }
-                            init => { self.focus(); }
-                        }
-                        PanelButton {
-                            // Over a preset of that name, in any case.
-                            text: root.export-preset-exists(root.new-name) ? @tr("Replace") : @tr("Save");
-                            primary: true;
-                            enabled: root.new-name != "" && root.new-name.to-lowercase() != "none";
-                            clicked => { root.naming = false; root.export-preset-saved(root.new-name); }
-                        }
-                        PanelButton {
-                            text: @tr("Cancel");
-                            clicked => { root.naming = false; }
-                        }
-                    }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
-                ScrollPane {
+                middle := HorizontalLayout {
                     vertical-stretch: 1;
-                    // At its foot, a row that opens more rows (a
-                    // watermark, a border) keeps them in view.
-                    follows-foot: true;
-                    body := VerticalLayout {
-                        alignment: start;
-                        padding-left: Theme.space-5;
-                        padding-right: Theme.space-5;
-                        padding-top: Theme.space-3;
-                        padding-bottom: Theme.space-3;
-                        spacing: Theme.space-2;
-                        // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Picture"); }
-                        VerticalLayout {
-                            // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
-                            spacing: Theme.space-3;
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                format-row := Segmented { name: format-words.text; per-row: 3; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP", "JPEG XL"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP", "JPEG XL"]; current <=> root.export-format; }
+                    if root.show-tree: preset-tree := ExportTree {
+                        width: root.details ? parent.width - root.sheet-width - 1px : parent.width;
+                        rows: root.export-tree-rows;
+                        custom: root.export-custom-row;
+                        groups: root.export-tree-groups;
+                        ctrl-click-menu: root.ctrl-click-menu;
+                        count: root.export-tree-count;
+                        active: root.details ? root.export-preset : "";
+                        grouping <=> root.grouping;
+                        toggle(n,g) => { root.export-tree-toggle(n,g); }
+                        fold(n) => { root.export-tree-fold(n); }
+                        group(n) => { root.export-tree-group(n); keys.focus(); }
+                        move(n,g) => { root.export-tree-move(n,g); keys.focus(); }
+                        clear => { root.export-tree-clear(); }
+                        inspect(n) => { root.inspect(n); }
+                        create => { root.inspect("None"); root.new-name = ""; root.naming = true; }
+                        remove(n) => { root.naming = false; root.export-preset-deleted(n); keys.focus(); }
+                    }
+                    if root.details && root.show-tree: Rectangle { width: 1px; background: Theme.border; }
+                    if root.details: VerticalLayout {
+                        horizontal-stretch: 1;
+                        if root.has-tree: HorizontalLayout {
+                            padding-left: Theme.space-5;
+                            padding-right: Theme.space-3;
+                            padding-top: Theme.space-2;
+                            Text {
+                                text: root.custom ? @tr("Custom") : root.export-preset;
+                                color: Theme.text;
+                                font-size: Theme.font-lg;
+                                font-weight: Theme.weight-medium;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                overflow: elide;
                             }
-                            // Only where the format has a quality to set.
-                            if root.export-format == "JPEG" || root.export-format == "JPEG XL": quality-slider := EditSlider {
-                                label: @tr("Quality");
-                                // The sheet's own column, not the panel's.
-                                label-width: root.label-column;
-                                minimum: 50;
-                                maximum: 100;
-                                default: 92;
-                                step: 1;
-                                steps: Steps.whole;
-                                value <=> root.export-quality;
-                                text: round(root.export-quality);
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                long-edge-words := Text { accessible-role: none; text: @tr("Long edge"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // Export size: the full size, with the pixel counts beside it
-                                Segmented { name: long-edge-words.text; options: ["Full", "4096", "2048", "1024", "Custom"]; labels: [@tr("Full"), "4096", "2048", "1024", @tr("Custom")]; current <=> root.export-size; }
-                            }
-                            if root.export-size == "Full": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                // Export menu: makes the export larger than the picture
-                                enlarge-words := Text { accessible-role: none; text: @tr("Enlarge"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                Segmented { horizontal-stretch: 1; name: enlarge-words.text; options: ["Off", "1.25x", "1.5x", "2x"]; labels: [@tr("Off"), "1.25x", "1.5x", "2x"]; current <=> root.export-enlarge; }
-                                // What comes out, in a width of its own so the
-                                // choices stay where they are.
-                                Text {
-                                    width: 104px;
-                                    horizontal-alignment: right;
-                                    text: root.frame-width > 0
-                                        ? root.export-width() + " × " + root.export-height()
-                                        : "";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-                            if root.export-size == "Custom": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                pixels-words := Text { accessible-role: none; text: @tr("Pixels"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                TextField {
-                                    name: pixels-words.text;
-                                    width: 96px;
-                                    text <=> root.export-custom;
-                                    placeholder-text: "1600";
-                                    input-type: number;
-                                }
-                                // What comes out at that edge, or the picture's
-                                // own when the number is no smaller, or no size.
-                                Text {
-                                    text: root.frame-width > 0
-                                        ? (root.export-resizes()
-                                            ? root.export-width() + " × " + root.export-height()
-                                            : @tr("{} × {}, as it is", root.frame-width, root.frame-height))
-                                        : "";
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                sharpen-words := Text { accessible-role: none; text: @tr("Sharpen"); width: root.label-column; overflow: elide; color: root.export-resizes() ? Theme.text : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // Export sharpen: the four levels
-                                Segmented { name: sharpen-words.text; options: ["Off", "Low", "Standard", "High"]; labels: [@tr("Off"), @tr("Low"), @tr("Standard"), @tr("High")]; current <=> root.export-sharpen; }
-                            }
-                            // Under the row, when it would sharpen a frame
-                            // whose edit's Output sharpen takes its place.
-                            if root.output-sharpened && root.export-resizes() && root.export-sharpen != "Off": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Rectangle { width: root.label-column; }
-                                output-sharpen-words := Text {
-                                    text: @tr("Frames with Output sharpen use it instead");
-                                    color: Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    wrap: word-wrap;
-                                    horizontal-stretch: 1;
-                                }
+                            close-settings := IconButton {
+                                icon: @image-url("../icons/x.svg");
+                                label: @tr("Close settings");
+                                focusable: true;
+                                clicked => { root.naming = false; root.expanded = false; keys.focus(); }
                             }
                         }
-                        Rule { }
-                        // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("File"); }
-                        VerticalLayout {
-                            // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
-                            spacing: Theme.space-3;
-                            HorizontalLayout {
+                        ScrollPane {
+                            preferred-height: body.preferred-height;
+                            vertical-stretch: 1;
+                            // At its foot, a row that opens more rows (a
+                            // watermark, a border) keeps them in view.
+                            follows-foot: true;
+                            body := VerticalLayout {
+                                alignment: start;
+                                padding-left: Theme.space-5;
+                                padding-right: Theme.space-5;
+                                padding-top: Theme.space-3;
+                                padding-bottom: Theme.space-3;
                                 spacing: Theme.space-2;
-                                // Export sheet: the color profile row
-                                color-words := Text { accessible-role: none; text: @tr("Color profile"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // One choice over two rows: ProPhoto and
-                                // the grey on the second.
-                                space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "ProPhoto RGB", "Gray Gamma 2.2"]; per-row: 3; enters: true; current <=> root.export-space; }
-                            }
-                            // The profiles loaded from files, a row each, by
-                            // their descriptions; then the button that loads
-                            // another, the list's last entry.
-                            for key[i] in root.export-profile-keys: HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Rectangle { width: root.label-column; }
-                                profile-row := Segmented {
-                                    name: color-words.text;
-                                    options: [key];
-                                    labels: [root.export-profile-labels[i]];
-                                    // The file, for a description cut short.
-                                    tips: [key];
-                                    equal-width: true;
-                                    enters: true;
-                                    current <=> root.export-space;
-                                }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Rectangle { width: root.label-column; }
-                                // Export sheet: load a color profile from an ICC file
-                                profile-choose-button := PanelButton {
-                                    text: @tr("Add color profile from a file...");
-                                    clicked => { root.export-profile-choose(); keys.focus(); }
-                                }
-                                Rectangle { horizontal-stretch: 1; }
-                            }
-                            embed-toggle := Toggle {
-                                label: @tr("Embed profile");
-                                enabled: !root.export-embed-forced;
-                                checked: root.export-embed || root.export-embed-forced;
-                                follows: true;
-                                toggled => { root.export-embed = !root.export-embed; }
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                metadata-words := Text { accessible-role: none; text: @tr("Metadata"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // Export metadata: all, all but greycard's edit record, or none
-                                Segmented { name: metadata-words.text; options: ["All", "No edit", "None"]; labels: [@tr("metadata" => "All"), @tr("No edit"), @tr("metadata" => "None")]; current <=> root.export-metadata; }
-                            }
-                        }
-                        Rule { }
-                        // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Name and path"); }
-                        VerticalLayout {
-                            // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
-                            spacing: Theme.space-3;
-                            // Typed, every export goes into it, beside each
-                            // original or in the Output folder; left empty,
-                            // right into the Output folder.
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                subfolder-words := Text { accessible-role: none; text: @tr("Subfolder"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                subfolder-field := TextField {
-                                    name: subfolder-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.export-subfolder;
-                                    // Export subfolder: none, the folder itself
-                                    placeholder-text: @tr("None: directly to output folder");
-                                }
-                            }
-                            // Only with something to say: no empty row
-                            // under an empty field.
-                            if root.sub-name != "" || root.sub-problem != "": subfolder-line-text := Text {
-                                text: root.sub-name == "" ? root.sub-problem
-                                    : root.folder-line != "" ? @tr("Saved in {} in the Output folder.", root.sub-name)
-                                    : @tr("Saved in {} beside each original.", root.sub-name);
-                                color: root.sub-problem != "" ? Theme.warn-yellow : Theme.text-secondary;
-                                font-size: Theme.font-sm;
-                                // Any character may break, so a long run
-                                // without a space never widens the sheet.
-                                wrap: char-wrap;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                name-2-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                TextField {
-                                    name: name-2-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.export-name;
-                                    placeholder-text: "{name}";
-                                }
-                            }
-                            // The first frame's file and, under it, what the
-                            // pattern names it, in the warning's color when
-                            // the pattern names none and the frame's own name
-                            // stands in.
-                            name-example-text := NamePreview {
-                                from: root.export-name-source(root.file-name, root.frame-index, root.set-count);
-                                name: root.name-example;
-                                warn: root.export-name-refused(root.export-name);
-                                said: root.name-example;
-                            }
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                if-it-exists-words := Text { accessible-role: none; text: @tr("If it exists"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // One choice over two rows; the two that
-                                // write over a file share the second, and
-                                // are red once chosen.
-                                Segmented { name: if-it-exists-words.text; options: ["Increment", "Skip", "Overwrite", "Overwrite if changed"]; labels: [@tr("Increment"), @tr("Skip"), @tr("Overwrite"), @tr("Overwrite if changed")]; destructive: [false, false, true, true]; per-row: 2; current <=> root.export-on-exists; }
-                            }
-                            // Not the files' but the desktop's: no preset
-                            // holds it, and every way to export keeps it.
-                            reveal-toggle := Toggle {
-                                // Export menu: a switch that shows a finished export's files
-                                label: @tr("Reveal in file manager when done");
-                                checked: root.export-reveal-done;
-                                follows: true;
-                                toggled => { root.export-reveal-done = !root.export-reveal-done; }
-                            }
-                        }
-                        Rule { }
-                        // Export sheet: a heading over a group of rows
-                        Heading { text: @tr("Watermark and border"); }
-                        VerticalLayout {
-                            // Under its heading, in from it as a settings section's rows.
-                            padding-left: Theme.space-4;
-                            spacing: Theme.space-3;
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                watermark-words := Text { accessible-role: none; text: @tr("Watermark"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                // Export watermark: off, a text, or a PNG
-                                Segmented { name: watermark-words.text; options: ["Off", "Text", "Image"]; labels: [@tr("Off"), @tr("Text"), @tr("PNG")]; current <=> root.export-mark; }
-                            }
-                            if root.export-mark == "Text": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                text-words := Text { accessible-role: none; text: @tr("Text"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                TextField {
-                                    name: text-words.text;
-                                    horizontal-stretch: 1;
-                                    text <=> root.export-mark-text;
-                                    // Export watermark: the text's default, which the user replaces
-                                    placeholder-text: @tr("© Name");
-                                }
-                                Segmented { width: 110px; name: @tr("Color"); options: ["White", "Black"]; labels: [@tr("White"), @tr("Black")]; current <=> root.export-mark-color; }
-                            }
-                            if root.export-mark == "Image": HorizontalLayout {
-                                spacing: Theme.space-2;
-                                Text { text: @tr("PNG"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                Text {
-                                    text: root.export-mark-image-name == "" ? @tr("No PNG chosen") : root.export-mark-image-name;
-                                    color: root.export-mark-image-name == "" ? Theme.text-muted : Theme.text-secondary;
-                                    font-size: Theme.font-sm;
-                                    vertical-alignment: center;
-                                    horizontal-stretch: 1;
-                                    overflow: elide;
-                                }
-                                PanelButton {
-                                    text: @tr("Choose...");
-                                    clicked => { root.export-mark-choose(); keys.focus(); }
-                                }
-                            }
-                            // Where it goes beside how big, how far in and how
-                            // strong: one block rather than four rows.
-                            if root.export-mark != "Off": HorizontalLayout {
-                                spacing: Theme.space-3;
+                                // Export sheet: a heading over a group of rows
+                                Heading { text: @tr("Picture"); }
                                 VerticalLayout {
-                                    width: 68px;
-                                    alignment: center;
-                                    spacing: Theme.space-1;
-                                    PositionGrid {
-                                        // Spoken by a screen reader: the watermark's
-                                        // three by three grid of places
-                                        name: @tr("Position");
-                                        current <=> root.export-mark-position;
-                                        words(place) => { return root.position-words(place); }
+                                    // Under its heading, in from it as a settings section's rows.
+                                    padding-left: Theme.space-4;
+                                    spacing: Theme.space-3;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        format-row := Segmented { name: format-words.text; per-row: 3; options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP", "JPEG XL"]; labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP", "JPEG XL"]; current <=> root.export-format; }
                                     }
-                                    Text {
-                                        text: root.position-words(root.export-mark-position);
-                                        color: Theme.text-secondary;
-                                        font-size: Theme.font-xs;
-                                    }
-                                }
-                                VerticalLayout {
-                                    horizontal-stretch: 1;
-                                    spacing: 0;
-                                    size-slider := EditSlider {
-                                        // Export watermark: the slider
-                                        label: @tr("Size");
-                                        label-width: root.mark-column;
-                                        minimum: 1;
-                                        maximum: 50;
-                                        default: 15;
-                                        step: 0.5;
-                                        steps: Steps.halves;
-                                        value <=> root.export-mark-size;
-                                        text: round(root.export-mark-size * 10) / 10 + " %";
-                                    }
-                                    margin-slider := EditSlider {
-                                        // Export watermark: the slider
-                                        label: @tr("Margin");
-                                        label-width: root.mark-column;
-                                        minimum: 0;
-                                        maximum: 10;
-                                        default: 2;
-                                        step: 0.1;
-                                        steps: Steps.tenths;
-                                        value <=> root.export-mark-margin;
-                                        text: round(root.export-mark-margin * 10) / 10 + " %";
-                                    }
-                                    opacity-slider := EditSlider {
-                                        // Export watermark: the slider
-                                        label: @tr("Opacity");
-                                        label-width: root.mark-column;
-                                        minimum: 5;
+                                    // Only where the format has a quality to set.
+                                    if root.export-format == "JPEG" || root.export-format == "JPEG XL": quality-slider := EditSlider {
+                                        label: @tr("Quality");
+                                        // The sheet's own column, not the panel's.
+                                        label-width: root.label-column;
+                                        minimum: 50;
                                         maximum: 100;
-                                        default: 60;
+                                        default: 92;
                                         step: 1;
                                         steps: Steps.whole;
-                                        value <=> root.export-mark-opacity;
-                                        text: round(root.export-mark-opacity) + " %";
+                                        value <=> root.export-quality;
+                                        text: round(root.export-quality);
                                     }
-                                }
-                            }
-                            // A band round the picture: off, or one of five
-                            // colors, the last the picture's own mean (kept
-                            // as "Match"). A color both picks it and turns
-                            // the border on.
-                            HorizontalLayout {
-                                spacing: Theme.space-2;
-                                border-label := Text { accessible-role: none; text: @tr("Border"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                border-row := Segmented {
-                                    name: border-label.text;
-                                    options: ["Off", "White", "Light grey", "Dark grey", "Black", "Match"];
-                                    // Export border: no border, four shades, or the picture's average color
-                                    labels: [@tr("Off"), @tr("White"), @tr("Light grey"), @tr("Dark grey"), @tr("Black"), @tr("Picture average")];
-                                    // The four shades shown as themselves,
-                                    // named at the pointer.
-                                    swatches: [transparent, #ffffff, #cccccc, #333333, #000000, transparent];
-                                    tips: ["", @tr("White"), @tr("Light grey"), @tr("Dark grey"), @tr("Black"), ""];
-                                    label-margin: Theme.space-2;
-                                    enters: true;
-                                    // The setting is two, on or off and a
-                                    // color: the row shows them as one.
-                                    picks: false;
-                                    current: root.export-border ? root.export-border-color : "Off";
-                                    selected(option) => {
-                                        if (option == "Off") {
-                                            root.export-border = false;
-                                        } else {
-                                            root.export-border = true;
-                                            root.export-border-color = option;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        long-edge-words := Text { accessible-role: none; text: @tr("Long edge"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // Export size: the full size, with the pixel counts beside it
+                                        Segmented { name: long-edge-words.text; options: ["Full", "4096", "2048", "1024", "Custom"]; labels: [@tr("Full"), "4096", "2048", "1024", @tr("Custom")]; current <=> root.export-size; }
+                                    }
+                                    if root.export-size == "Full": HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        // Export menu: makes the export larger than the picture
+                                        enlarge-words := Text { accessible-role: none; text: @tr("Enlarge"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        Segmented { horizontal-stretch: 1; name: enlarge-words.text; options: ["Off", "1.25x", "1.5x", "2x"]; labels: [@tr("Off"), "1.25x", "1.5x", "2x"]; current <=> root.export-enlarge; }
+                                        // What comes out, in a width of its own so the
+                                        // choices stay where they are.
+                                        Text {
+                                            width: 104px;
+                                            horizontal-alignment: right;
+                                            text: root.frame-width > 0
+                                                ? root.export-width() + " × " + root.export-height()
+                                                : "";
+                                            color: Theme.text-secondary;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    if root.export-size == "Custom": HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        pixels-words := Text { accessible-role: none; text: @tr("Pixels"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        TextField {
+                                            name: pixels-words.text;
+                                            width: 96px;
+                                            text <=> root.export-custom;
+                                            placeholder-text: "1600";
+                                            input-type: number;
+                                        }
+                                        // What comes out at that edge, or the picture's
+                                        // own when the number is no smaller, or no size.
+                                        Text {
+                                            text: root.frame-width > 0
+                                                ? (root.export-resizes()
+                                                    ? root.export-width() + " × " + root.export-height()
+                                                    : @tr("{} × {}, as it is", root.frame-width, root.frame-height))
+                                                : "";
+                                            color: Theme.text-secondary;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        sharpen-words := Text { accessible-role: none; text: @tr("Sharpen"); width: root.label-column; overflow: elide; color: root.export-resizes() ? Theme.text : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // Export sharpen: the four levels
+                                        Segmented { name: sharpen-words.text; options: ["Off", "Low", "Standard", "High"]; labels: [@tr("Off"), @tr("Low"), @tr("Standard"), @tr("High")]; current <=> root.export-sharpen; }
+                                    }
+                                    // Under the row, when it would sharpen a frame
+                                    // whose edit's Output sharpen takes its place.
+                                    if root.output-sharpened && root.export-resizes() && root.export-sharpen != "Off": HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Rectangle { width: root.label-column; }
+                                        output-sharpen-words := Text {
+                                            text: @tr("Frames with Output sharpen use it instead");
+                                            color: Theme.text-secondary;
+                                            font-size: Theme.font-sm;
+                                            wrap: word-wrap;
+                                            horizontal-stretch: 1;
                                         }
                                     }
                                 }
+                                Rule { }
+                                // Export sheet: a heading over a group of rows
+                                Heading { text: @tr("File"); }
+                                VerticalLayout {
+                                    // Under its heading, in from it as a settings section's rows.
+                                    padding-left: Theme.space-4;
+                                    spacing: Theme.space-3;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        // Export sheet: the color profile row
+                                        color-words := Text { accessible-role: none; text: @tr("Color profile"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // One choice over two rows: ProPhoto and
+                                        // the grey on the second.
+                                        space-row := Segmented { name: color-words.text; options: ["sRGB", "Display P3", "Rec.2020", "Adobe RGB", "ProPhoto RGB", "Gray Gamma 2.2"]; per-row: 3; enters: true; current <=> root.export-space; }
+                                    }
+                                    // The profiles loaded from files, a row each, by
+                                    // their descriptions; then the button that loads
+                                    // another, the list's last entry.
+                                    for key[i] in root.export-profile-keys: HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Rectangle { width: root.label-column; }
+                                        profile-row := Segmented {
+                                            name: color-words.text;
+                                            options: [key];
+                                            labels: [root.export-profile-labels[i]];
+                                            // The file, for a description cut short.
+                                            tips: [key];
+                                            equal-width: true;
+                                            enters: true;
+                                            current <=> root.export-space;
+                                        }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Rectangle { width: root.label-column; }
+                                        // Export sheet: load a color profile from an ICC file
+                                        profile-choose-button := PanelButton {
+                                            text: @tr("Add color profile from a file...");
+                                            clicked => { root.export-profile-choose(); keys.focus(); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    embed-toggle := Toggle {
+                                        label: @tr("Embed profile");
+                                        enabled: !root.export-embed-forced;
+                                        checked: root.export-embed || root.export-embed-forced;
+                                        follows: true;
+                                        toggled => { root.export-embed = !root.export-embed; }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        metadata-words := Text { accessible-role: none; text: @tr("Metadata"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // Export metadata: all, all but greycard's edit record, or none
+                                        Segmented { name: metadata-words.text; options: ["All", "No edit", "None"]; labels: [@tr("metadata" => "All"), @tr("No edit"), @tr("metadata" => "None")]; current <=> root.export-metadata; }
+                                    }
+                                }
+                                Rule { }
+                                // Export sheet: a heading over a group of rows
+                                Heading { text: @tr("Name and path"); }
+                                VerticalLayout {
+                                    // Under its heading, in from it as a settings section's rows.
+                                    padding-left: Theme.space-4;
+                                    spacing: Theme.space-3;
+                                    // Typed, every export goes into it, beside each
+                                    // original or in the Output folder; left empty,
+                                    // right into the Output folder.
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        subfolder-words := Text { accessible-role: none; text: @tr("Subfolder"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        subfolder-field := TextField {
+                                            name: subfolder-words.text;
+                                            horizontal-stretch: 1;
+                                            text <=> root.export-subfolder;
+                                            // Export subfolder: none, the folder itself
+                                            placeholder-text: @tr("None: directly to output folder");
+                                        }
+                                    }
+                                    // Only with something to say: no empty row
+                                    // under an empty field.
+                                    if root.sub-name != "" || root.sub-problem != "": subfolder-line-text := Text {
+                                        text: root.sub-name == "" ? root.sub-problem
+                                            : root.folder-line != "" ? @tr("Saved in {} in the Output folder.", root.sub-name)
+                                            : @tr("Saved in {} beside each original.", root.sub-name);
+                                        color: root.sub-problem != "" ? Theme.warn-yellow : Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        // Any character may break, so a long run
+                                        // without a space never widens the sheet.
+                                        wrap: char-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        name-2-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        TextField {
+                                            name: name-2-words.text;
+                                            horizontal-stretch: 1;
+                                            text <=> root.export-name;
+                                            placeholder-text: "{name}";
+                                        }
+                                    }
+                                    // The first frame's file and, under it, what the
+                                    // pattern names it, in the warning's color when
+                                    // the pattern names none and the frame's own name
+                                    // stands in.
+                                    name-example-text := NamePreview {
+                                        from: root.export-name-source(root.file-name, root.frame-index, root.set-count);
+                                        name: root.name-example;
+                                        warn: root.export-name-refused(root.export-name);
+                                        said: root.name-example;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        if-it-exists-words := Text { accessible-role: none; text: @tr("If it exists"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // One choice over two rows; the two that
+                                        // write over a file share the second, and
+                                        // are red once chosen.
+                                        Segmented { name: if-it-exists-words.text; options: ["Increment", "Skip", "Overwrite", "Overwrite if changed"]; labels: [@tr("Increment"), @tr("Skip"), @tr("Overwrite"), @tr("Overwrite if changed")]; destructive: [false, false, true, true]; per-row: 2; current <=> root.export-on-exists; }
+                                    }
+                                    // Not the files' but the desktop's: no preset
+                                    // holds it, and every way to export keeps it.
+                                    reveal-toggle := Toggle {
+                                        // Export menu: a switch that shows a finished export's files
+                                        label: @tr("Reveal in file manager when done");
+                                        checked: root.export-reveal-done;
+                                        follows: true;
+                                        toggled => { root.export-reveal-done = !root.export-reveal-done; }
+                                    }
+                                }
+                                Rule { }
+                                // Export sheet: a heading over a group of rows
+                                Heading { text: @tr("Watermark and border"); }
+                                VerticalLayout {
+                                    // Under its heading, in from it as a settings section's rows.
+                                    padding-left: Theme.space-4;
+                                    spacing: Theme.space-3;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        watermark-words := Text { accessible-role: none; text: @tr("Watermark"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        // Export watermark: off, a text, or a PNG
+                                        Segmented { name: watermark-words.text; options: ["Off", "Text", "Image"]; labels: [@tr("Off"), @tr("Text"), @tr("PNG")]; current <=> root.export-mark; }
+                                    }
+                                    if root.export-mark == "Text": HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        text-words := Text { accessible-role: none; text: @tr("Text"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        TextField {
+                                            name: text-words.text;
+                                            horizontal-stretch: 1;
+                                            text <=> root.export-mark-text;
+                                            // Export watermark: the text's default, which the user replaces
+                                            placeholder-text: @tr("© Name");
+                                        }
+                                        Segmented { width: 110px; name: @tr("Color"); options: ["White", "Black"]; labels: [@tr("White"), @tr("Black")]; current <=> root.export-mark-color; }
+                                    }
+                                    if root.export-mark == "Image": HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        Text { text: @tr("PNG"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        Text {
+                                            text: root.export-mark-image-name == "" ? @tr("No PNG chosen") : root.export-mark-image-name;
+                                            color: root.export-mark-image-name == "" ? Theme.text-muted : Theme.text-secondary;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            horizontal-stretch: 1;
+                                            overflow: elide;
+                                        }
+                                        PanelButton {
+                                            text: @tr("Choose...");
+                                            clicked => { root.export-mark-choose(); keys.focus(); }
+                                        }
+                                    }
+                                    // Where it goes beside how big, how far in and how
+                                    // strong: one block rather than four rows.
+                                    if root.export-mark != "Off": HorizontalLayout {
+                                        spacing: Theme.space-3;
+                                        VerticalLayout {
+                                            width: 68px;
+                                            alignment: center;
+                                            spacing: Theme.space-1;
+                                            PositionGrid {
+                                                // Spoken by a screen reader: the watermark's
+                                                // three by three grid of places
+                                                name: @tr("Position");
+                                                current <=> root.export-mark-position;
+                                                words(place) => { return root.position-words(place); }
+                                            }
+                                            Text {
+                                                text: root.position-words(root.export-mark-position);
+                                                color: Theme.text-secondary;
+                                                font-size: Theme.font-xs;
+                                            }
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            spacing: 0;
+                                            size-slider := EditSlider {
+                                                // Export watermark: the slider
+                                                label: @tr("Size");
+                                                label-width: root.mark-column;
+                                                minimum: 1;
+                                                maximum: 50;
+                                                default: 15;
+                                                step: 0.5;
+                                                steps: Steps.halves;
+                                                value <=> root.export-mark-size;
+                                                text: round(root.export-mark-size * 10) / 10 + " %";
+                                            }
+                                            margin-slider := EditSlider {
+                                                // Export watermark: the slider
+                                                label: @tr("Margin");
+                                                label-width: root.mark-column;
+                                                minimum: 0;
+                                                maximum: 10;
+                                                default: 2;
+                                                step: 0.1;
+                                                steps: Steps.tenths;
+                                                value <=> root.export-mark-margin;
+                                                text: round(root.export-mark-margin * 10) / 10 + " %";
+                                            }
+                                            opacity-slider := EditSlider {
+                                                // Export watermark: the slider
+                                                label: @tr("Opacity");
+                                                label-width: root.mark-column;
+                                                minimum: 5;
+                                                maximum: 100;
+                                                default: 60;
+                                                step: 1;
+                                                steps: Steps.whole;
+                                                value <=> root.export-mark-opacity;
+                                                text: round(root.export-mark-opacity) + " %";
+                                            }
+                                        }
+                                    }
+                                    // A band round the picture: off, or one of five
+                                    // colors, the last the picture's own mean (kept
+                                    // as "Match"). A color both picks it and turns
+                                    // the border on.
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        border-label := Text { accessible-role: none; text: @tr("Border"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        border-row := Segmented {
+                                            name: border-label.text;
+                                            options: ["Off", "White", "Light grey", "Dark grey", "Black", "Match"];
+                                            // Export border: no border, four shades, or the picture's average color
+                                            labels: [@tr("Off"), @tr("White"), @tr("Light grey"), @tr("Dark grey"), @tr("Black"), @tr("Picture average")];
+                                            // The four shades shown as themselves,
+                                            // named at the pointer.
+                                            swatches: [transparent, #ffffff, #cccccc, #333333, #000000, transparent];
+                                            tips: ["", @tr("White"), @tr("Light grey"), @tr("Dark grey"), @tr("Black"), ""];
+                                            label-margin: Theme.space-2;
+                                            enters: true;
+                                            // The setting is two, on or off and a
+                                            // color: the row shows them as one.
+                                            picks: false;
+                                            current: root.export-border ? root.export-border-color : "Off";
+                                            selected(option) => {
+                                                if (option == "Off") {
+                                                    root.export-border = false;
+                                                } else {
+                                                    root.export-border = true;
+                                                    root.export-border-color = option;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.export-border: width-slider := EditSlider {
+                                        // Export border: the slider
+                                        label: @tr("Width");
+                                        label-width: root.label-column;
+                                        minimum: 0.5;
+                                        maximum: 25;
+                                        default: 5;
+                                        step: 0.5;
+                                        steps: Steps.halves;
+                                        value <=> root.export-border-width;
+                                        text: round(root.export-border-width * 10) / 10 + " %";
+                                    }
+                                    if root.export-border: Text {
+                                        text: root.frame-width > 0
+                                            ? @tr("Added outside the picture; the file is {} × {}.", root.export-width() + 2 * root.border-band(), root.export-height() + 2 * root.border-band())
+                                            : @tr("Added outside the picture.");
+                                        color: Theme.text-secondary;
+                                        font-size: Theme.font-sm;
+                                        wrap: word-wrap;
+                                    }
+                                }
                             }
-                            if root.export-border: width-slider := EditSlider {
-                                // Export border: the slider
-                                label: @tr("Width");
-                                label-width: root.label-column;
-                                minimum: 0.5;
-                                maximum: 25;
-                                default: 5;
-                                step: 0.5;
-                                steps: Steps.halves;
-                                value <=> root.export-border-width;
-                                text: round(root.export-border-width * 10) / 10 + " %";
+                        }
+                        Rectangle { height: 1px; background: Theme.border; }
+                        VerticalLayout {
+                            padding: Theme.space-3;
+                            padding-left: Theme.space-5;
+                            padding-right: Theme.space-5;
+                            spacing: Theme.space-2;
+                            HorizontalLayout {
+                                spacing: Theme.space-2;
+                                Text { text: @tr("Output folder"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                if root.folder-line != "": folder-line-text := Text {
+                                    font-family: Theme.path-font;
+                                    text: root.folder-line;
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                if root.folder-line == "": folder-beside-text := Text {
+                                    text: @tr("Beside each original");
+                                    color: Theme.text-secondary;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    overflow: elide;
+                                }
+                                // Back to beside each original; the folder is kept
+                                // for the chooser to open on.
+                                if root.folder-line != "": folder-reset-button := PanelButton {
+                                    text: @tr("Reset");
+                                    clicked => { root.export-place = "Beside each original"; keys.focus(); }
+                                }
+                                folder-choose-button := PanelButton {
+                                    text: @tr("Choose...");
+                                    clicked => { root.export-folder-choose(); keys.focus(); }
+                                }
                             }
-                            if root.export-border: Text {
-                                text: root.frame-width > 0
-                                    ? @tr("Added outside the picture; the file is {} × {}.", root.export-width() + 2 * root.border-band(), root.export-height() + 2 * root.border-band())
-                                    : @tr("Added outside the picture.");
-                                color: Theme.text-secondary;
-                                font-size: Theme.font-sm;
-                                wrap: word-wrap;
+                            if !root.naming: HorizontalLayout {
+                                spacing: Theme.space-2;
+                                if !root.custom: revert-button := PanelButton {
+                                    text: @tr("Revert");
+                                    enabled: root.export-preset-edited;
+                                    clicked => { root.export-preset-revert(); }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                save-as-button := PanelButton {
+                                    text: @tr("Save as...");
+                                    clicked => { root.new-name = ""; root.naming = true; }
+                                }
+                                if !root.custom: save-button := PanelButton {
+                                    text: @tr("Save");
+                                    enabled: root.export-preset-edited;
+                                    clicked => { root.export-preset-saved(root.export-preset); }
+                                }
+                            }
+                            if root.naming: HorizontalLayout {
+                                spacing: Theme.space-2;
+                                name-words := Text { accessible-role: none; text: @tr("Name"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                name-field := TextField {
+                                    name: name-words.text;
+                                    horizontal-stretch: 1;
+                                    text <=> root.new-name;
+                                    // Export sheet: the built-in preset's name
+                                    placeholder-text: @tr("Web 2048");
+                                    accepted(t) => {
+                                        if (t.to-lowercase() != "none" && t != "") { root.expanded = true; root.naming = false; root.export-preset-saved(t); }
+                                    }
+                                    init => { self.focus(); }
+                                }
+                                PanelButton {
+                                    // Over a preset of that name, in any case.
+                                    text: root.export-preset-exists(root.new-name) ? @tr("Replace") : @tr("Save");
+                                    primary: true;
+                                    enabled: root.new-name != "" && root.new-name.to-lowercase() != "none";
+                                    clicked => { root.expanded = true; root.naming = false; root.export-preset-saved(root.new-name); }
+                                }
+                                PanelButton {
+                                    text: @tr("Cancel");
+                                    clicked => { root.naming = false; }
+                                }
                             }
                         }
                     }
                 }
                 Rectangle { height: 1px; background: Theme.border; }
                 footer := VerticalLayout {
+                    // Leave all spare height to the tree, even with queued sets.
+                    max-height: self.preferred-height;
                     padding: Theme.space-5;
                     padding-top: Theme.space-3;
                     spacing: Theme.space-3;
-                    // Where Export writes, in the footer rather than among
-                    // the choices: it is what the button below acts on, so
-                    // it stays in view with it however short the window.
-                    HorizontalLayout {
-                        spacing: Theme.space-2;
-                        Text { text: @tr("Output folder"); width: root.label-column; overflow: elide; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                        if root.folder-line != "": folder-line-text := Text {
-                            font-family: Theme.path-font;
-                            text: root.folder-line;
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
+                    if root.has-tree && root.export-tree-problem != "": problem := Rectangle {
+                        background: Theme.warn-yellow.with-alpha(0.10);
+                        border-radius: Theme.radius-sm;
+                        HorizontalLayout {
+                            padding: Theme.space-2;
+                            spacing: Theme.space-2;
+                            Image {
+                                source: @image-url("../icons/triangle-alert.svg");
+                                colorize: Theme.warn-yellow;
+                                width: Theme.icon;
+                                height: Theme.icon;
+                            }
+                            Text {
+                                text: root.export-tree-problem;
+                                color: Theme.warn-yellow;
+                                font-size: Theme.font-sm;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                            }
                         }
-                        if root.folder-line == "": folder-beside-text := Text {
-                            text: @tr("Beside each original");
-                            color: Theme.text-secondary;
-                            font-size: Theme.font-sm;
-                            vertical-alignment: center;
-                            horizontal-stretch: 1;
-                            overflow: elide;
-                        }
-                        // Back to beside each original; the folder is kept
-                        // for the chooser to open on.
-                        if root.folder-line != "": folder-reset-button := PanelButton {
-                            text: @tr("Reset");
-                            clicked => { root.export-place = "Beside each original"; keys.focus(); }
-                        }
-                        folder-choose-button := PanelButton {
-                            text: @tr("Choose...");
-                            clicked => { root.export-folder-choose(); keys.focus(); }
-                        }
+                    }
+                    if root.has-tree: Text {
+                        text: root.export-tree-count == 0 ? @tr("Check one or more rows to export.")
+                            : @tr("{n} frame" | "{n} frames" % root.set-count) + " × "
+                            + @tr("{n} preset" | "{n} presets" % root.export-tree-count) + " = "
+                            + @tr("{n} file" | "{n} files" % (root.export-tree-count * root.set-count));
+                        font-size: Theme.font-sm;
+                        color: root.export-tree-count > 0 ? Theme.accent-text : Theme.text-secondary;
+                        wrap: word-wrap;
                     }
                     HorizontalLayout {
                         spacing: Theme.space-2;
@@ -815,19 +916,18 @@ export component ExportSheet inherits Rectangle {
                             text: @tr("Cancel");
                             clicked => { root.export-open = false; }
                         }
-                        // What Export would send, kept to be sent later.
                         queue-add-button := PanelButton {
                             text: @tr("Add to queue");
-                            clicked => { root.export-open = false; root.queue-add(); }
+                            enabled: root.ready;
+                            clicked => { root.submit(false); }
                         }
-                    }
-                    // Into the folder the row shows, with no dialog.
-                    export-button := PanelButton {
-                        text: @tr("Export");
-                        icon: @image-url("../icons/image-down.svg");
-                        primary: true;
-                        enabled: root.sub-problem == "";
-                        clicked => { root.export-open = false; root.export(); }
+                        export-button := PanelButton {
+                            text: @tr("Export");
+                            icon: @image-url("../icons/image-down.svg");
+                            primary: true;
+                            enabled: root.can-submit;
+                            clicked => { root.submit(true); }
+                        }
                     }
                     // The queue's sets, one row each, the bin at its end
                     // taking that set out at once; past five rows the list
@@ -950,6 +1050,7 @@ export component ExportSheet inherits Rectangle {
                     }
                 }
             }
+
         }
     }
 
@@ -962,7 +1063,7 @@ export component ExportSheet inherits Rectangle {
     // sheet widens by what the column adds to English's, so the controls
     // keep the room they have in English.
     property <length> label-column: clamp(max(
-        max(max(max(widest-preset.preferred-width, widest-name.preferred-width), max(widest-format.preferred-width, widest-long-edge.preferred-width)),
+        max(max(widest-name.preferred-width, max(widest-format.preferred-width, widest-long-edge.preferred-width)),
             max(max(widest-pixels.preferred-width, widest-sharpen.preferred-width), max(widest-color.preferred-width, widest-metadata.preferred-width))),
         max(max(max(widest-subfolder.preferred-width, widest-if-it-exists.preferred-width), max(widest-watermark.preferred-width, widest-text.preferred-width)),
             max(max(widest-image.preferred-width, widest-border.preferred-width), widest-folder.preferred-width)),
@@ -976,7 +1077,6 @@ export component ExportSheet inherits Rectangle {
     Rectangle {
         width: 0px;
         height: 0px;
-        widest-preset := Text { text: @tr("Preset"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-name := Text { text: @tr("Name"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-format := Text { text: @tr("Format"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }
         widest-quality := Text { text: @tr("Quality"); font-size: Theme.font-sm; color: transparent; accessible-role: none; }

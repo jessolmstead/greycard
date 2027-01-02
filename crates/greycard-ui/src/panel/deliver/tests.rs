@@ -847,23 +847,16 @@ fn the_sheet_picks_saves_marks_and_deletes_presets() {
         sheet: web.clone(),
     }];
     show_presets_picker(&app, &state.borrow().work.export_presets, None);
+    let custom = read_sheet(&app);
     assert_eq!(app.get_export_preset(), NO_PRESET);
-    assert_eq!(app.get_export_presets().row_count(), 2);
-    // One an older file named "none" is not listed beside None.
-    let mut with_none = state.borrow().work.export_presets.clone();
-    with_none.push(ExportPreset {
+    // An older settings file may contain the reserved key.
+    state.borrow_mut().work.export_presets.push(ExportPreset {
         name: "none".into(),
         sheet: Sheet::default(),
     });
-    show_presets_picker(&app, &with_none, Some("none"));
-    let listed: Vec<String> = app
-        .get_export_presets()
-        .iter()
-        .map(|n| n.to_string())
-        .collect();
-    assert_eq!(listed, vec![NO_PRESET.to_string(), "Web".to_string()]);
-    assert_eq!(app.get_export_preset(), NO_PRESET);
-    show_presets_picker(&app, &state.borrow().work.export_presets, None);
+    crate::panel::export_tree::refresh(&mut state.borrow_mut(), &app);
+    assert_eq!(app.get_export_tree_rows().row_count(), 1);
+    state.borrow_mut().work.export_presets.pop();
     assert!(!app.get_export_preset_edited());
 
     // Chosen: the sheet is the preset's, and not edited.
@@ -893,111 +886,53 @@ fn the_sheet_picks_saves_marks_and_deletes_presets() {
     app.invoke_export_preset_saved(NO_PRESET.into());
     assert_eq!(state.borrow().work.export_presets.len(), 2);
 
-    // Deleted: gone, nothing chosen, the sheet as it was.
-    app.invoke_export_preset_deleted();
+    // Deleting the active preset restores the earlier Custom sheet.
+    app.invoke_export_preset_deleted(app.get_export_preset());
     assert_eq!(state.borrow().work.export_presets.len(), 1);
     assert_eq!(app.get_export_preset(), NO_PRESET);
-    assert_eq!(app.get_export_quality(), 70.0);
+    assert!(read_sheet(&app).same(&custom));
     // Nothing was written: the state has no settings file.
     assert!(state.borrow().window.settings_file.is_none());
 }
 
-/// In French the Preset picker says no preset in French while its key
-/// stays `NO_PRESET`; a preset named that very word is listed as
-/// itself and chosen by its place, never taken for none.
 #[test]
-fn the_preset_picker_says_none_in_the_window_language() {
-    use i_slint_backend_testing::ElementHandle;
-    use slint::platform::Key;
+fn custom_and_a_named_row_expand_without_checking_and_close_back_to_the_list() {
+    use crate::testing::{click_id, count_id, press, settle};
+    use slint::platform::{Key, PointerEventButton};
     let app = crate::testing::window(1);
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    state.borrow_mut().window.batch = true;
-    let _french = crate::testing::in_language("fr");
-    let word = crate::i18n::text(NO_PRESET);
-    assert_ne!(word, NO_PRESET, "French has a word for no preset");
-    let named = Sheet {
-        quality: 61.0,
-        ..Sheet::default()
-    };
-    state.borrow_mut().work.export_presets = vec![
-        ExportPreset {
-            name: word.clone(),
-            sheet: named.clone(),
-        },
-        ExportPreset {
-            name: "Web".into(),
-            sheet: Sheet::default(),
-        },
-    ];
-    show_presets_picker(&app, &state.borrow().work.export_presets, None);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
     app.set_export_open(true);
-    crate::testing::settle(&app);
-    let shown = || {
-        let picker = ElementHandle::find_by_element_id(&app, "ExportSheet::presets")
-            .next()
-            .expect("the picker");
-        picker.accessible_value().unwrap_or_default().to_string()
+    settle(&app);
+    let editor = || count_id(&app, "ExportSheet::format-row");
+    assert_eq!(editor(), 1);
+    app.invoke_export_preset_saved("Proof 7".into());
+    app.set_export_open(false);
+    settle(&app);
+    app.set_export_open(true);
+    settle(&app);
+    assert_eq!(editor(), 0);
+    let click = |name: &str| {
+        crate::testing::keyed(&app, "ExportTree::name-button", format!("preset/{name}"))
+            .unwrap()
+            .mock_single_click(PointerEventButton::Left);
+        settle(&app);
     };
-    assert_eq!(shown(), word, "no preset, in French");
-    assert_eq!(app.get_export_preset(), NO_PRESET);
-    // The keys move down the list onto the preset of that name: it is
-    // chosen, by its name, and fills the sheet.
-    let (at, size) = crate::testing::by_id(&app, "ExportSheet::presets");
-    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-    crate::testing::press(&app, Key::DownArrow);
-    crate::testing::press(&app, Key::Return);
-    crate::testing::settle(&app);
-    assert_eq!(app.get_export_preset(), word.as_str());
-    assert!(read_sheet(&app).same(&named), "the sheet is the preset's");
-    assert_eq!(chosen_preset(&app).as_deref(), Some(word.as_str()));
-    assert_eq!(shown(), word);
-    // And up again: no preset, by its key.
-    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-    crate::testing::press(&app, Key::UpArrow);
-    crate::testing::press(&app, Key::Return);
-    crate::testing::settle(&app);
-    assert_eq!(app.get_export_preset(), NO_PRESET);
+    press(&app, Key::Return);
+    assert!(app.get_export_open());
+    click(NO_PRESET);
+    assert_eq!(editor(), 1);
     assert_eq!(chosen_preset(&app), None);
-    assert_eq!(shown(), word);
-}
-
-/// The sheet opened on a preset past the first shows that preset: the
-/// place the window sets wins over the picker's own, before the sheet
-/// is up and while it is.
-#[test]
-fn the_sheet_opens_on_the_preset_chosen() {
-    use i_slint_backend_testing::ElementHandle;
-    let app = crate::testing::window(1);
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    state.borrow_mut().window.batch = true;
-    let preset = |name: &str| ExportPreset {
-        name: name.into(),
-        sheet: Sheet::default(),
-    };
-    let presets = vec![preset("Web"), preset("Print"), preset("Archive")];
-    show_presets_picker(&app, &presets, Some("Archive"));
-    assert_eq!(app.get_export_preset_index(), 3);
-    app.set_export_open(true);
-    crate::testing::settle(&app);
-    let shown = || {
-        ElementHandle::find_by_element_id(&app, "ExportSheet::presets")
-            .next()
-            .expect("the picker")
-            .accessible_value()
-            .unwrap_or_default()
-            .to_string()
-    };
-    assert_eq!(shown(), "Archive");
-    assert_eq!(app.get_export_preset(), "Archive");
-    // Chosen anew while the sheet is up, and the list changed under it.
-    show_presets_picker(&app, &presets[..2], Some("Print"));
-    crate::testing::settle(&app);
-    assert_eq!(shown(), "Print");
-    assert_eq!(app.get_export_preset_index(), 2);
+    app.set_export_quality(65.0);
+    click("Proof 7");
+    assert_eq!(chosen_preset(&app).as_deref(), Some("Proof 7"));
+    assert_eq!(app.get_export_tree_count(), 0);
+    click_id(&app, "ExportSheet::close-settings");
+    settle(&app);
+    assert_eq!(editor(), 0);
+    click(NO_PRESET);
+    assert_eq!(app.get_export_quality(), 65.0);
+    assert_eq!(app.get_export_tree_count(), 0);
 }
 
 /// A name that is the picker's own, typed in French with a space
@@ -1032,42 +967,23 @@ fn a_name_for_none_is_refused_in_the_window_language() {
     );
 }
 
-/// A preset's Delete takes the focus and goes disabled as the
-/// preset it deleted leaves None chosen: Return then is the dead
-/// button's, taken and doing nothing, not the sheet's Export.
 #[test]
-fn return_on_a_dead_delete_does_not_export() {
-    use slint::platform::Key;
+fn deleting_a_different_row_leaves_the_editor_and_custom_alone() {
     let app = crate::testing::window(1);
-    app.window()
-        .set_size(slint::LogicalSize::new(1500.0, 950.0));
     let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
-    state.borrow_mut().window.batch = true;
-    state.borrow_mut().work.export_presets = vec![ExportPreset {
-        name: "Web".into(),
-        sheet: Sheet::default(),
-    }];
-    show_presets_picker(&app, &state.borrow().work.export_presets, None);
-    app.invoke_export_preset_chosen("Web".into());
-    let exports = Rc::new(std::cell::Cell::new(0));
-    let counted = exports.clone();
-    app.on_export(move || counted.set(counted.get() + 1));
-    app.set_export_open(true);
-    slint::platform::update_timers_and_animations();
-    assert_eq!(
-        crate::testing::count_id(&app, "ExportSheet::delete-button"),
-        1
-    );
-    let (at, size) = crate::testing::by_id(&app, "ExportSheet::delete-button");
-    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
-    slint::platform::update_timers_and_animations();
-    assert_eq!(app.get_export_preset(), NO_PRESET);
-    assert!(state.borrow().work.export_presets.is_empty());
-    crate::testing::press(&app, Key::Return);
-    crate::testing::press(&app, " ");
-    slint::platform::update_timers_and_animations();
-    assert_eq!(exports.get(), 0, "no export");
-    assert!(app.get_export_open(), "the sheet still up");
+    app.invoke_export_preset_saved("Proof".into());
+    app.invoke_export_preset_saved("Large".into());
+    app.invoke_export_tree_toggle("Proof".into(), false);
+    app.invoke_export_tree_toggle(NO_PRESET.into(), false);
+    app.invoke_export_tree_group("Customer".into());
+    assert_eq!(state.borrow().work.export_tree.groups.len(), 1);
+    app.invoke_export_preset_deleted("Proof".into());
+    assert_eq!(app.get_export_tree_count(), 1);
+    assert_eq!(app.get_export_preset(), "Large");
+    app.invoke_export_preset_deleted("Large".into());
+    assert_eq!(app.get_export_tree_count(), 0);
+    assert_eq!(app.get_export_tree_rows().row_count(), 0);
+    assert_eq!(chosen_preset(&app), None);
 }
 
 #[test]
@@ -1105,7 +1021,7 @@ fn a_pick_a_save_and_a_delete_are_written_at_once() {
     assert_eq!(on_disk.shared.export.size, "1024");
 
     // Deleted: gone from the file, nothing chosen.
-    app.invoke_export_preset_deleted();
+    app.invoke_export_preset_deleted(app.get_export_preset());
     let on_disk = read();
     assert_eq!(on_disk.shared.export_presets.len(), 1);
     assert_eq!(on_disk.shared.export_presets[0].name, "Web");
@@ -2593,14 +2509,18 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
         let _language = crate::testing::in_language(language);
         app.window()
             .dispatch_event(slint::platform::WindowEvent::ScaleFactorChanged { scale_factor: 1.5 });
-        // Tall enough that no row is scrolled out of view, with every
-        // row the sheet has on show.
+        // Exercise every optional row in the expanded editor.
         app.window()
             .set_size(slint::LogicalSize::new(1024.0, 2000.0));
         app.set_export_mark("Text".into());
         app.set_export_size("Custom".into());
         app.set_export_border(true);
+        app.invoke_export_preset_saved("Web".into());
         app.set_export_open(true);
+        crate::testing::settle(&app);
+        crate::testing::keyed(&app, "ExportTree::name-button", "preset/Web")
+            .unwrap()
+            .mock_single_click(slint::platform::PointerEventButton::Left);
         crate::testing::settle(&app);
         let one = |id: &str| {
             ElementHandle::find_by_element_id(&app, &format!("ExportSheet::{id}"))
@@ -2610,7 +2530,6 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
         // Each label beside what it needs, measured by the sheet's own
         // hidden copy of its words.
         for (label, words) in [
-            ("preset-words", "widest-preset"),
             ("format-words", "widest-format"),
             ("long-edge-words", "widest-long-edge"),
             ("pixels-words", "widest-pixels"),
@@ -2655,13 +2574,13 @@ fn the_export_sheet_labels_fit_at_150_percent_in_each_language() {
             );
         }
         // Every control inside the card's padding (`Theme.space-5`), and
-        // the card as wide as English's but for what the column adds.
+        // the preset tree plus the original sheet and any extra label width.
         let card = one("card");
         let right = card.absolute_position().x + card.size().width - 24.0;
         let column = one("format-words").size().width;
         assert_eq!(
             card.size().width,
-            540.0 + column - 68.0,
+            360.0 + 540.0 + column - 68.0,
             "{language}: the card"
         );
         for kind in [
@@ -3477,93 +3396,6 @@ fn the_sheets_fields_and_sliders_hand_enter_back_to_the_sheet() {
     press(&app, Key::Escape);
     assert!(!app.get_export_open());
     assert_eq!(*exports.borrow(), 2);
-}
-
-/// The preset list keeps its own keys: Enter on it, reached by
-/// Tab, opens the list and exports nothing; an arrow and Enter in
-/// the open list picks, and exports nothing either.
-#[test]
-fn the_preset_list_keeps_enter() {
-    use crate::testing::{click, press};
-    use i_slint_backend_testing::ElementHandle;
-    use slint::platform::Key;
-    let app = crate::testing::window(2);
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
-    state.borrow_mut().window.batch = true;
-    app.invoke_select(0);
-    let exports = Rc::new(RefCell::new(0));
-    let seen = exports.clone();
-    app.on_export(move || *seen.borrow_mut() += 1);
-    let names: Vec<slint::SharedString> = vec!["None".into(), "Web".into()];
-    app.set_export_presets(ModelRc::new(VecModel::from(names)));
-    app.set_export_preset("None".into());
-
-    app.set_export_open(true);
-    press(&app, Key::Tab);
-    press(&app, Key::Return);
-    assert!(app.get_export_open(), "the list's Enter");
-    assert_eq!(*exports.borrow(), 0);
-    app.set_export_open(false);
-
-    app.set_export_open(true);
-    let (x, y) = {
-        app.window()
-            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
-                position: slint::LogicalPosition::new(0.0, 0.0),
-            });
-        let e = ElementHandle::find_by_element_id(&app, "ExportSheet::presets")
-            .next()
-            .expect("the preset list");
-        let (p, s) = (e.absolute_position(), e.size());
-        (p.x + s.width / 2.0, p.y + s.height / 2.0)
-    };
-    click(&app, x, y);
-    press(&app, Key::DownArrow);
-    press(&app, Key::Return);
-    assert!(app.get_export_open(), "the open list's Enter");
-    assert_eq!(*exports.borrow(), 0);
-}
-
-/// A letter typed on a closed list picks nothing: a stray key must not
-/// change a preset with no list up to show it. Once the list is open
-/// the same letter finds its row.
-#[test]
-fn a_letter_picks_only_in_an_open_list() {
-    use crate::testing::press;
-    use i_slint_backend_testing::ElementHandle;
-    use slint::platform::Key;
-    let app = crate::testing::window(2);
-    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(2));
-    state.borrow_mut().window.batch = true;
-    app.invoke_select(0);
-    state.borrow_mut().work.export_presets = vec![ExportPreset {
-        name: "Web".into(),
-        sheet: Sheet::default(),
-    }];
-    show_presets_picker(&app, &state.borrow().work.export_presets, None);
-    app.set_export_open(true);
-    crate::testing::settle(&app);
-    let none = crate::i18n::text(NO_PRESET);
-    let shown = || {
-        ElementHandle::find_by_element_id(&app, "ExportSheet::presets")
-            .next()
-            .expect("the preset list")
-            .accessible_value()
-            .unwrap_or_default()
-            .to_string()
-    };
-
-    // The keys on the closed list.
-    press(&app, Key::Tab);
-    press(&app, "w");
-    assert_eq!(shown(), none, "a letter on the closed list");
-
-    // Opened, the letter finds Web and Return takes it.
-    press(&app, " ");
-    press(&app, "w");
-    press(&app, Key::Return);
-    crate::testing::settle(&app);
-    assert_eq!(shown(), "Web", "the letter in the open list");
 }
 
 /// What an open of a raw says of it, as the worker says it: a frame
@@ -7124,6 +6956,52 @@ fn a_rows_stop_is_its_works_own_and_a_catalog_has_none() {
     assert!(!row.can_stop);
     app.invoke_job_stopped(catalog);
     assert_eq!(stops.borrow().len(), 3, "nothing to stop");
+}
+
+#[test]
+fn a_preset_row_shows_enlargement_only_at_full_size() {
+    let app = crate::testing::window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.set_export_size("Full".into());
+    app.set_export_enlarge("1.5x".into());
+    app.invoke_export_preset_saved("Big print".into());
+    let detail = || app.get_export_tree_rows().row_data(0).unwrap().detail;
+    assert!(detail().contains("1.5x"));
+    app.set_export_size("2048".into());
+    app.invoke_export_sheet_changed();
+    assert!(detail().contains("2048 px"));
+    assert!(!detail().contains("1.5x"));
+    app.invoke_export_preset_revert();
+    assert!(detail().contains("1.5x"));
+}
+
+#[test]
+fn edits_follow_the_row_until_saved_or_reverted() {
+    use crate::testing::{count_id, settle};
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    app.set_export_quality(90.0);
+    app.invoke_export_preset_saved("Print".into());
+    app.invoke_export_preset_saved("Website large".into());
+    app.invoke_export_tree_toggle("Website large".into(), false);
+    app.set_export_open(true);
+    app.set_export_quality(75.0);
+    app.invoke_export_sheet_changed();
+    app.invoke_export_preset_chosen("Print".into());
+    settle(&app);
+    assert_eq!(count_id(&app, "ExportTree::edited-mark"), 1);
+    assert_eq!(app.get_export_quality(), 90.0);
+    app.invoke_export_preset_chosen("Website large".into());
+    assert_eq!(app.get_export_quality(), 75.0);
+    app.invoke_export_preset_revert();
+    settle(&app);
+    assert_eq!(app.get_export_quality(), 90.0);
+    assert_eq!(count_id(&app, "ExportTree::edited-mark"), 0);
+    app.set_export_quality(82.0);
+    app.invoke_export_preset_saved("Website large".into());
+    assert_eq!(state.borrow().work.export_presets[1].sheet.quality, 82.0);
+    assert!(!app.get_export_preset_edited());
 }
 
 /// How many of the card's button that shows what was written are built.

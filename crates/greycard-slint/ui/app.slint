@@ -15,7 +15,7 @@ export { Theme, Appearance, ScrollBars, LabelColumn, MenuFit } from "theme.slint
 import { Tips, EdgeStrip, JobsClock, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, AltView, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, AltView, ValueDrag, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, WheelLink, GradeHarmony, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, ExportTreeRow, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
 export { StripLook, StripTiling } from "stores/strip-look.slint";
 export { GridLook } from "stores/grid-look.slint";
 export { RatingsAndFlagsDisplay } from "stores/thumb-look.slint";
@@ -4021,17 +4021,26 @@ export component App inherits Window {
     in-out property <string> export-border-color: "White";
     /// Ask the desktop for the watermark's PNG.
     callback export-mark-choose();
-    /// The export presets by name, the one chosen (empty for none)
-    /// and whether the sheet has moved from it since; the picker's
-    /// words for them, and the place of the one chosen.
-    in-out property <[string]> export-presets: [];
-    in property <[string]> export-preset-labels: [];
-    in-out property <int> export-preset-index: 0;
+    /// The row open for editing, independent of the checked outputs.
     in-out property <string> export-preset: "";
     in-out property <bool> export-preset-edited: false;
+    in property <[ExportTreeRow]> export-tree-rows;
+    in property <string> export-tree-problem;
+    in-out property <bool> export-retry-expanded;
+    in-out property <int> export-sheet-turn;
+    in property <int> export-tree-count;
+    in property <ExportTreeRow> export-custom-row;
+    in property <[string]> export-tree-groups;
+    callback export-tree-move(string, string);
+    callback export-preset-revert();
+    callback export-tree-toggle(string, bool);
+    callback export-tree-fold(string);
+    callback export-tree-group(string);
+    callback export-tree-clear();
+    callback export-checked(bool);
     callback export-preset-chosen(string);
     callback export-preset-saved(string);
-    callback export-preset-deleted();
+    callback export-preset-deleted(string);
     pure callback export-preset-exists(string) -> bool;
     /// Any of the sheet's choices moved.
     callback export-sheet-changed();
@@ -10646,7 +10655,7 @@ export component App inherits Window {
         file-name: root.file-name;
         set-count: root.set-count;
         export => { root.export(); }
-        exporting: root.export-running;
+        exporting: root.export-under-way;
         queue-sets: root.export-queue-sets;
         queue-line: root.export-queue-line;
         queue-running: root.export-queue-running;
@@ -10685,7 +10694,10 @@ export component App inherits Window {
         export-name-example(a, b, c, d, e, f, g, h, i) => { return root.export-name-example(a, b, c, d, e, f, g, h, i); }
         export-name-refused(a) => { return root.export-name-refused(a); }
         export-name-source(a, b, c) => { return root.export-name-source(a, b, c); }
-        sheet-opened => { root.export-sheet-opened(); }
+        sheet-opened => {
+            root.export-sheet-turn += 1;
+            root.export-sheet-opened();
+        }
         output-sharpened: root.export-output-sharpened;
         export-metadata <=> root.export-metadata;
         export-mark <=> root.export-mark;
@@ -10700,14 +10712,25 @@ export component App inherits Window {
         export-border-width <=> root.export-border-width;
         export-border-color <=> root.export-border-color;
         export-mark-choose => { root.export-mark-choose(); }
-        export-presets <=> root.export-presets;
-        export-preset-labels: root.export-preset-labels;
-        export-preset-index <=> root.export-preset-index;
+        export-tree-rows: root.export-tree-rows;
+        export-tree-problem: root.export-tree-problem;
+        retry-expanded <=> root.export-retry-expanded;
+        export-tree-count: root.export-tree-count;
+        export-custom-row: root.export-custom-row;
+        export-tree-groups: root.export-tree-groups;
+        ctrl-click-menu: root.ctrl-click-menu;
+        export-tree-move(n,g) => { root.export-tree-move(n,g); }
+        export-preset-revert => { root.export-preset-revert(); }
+        export-tree-toggle(n,g) => { root.export-tree-toggle(n,g); }
+        export-tree-fold(n) => { root.export-tree-fold(n); }
+        export-tree-group(n) => { root.export-tree-group(n); }
+        export-tree-clear => { root.export-tree-clear(); }
+        export-checked(run) => { root.export-checked(run); }
         export-preset <=> root.export-preset;
         export-preset-edited <=> root.export-preset-edited;
         export-preset-chosen(n) => { root.export-preset-chosen(n); }
         export-preset-saved(n) => { root.export-preset-saved(n); }
-        export-preset-deleted => { root.export-preset-deleted(); }
+        export-preset-deleted(n) => { root.export-preset-deleted(n); }
         export-preset-exists(n) => { return root.export-preset-exists(n); }
         keys-back: root.export-keys-back;
         key-passed: root.export-key-passed;

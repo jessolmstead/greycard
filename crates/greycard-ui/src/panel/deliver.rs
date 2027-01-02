@@ -266,8 +266,7 @@ pub(crate) fn show_sheet(app: &App, s: &Sheet) {
     show_embed(app);
 }
 
-/// The picker's word for no preset. A preset cannot take it as a
-/// name, in any case.
+/// Internal key for Custom, reserved in older settings too.
 pub(crate) const NO_PRESET: &str = sheet::NO_PRESET;
 
 /// The preset the panel has chosen, none for `NO_PRESET`.
@@ -283,32 +282,10 @@ pub(crate) fn preset_in_use(app: &App) -> Option<String> {
     chosen_preset(app).filter(|_| !app.get_export_preset_edited())
 }
 
-/// The picker's entries and the one chosen, and whether the sheet has
-/// moved from it: the presets as `presets` has them.
+/// The editor's active row is independent of the checked output set.
 pub(crate) fn show_presets_picker(app: &App, presets: &[ExportPreset], chosen: Option<&str>) {
-    // A preset an older file named "none" in some case is never listed:
-    // choosing it would read as the picker's None, and no lookup finds
-    // it, so it could not be deleted either.
-    let names: Vec<slint::SharedString> = std::iter::once(NO_PRESET.into())
-        .chain(
-            presets
-                .iter()
-                .filter(|p| !sheet::reserved(&p.name))
-                .map(|p| p.name.as_str().into()),
-        )
-        .collect();
-    // The picker shows no preset's word in the window's language (the
-    // plain entry, marked for the catalog in `filter`) and the names as
-    // they are; it chooses by place, so the key is never the word.
-    let labels: Vec<slint::SharedString> = std::iter::once(crate::i18n::text(NO_PRESET).into())
-        .chain(names.iter().skip(1).cloned())
-        .collect();
     let chosen = chosen.and_then(|n| sheet::find(presets, n));
     let key = chosen.map_or(NO_PRESET, |p| p.name.as_str());
-    let index = names.iter().position(|n| n == key).unwrap_or(0);
-    app.set_export_presets(ModelRc::new(VecModel::from(names)));
-    app.set_export_preset_labels(ModelRc::new(VecModel::from(labels)));
-    app.set_export_preset_index(index as i32);
     app.set_export_preset(key.into());
     show_edited(app, presets);
 }
@@ -334,12 +311,13 @@ pub(crate) fn read_export_settings(app: &App) -> export::Settings {
 /// close: a preset is worth keeping even from a session that ends
 /// badly. Not from a snapshot or a batch run, which have no file to
 /// write (`Window::settings_file`).
-fn keep_presets(st: &State, app: &App) {
+pub(super) fn keep_presets(st: &State, app: &App) {
     let Some(path) = &st.window.settings_file else {
         return;
     };
     settings::Settings::change_at(path, |s| {
         s.shared.export_presets = st.work.export_presets.clone();
+        s.export_groups = st.work.export_tree.groups.clone();
         s.shared.export_preset = chosen_preset(app).unwrap_or_default();
         s.shared.export = read_sheet(app);
     });
@@ -2773,7 +2751,7 @@ fn exporting(st: &State, set: &Arc<queue::Set>) -> bool {
 
 /// Each frame of a set as [`queue::named_as`] takes it: its file and
 /// the name of its version, none for the file's own.
-fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
+pub(super) fn set_sources(frames: &SetFrames) -> Vec<(PathBuf, Option<String>)> {
     frames
         .iter()
         .map(|f| (f.0.clone(), f.4.as_ref().map(|v| v.name.clone())))
@@ -2951,7 +2929,7 @@ pub(crate) fn start_set(
 }
 
 /// [`queue::ours`] of the frame of `source` and `version` for `out`.
-fn frame_ours(
+pub(super) fn frame_ours(
     st: &State,
     source: &Path,
     version: Option<&queue::Version>,
@@ -2962,7 +2940,7 @@ fn frame_ours(
 }
 
 /// What [`queue::named_as`] asks of the frame of `source` and `version`.
-fn known<'a>(
+pub(super) fn known<'a>(
     st: &'a State,
     source: &Path,
     version: Option<&queue::Version>,
@@ -2977,7 +2955,7 @@ fn known<'a>(
 /// [`start_set`], the files `beside` names written beside what is
 /// there ([`queue::Set::beside`]) and those `over` names over it
 /// ([`queue::Set::over`]).
-fn start_set_answered(
+pub(super) fn start_set_answered(
     st: &mut State,
     app: &App,
     set: Pending,
@@ -3069,7 +3047,7 @@ fn start_set_answered(
     );
     // The set's progress is the job card's (`export-line`), the one
     // place it is shown in every view; what the status line said on
-    // the way here ("exporting to FOLDER...") is done with.
+    // the way here ("checking FOLDER...") is done with.
     way_done(st, app);
     app.set_export_ended(false);
     // A queue's batch: its run began the count (`export_queue::run`).
@@ -3157,21 +3135,7 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
             })
             .collect();
         if !there.is_empty() {
-            let title = match there.as_slice() {
-                [one] => tr!("{name} is there already", name = file_name(one)),
-                _ => tr!("{n} file is there already" | "{n} files are there already" % there.len()),
-            };
-            let files: Vec<slint::SharedString> = there
-                .iter()
-                .map(|p| p.display().to_string().into())
-                .collect();
-            app.set_overwrite_title(title.as_str().into());
-            app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
-            app.set_export_open(false);
-            app.set_overwrite_open(true);
-            say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
-            // One question at a time: another Export waits for this.
-            st.work.export_choosing = true;
+            ask_overwrite(st, app, &there);
             st.work.export_pending = Some(set);
             st.work.export_pending_policy = on_exists;
             st.work.export_pending_there = there;
@@ -3184,6 +3148,24 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
     start_set(st, app, set, on_exists);
 }
 
+pub(super) fn ask_overwrite(st: &mut State, app: &App, there: &[PathBuf]) {
+    let title = match there {
+        [one] => tr!("{name} is there already", name = file_name(one)),
+        _ => tr!("{n} file is there already" | "{n} files are there already" % there.len()),
+    };
+    let files: Vec<slint::SharedString> = there
+        .iter()
+        .map(|p| p.display().to_string().into())
+        .collect();
+    app.set_overwrite_title(title.as_str().into());
+    app.set_overwrite_files(ModelRc::new(VecModel::from(files)));
+    app.set_export_open(false);
+    app.set_overwrite_open(true);
+    say_on_the_way(st, app, tr!("{title}: overwrite?", title = title));
+    // One question at a time: another Export waits for this.
+    st.work.export_choosing = true;
+}
+
 /// The overwrite sheet's answer: 0 no, 1 keep both, 2 overwrite (under
 /// the policy that opened the sheet). Keep both under Overwrite puts the
 /// set under Increment: every file there was named, and one put there
@@ -3194,6 +3176,10 @@ fn start_or_ask(st: &mut State, app: &App, set: Pending, on_exists: export::OnEx
 /// there since is written beside.
 fn overwrite_answered(st: &mut State, app: &App, answer: i32) {
     app.set_overwrite_open(false);
+    if let Some(batch) = st.work.pending_batch.take() {
+        batch.answer(st, app, answer);
+        return;
+    }
     let there = std::mem::take(&mut st.work.export_pending_there);
     let Some(p) = st.work.export_pending.take() else {
         return;
@@ -3448,6 +3434,8 @@ fn choose_export_folder(state: &Rc<Shared>, app: &App) {
         };
         sheet_folder(&st, raw)
     };
+    // A checked press may still be gathering sidecars for the old folder.
+    super::export_tree::changed(app);
     // An export still waiting on its look is not started: said with
     // the chooser's answer, since the status line shows that last.
     let overtaken = {
@@ -3641,26 +3629,48 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_export_sheet_changed(move || {
             if let Some(app) = app_weak.upgrade() {
                 show_embed(&app);
-                show_edited(&app, &state.borrow().work.export_presets);
+                let mut st = state.borrow_mut();
+                show_edited(&app, &st.work.export_presets);
+                super::export_tree::edited(&mut st, &app);
             }
         });
     }
-    // A preset chosen fills the sheet; None leaves it as it is.
+    super::export_tree::install(app, state);
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_export_preset_chosen(move |name| {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            let st = state.borrow();
-            if let Some(p) = sheet::find(&st.work.export_presets, &name) {
-                show_sheet(&app, &p.sheet);
-                // A profile file the preset names is on show with it.
-                crate::panel::export_profiles::show(&st, &app);
-                app.set_status(tr!("export preset {name}", name = p.name).into());
-            }
+            let mut st = state.borrow_mut();
+            let work = &mut st.work;
+            work.export_tree.remember(&app, &work.export_presets);
+            let selected = work
+                .export_tree
+                .draft(&name)
+                .or_else(|| sheet::find(&work.export_presets, &name).map(|p| &p.sheet))
+                .cloned()
+                .unwrap_or_default();
+            show_sheet(&app, &selected);
+            crate::panel::export_profiles::show(&st, &app);
             show_presets_picker(&app, &st.work.export_presets, Some(&name));
+            super::export_tree::redraw(&mut st, &app);
             keep_presets(&st, &app);
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_export_preset_revert(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            if let Some(p) = sheet::find(&st.work.export_presets, &app.get_export_preset()) {
+                show_sheet(&app, &p.sheet);
+                crate::panel::export_profiles::show(&st, &app);
+                show_edited(&app, &st.work.export_presets);
+                super::export_tree::edited(&mut st, &app);
+            }
         });
     }
     // Save as: the sheet under a name, over one of that name.
@@ -3685,6 +3695,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let current = read_sheet(&app);
             if sheet::save_as(&mut st.work.export_presets, name, &current) {
                 show_presets_picker(&app, &st.work.export_presets, Some(name));
+                super::export_tree::refresh(&mut st, &app);
                 keep_presets(&st, &app);
                 let said = tr!("export preset {name} saved", name = name);
                 crate::panel::plate::say_done(&mut st, &app, said);
@@ -3698,19 +3709,24 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             sheet::exists(&state.borrow().work.export_presets, &name)
         });
     }
-    // Delete the preset chosen; the sheet keeps its choices.
+    // The context menu may belong to a different row from the editor.
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_export_preset_deleted(move || {
+        app.on_export_preset_deleted(move |name| {
             let Some(app) = app_weak.upgrade() else {
-                return;
-            };
-            let Some(name) = chosen_preset(&app) else {
                 return;
             };
             let mut st = state.borrow_mut();
             if sheet::delete(&mut st.work.export_presets, &name) {
-                show_presets_picker(&app, &st.work.export_presets, None);
+                st.work.export_tree.forget(&name);
+                if app.get_export_preset() == name {
+                    if let Some(custom) = st.work.export_tree.draft(NO_PRESET) {
+                        show_sheet(&app, custom);
+                        crate::panel::export_profiles::show(&st, &app);
+                    }
+                    show_presets_picker(&app, &st.work.export_presets, None);
+                }
+                super::export_tree::refresh(&mut st, &app);
                 keep_presets(&st, &app);
                 let said = tr!("export preset {name} deleted", name = name);
                 crate::panel::plate::say_done(&mut st, &app, said);
@@ -3853,7 +3869,7 @@ pub(crate) fn refuse(app: &App, menu: bool, why: &str) {
 }
 
 /// Record `name` at the front of `export_recent_presets` in the settings file.
-fn remember_recent_preset(st: &State, name: &str) {
+pub(super) fn remember_recent_preset(st: &State, name: &str) {
     let Some(path) = &st.window.settings_file else {
         return;
     };
@@ -4034,6 +4050,54 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
     // A folder the menu's chooser gave is the last folder once it is
     // known to take files, never before, so a refused one leaves Ctrl+E
     // and the next chooser where they were.
+    with_export_folder(
+        state,
+        app,
+        folder,
+        frames,
+        if menu.is_some() {
+            FolderOrigin::Menu { picked }
+        } else {
+            FolderOrigin::Dialog
+        },
+        move |st, app, frames, folder| {
+            let stems = set_stems(st, &frames, &name);
+            let set = Pending {
+                frames,
+                folder: Some(folder),
+                sub,
+                settings,
+                preset,
+                stems,
+            };
+            start_or_ask(st, app, set, on_exists);
+        },
+    );
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum FolderOrigin {
+    Dialog,
+    Menu { picked: bool },
+    Checked(Option<i32>),
+}
+
+impl FolderOrigin {
+    fn superseded(self, app: &App) -> bool {
+        matches!(self, Self::Checked(turn) if super::export_tree::superseded(app, turn))
+    }
+}
+
+/// Check the one shared output folder before either kind of immediate
+/// export is submitted. One beside each original bypasses this chooser.
+pub(super) fn with_export_folder(
+    state: &Rc<Shared>,
+    app: &App,
+    folder: PathBuf,
+    frames: SetFrames,
+    origin: FolderOrigin,
+    start: impl FnOnce(&mut State, &App, SetFrames, PathBuf) + Send + 'static,
+) {
     // The frames' edits held while the export waits, so a switch
     // flipped back keeps the state its record will need
     // (`Line::record_rested`): by a token the waiting closures own, so
@@ -4051,11 +4115,8 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
             .extend(frames.iter().map(|f| (Arc::downgrade(&hold), f.1.clone())));
         st.work.export_checks
     };
-    say_on_the_way(
-        &mut state.borrow_mut(),
-        app,
-        tr!("exporting to {folder}...", folder = folder.display()),
-    );
+    let checking = tr!("checking {folder}...", folder = folder.display());
+    say_on_the_way(&mut state.borrow_mut(), app, checking.clone());
     let go = move |app: &App, folder: PathBuf| {
         // Held until the set is begun, which holds them itself.
         let _hold = hold;
@@ -4063,16 +4124,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
             return;
         };
         let mut st = state.borrow_mut();
-        let stems = set_stems(&st, &frames, &name);
-        let set = Pending {
-            frames,
-            folder: Some(folder),
-            sub,
-            settings,
-            preset,
-            stems,
-        };
-        start_or_ask(&mut st, app, set, on_exists);
+        start(&mut st, app, frames, folder);
     };
     check_folder(app, folder.clone(), move |app, problem| {
         let Some(state) = STATE.with(|s| s.borrow().clone()) else {
@@ -4087,14 +4139,22 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
                 return;
             }
             st.work.export_looking = None;
+            // A later action can have a status of its own by now.
+            if st.work.export_said.as_ref() == Some(&checking) {
+                way_done(&mut st, app);
+            }
+            if origin.superseded(app) {
+                return;
+            }
             // Another export under way since: this one is not started.
-            if st.work.exporting.is_some() || st.work.export_choosing {
+            if st.work.exporting.is_some() || st.work.export_choosing || st.work.queue_run.is_some()
+            {
                 app.set_status(tr!("not exported: another export is under way").into());
                 return;
             }
         }
         let Some(why) = problem else {
-            if picked {
+            if matches!(origin, FolderOrigin::Menu { picked: true }) {
                 remember_export_last_folder(&mut state.borrow_mut(), app, &folder);
             }
             return go(app, folder);
@@ -4102,7 +4162,7 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
         tracing::warn!("export folder: {why}");
         // The user just picked this folder in the menu's chooser: say so
         // rather than ask again at once.
-        if menu.is_some() {
+        if matches!(origin, FolderOrigin::Menu { .. }) {
             refuse(app, true, &why);
             return;
         }
@@ -4112,6 +4172,9 @@ fn export_gathered(state: &Rc<Shared>, app: &App, frames: SetFrames, with: With)
             if let Some(state) = STATE.with(|s| s.borrow().clone()) {
                 let mut st = state.borrow_mut();
                 st.work.export_choosing = false;
+                if origin.superseded(app) {
+                    return;
+                }
                 if let Ok(Some(folder)) = &chosen {
                     remember_export_last_folder(&mut st, app, folder);
                 }

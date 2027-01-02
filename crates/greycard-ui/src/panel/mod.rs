@@ -24,6 +24,7 @@ pub(crate) mod export_menu;
 pub(crate) mod export_profiles;
 pub(crate) mod export_queue;
 pub(crate) mod export_reveal;
+pub(crate) mod export_tree;
 pub(crate) mod fields;
 pub(crate) mod film;
 pub(crate) mod film_data;
