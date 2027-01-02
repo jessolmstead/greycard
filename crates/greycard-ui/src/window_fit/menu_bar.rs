@@ -359,6 +359,13 @@ mod tests {
         });
         assert!(!app.get_menu_peek());
 
+        // Alt tapped with a button held, as partway through a brush
+        // stroke, is no tap.
+        app.set_mouse_held(true);
+        press(&app, Key::Alt);
+        assert!(!app.get_menu_peek());
+        app.set_mouse_held(false);
+
         // Alt + mouse press cancels the tap.
         app.window().dispatch_event(WindowEvent::KeyPressed {
             text: Key::Alt.into(),

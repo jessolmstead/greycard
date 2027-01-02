@@ -1488,6 +1488,299 @@ fn brush_strokes(state: &Rc<Shared>) -> Vec<greycard_edit::brush::Stroke> {
     })
 }
 
+/// Alt down or up, as the window's own events tell it.
+fn hold_alt(app: &App, down: bool) {
+    use slint::winit_030::winit::event::{Modifiers, WindowEvent};
+    use slint::winit_030::winit::keyboard::ModifiersState;
+    let now = if down {
+        ModifiersState::ALT
+    } else {
+        ModifiersState::empty()
+    };
+    crate::panel::side_buttons::SideButtons::default()
+        .event(app, &WindowEvent::ModifiersChanged(Modifiers::from(now)));
+}
+
+/// Alt at a brush stroke's press makes that stroke an Erase and leaves
+/// the brush row alone. The key taken or let go mid-stroke changes only
+/// the next one. Ctrl with it does the same, and Shift draws straight.
+#[test]
+fn alt_with_the_brush_erases_and_leaves_the_row_as_it_was() {
+    use greycard_edit::brush::Op;
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let (app, state, _worker) = hover_frame(1.0);
+    let key = |key: Key, down: bool| {
+        let text: slint::SharedString = key.into();
+        app.window().dispatch_event(if down {
+            WindowEvent::KeyPressed { text }
+        } else {
+            WindowEvent::KeyReleased { text }
+        });
+        if key == Key::Alt {
+            hold_alt(&app, down);
+        }
+        slint::platform::update_timers_and_animations();
+    };
+    let at = |x: f32, y: f32| slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    let send = |event: WindowEvent| app.window().dispatch_event(event);
+    let last = || brush_strokes(&state).last().expect("a stroke").op;
+    let path = [(600.0, 400.0), (620.0, 400.0), (680.0, 420.0)];
+
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    crate::testing::drag(&app, &path);
+    settle_save();
+    assert_eq!(last(), Op::Add);
+
+    for row in [Op::Add, Op::Subtract] {
+        app.set_brush_op(row.name().into());
+        // The cursor follows the key with the pointer still.
+        key(Key::Alt, true);
+        assert!(app.get_brush_alt_erase());
+        crate::testing::drag(&app, &path);
+        key(Key::Alt, false);
+        settle_save();
+        assert!(!app.get_brush_alt_erase());
+        assert_eq!(last(), Op::Erase);
+        assert_eq!(app.get_brush_op(), row.name(), "the row is left alone");
+        crate::testing::drag(&app, &path);
+        settle_save();
+        assert_eq!(last(), row, "the next stroke is the row's");
+    }
+
+    // Let go partway: an Erase to its end. Taken partway: not one, until
+    // the next stroke.
+    let row = Op::Subtract;
+    for (held_first, now, next) in [(true, Op::Erase, row), (false, row, Op::Erase)] {
+        key(Key::Alt, held_first);
+        send(WindowEvent::PointerMoved {
+            position: at(600.0, 400.0),
+        });
+        send(WindowEvent::PointerPressed {
+            position: at(600.0, 400.0),
+            button,
+        });
+        send(WindowEvent::PointerMoved {
+            position: at(620.0, 410.0),
+        });
+        key(Key::Alt, !held_first);
+        send(WindowEvent::PointerMoved {
+            position: at(660.0, 420.0),
+        });
+        assert_eq!(
+            app.get_brush_alt_erase(),
+            held_first,
+            "the cursor is the stroke's"
+        );
+        send(WindowEvent::PointerReleased {
+            position: at(660.0, 420.0),
+            button,
+        });
+        settle_save();
+        assert_eq!(last(), now);
+        assert_eq!(app.get_brush_alt_erase(), !held_first);
+        crate::testing::drag(&app, &path);
+        settle_save();
+        assert_eq!(last(), next);
+        key(Key::Alt, false);
+    }
+
+    let n = brush_strokes(&state).len();
+    key(Key::Control, true);
+    key(Key::Alt, true);
+    crate::testing::drag(&app, &path);
+    key(Key::Alt, false);
+    key(Key::Control, false);
+    settle_save();
+    assert_eq!(brush_strokes(&state).len(), n + 1);
+    assert_eq!(last(), Op::Erase, "Ctrl+Alt");
+
+    let n = brush_strokes(&state).len();
+    key(Key::Alt, true);
+    shift_click(&app, 800.0, 600.0);
+    key(Key::Alt, false);
+    let strokes = brush_strokes(&state);
+    assert_eq!(strokes.len(), n + 1);
+    assert_eq!((strokes[n].op, strokes[n].points.len()), (Op::Erase, 2));
+    assert!(near(
+        &strokes[n].points[1..],
+        &[window_to_source(&app, &state, (800.0, 600.0))]
+    ));
+}
+
+/// The brush's cursor follows Alt with the pointer still, whatever has
+/// the keyboard, and Slint's own word on Alt does not change it: Slint
+/// hears no press of an Alt held as the window gets the keyboard. The
+/// minus shows on the row's Erase too.
+#[test]
+fn the_brush_shows_a_minus_while_alt_is_held_whatever_has_the_keys() {
+    use crate::panel::side_buttons::SideButtons;
+    use slint::platform::{Key, WindowEvent};
+    use slint::winit_030::winit::event::WindowEvent as Raw;
+    let (app, state, _worker) = hover_frame(1.0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(600.0, 400.0),
+    });
+    let minus = || {
+        slint::platform::update_timers_and_animations();
+        // `testing::all_by_id` would take the pointer off the picture.
+        i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "Viewport::brush-minus")
+            .next()
+            .is_some()
+    };
+    assert!(!minus());
+    app.set_brush_op("Erase".into());
+    assert!(minus(), "on the row's Erase");
+    app.set_brush_op("Add".into());
+    assert!(!minus());
+
+    // Right as the event is, which is what draws the cursor again.
+    hold_alt(&app, true);
+    assert!(app.get_brush_alt_erase(), "with no turn of the event loop");
+    assert!(minus());
+    hold_alt(&app, false);
+    assert!(!app.get_brush_alt_erase());
+    assert!(!minus());
+
+    hold_alt(&app, true);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(620.0, 400.0),
+    });
+    let shift: slint::SharedString = Key::Shift.into();
+    app.window().dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    assert!(minus(), "Shift taken with it");
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift });
+    assert!(minus());
+    crate::testing::drag(&app, &[(600.0, 400.0), (680.0, 420.0)]);
+    let last = brush_strokes(&state).last().expect("a stroke").op;
+    assert_eq!(last, greycard_edit::brush::Op::Erase);
+
+    SideButtons::default().event(&app, &Raw::Focused(false));
+    assert!(!minus(), "the window left");
+}
+
+/// Alt is the brush's, and not the menu bar's, only where the brush is
+/// shown: over the view, with no sheet and no Original up.
+#[test]
+fn the_brush_has_alt_only_where_it_is_shown() {
+    use slint::platform::WindowEvent;
+    let (app, _state, _worker) = hover_frame(1.0);
+    let to = |x: f32, y: f32| {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(x, y),
+        });
+    };
+    app.set_panel_tab("Masks".into());
+    to(600.0, 400.0);
+    assert!(!app.get_brush_has_alt(), "no brush");
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert!(app.get_brush_has_alt());
+
+    // Back from another window with the pointer where it was.
+    app.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(false));
+    app.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    assert!(app.get_brush_has_alt());
+
+    app.set_keys_open(true);
+    assert!(!app.get_brush_has_alt(), "a sheet");
+    app.set_keys_open(false);
+    app.set_original_on(true);
+    assert!(!app.get_brush_has_alt(), "the Original");
+    app.set_original_on(false);
+    to(1400.0, 400.0);
+    assert!(!app.get_brush_has_alt(), "over the panel");
+}
+
+/// A tap of Alt opens no hidden menu bar while the brush is over the
+/// view, at its press or its release, as the bar would move the picture
+/// under it. It opens one anywhere else, and closes one already open.
+#[test]
+fn a_tap_of_alt_over_the_view_with_the_brush_opens_no_hidden_menu_bar() {
+    use slint::platform::{Key, WindowEvent};
+    let (app, _state, _worker) = hover_frame(1.0);
+    let to = |x: f32| {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(x, 400.0),
+        });
+    };
+    let (view, panel) = (600.0, 1400.0);
+    let tap = |from: f32, until: f32| {
+        to(from);
+        app.window().dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Alt.into(),
+        });
+        to(until);
+        app.window().dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Alt.into(),
+        });
+        app.get_menu_peek()
+    };
+    app.set_menu_bar_drawn(true);
+    app.set_menu_bar_hideable(true);
+    app.set_menu_bar_shown(false);
+    app.set_panel_tab("Masks".into());
+    assert!(tap(view, view), "no brush");
+    assert!(!tap(view, view), "no brush, the bar open");
+
+    app.invoke_new_mask();
+    app.invoke_add_shape("Brush".into(), "Add".into());
+    assert!(!tap(view, view), "over the view");
+    assert!(!tap(view, panel), "pressed over the view");
+    assert!(!tap(panel, view), "let go over the view");
+    assert!(tap(panel, panel), "over the panel");
+    assert!(!tap(view, view), "the bar open");
+}
+
+/// Alt erases with a Quick Brush too, and the settings kept for that
+/// brush stay as they were, its Add or Subtract among them.
+#[test]
+fn alt_erases_with_a_quick_brush_and_keeps_its_settings() {
+    use greycard_edit::brush::Op;
+    let (app, state, _worker) = hover_frame(1.0);
+    let path = [(600.0, 400.0), (620.0, 400.0), (680.0, 420.0)];
+    let kept = || {
+        let st = state.borrow();
+        let masks = &st.develop.edit.adjustments;
+        assert_eq!(masks.len(), 1);
+        masks[0].quick_brush.clone().expect("still a Quick Brush")
+    };
+    app.set_panel_tab("Masks".into());
+    app.invoke_darken_quick_brush();
+    for row in [Op::Add, Op::Subtract] {
+        app.set_brush_op(row.name().into());
+        crate::testing::drag(&app, &path);
+        settle_save();
+        let before = kept();
+        assert_eq!(before.op, row);
+
+        hold_alt(&app, true);
+        crate::testing::drag(&app, &path);
+        settle_save();
+        assert!(kept().same_settings(&before), "with the key held");
+        hold_alt(&app, false);
+        settle_save();
+        assert!(kept().same_settings(&before), "with the key let go");
+        assert_eq!(app.get_brush_op(), row.name());
+
+        let strokes = brush_strokes(&state);
+        let [.., painted, erased] = &strokes[..] else {
+            panic!("two strokes");
+        };
+        assert_eq!((painted.op, erased.op), (row, Op::Erase));
+    }
+}
+
 /// Shift's click with a brush in hand (issue 177): with no stroke yet
 /// since the brush was taken a dab; after one, a straight stroke of
 /// two points from its end to the click, with the brush as it is now;

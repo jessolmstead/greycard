@@ -21,12 +21,12 @@
 //! The same hook keeps the window's `menu-up` with Slint's own popups
 //! before each event goes on (`menu_up`), so a menu opened while a text
 //! box had the focus holds the step here and every surface's press.
-//! It also tells the stall watch (`stall`) what it hears, and ends a
-//! develop slider's hold after the left button's release or as the
-//! window loses the focus (`edit::hold_ends`), whichever slider is left
-//! to hear it. The hook is
-//! installed by `window_events`, which holds the window's frames while
-//! it is minimized as well.
+//! It also reports Alt (`alt-held`) for the mask brush, and passes the
+//! events to the stall watch (`stall`). It ends a develop slider's hold
+//! after the left button's release or as the window loses the focus
+//! (`edit::hold_ends`), whichever slider is left to hear it. The hook
+//! is installed by `window_events`, which holds the window's frames
+//! while it is minimized as well.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -76,6 +76,7 @@ impl SideButtons {
             WindowEvent::ModifiersChanged(m) => {
                 self.shift = m.state().shift_key();
                 self.alt = m.state().alt_key();
+                app.set_alt_held(self.alt);
             }
             // A wheel turned with Alt held makes no tap of Alt: the
             // drawn menu bar does not peek at its release.
@@ -92,6 +93,7 @@ impl SideButtons {
                 // Modifiers let go elsewhere are never reported here.
                 self.shift = false;
                 self.alt = false;
+                app.set_alt_held(false);
                 crate::panel::edit::hold_ends(app);
                 app.invoke_alt_peek_cancel(true);
             }

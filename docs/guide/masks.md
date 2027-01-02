@@ -319,6 +319,13 @@ Subject, or Luminance shape cuts it. **Erase** clears only the brush's
 own strokes, added or subtracted. A brush added with **Subtract**
 puts this row on **Subtract** until the brush is put down.
 
+Hold **Alt** (Option on a Mac) as you start a stroke to erase with it,
+whatever the row is on. The brush ring turns red with a minus beside the
+pointer while the key is down, as on **Erase**. A stroke stays what it
+was when it began, so you can let go of the key partway. With **Shift**
+too, a click erases in a straight line. Some Linux desktops keep Alt and
+a drag for moving windows. Hold **Ctrl+Alt** there instead.
+
 Press the **middle button** during a stroke to make it a straight
 line from where it began to where you let go. Or click once, then
 Shift+click: the brush draws a line between the two, and each further

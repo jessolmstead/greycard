@@ -117,7 +117,8 @@ view as the others fold: all of it if it fits, else from its title.
 #### Show the menu bar
 
 Linux only, and off by default: whether the menu bar stays drawn at
-the top of the window. Off, a tap of **Alt** shows it for one pick.
+the top of the window. Off, a tap of **Alt** shows it for one pick,
+except while the mask brush is over the view, where Alt erases.
 **Ctrl+M** and **View** › **Menu bar** turn the same switch.
 
 #### Keep the selected frame centered in the filmstrip

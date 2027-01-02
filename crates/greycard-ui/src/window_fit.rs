@@ -15,6 +15,8 @@ use slint::ComponentHandle;
 
 use crate::App;
 
+#[cfg(any(windows, test))]
+pub(crate) mod alt_menu;
 pub(crate) mod full_screen;
 pub(crate) mod kept;
 pub(crate) mod least;

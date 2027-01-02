@@ -336,6 +336,16 @@ export component Viewport inherits Rectangle {
     in-out property <float> brush-size;
     in-out property <float> brush-feather;
     in-out property <string> brush-op;
+    in property <bool> alt-held;
+    // Whether Alt makes the brush an Erase, whatever `brush-op` is: the
+    // key as it is between strokes, and as it was at the press during
+    // one, so a stroke stays what it began as.
+    out property <bool> brush-alt-erase: ta.held ? root.press-alt : root.alt-held;
+    property <bool> press-alt;
+    property <bool> brush-erases: root.brush-alt-erase || root.brush-op == "Erase";
+    // The mask brush in hand with the pointer over the view, where its
+    // ring is drawn unless a drag pans.
+    out property <bool> brush-over: root.placing == "Brush" && ta.has-hover && !root.bare;
     in-out property <float> brush-scale;
     in-out property <string> picking;
     // The color pick's square: its side in the picture's pixels, and
@@ -868,6 +878,7 @@ export component Viewport inherits Rectangle {
                 return;
             }
             if (e.kind == PointerEventKind.down) {
+                if (!self.held) { root.press-alt = root.alt-held; }
                 self.held = true;
                 root.focus-keys();
                 self.canvas-down = !root.picture-at(self.mouse-x, self.mouse-y);
@@ -1132,14 +1143,29 @@ export component Viewport inherits Rectangle {
     // its feather begins. The hand at rest keeps it, since
     // Shift and a bracket set the feather it shows; only a
     // drag that pans takes it away.
-    if root.placing == "Brush" && ta.has-hover && !root.bare && !ta.hand-down && !root.mid-down: Rectangle {
-        for s[k] in [1.0, root.brush-op == "Erase" ? 1.0 : 1.0 - root.brush-feather]: Ring {
-            stroke: s == 1.0 ? (root.brush-op == "Erase" ? #ff6060cc : root.brush-op == "Subtract" ? #ffb860cc : #ffffffcc) : #ffffff50;
+    if root.brush-over && !ta.hand-down && !root.mid-down: Rectangle {
+        for s[k] in [1.0, root.brush-erases ? 1.0 : 1.0 - root.brush-feather]: Ring {
+            stroke: s == 1.0 ? (root.brush-erases ? #ff6060cc : root.brush-op == "Subtract" ? #ffb860cc : #ffffffcc) : #ffffff50;
             halo: k == 0;
             cx: ta.mouse-x / 1px;
             cy: ta.mouse-y / 1px;
             rx: max(root.brush-size * root.brush-scale * s, 0.5);
             ry: self.rx;
+        }
+        // The minus of an Erase, below and right of the pointer, clear
+        // of its crosshair. White, since the ring's red is lost over
+        // the mask's red overlay.
+        if root.brush-erases: brush-minus := Rectangle {
+            x: ta.mouse-x + 12px;
+            y: ta.mouse-y + 12px;
+            width: 14px;
+            height: 4px;
+            background: Halo.ink;
+            Rectangle {
+                width: 12px;
+                height: 2px;
+                background: Theme.over-text;
+            }
         }
     }
     // Developing pill in Library Loupe on Developed, lifted above the status plate.

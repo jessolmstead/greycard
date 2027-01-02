@@ -569,6 +569,12 @@ pub(crate) const TABLE: &[Group] = &[
                 "Ctrl+[ Ctrl+]",
                 marked::tr!("Brush opacity, less and more"),
             ),
+            shown(
+                &[],
+                "Alt+drag",
+                // Keys sheet: Alt held while painting a mask with the brush
+                marked::tr!("Erase with the mask brush"),
+            ),
             // Lightroom's key for the black and white.
             act(
                 "black-white",
