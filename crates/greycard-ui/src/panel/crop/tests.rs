@@ -4139,11 +4139,13 @@ fn cropped_size_in_pixels_shows_when_modified_and_hides_on_reset() {
     assert_eq!(app.get_frame_size_text().as_str(), "4000 × 4000 · 16 MP");
     let expected_full = "6000 × 4000 · 24 MP | Crop: 4000 × 4000 · 16 MP";
     let expected_compact = "6000 × 4000 · 24 MP | Crop: 4000 × 4000";
-    assert_eq!(
-        crate::testing::count_labeled(&app, expected_full)
-            + crate::testing::count_labeled(&app, expected_compact),
-        1,
-        "panel shows original size alongside cropped size"
+    let head_text = crate::testing::all_by_id(&app, "PanelHead::shot-size-text")
+        .into_iter()
+        .find_map(|el| el.accessible_label())
+        .expect("PanelHead shot-size-text element");
+    assert!(
+        head_text.as_str() == expected_full || head_text.as_str() == expected_compact,
+        "panel shows original size alongside cropped size, got {head_text:?}"
     );
     assert_eq!(
         crate::testing::count_labeled(&app, "6000 × 4000 · 24 MP"),
@@ -4153,11 +4155,13 @@ fn cropped_size_in_pixels_shows_when_modified_and_hides_on_reset() {
     // Develop Info tab's PhotoCard also shows original alongside cropped size.
     app.set_panel_tab("Info".into());
     app.set_info_expanded(true);
-    assert_eq!(
-        crate::testing::count_labeled(&app, expected_full)
-            + crate::testing::count_labeled(&app, expected_compact),
-        1,
-        "PhotoCard shows original size alongside cropped size"
+    let card_text = crate::testing::all_by_id(&app, "PhotoCard::size-text")
+        .into_iter()
+        .find_map(|el| el.accessible_label())
+        .expect("PhotoCard size-text element");
+    assert!(
+        card_text.as_str() == expected_full || card_text.as_str() == expected_compact,
+        "PhotoCard shows original size alongside cropped size, got {card_text:?}"
     );
 
     // While dragging a crop border handle, the viewport shows live pixel dimensions
