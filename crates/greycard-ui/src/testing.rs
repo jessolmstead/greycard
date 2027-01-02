@@ -893,6 +893,26 @@ pub(crate) fn spoken_bounds(
     })
 }
 
+/// The scope `name` picked from the menu under the scopes, as a hand
+/// does: the button clicked, then the entry pressed. The testing
+/// backend places a menu's entries in the popup's own coordinates,
+/// where a pointer would miss them.
+pub(crate) fn pick_scope(app: &App, name: &str) {
+    let (at, size) = by_id(app, "PanelHead::scope-drop");
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    pick_scope_entry(app, name);
+}
+
+/// The entry `name` of the scopes' menu, which is up, pressed.
+pub(crate) fn pick_scope_entry(app: &App, name: &str) {
+    let entry = menu_entries(app)
+        .into_iter()
+        .find(|e| e.accessible_label().as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("no {name:?} in the scopes' menu"));
+    entry.invoke_accessible_default_action();
+    settle(app);
+}
+
 /// The entries of the menus up, top first: the rows of the window's
 /// menus (`PopItem`, `PopSub`), each known by its words in the
 /// window's language.

@@ -145,7 +145,7 @@ fn the_vectorscope_folds_the_shot_away_and_back() {
         (e.absolute_position(), e.size())
     };
     let choose = |name: &str| {
-        crate::testing::click_segment(&app, "PanelHead::scope-row", name);
+        crate::testing::pick_scope(&app, name);
         assert_eq!(app.get_scope(), name, "the click chose {name}");
     };
     // The shot's exposure line, which says the test's "1/250 s".
@@ -391,6 +391,365 @@ fn the_badge_is_hidden_in_culling_with_the_proof_on() {
     assert_ne!(app.get_proof_badge(), "");
     app.set_culling(true);
     assert_eq!(app.get_proof_badge(), "");
+}
+
+/// The bounds of a control in the bar under the scopes, or `None`
+/// while it is not shown.
+fn in_scope_bar(app: &App, name: &str) -> Option<(f32, f32, f32, f32)> {
+    // What an `if` brings in is built on the next event.
+    crate::testing::settle(app);
+    i_slint_backend_testing::ElementHandle::find_by_element_id(app, &format!("PanelHead::{name}"))
+        .next()
+        .map(|e| {
+            let (at, size) = (e.absolute_position(), e.size());
+            (at.x, at.y, size.width, size.height)
+        })
+}
+
+/// The window given its scopes, as the startup gives them, and their
+/// names.
+fn with_scopes(app: &App) -> Vec<String> {
+    let names: Vec<String> = crate::scope::Scope::ALL
+        .iter()
+        .map(|s| s.name().to_string())
+        .collect();
+    app.set_scopes(slint::ModelRc::new(slint::VecModel::from(
+        names
+            .iter()
+            .map(slint::SharedString::from)
+            .collect::<Vec<_>>(),
+    )));
+    names
+}
+
+/// Whether a control in the bar under the scopes says it is on, and
+/// its name to a screen reader.
+fn scope_bar_says(app: &App, name: &str) -> (Option<bool>, Option<String>) {
+    crate::testing::settle(app);
+    let e = i_slint_backend_testing::ElementHandle::find_by_element_id(
+        app,
+        &format!("PanelHead::{name}"),
+    )
+    .next()
+    .unwrap_or_else(|| panic!("no {name} in the bar"));
+    (
+        e.accessible_checked(),
+        e.accessible_label().map(|s| s.to_string()),
+    )
+}
+
+/// A click in the middle of a control in the bar under the scopes.
+fn click_in_scope_bar(app: &App, name: &str) {
+    let (x, y, w, h) = in_scope_bar(app, name).unwrap_or_else(|| panic!("no {name} in the bar"));
+    click(app, x + w / 2.0, y + h / 2.0);
+}
+
+#[test]
+fn the_scope_is_picked_from_the_menu_under_it() {
+    let app = window(1);
+    let picked = Rc::new(std::cell::RefCell::new(Vec::new()));
+    {
+        let picked = picked.clone();
+        app.on_scope_changed(move |name| picked.borrow_mut().push(name.to_string()));
+    }
+    let scopes = with_scopes(&app);
+    assert!(scopes.len() > 1, "the scopes: {scopes:?}");
+    for name in scopes.iter().rev() {
+        crate::testing::pick_scope(&app, name);
+        assert_eq!(app.get_scope(), name.as_str());
+        let button = i_slint_backend_testing::ElementHandle::find_by_element_id(
+            &app,
+            "PanelHead::scope-drop",
+        )
+        .next()
+        .expect("the scopes' button");
+        assert_eq!(
+            button.accessible_value().as_deref(),
+            Some(name.as_str()),
+            "the button says the scope"
+        );
+        // The menu opened again has that scope checked, and no other.
+        let (at, size) = crate::testing::by_id(&app, "PanelHead::scope-drop");
+        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let checked: Vec<String> = crate::testing::menu_entries(&app)
+            .iter()
+            .filter(|e| e.accessible_checked() == Some(true))
+            .filter_map(|e| e.accessible_label().map(|s| s.to_string()))
+            .collect();
+        assert_eq!(checked, std::slice::from_ref(name), "the menu's check");
+        crate::testing::pick_scope_entry(&app, name);
+    }
+    // Each scope picked, then picked again from the menu that checked it.
+    let wanted: Vec<String> = scopes
+        .iter()
+        .rev()
+        .flat_map(|name| [name.clone(), name.clone()])
+        .collect();
+    assert_eq!(*picked.borrow(), wanted, "each pick is told once");
+}
+
+#[test]
+fn mask_is_in_the_bar_only_while_a_mask_is_active() {
+    let app = window(1);
+    let changed = Rc::new(Cell::new(0));
+    {
+        let changed = changed.clone();
+        app.on_scope_selection_changed(move || changed.set(changed.get() + 1));
+    }
+    app.set_scope_mask_active(false);
+    assert_eq!(in_scope_bar(&app, "selection-toggle"), None);
+    app.set_scope_mask_active(true);
+    assert_eq!(
+        scope_bar_says(&app, "selection-toggle"),
+        (Some(false), Some(crate::tr!("Mask")))
+    );
+    click_in_scope_bar(&app, "selection-toggle");
+    assert!(app.get_scope_selection());
+    assert_eq!(changed.get(), 1, "the scopes are told");
+    assert_eq!(scope_bar_says(&app, "selection-toggle").0, Some(true));
+    click_in_scope_bar(&app, "selection-toggle");
+    assert!(!app.get_scope_selection());
+    assert_eq!(scope_bar_says(&app, "selection-toggle").0, Some(false));
+    assert_eq!(changed.get(), 2);
+    // Nothing else of the bar moves as it comes and goes.
+    let before = (
+        in_scope_bar(&app, "scope-drop"),
+        in_scope_bar(&app, "proof-pill"),
+    );
+    app.set_scope_mask_active(false);
+    assert_eq!(in_scope_bar(&app, "selection-toggle"), None);
+    assert_eq!(
+        (
+            in_scope_bar(&app, "scope-drop"),
+            in_scope_bar(&app, "proof-pill")
+        ),
+        before
+    );
+}
+
+#[test]
+fn the_bars_proof_turns_the_proof_on_and_names_its_profile() {
+    let app = window(1);
+    app.set_proof_profile("Display P3".into());
+    let changed = Rc::new(Cell::new(0));
+    {
+        let changed = changed.clone();
+        app.on_proof_changed(move || changed.set(changed.get() + 1));
+    }
+    assert_eq!(
+        scope_bar_says(&app, "proof-pill"),
+        (Some(false), Some(crate::tr!("Proof: {}", "Display P3")))
+    );
+    assert_eq!(
+        in_scope_bar(&app, "gamut-toggle"),
+        None,
+        "no warning to switch with the proof off"
+    );
+    click_in_scope_bar(&app, "proof-pill");
+    assert!(app.get_proofing());
+    assert_eq!(changed.get(), 1, "the engine is told");
+    assert_eq!(app.get_proof_badge(), crate::tr!("Proof: {}", "Display P3"));
+    assert_eq!(scope_bar_says(&app, "proof-pill").0, Some(true));
+    // The gamut warning, beside it while the proof is on.
+    assert_eq!(
+        scope_bar_says(&app, "gamut-toggle"),
+        (Some(false), Some(crate::tr!("Gamut warning")))
+    );
+    click_in_scope_bar(&app, "gamut-toggle");
+    assert!(app.get_gamut_warning());
+    assert_eq!(changed.get(), 2);
+    assert_eq!(
+        app.get_proof_badge(),
+        crate::tr!("Proof: {} \u{b7} gamut", "Display P3")
+    );
+    assert_eq!(scope_bar_says(&app, "gamut-toggle").0, Some(true));
+    click_in_scope_bar(&app, "gamut-toggle");
+    assert!(!app.get_gamut_warning());
+    click_in_scope_bar(&app, "gamut-toggle");
+    assert_eq!(changed.get(), 4);
+    // The proof off and on again finds the warning as it was left.
+    click_in_scope_bar(&app, "proof-pill");
+    assert!(!app.get_proofing());
+    assert_eq!(changed.get(), 5);
+    assert_eq!(in_scope_bar(&app, "gamut-toggle"), None);
+    click_in_scope_bar(&app, "proof-pill");
+    assert_eq!(scope_bar_says(&app, "gamut-toggle").0, Some(true));
+    // A profile file is named by its stem, as on the badge.
+    set_proof_file(&app, "/somewhere/Fogra39 coated.icc");
+    app.set_proof_profile("File".into());
+    assert_eq!(
+        scope_bar_says(&app, "proof-pill").1,
+        Some(crate::tr!("Proof: {}", "Fogra39 coated"))
+    );
+}
+
+/// The proof's pill says its key at the pointer, the proof off or on.
+/// Words cut short for the room lead what it says.
+#[test]
+fn the_bars_proof_says_its_key_at_the_pointer() {
+    use crate::testing::rest_on_id;
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    with_scopes(&app);
+    let said = || {
+        in_scope_bar(&app, "proof-pill").expect("the pill");
+        rest_on_id(&app, "PanelHead::proof-pill");
+        let said = app.get_tip_text().to_string();
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(2.0, 2.0),
+            });
+        slint::platform::update_timers_and_animations();
+        said
+    };
+    let off = format!("{} (S)", crate::tr!("Soft proof"));
+    let on = crate::tr!("Soft proof on (S turns it off)");
+    assert_eq!(said(), off);
+    app.set_proofing(true);
+    assert_eq!(said(), on);
+    // A long profile name in the narrowest panel is cut.
+    set_proof_file(&app, "/somewhere/ISO Coated v2 300 percent ECI.icc");
+    app.set_proof_profile("File".into());
+    app.set_right_size(280.0);
+    let long = crate::tr!("Proof: {}", "ISO Coated v2 300 percent ECI");
+    assert_eq!(said(), format!("{long} \u{b7} {on}"));
+    // A short name has its room again, and the tip is the key alone.
+    app.set_proof_profile("sRGB".into());
+    app.set_proofing(false);
+    assert_eq!(said(), off);
+}
+
+/// The proof's pill stays where it is as the proof turns on and off, so
+/// clicks that follow one another all land on it and none on the gamut
+/// warning, with a mask active or not and in the narrowest panel.
+#[test]
+fn the_bars_proof_stays_under_the_pointer() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    let scopes = with_scopes(&app);
+    for (width, profile, mask) in [280.0, 334.0]
+        .into_iter()
+        .flat_map(|w| ["sRGB", "Display P3"].map(|p| (w, p)))
+        .flat_map(|(w, p)| [false, true].map(|m| (w, p, m)))
+    {
+        app.set_right_size(width);
+        app.set_proof_profile(profile.into());
+        app.set_scope_mask_active(mask);
+        for scope in &scopes {
+            let case = format!("{profile} at {width}, {scope}, mask {mask}");
+            app.set_scope(scope.as_str().into());
+            let off = in_scope_bar(&app, "proof-pill").expect("the pill");
+            let y = off.1 + off.3 / 2.0;
+            // Each end of the pill in turn.
+            for x in [off.0 + 4.0, off.0 + off.2 - 4.0] {
+                for on in [true, false] {
+                    click(&app, x, y);
+                    assert_eq!(app.get_proofing(), on, "{case}");
+                    assert_eq!(in_scope_bar(&app, "proof-pill"), Some(off), "{case}");
+                    assert_eq!(in_scope_bar(&app, "gamut-toggle").is_some(), on, "{case}");
+                }
+            }
+            assert!(!app.get_gamut_warning(), "{case}");
+        }
+    }
+}
+
+#[test]
+fn culling_leaves_the_bar_its_scope_alone() {
+    let app = window(1);
+    app.set_scope_mask_active(true);
+    app.set_proofing(true);
+    for name in [
+        "scope-drop",
+        "selection-toggle",
+        "gamut-toggle",
+        "proof-pill",
+    ] {
+        assert!(in_scope_bar(&app, name).is_some(), "{name} in Develop");
+    }
+    let tall = in_scope_bar(&app, "scope-drop").unwrap().1;
+    // Where the head ends, under the bar.
+    let foot = || {
+        let e = i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "App::head")
+            .next()
+            .expect("the panel's head");
+        e.absolute_position().y + e.size().height
+    };
+    let under = foot();
+    app.set_culling(true);
+    for name in ["selection-toggle", "gamut-toggle", "proof-pill"] {
+        assert_eq!(
+            in_scope_bar(&app, name),
+            None,
+            "{name} on the camera's JPEG"
+        );
+    }
+    let drop = in_scope_bar(&app, "scope-drop").expect("the scopes' button");
+    assert_eq!(drop.1, tall, "the bar is where it was");
+    assert_eq!(foot(), under, "and as tall");
+}
+
+/// Everything in the bar at once stays inside the narrowest panel,
+/// in a language of long words and with a long profile file name. The
+/// proof's words are cut, and nothing is over anything else.
+#[test]
+fn the_bar_fits_the_narrowest_panel() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 950.0));
+    app.set_scope_mask_active(true);
+    set_proof_file(&app, "/somewhere/ISO Coated v2 300 percent ECI.icc");
+    app.set_proof_profile("File".into());
+    app.set_proofing(true);
+    let scopes = with_scopes(&app);
+    for tag in ["en", "de", "fr", "pl", "ja", "pt_BR"] {
+        let _language = crate::testing::in_language(tag);
+        for width in [280.0, 334.0] {
+            app.set_right_size(width);
+            for scope in &scopes {
+                app.set_scope(scope.as_str().into());
+                crate::testing::settle(&app);
+                let view = i_slint_backend_testing::ElementHandle::find_by_element_id(
+                    &app,
+                    "App::panel-view",
+                )
+                .next()
+                .expect("the panel's view");
+                let (left, right) = (
+                    view.absolute_position().x,
+                    view.absolute_position().x + view.size().width,
+                );
+                let mut end = left;
+                for name in [
+                    "scope-drop",
+                    "selection-toggle",
+                    "gamut-toggle",
+                    "proof-pill",
+                ] {
+                    let (x, _, w, _) = in_scope_bar(&app, name)
+                        .unwrap_or_else(|| panic!("{tag} at {width}, {scope}: no {name}"));
+                    assert!(
+                        x >= end - 0.5 && x + w <= right + 0.5,
+                        "{tag} at {width}, {scope}: {name} from {x} to {}, after {end} and inside {right}",
+                        x + w
+                    );
+                    end = x + w;
+                }
+                let (_, _, pill, _) = in_scope_bar(&app, "proof-pill").unwrap();
+                assert!(
+                    pill >= 40.0,
+                    "{tag} at {width}, {scope}: the proof is {pill} wide"
+                );
+                // The two pictures keep their squares.
+                for name in ["selection-toggle", "gamut-toggle"] {
+                    let (_, _, w, h) = in_scope_bar(&app, name).unwrap();
+                    assert_eq!((w, h), (24.0, 24.0), "{tag} at {width}, {scope}: {name}");
+                }
+            }
+        }
+    }
 }
 
 /// A pick with a single-shot dropper (White, Range, Defringe) does

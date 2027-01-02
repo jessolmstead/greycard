@@ -7450,6 +7450,10 @@ export component App inherits Window {
                         scope-selection <=> root.scope-selection;
                         scope-mask-active: root.scope-mask-active;
                         scope-selection-changed => { root.scope-selection-changed(); }
+                        proofing <=> root.proofing;
+                        gamut-warning <=> root.gamut-warning;
+                        proof-name: root.proof-shown;
+                        proof-changed => { root.proof-changed(); }
                         vector-zoom <=> root.vector-zoom;
                         vector-zoom-changed => { root.vector-zoom-changed(); }
                         clip-shadows-lit: root.clip-shadows-lit;

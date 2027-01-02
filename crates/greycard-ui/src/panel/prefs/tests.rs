@@ -2024,6 +2024,79 @@ fn open_export(app: &App) {
     open_page(app, "Export");
 }
 
+/// Proof, in the bar under the scopes, names the profile the SOFT PROOF
+/// section last chose. It and the section's switch turn the same proof
+/// on and off, and so do the two gamut warnings.
+#[test]
+fn the_bars_proof_is_the_sections_own() {
+    let (app, _state, _worker) = develop_window();
+    let pill = || {
+        crate::testing::settle(&app);
+        i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "PanelHead::proof-pill")
+            .next()
+            .expect("the bar's proof")
+    };
+    // The profile's name is data, the same in every language.
+    let names = |profile: &str| {
+        pill()
+            .accessible_label()
+            .is_some_and(|said| said.contains(profile))
+    };
+    assert!(names("sRGB"));
+    click_panel(&app, "ProofSection::proof-row", "Rec.2020");
+    assert!(names("Rec.2020"));
+    assert_eq!(pill().accessible_checked(), Some(false));
+    // Scrolled into the panel's view first: a click on the bar scrolls
+    // the section out of it.
+    let switch = || {
+        crate::testing::section_bounds(&app, "ProofSection", "Section::header-switch");
+        crate::testing::section_part(&app, "ProofSection", "Section::header-switch")
+            .expect("the section's switch")
+    };
+    let click_id = |id: &str| {
+        let (at, size) = crate::testing::by_id(&app, id);
+        crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    };
+    assert_eq!(switch().accessible_checked(), Some(false));
+    let (at, size) = crate::testing::section_bounds(&app, "ProofSection", "Section::header-switch");
+    crate::testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+    assert!(
+        app.get_proofing(),
+        "the section's switch turns the proof on"
+    );
+    assert_eq!(
+        pill().accessible_checked(),
+        Some(true),
+        "and the bar's shows it"
+    );
+    // The gamut warning, from the bar to the section and back.
+    // The two are the controls a screen reader hears by that name.
+    let warnings = || crate::testing::spoken(&app, "Gamut warning");
+    click_id("PanelHead::gamut-toggle");
+    assert!(app.get_gamut_warning());
+    // The section scrolled back into the panel's view.
+    crate::testing::section_bounds(&app, "ProofSection", "Section::header-switch");
+    assert_eq!(warnings().len(), 2, "the bar's and the section's");
+    for warning in warnings() {
+        assert_eq!(warning.accessible_checked(), Some(true));
+    }
+    // The section's is a switch, where the bar's is a button.
+    warnings()
+        .into_iter()
+        .find(|w| w.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch))
+        .expect("the section's gamut warning")
+        .invoke_accessible_default_action();
+    assert!(
+        !app.get_gamut_warning(),
+        "the section's turns the bar's off"
+    );
+    click_id("PanelHead::proof-pill");
+    assert!(!app.get_proofing(), "the bar's turns the section's off");
+    assert_eq!(switch().accessible_checked(), Some(false));
+    click_panel(&app, "ProofSection::proof-row", "Display P3");
+    assert!(names("Display P3"));
+}
+
 /// The canvas, the monitor's profile, and the soft proof's profile
 /// and intent: a row of the sheet changes the setting the panel's
 /// control changes, and the panel's control shows on the row.

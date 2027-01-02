@@ -2,7 +2,8 @@
 // was shot at, the undo and redo buttons, and the scopes.
 
 import { Theme } from "../theme.slint";
-import { NameTip, PanelButton, Segmented, ClipMark, SliderHold, AltView, HeldKeys, Typing, ValueDrag } from "../controls.slint";
+import { NameTip, PanelButton, ClipMark, SliderHold, AltView, HeldKeys, Typing, ValueDrag } from "../controls.slint";
+import { DropdownButton, IconToggle, PillToggle } from "../kit/mod.slint";
 import { ScopeMark } from "../structs.slint";
 
 // Crisp vector graticule, skin-tone line, and Rec.709 75% targets and
@@ -133,11 +134,18 @@ export component PanelHead inherits VerticalLayout {
         return channel == 0 ? #ff5a5a : channel == 1 ? #5ae05a : channel == 2 ? #6a9cff : #ffffff;
     }
     // The scopes weighed by the chosen adjustment's mask: off by
-    // default, for the session only, and greyed while there is no
+    // default, for the session only, and not shown while there is no
     // mask to weigh by.
     in-out property <bool> scope-selection;
     in property <bool> scope-mask-active;
     callback scope-selection-changed();
+    // The soft proof: on or off, the profile's name as the picture's
+    // badge has it, and the gamut warning. Its profile and intent are
+    // chosen in the SOFT PROOF section or in Settings.
+    in-out property <bool> proofing;
+    in-out property <bool> gamut-warning;
+    in property <string> proof-name;
+    callback proof-changed();
     // Vectorscope radial zoom (false = 1x full chroma, true = 2x inner chroma).
     in-out property <bool> vector-zoom: false;
     callback vector-zoom-changed();
@@ -367,8 +375,8 @@ export component PanelHead inherits VerticalLayout {
     // The scopes read the develop, or in culling (`culling`) the camera's
     // JPEG the loupe shows, so a switch of Cull's picture between the two
     // moves nothing under them. What reads the develop alone stays off
-    // on the JPEG: the color under the pointer, the clipping squares, and
-    // Mask, whose room is kept.
+    // on the JPEG: the color under the pointer, the clipping squares,
+    // Mask, and the soft proof.
     if root.scopes-shown: VerticalLayout {
         spacing: Theme.space-1;
         scope-box := Rectangle {
@@ -602,72 +610,70 @@ export component PanelHead inherits VerticalLayout {
                 }
             }
         }
+        // The scope on the left. On the right, what belongs to the
+        // develop and not to the camera's JPEG: Mask while a mask
+        // is active, the gamut warning while the soft proof is on, and
+        // the proof.
         HorizontalLayout {
             spacing: Theme.space-1;
-            scope-row := Segmented {
-                // The panel's Tab is the window's: no stop here.
-                tab-stop: false;
-                // Spoken by a screen reader: the row that picks the
+            padding-left: Theme.space-1;
+            padding-right: Theme.space-1;
+            // As tall as a row of the panel's choices, its buttons
+            // centered in it.
+            padding-top: max(0px, (Theme.input-height - scope-drop.height) / 2);
+            padding-bottom: self.padding-top;
+            scope-drop := DropdownButton {
+                text: root.scope;
+                current: root.scope;
+                items: root.scopes;
+                enabled: root.scopes.length > 0;
+                // Spoken by a screen reader: the button that picks the
                 // histogram or a scope
-                name: @tr("Scope");
-                horizontal-stretch: 1;
-                options: root.scopes;
-                rounded: false;
-                padded: false;
-                bordered: false;
-                current <=> root.scope;
-                selected(name) => { root.scope-changed(name); }
+                accessible-name: @tr("Scope");
+                selected(name) => {
+                    root.scope = name;
+                    root.scope-changed(name);
+                }
             }
+            Rectangle { horizontal-stretch: 1; }
             // Mask: every bin weighed by the mask, so a skin mask
             // shows the skin cloud on the vectorscope and a face its
-            // level on the waveform. On the camera's JPEG there is no
-            // mask: its room alone.
-            selection-room := Rectangle {
-                property <bool> on: root.scope-selection && root.scope-mask-active;
-                horizontal-stretch: 0;
-                width: selection-label.preferred-width + 2 * Theme.space-2;
-                height: Theme.control-height;
-                opacity: root.scope-mask-active ? 1 : 0.45;
-                if !root.culling: Rectangle {
-                    width: 100%;
-                    height: 100%;
-                    border-width: 1px;
-                    border-color: Theme.border;
-                    background: selection-room.on ? Theme.raised
-                        : (selection-touch.has-hover && root.scope-mask-active ? Theme.hover : Theme.base);
-                    animate background { duration: Theme.quick; }
-                    selection-touch := TouchArea {
-                        // To a screen reader a button, named by its words.
-                        accessible-role: button;
-                        accessible-label: selection-label.text;
-                        accessible-checkable: true;
-                        accessible-checked: selection-room.on;
-                        accessible-enabled: root.scope-mask-active;
-                        accessible-action-default => {
-                            if (root.scope-mask-active) {
-                                root.scope-selection = !root.scope-selection;
-                                root.scope-selection-changed();
-                            }
-                        }
-                        enabled: root.scope-mask-active;
-                        mouse-cursor: root.scope-mask-active ? MouseCursor.pointer : MouseCursor.default;
-                        clicked => {
-                            root.scope-selection = !root.scope-selection;
-                            root.scope-selection-changed();
-                        }
-                    }
+            // level on the waveform.
+            if !root.culling && root.scope-mask-active: selection-toggle := IconToggle {
+                width: scope-drop.height;
+                icon: @image-url("../icons/circle-dashed.svg");
+                icon-size: 13px;
+                checked: root.scope-selection;
+                // Scopes: the button that reads the chosen mask only
+                label: @tr("Mask");
+                clicked => {
+                    root.scope-selection = !root.scope-selection;
+                    root.scope-selection-changed();
                 }
-                selection-label := Text {
-                    visible: !root.culling;
-                    // Said once, by its button.
-                    accessible-role: none;
-                    // Scopes: the button that reads the chosen mask only
-                    text: @tr("Mask");
-                    color: parent.on ? Theme.text : Theme.text-secondary;
-                    font-size: Theme.font-xs;
-                    font-weight: parent.on ? Theme.weight-medium : Theme.weight-regular;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+            }
+            if !root.culling && root.proofing: gamut-toggle := IconToggle {
+                width: scope-drop.height;
+                icon: @image-url("../icons/triangle-alert.svg");
+                icon-size: 13px;
+                checked: root.gamut-warning;
+                label: @tr("Gamut warning");
+                clicked => {
+                    root.gamut-warning = !root.gamut-warning;
+                    root.proof-changed();
+                }
+            }
+            // Last, against the panel's edge, so the warning comes and goes
+            // without moving it from under the pointer.
+            if !root.culling: proof-pill := PillToggle {
+                text: @tr("Proof: {}", root.proof-name);
+                checked: root.proofing;
+                // The key that does the same. While the proof is on, the
+                // picture's badge's words. While it is off, "Soft proof"
+                // with its key after it.
+                tip: root.proofing ? @tr("Soft proof on (S turns it off)") : @tr("Soft proof") + " (S)";
+                clicked => {
+                    root.proofing = !root.proofing;
+                    root.proof-changed();
                 }
             }
         }

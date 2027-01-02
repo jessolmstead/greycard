@@ -1,0 +1,64 @@
+import { Theme } from "../theme.slint";
+import { TipArea } from "tip.slint";
+
+/// A small worded button that is on or off (`Proof: sRGB`): filled and
+/// ringed in the accent while `checked`. Words too long for its room
+/// are cut, and then lead its tip.
+export component PillToggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    /// The words at the pointer.
+    in property <string> tip: "";
+    callback clicked();
+
+    horizontal-stretch: 0;
+    preferred-width: words.preferred-width + 2 * Theme.space-2;
+    min-width: min(self.preferred-width, 2 * Theme.space-2 + 24px);
+    max-width: self.preferred-width;
+    height: Theme.control-height - 4px;
+    border-radius: Theme.radius-sm;
+    border-width: root.checked && root.enabled ? 1px : 0px;
+    border-color: Theme.accent-muted;
+    background: !root.enabled ? Theme.base
+        : ta.pressed ? Theme.pressed
+        : root.checked ? Theme.selection
+        : ta.has-hover ? Theme.hover : Theme.raised;
+    animate background { duration: Theme.quick; }
+
+    // To a screen reader a button, named by its words.
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if (root.enabled) { root.clicked(); }
+    }
+
+    words := Text {
+        x: Theme.space-2;
+        width: max(0px, parent.width - 2 * Theme.space-2);
+        // Said once, by its button.
+        accessible-role: none;
+        text: root.text;
+        color: !root.enabled ? Theme.text-muted
+            : root.checked ? Theme.accent-text
+            : ta.has-hover ? Theme.text : Theme.text-secondary;
+        font-size: Theme.font-xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ta := TipArea {
+        property <bool> cut: words.preferred-width > words.width;
+        words: !self.cut ? root.tip
+            : root.tip == "" ? root.text : root.text + " · " + root.tip;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (root.enabled) { root.clicked(); }
+        }
+    }
+}

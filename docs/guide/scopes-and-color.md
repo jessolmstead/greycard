@@ -9,8 +9,8 @@ greycard's colors don't match another app.
 ## The histogram and the scopes
 
 The scopes sit at the top of the right panel, under the file's name,
-and stay there while the sections scroll. Pick one from the row under
-it:
+and stay there while the sections scroll. Pick one from the menu at
+the left of the bar under them:
 
 | Scope | Shows |
 |---|---|
@@ -25,8 +25,8 @@ curve in **CURVES**, on the Edit tab and in a mask.
 In the Loupe on the **Camera JPEG**, the scopes read the picture on
 screen, not a develop: the camera's JPEG, or a version's own picture
 when you compare versions. In Compare they read the selected frame. The
-pointer's readout, the clipping squares, and **Mask** are the
-develop's, and are not there.
+pointer's readout, the clipping squares, **Mask**, and the soft
+proof are the develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
 255, appear at the top of the scope: **R**, **G** and **B**, and **L**
@@ -79,13 +79,13 @@ as the scopes, even when that color space is not Rec.709.
 
 ### The scopes for one mask
 
-**Mask**, beside the scope choices, makes every scope count only
-the pixels in the chosen mask. On a skin mask, **Vector** shows the
-skin alone against the skin line; on a face mask, **Wave** shows the
-face's level without the background over it.
+**Mask**, the dashed circle in the bar under the scopes, makes
+every scope count only the pixels in the chosen mask. It is there on
+the **Masks** tab while a mask that has a shape is chosen. On a skin
+mask, **Vector** shows the skin alone against the skin line. On a face
+mask, **Wave** shows the face's level without the background over it.
 
-It works on the **Masks** tab with a mask chosen that has a shape, and
-is greyed otherwise. It is off each time greycard starts. While it is
+It is off each time greycard starts. While it is
 on, the clipping lamps on the histogram follow the mask too. See
 [Masks](masks.md).
 
@@ -141,8 +141,10 @@ parts' pixels. The choice is remembered.
 ## Soft proofing
 
 A soft proof shows how the picture will look in a narrower color
-space, or on a printer, before you export. Press **S**, or use the
-switch on **SOFT PROOF**, near the end of the **Edit** tab.
+space, or on a printer, before you export. Press **S**, click
+**Proof** in the bar under the scopes, or use the switch on **SOFT
+PROOF**, near the end of the **Edit** tab. **Proof** names the profile
+the section has chosen, as in "Proof: sRGB".
 
 - **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB** or **File**: the space to
   proof against. **File** takes an ICC profile, such as a printer's,
@@ -151,7 +153,8 @@ switch on **SOFT PROOF**, near the end of the **Edit** tab.
   brought in. For sRGB, Display P3, Rec.2020 and Adobe RGB the two look the same;
   the choice matters for a printer profile.
 - **Gamut warning** paints grey where a color falls outside the
-  profile. It is off until you switch it on.
+  profile. It is off until you switch it on. While the proof is on,
+  the warning triangle beside **Proof** switches it too.
 
 The profile and the intent are remembered; whether the proof is on is
 not.
