@@ -3002,6 +3002,9 @@ export component App inherits Window {
     /// The PERSPECTIVE section's Auto button: the turn, the tilts, and
     /// the shear set from the picture's own lines.
     callback perspective-auto();
+    /// The PERSPECTIVE section's Auto vertical button: the turn and
+    /// the vertical tilt set from the picture's upright lines alone.
+    callback perspective-auto-vertical();
     /// A stroke of the perspective guide, its two ends. Those before
     /// the last are kept by Rust in source pixels, not here in view
     /// pixels: the view can zoom, pan or change file between strokes.
@@ -8608,6 +8611,7 @@ export component App inherits Window {
                                     geometry-reset => { root.geometry-reset(); }
                                     guide-dropped => { root.guide-dropped(); }
                                     perspective-auto => { root.perspective-auto(); }
+                                    perspective-auto-vertical => { root.perspective-auto-vertical(); }
                                     focus-keys => { keys.focus(); }
                                 }
                             }

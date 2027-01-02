@@ -800,6 +800,18 @@ fn auto_perspective(state: &Rc<Shared>, app: &App) {
     );
 }
 
+/// Auto vertical's press: as Auto perspective's, but only the upright
+/// family's point is applied, the level lines left as they are.
+fn auto_perspective_vertical(state: &Rc<Shared>, app: &App) {
+    search(
+        state,
+        app,
+        "auto perspective vertical",
+        perspective_find,
+        perspective_apply_vertical,
+    );
+}
+
 /// A press of Auto level or Auto perspective: the develop read off the
 /// GPU here, `find` run on it on a thread of its own, and `apply` given
 /// what it found back here. The two share one flag, so one search runs
@@ -1013,9 +1025,41 @@ fn perspective_apply(
     read: StraightenRead,
     found: greycard_core::vanishing::Vanishing,
 ) {
+    perspective_apply_impl(state, app, read, found, false);
+}
+
+/// Auto vertical's landing: as Auto perspective's, but the level
+/// family's point is dropped before the geometry is set, so only the
+/// turn and the vertical tilt move.
+fn perspective_apply_vertical(
+    state: &Rc<Shared>,
+    app: &App,
+    read: StraightenRead,
+    found: greycard_core::vanishing::Vanishing,
+) {
+    perspective_apply_impl(state, app, read, found, true);
+}
+
+/// [`perspective_apply`]'s work, with `vertical_only` dropping the
+/// level family's point before [`Geometry::auto_perspective`] is
+/// asked. Which of the two points `auto_perspective` reads as the
+/// level family's depends on the geometry's quarter turns, so the
+/// drop is made there, not on the found points.
+fn perspective_apply_impl(
+    state: &Rc<Shared>,
+    app: &App,
+    read: StraightenRead,
+    found: greycard_core::vanishing::Vanishing,
+    vertical_only: bool,
+) {
     tracing::debug!(
-        "auto perspective: done in {:.1} ms",
-        read.started.elapsed().as_secs_f64() * 1000.0
+        "auto perspective: done in {:.1} ms{}",
+        read.started.elapsed().as_secs_f64() * 1000.0,
+        if vertical_only {
+            " (vertical only)"
+        } else {
+            ""
+        },
     );
     let (sw, sh, settled, camera, along_x, along_y) = {
         let st = state.borrow();
@@ -1062,19 +1106,55 @@ fn perspective_apply(
         )
     };
     let now = read_geometry(app);
-    let Some(got) = now.auto_perspective(along_x, along_y, sw, sh) else {
+    // Whether the upright family's point was found, before the level
+    // family's is dropped: `auto_perspective` reads `along_x` as the
+    // upright family on an odd number of quarter turns and `along_y`
+    // on an even one.
+    let upright_found = if now.turns % 2 == 1 {
+        along_x.is_some()
+    } else {
+        along_y.is_some()
+    };
+    // Auto vertical: drop the point `auto_perspective` would read as
+    // the level family's. It reads `along_y` as level on an odd number
+    // of quarter turns and `along_x` on an even one.
+    let (along_x, along_y) = if vertical_only {
+        if now.turns % 2 == 1 {
+            (along_x, None)
+        } else {
+            (None, along_y)
+        }
+    } else {
+        (along_x, along_y)
+    };
+    let Some(got) = now.auto_perspective(along_x, along_y, sw, sh, vertical_only) else {
         tracing::info!("auto perspective: no family of lines meets at a point ({found:?})");
-        app.set_status(
-            // Perspective section: Auto found nothing to set the perspective by
-            tr!("perspective not set: no long straight lines found; trace them with Four lines")
+        if vertical_only && !upright_found {
+            app.set_status(
+                // Perspective section: Auto vertical found no upright lines to set the perspective by
+                tr!("perspective not set: no upright lines found; trace them with Verticals")
+                    .into(),
+            );
+        } else {
+            app.set_status(
+                // Perspective section: Auto found nothing to set the perspective by
+                tr!(
+                    "perspective not set: no long straight lines found; trace them with Four lines"
+                )
                 .into(),
-        );
+            );
+        }
         return;
     };
     tracing::info!(
-        "auto perspective: {got:?} from {} level and {} upright lines",
+        "auto perspective: {got:?} from {} level and {} upright lines{}",
         found.along_x.map_or(0, |p| p.lines),
         found.along_y.map_or(0, |p| p.lines),
+        if vertical_only {
+            " (vertical only)"
+        } else {
+            ""
+        },
     );
     let same = [
         (now.angle, got.angle),
@@ -1797,6 +1877,17 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             auto_perspective(&state, &app);
+        });
+    }
+    // Auto vertical: the upright lines alone, the level lines left as
+    // they are.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_perspective_auto_vertical(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            auto_perspective_vertical(&state, &app);
         });
     }
     // The perspective guide. Each stroke goes to source pixels as it

@@ -2516,19 +2516,35 @@ impl Geometry {
     /// turns, and the mirror are kept. `None` when no family is given,
     /// when the one given has no direction from the center, or when the
     /// answer would turn the picture past [`AUTO_ANGLE`].
+    ///
+    /// With `vertical_only`, only the turn and the vertical tilt are
+    /// solved, as the Verticals guide does: the horizontal tilt and the
+    /// shear stay as they are, and the solve is worked out with them in
+    /// place, since the shear changes which way is upright.
     pub fn auto_perspective(
         &self,
         along_x: Option<[f64; 3]>,
         along_y: Option<[f64; 3]>,
         w: f32,
         h: f32,
+        vertical_only: bool,
     ) -> Option<GuidedFour> {
-        let base = Geometry {
-            angle: 0.0,
-            vertical: 0.0,
-            horizontal: 0.0,
-            shear: 0.0,
-            ..self.clone()
+        let base = if vertical_only {
+            Geometry {
+                angle: 0.0,
+                vertical: 0.0,
+                horizontal: self.horizontal,
+                shear: self.shear,
+                ..self.clone()
+            }
+        } else {
+            Geometry {
+                angle: 0.0,
+                vertical: 0.0,
+                horizontal: 0.0,
+                shear: 0.0,
+                ..self.clone()
+            }
         };
         let (cx, cy) = (f64::from(w) / 2.0, f64::from(h) / 2.0);
         let (fx, fy) = self.unsqueeze(w, h);
@@ -2544,15 +2560,24 @@ impl Geometry {
         };
         let pair = |v: [f64; 3], axis: Guide| {
             let got = base.guided_at(v, axis, w, h);
-            let (vertical, horizontal) = match axis {
-                Guide::Vertical => (got.tilt, 0.0),
-                Guide::Horizontal => (0.0, got.tilt),
-            };
-            GuidedFour {
-                angle: got.angle,
-                vertical,
-                horizontal,
-                shear: 0.0,
+            if vertical_only {
+                GuidedFour {
+                    angle: got.angle,
+                    vertical: got.tilt,
+                    horizontal: self.horizontal,
+                    shear: self.shear,
+                }
+            } else {
+                let (vertical, horizontal) = match axis {
+                    Guide::Vertical => (got.tilt, 0.0),
+                    Guide::Horizontal => (0.0, got.tilt),
+                };
+                GuidedFour {
+                    angle: got.angle,
+                    vertical,
+                    horizontal,
+                    shear: 0.0,
+                }
             }
         };
         // A turn past AUTO_ANGLE is lines that run on a slant (a stair's
@@ -4320,7 +4345,7 @@ mod tests {
                     (flat, up)
                 };
                 let got = in_force
-                    .auto_perspective(Some(along_x), Some(along_y), W, H)
+                    .auto_perspective(Some(along_x), Some(along_y), W, H, false)
                     .expect("a solution");
                 let got = [got.angle, got.vertical, got.horizontal, got.shear];
                 for (got, want) in got.iter().zip(want) {
@@ -4334,7 +4359,9 @@ mod tests {
                     } else {
                         (None, Some(up))
                     };
-                    let got = in_force.auto_perspective(x, y, W, H).expect("a solution");
+                    let got = in_force
+                        .auto_perspective(x, y, W, H, false)
+                        .expect("a solution");
                     assert!((got.angle - want[0]).abs() < 0.05, "{got:?}");
                     assert!((got.vertical - want[1]).abs() < 0.05, "{got:?}");
                     assert_eq!((got.horizontal, got.shear), (0.0, 0.0));
@@ -4358,7 +4385,7 @@ mod tests {
         let (s, c) = 25.0f64.to_radians().sin_cos();
         let level = [c, s, 0.0];
         let got = Geometry::default()
-            .auto_perspective(Some(level), Some(meet(a, b)), W, H)
+            .auto_perspective(Some(level), Some(meet(a, b)), W, H, false)
             .expect("the uprights' answer");
         assert!((got.angle - 2.0).abs() < 0.05, "{got:?}");
         assert!((got.vertical - 15.0).abs() < 0.05, "{got:?}");
@@ -4366,14 +4393,17 @@ mod tests {
         // The same slant alone, a stair's rail with nothing upright: a
         // turn of 25 degrees is not set.
         assert_eq!(
-            Geometry::default().auto_perspective(Some(level), None, W, H),
+            Geometry::default().auto_perspective(Some(level), None, W, H, false),
             None
         );
-        assert_eq!(Geometry::default().auto_perspective(None, None, W, H), None);
+        assert_eq!(
+            Geometry::default().auto_perspective(None, None, W, H, false),
+            None
+        );
         // A point at the center has no direction from it.
         let center = [f64::from(W) / 2.0, f64::from(H) / 2.0, 1.0];
         assert_eq!(
-            Geometry::default().auto_perspective(None, Some(center), W, H),
+            Geometry::default().auto_perspective(None, Some(center), W, H, false),
             None
         );
     }

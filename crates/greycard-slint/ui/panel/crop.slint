@@ -499,6 +499,10 @@ export component PerspectiveSection inherits Section {
     /// The Auto button: the turn, the tilts, and the shear set from the
     /// picture's own straight lines.
     callback perspective-auto();
+    /// The Auto vertical button: the turn and the vertical tilt set
+    /// from the picture's upright lines alone, the level lines left
+    /// as they are.
+    callback perspective-auto-vertical();
     title: @tr("PERSPECTIVE");
     collapsed <=> root.collapsed-perspective;
     VerticalLayout {
@@ -507,6 +511,7 @@ export component PerspectiveSection inherits Section {
         // picture has, as Auto level is the level's.
         HorizontalLayout {
             alignment: start;
+            spacing: Theme.space-2;
             PanelButton {
                 // Perspective section: set the perspective from the picture's own lines
                 text: @tr("Auto");
@@ -514,6 +519,15 @@ export component PerspectiveSection inherits Section {
                     root.level-mode = false;
                     if (root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); }
                     root.perspective-auto();
+                }
+            }
+            PanelButton {
+                // Perspective section: sets vertical tilt from upright lines
+                text: @tr("Auto vertical");
+                clicked => {
+                    root.level-mode = false;
+                    if (root.guide-mode != "") { root.guide-mode = ""; root.guide-dropped(); }
+                    root.perspective-auto-vertical();
                 }
             }
         }

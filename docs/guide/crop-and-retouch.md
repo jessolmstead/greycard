@@ -172,6 +172,13 @@ out. If it finds nothing it can use, nothing changes and the status line
 says so; trace the lines with a guide instead. A second click changes
 nothing.
 
+**Auto vertical** finds only the upright lines and sets the angle and
+the vertical tilt from them, as **Verticals** would. The horizontal
+tilt and **Shear** stay as they are, so a building's converging sides
+stand up while its level lines keep the correction you gave them. If
+it finds no upright lines, the status line says so; trace them with
+**Verticals** instead.
+
 **Strength** (0% to 100%) sets how much of the tilt correction shows.
 At 100% the lines stand fully upright. Lower, they keep some of the
 lean they were shot with: at 80% a fifth of it. A tall building often
