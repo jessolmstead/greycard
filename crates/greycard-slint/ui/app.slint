@@ -1899,6 +1899,7 @@ export component App inherits Window {
     in-out property <float> saturation: 0;
     in-out property <float> vibrance: 0;
     in-out property <bool> as-shot: true;
+    in-out property <bool> film-reference: false;
     // The curves: which of the two the section shows, "Parametric" or
     // "Point" (both apply); the parametric curve's four amounts and
     // three splits; the point curves as flat x, y pairs per channel;
@@ -2717,14 +2718,14 @@ export component App inherits Window {
     callback pick-released();
     // The white balance read off the whole picture.
     callback wb-auto();
-    // A white balance preset by its key (`panel::color::WHITE_PRESETS`).
-    callback wb-preset(string);
-    // Raised for a snapshot: Auto's menu of presets, open.
+    // Active white balance mode shown in the menu ("as_shot",
+    // "film_reference", a preset key, "auto", or "custom").
+    in-out property <string> wb-mode: "as_shot";
+    // A choice from the white balance menu (`panel::color`).
+    callback wb-mode-selected(string);
+    // Raised for a snapshot: the white balance menu, open.
     in-out property <bool> wb-presets-shown: false;
     callback light-auto();
-    // As shot switched on the panel (`panel::color`): on, the
-    // sliders go back to the camera's white.
-    callback as-shot-toggled();
     // A double-click on the global Temperature or Tint (`panel::color`):
     // that slider back to the camera's value.
     callback wb-slider-reset(string);
@@ -7916,6 +7917,25 @@ export component App inherits Window {
                                     reset-live: root.section-resets.white-balance;
                                     reset-clicked => { root.section-reset(section); }
                                     as-shot <=> root.as-shot;
+                                    film-reference <=> root.film-reference;
+                                    wb-mode <=> root.wb-mode;
+                                    // Not while a Negative converts: its scan
+                                    // develops at As shot, whatever the stock.
+                                    film-reference-available: root.film-enabled && root.film-available && root.film-known && !root.picture-open
+                                        && !(root.negative-enabled && root.negative-film-type != "slide");
+                                    film-reference-hint: !root.film-available
+                                        // White balance menu: Film reference is disabled with no film pack installed
+                                        ? @tr("No film data")
+                                        : (root.negative-enabled && root.negative-film-type != "slide")
+                                            // White balance menu: Film reference is disabled while Negative conversion is on
+                                            ? @tr("Negative is on")
+                                            : !root.film-enabled
+                                                // White balance menu: Film reference is disabled while Film is off
+                                                ? @tr("Film is off")
+                                                : !root.film-known
+                                                    // White balance menu: Film reference is disabled when the edit's stock is missing
+                                                    ? @tr("Film unavailable")
+                                                    : root.film-negative-name;
                                     collapsed-wb <=> root.collapsed-wb;
                                     opened-alone => { root.alone-with-masks(); }
                                     picking <=> root.picking;
@@ -7924,7 +7944,7 @@ export component App inherits Window {
                                     // As Fit's menu: the keys before it opens,
                                     // and back to them after a pick.
                                     menu-opening => { keys.focus(); }
-                                    wb-preset(p) => { root.wb-preset(p); root.menu-done(); }
+                                    wb-mode-selected(m) => { root.wb-mode-selected(m); root.menu-done(); }
                                     presets-shown <=> root.wb-presets-shown;
                                     temperature <=> root.temperature;
                                     tint <=> root.tint;
@@ -7936,7 +7956,6 @@ export component App inherits Window {
                                     tint-min: root.picture-tint-min;
                                     tint-max: root.picture-tint-max;
                                     develop-changed => { root.develop-changed(); }
-                                    as-shot-toggled => { root.as-shot-toggled(); }
                                     wb-slider-reset(w) => { root.wb-slider-reset(w); }
                                 }
                                 // The chosen mask's own white balance: the light

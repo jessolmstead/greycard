@@ -218,6 +218,34 @@ fn the_films_reset_is_hidden_once_it_is_off_again() {
     assert!(!section_at_reset(&Edit::default(), &start, None, "film"));
 }
 
+#[test]
+fn film_reference_white_balance_reset_hides_when_film_is_off() {
+    let (app, state) = open_with(Edit::default());
+    let pack = greycard_engine::film::made_pack();
+    crate::panel::film::offer(&app, pack);
+    assert!(!live(&app, "white-balance"));
+
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    app.invoke_wb_mode_selected("film_reference".into());
+    save(&app, &state);
+    assert!(live(&app, "white-balance"));
+
+    app.set_film_enabled(false);
+    app.invoke_develop_changed();
+    save(&app, &state);
+    assert_eq!(
+        current(&state).white_balance,
+        greycard_edit::WhiteBalance::FilmReference
+    );
+    assert!(!live(&app, "white-balance"));
+
+    app.set_film_enabled(true);
+    app.invoke_develop_changed();
+    save(&app, &state);
+    assert!(live(&app, "white-balance"));
+}
+
 /// Each header in `app.slint` that draws a reset is wired to its own
 /// section: the instance under `if section == "x"` reads
 /// `section-resets.x` and sends its own name. Develop's sections and

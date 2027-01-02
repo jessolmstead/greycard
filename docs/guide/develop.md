@@ -198,10 +198,10 @@ neutral.
 
 | Control | What it does |
 |---|---|
-| **As shot** | On by default: the camera's own white balance. Turn it on to return to it, and off again to get back the white you had. |
+| **White balance menu** | **As shot** by default (the camera's own white balance). On a raw, also offers **Film reference** (the active film stock's taking light; disabled with a reason when **Film** is off or a **Negative** converts) and the six presets. Shows **Auto** after clicking **Auto**, and **Custom** after manual slider edits or **Neutral**. |
 | **Temperature** | 2000 to 12000 K. Higher makes the picture warmer. |
 | **Tint** | −0.05 to +0.05. Positive makes it more magenta, negative more green. |
-| **Auto** | Reads the white balance from the picture. On a raw, its arrow opens the presets. |
+| **Auto** | Reads the white balance from the picture. |
 | **Neutral** | A dropper: click something in the picture that should be grey. |
 
 On a JPEG, PNG, TIFF, or JPEG XL there is no camera white to name, so the two
@@ -211,25 +211,28 @@ in mired, plus warmer, and **Tint** as the same Duv difference, both
 a mask's white balance adds to it.
 
 Under **As shot**, **Temperature** and **Tint** show the camera's own
-white. Move either and **As shot** turns off by itself, with the
+white. Move either and the menu switches to **Custom**, with the
 slider where you left it; it is one step in the history, as any
-slider's move is. Turn **As shot** back on to go back to the camera's
-white. Turn it off again and the white you had before comes back,
-while the frame stays open; with none to give back (the frame opened
-at **As shot**, or the edit changed some other way since), the sliders
-stay at the camera's. After a move, a double-click puts one slider back to the
-camera's value and leaves the other where you set it; **As shot**
-stays off. Under **As shot** a double-click changes nothing.
+slider's move is. Choose **As shot** from the menu (or move both sliders
+back to the camera's values) to return to **As shot**. After a move, a
+double-click puts one slider back to the camera's value and leaves the
+other where you set it; if both sliders then match the camera's values,
+the section returns to **As shot**. Under **As shot** a double-click
+changes nothing.
+
+With **Film reference** chosen, turning **Film** off falls back to **As
+shot** while keeping **Film reference** remembered; turning **Film** back
+on restores **Film reference** unless you chose another white balance in
+the meantime.
 
 **Auto** reads the light from the edges in the picture, so a large
 sky or sea does not throw it off. It takes most of the warmth out of
 tungsten and candle light; to keep that warmth, set the white by hand.
 
-On a raw, the arrow at the right of **Auto** (or a right-click on it)
-opens the presets: **Daylight**, **Cloudy**, **Shade**, **Tungsten**,
-**Fluorescent**, and **Flash**. Each sets **Temperature** and
-**Tint** to that light and turns **As shot** off, one step in the
-history, as **Auto** is. On a Canon raw whose file keeps the
+On a raw, the white balance menu holds the six presets: **Daylight**,
+**Cloudy**, **Shade**, **Tungsten**, **Fluorescent**, and **Flash**.
+Each sets **Temperature** and **Tint** to that light in one step of the
+history, as **Auto** does. On a Canon raw whose file keeps the
 camera's own presets, they are the camera's, as its menu has them. On
 any other raw, they are the same light on every camera:
 
@@ -242,9 +245,9 @@ any other raw, they are the same light on every camera:
 | Fluorescent | 3800 K | +0.007 |
 | Flash | 5500 K | 0 |
 
-The section does not show which preset you chose; after it, the
-sliders are yours to move. A JPEG, PNG, TIFF, or JPEG XL, and a
-mask's white balance, have no presets.
+When the sliders match a preset, the menu names that preset; moving a
+slider switches the label to **Custom**. A JPEG, PNG, TIFF, or JPEG XL,
+and a mask's white balance, have no presets.
 
 Press Escape to put the **Neutral** dropper down.
 

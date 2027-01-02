@@ -3961,7 +3961,9 @@ fn a_relative_sync_moves_each_frames_rendered_card_by_the_shift() {
     // stop.
     let temperature = |e: &Edit| match e.white_balance {
         WhiteBalance::Custom { temperature, .. } => temperature,
-        WhiteBalance::AsShot | WhiteBalance::Offset { .. } => panic!("As shot after a shift"),
+        WhiteBalance::AsShot | WhiteBalance::FilmReference | WhiteBalance::Offset { .. } => {
+            panic!("As shot after a shift")
+        }
     };
     let by = 1e6 / source_shot.cct - 1e6 / (source_shot.cct + 300.0);
     for (c, own) in [(1, 4200.0), (2, 5000.0), (3, c_shot.cct)] {

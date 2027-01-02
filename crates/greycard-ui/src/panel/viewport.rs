@@ -783,14 +783,23 @@ fn own_white(st: &mut State) -> Result<WhiteBase, NeutralMiss> {
 /// to the panel, As shot off, and the develop follows, one step of
 /// the history. On a miss nothing moves, and the caller says why.
 pub(crate) fn white_from_neutral(
+    st: crate::shared::HeldMut<'_>,
+    app: &App,
+    px: [f32; 3],
+) -> Result<(), NeutralMiss> {
+    white_from_neutral_kind(st, app, px, false)
+}
+
+fn white_from_neutral_kind(
     mut st: crate::shared::HeldMut<'_>,
     app: &App,
     px: [f32; 3],
+    from_auto: bool,
 ) -> Result<(), NeutralMiss> {
     let base = own_white(&mut st)?;
     if let Some((own, shown)) = base.picture {
         if open_is_picture(&st) {
-            return picture_from_neutral(st, app, px, own, shown);
+            return picture_from_neutral(st, app, px, own, shown, from_auto);
         }
         // A converting raw Negative: the white stage on the
         // positive left its own and shown lights here, but the
@@ -813,12 +822,7 @@ pub(crate) fn white_from_neutral(
             app.invoke_view_changed();
             return Ok(());
         }
-        app.set_as_shot(false);
-        app.set_temperature((light.cct as f32).clamp(2000.0, 12000.0));
-        app.set_tint((light.duv as f32).clamp(-0.05, 0.05));
-        drop(st);
-        app.invoke_stop_placing();
-        app.invoke_develop_changed();
+        apply_raw_neutral(st, app, light, from_auto);
         return Ok(());
     }
     // Through the profile the develop used, not the file's own: a
@@ -853,13 +857,31 @@ pub(crate) fn white_from_neutral(
         app.invoke_view_changed();
         return Ok(());
     }
-    app.set_as_shot(false);
-    app.set_temperature((tt.cct as f32).clamp(2000.0, 12000.0));
-    app.set_tint((tt.duv as f32).clamp(-0.05, 0.05));
+    apply_raw_neutral(st, app, tt, from_auto);
+    Ok(())
+}
+
+/// Apply a resolved raw white balance from Auto or the Neutral dropper.
+fn apply_raw_neutral(
+    mut st: crate::shared::HeldMut<'_>,
+    app: &App,
+    light: greycard_core::TempTint,
+    from_auto: bool,
+) {
+    let temperature = (light.cct as f32).clamp(2000.0, 12000.0);
+    let tint = (light.duv as f32).clamp(-0.05, 0.05);
+    st.develop.wb_from_auto = from_auto.then_some((temperature, tint));
+    let mode = if from_auto {
+        "auto"
+    } else {
+        crate::panel::color::matching_preset(&st, temperature, tint, false).unwrap_or("custom")
+    };
+    crate::panel::color::set_wb_panel_mode(app, mode);
+    app.set_temperature(temperature);
+    app.set_tint(tint);
     drop(st);
     app.invoke_stop_placing();
     app.invoke_develop_changed();
-    Ok(())
 }
 
 /// [`white_from_neutral`] on a picture: the light that makes the pixel
@@ -872,6 +894,7 @@ fn picture_from_neutral(
     px: [f32; 3],
     own: greycard_core::TempTint,
     shown: greycard_core::TempTint,
+    from_auto: bool,
 ) -> Result<(), NeutralMiss> {
     let light = greycard_edit::white::picture_neutral(px, shown).ok_or(NeutralMiss::NoWhite)?;
     if st.develop.target.is_some() && app.get_panel_tab() == "Masks" {
@@ -889,9 +912,11 @@ fn picture_from_neutral(
         return Ok(());
     }
     let (mired, tint) = greycard_edit::white::offset_to(light, own);
-    app.set_as_shot(false);
-    app.set_temperature(mired as f32);
-    app.set_tint(tint as f32);
+    let (mired, tint) = (mired as f32, tint as f32);
+    st.develop.wb_from_auto = from_auto.then_some((mired, tint));
+    crate::panel::color::set_wb_panel_mode(app, if from_auto { "auto" } else { "custom" });
+    app.set_temperature(mired);
+    app.set_tint(tint);
     drop(st);
     app.invoke_stop_placing();
     app.invoke_develop_changed();
@@ -971,7 +996,7 @@ pub(crate) fn auto_white(mut st: crate::shared::HeldMut<'_>, app: &App) {
         ))
     })();
     let miss = match found {
-        Ok(Some(px)) => match white_from_neutral(st, app, px) {
+        Ok(Some(px)) => match white_from_neutral_kind(st, app, px, true) {
             Ok(()) => return,
             Err(miss) => miss,
         },
@@ -2206,7 +2231,7 @@ fn pick_through(
     px: [f32; 3],
     edit: &greycard_edit::Edit,
 ) -> finish::Picked {
-    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
+    let key = crate::panel::color::panel_white_key(app, edit);
     let m = preview_white(st, key);
     let px: [f32; 3] = std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);
     finish::pick(
@@ -3273,7 +3298,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     // the panel's white; the dropper's square, 5x5 or
                     // wider as chosen, is the mean the mask reads a hue
                     // from, near enough.
-                    let key = (app.get_as_shot(), app.get_temperature(), app.get_tint());
+                    let key = crate::panel::color::panel_white_key(&app, &st.develop.edit);
                     let m = preview_white(&mut st, key);
                     let px: [f32; 3] =
                         std::array::from_fn(|r| m[r][0] * px[0] + m[r][1] * px[1] + m[r][2] * px[2]);

@@ -1476,6 +1476,17 @@ pub fn stages(
     let converts = converting(edit, facts);
     if converts {
         settings.white_point = WhitePoint::AsShot;
+    } else if edit.white_balance == greycard_edit::WhiteBalance::FilmReference
+        && matches!(
+            facts.input,
+            InputKind::Raw {
+                monochrome: false,
+                ..
+            }
+        )
+        && let Some(tt) = crate::film::edit_reference_white(&edit.film)
+    {
+        settings.white_point = WhitePoint::TempTint(tt);
     }
     // Only where a look table may go on, so the list of an edit with
     // none (and its base, which keeps no baseline then) is as it was.
@@ -5140,5 +5151,67 @@ mod tests {
         look.data[0][0] += 1.0;
         other.look = Some(Arc::new(look));
         assert!(prepare(a) != prepare(Arc::new(other)));
+    }
+
+    #[test]
+    fn film_reference_white_balance_follows_stock_and_falls_back() {
+        use greycard_edit::WhiteBalance;
+        let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+        let daylight_id = crate::film::default_negative(&pack).unwrap();
+        let paper_id = crate::film::default_paper(&pack, &daylight_id).unwrap();
+        let mut tungsten = pack.profile(&daylight_id).unwrap().clone();
+        tungsten.id = "test_tungsten".into();
+        tungsten.reference_illuminant = greycard_film::Illuminant::Incandescent;
+        pack.profiles.insert("test_tungsten".into(), tungsten);
+        let pack = Arc::new(pack);
+
+        let d55_tt = crate::film::reference_temp_tint(&pack, &daylight_id).unwrap();
+        let t_tt = crate::film::reference_temp_tint(&pack, "test_tungsten").unwrap();
+
+        let wp_of = |edit: &Edit, facts: &Facts| {
+            stages(edit, &Purpose::Viewport, facts, None)
+                .ops()
+                .find_map(|o| match o {
+                    Stage::Prepare(p) => Some(p.settings.white_point),
+                    _ => None,
+                })
+                .expect("a prepare")
+        };
+
+        crate::film::with_read(Some(Some(pack)), || {
+            let mut edit = Edit {
+                white_balance: WhiteBalance::FilmReference,
+                film: greycard_edit::Film {
+                    enabled: true,
+                    negative: daylight_id.clone(),
+                    paper: paper_id.clone(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let color_raw = raw(0);
+            assert_eq!(wp_of(&edit, &color_raw), WhitePoint::TempTint(d55_tt));
+
+            // Switching stock updates the white point automatically.
+            edit.film.negative = "test_tungsten".into();
+            assert_eq!(wp_of(&edit, &color_raw), WhitePoint::TempTint(t_tt));
+
+            // Film off falls back to AsShot.
+            edit.film.enabled = false;
+            assert_eq!(wp_of(&edit, &color_raw), WhitePoint::AsShot);
+
+            // Monochrome raw falls back to AsShot even with Film on.
+            edit.film.enabled = true;
+            let mut mono = raw(0);
+            if let InputKind::Raw { monochrome, .. } = &mut mono.input {
+                *monochrome = true;
+            }
+            assert_eq!(wp_of(&edit, &mono), WhitePoint::AsShot);
+
+            // Negative conversion keeps AsShot on the scan.
+            let mut neg = edit.clone();
+            neg.negative = greycard_edit::Negative::on(greycard_edit::NegativeKind::ColorNegative);
+            assert_eq!(wp_of(&neg, &color_raw), WhitePoint::AsShot);
+        });
     }
 }

@@ -80,7 +80,8 @@ impl Base {
 /// quarter turns, made at `size`. `None` for no file (a test's
 /// picture). See the module.
 pub fn print(file: Option<&Path>, edit: &Edit, turn: u8, size: Size) -> Print {
-    let base = base_edit(edit, size);
+    let mut base = base_edit(edit, size);
+    let film_light = film_light(&mut base);
     // The lens database is read only while the edit corrects by its
     // profile, as the develop key takes it.
     let lenses = (base.lens.enabled && base.lens.profile)
@@ -122,12 +123,33 @@ pub fn print(file: Option<&Path>, edit: &Edit, turn: u8, size: Size) -> Print {
         None => 0u8.hash(&mut h),
     }
     greycard_edit_io::key::develop_key(&base, lenses.as_deref()).hash(&mut h);
+    // Only where there is one, so no other base's print moves.
+    if let Some(light) = film_light {
+        (light.cct.to_bits(), light.duv.to_bits()).hash(&mut h);
+    }
     (turn % 4).hash(&mut h);
     size.hash(&mut h);
     Print {
         hash: h.finish(),
         size,
     }
+}
+
+/// The light a Film reference white balance develops `base` at, as the
+/// develop resolves it, taken out of `base` for its print: the stocks
+/// go, so two of one light read one raster, and with no light to name
+/// (Film off, or a stock or pack that is not here) the white is the As
+/// shot it is developed at.
+fn film_light(base: &mut Edit) -> Option<greycard_core::TempTint> {
+    if base.white_balance != greycard_edit::WhiteBalance::FilmReference {
+        return None;
+    }
+    let film = std::mem::take(&mut base.film);
+    let light = crate::film::edit_reference_white(&film);
+    if light.is_none() {
+        base.white_balance = greycard_edit::WhiteBalance::AsShot;
+    }
+    light
 }
 
 /// `file` by the one name it has, whichever way it was reached (the
@@ -138,7 +160,8 @@ pub fn canonical(file: &Path) -> std::path::PathBuf {
 }
 
 /// `edit` with only what the base made at `size` reads of it: the
-/// white balance, the camera profile, the demosaic, the hot pixel
+/// white balance (with the film's switch and stocks where they name
+/// it), the camera profile, the demosaic, the hot pixel
 /// repair, the highlight fill
 /// (which comes before the masks' tap; off, it writes nothing, so no
 /// print moves), the noise, the lens, and the negative conversion
@@ -159,6 +182,16 @@ pub fn base_edit(edit: &Edit, size: Size) -> Edit {
         negative: edit.negative.clone(),
         ..Edit::default()
     };
+    // The film prints after the masks' tap, but a Film reference white
+    // balance is its stock's light.
+    if base.white_balance == greycard_edit::WhiteBalance::FilmReference {
+        base.film = greycard_edit::Film {
+            enabled: edit.film.enabled,
+            negative: edit.film.negative.clone(),
+            paper: edit.film.paper.clone(),
+            ..Default::default()
+        };
+    }
     // Where a DCP's look table is read follows the baseline an older
     // edit keeps and the frame's lift (`Edit::look_baseline`). Carried
     // only where a table is on, so no base made before the table moves.
@@ -390,6 +423,77 @@ mod tests {
         // Under a profile other than the file's own, no map is applied.
         on.camera.profile = greycard_edit::camera::ProfileChoice::Named("Natural".into());
         assert_eq!(base_edit(&on, Size::Full).own_render, None);
+    }
+
+    /// Under a Film reference white balance the base is made at the
+    /// stock's light, so a raster made under a daylight stock is not
+    /// read under a tungsten one, nor with Film off, which is As shot's
+    /// base; stocks of one light share theirs, and the film's own looks
+    /// move nothing.
+    #[test]
+    fn a_film_reference_white_moves_the_base_with_the_stocks_light() {
+        use greycard_edit::WhiteBalance;
+        let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+        let daylight = crate::film::default_negative(&pack).unwrap();
+        let paper = crate::film::default_paper(&pack, &daylight).unwrap();
+        for (id, light) in [
+            (
+                "test_tungsten",
+                Some(greycard_film::Illuminant::Incandescent),
+            ),
+            ("test_daylight", None),
+        ] {
+            let mut stock = pack.profile(&daylight).unwrap().clone();
+            stock.id = id.into();
+            if let Some(light) = light {
+                stock.reference_illuminant = light;
+            }
+            pack.profiles.insert(id.into(), stock);
+        }
+        let under = |negative: &str| Edit {
+            white_balance: WhiteBalance::FilmReference,
+            film: greycard_edit::Film {
+                enabled: true,
+                negative: negative.into(),
+                paper: paper.clone(),
+                ..Default::default()
+            },
+            ..Edit::default()
+        };
+        let day = under(&daylight);
+        let mut off = day.clone();
+        off.film.enabled = false;
+        let mut brighter = day.clone();
+        brighter.film.exposure = 1.0;
+        brighter.film.set_grain(0.5);
+        let lamp = under("test_tungsten");
+        let as_shot = Edit::default();
+        crate::film::with_read(Some(Some(std::sync::Arc::new(pack))), || {
+            for size in [Size::Full, Size::Reduced] {
+                let at = |e: &Edit| print(None, e, 0, size);
+                assert_ne!(at(&day), at(&lamp), "another light");
+                assert_ne!(at(&day), at(&off), "Film off");
+                assert_ne!(at(&lamp), at(&off), "Film off");
+                assert_eq!(at(&off), at(&as_shot), "off is As shot");
+                assert_eq!(at(&day), at(&under("test_daylight")), "one light");
+                assert_eq!(at(&day), at(&brighter), "the film's own look");
+                assert_eq!(at(&under("no_such_stock")), at(&as_shot));
+                // The trimmed edit still makes the whole edit's base.
+                let made = |e: &Edit| match size {
+                    Size::Full => ops(&stages(e, &Purpose::Viewport, &facts(0), None), true),
+                    Size::Reduced => ops(&stages(e, &Purpose::ModelsSee, &facts(0), None), false),
+                };
+                assert_ne!(made(&day), made(&lamp));
+                for e in [&day, &lamp, &off, &brighter] {
+                    assert_eq!(made(&base_edit(e, size)), made(e));
+                }
+            }
+        });
+        // With no pack here the develop is at As shot, and so is the key.
+        crate::film::with_read(Some(None), || {
+            let at = |e: &Edit| print(None, e, 0, Size::Full);
+            assert_eq!(at(&day), at(&as_shot));
+        });
     }
 
     /// The trimmed edit makes the base the whole edit makes, op for op,

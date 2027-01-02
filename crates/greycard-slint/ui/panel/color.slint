@@ -1,8 +1,9 @@
 // The color sections: white balance, color, the mixer, black and
 // white, the grading wheels and the tint.
 
-import { PopMenu, PopItem } from "../kit/menu.slint";
+import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { DropdownButton, MenuOption } from "../kit/dropdown.slint";
+import { ButtonKeys } from "../kit/globals.slint";
 import { Theme, LabelColumn } from "../theme.slint";
 import { Section, EditSlider, Steps, Toggle, PanelButton, Segmented, CurveEditor, Swatches, Typing } from "../controls.slint";
 import { WheelPoint, WheelGuide, WheelLink, GradeHarmony } from "../structs.slint";
@@ -42,18 +43,22 @@ component WhitePicker inherits PanelButton {
 
 export component WhiteBalanceSection inherits Section {
     in-out property <bool> as-shot;
+    in-out property <bool> film-reference;
+    in-out property <string> wb-mode: "as_shot";
+    in property <bool> film-reference-available: false;
+    in property <string> film-reference-hint;
     in-out property <bool> collapsed-wb;
     in-out property <string> picking;
     callback pick-started(string);
     // Temperature and tint read off the whole picture.
     callback wb-auto();
-    // A preset from Auto's menu, by its key: the sliders set to the
-    // light it names, As shot off, one step.
-    callback wb-preset(string);
+    // A choice from the white balance menu: "as_shot", "film_reference",
+    // or a preset key ("Daylight".."Flash").
+    callback wb-mode-selected(string);
     in-out property <bool> presets-shown;
-    // The presets' menu about to open: the window's keys take the
+    // The white balance menu about to open: the window's keys take the
     // focus first, as Fit's menu does, so the click that closes it is
-    // no click, and a pick leaves the keys with them, not with Auto.
+    // no click, and a pick leaves the keys with them, not with the button.
     callback menu-opening();
     in-out property <float> temperature;
     in-out property <float> tint;
@@ -80,8 +85,6 @@ export component WhiteBalanceSection inherits Section {
     // turns As shot off and keeps the white where the pointer left it.
     property <bool> live: !root.monochrome && (root.local ? root.on : true);
     callback develop-changed();
-    // As shot switched: on, the sliders go back to the camera's white.
-    callback as-shot-toggled();
     // A double-click on Temperature or Tint ("temperature", "tint"):
     // that slider alone back to the camera's value, or on a mask's to
     // the global's white, or with Follow global on to no offset.
@@ -96,124 +99,217 @@ export component WhiteBalanceSection inherits Section {
     // as zero rather than as minus zero.
     property <float> shown-mired: round(root.temperature) == 0 ? 0 : round(root.temperature);
     property <float> shown-tint: round(root.tint * 1000) == 0 ? 0 : round(root.tint * 1000) / 1000;
+    property <string> wb-mode-label: root.wb-mode == "as_shot" ? @tr("As shot")
+        : root.wb-mode == "film_reference" ? @tr("Film reference")
+        : root.wb-mode == "Daylight" ? @tr("Daylight")
+        : root.wb-mode == "Cloudy" ? @tr("Cloudy")
+        : root.wb-mode == "Shade" ? @tr("Shade")
+        : root.wb-mode == "Tungsten" ? @tr("Tungsten")
+        : root.wb-mode == "Fluorescent" ? @tr("Fluorescent")
+        : root.wb-mode == "Flash" ? @tr("Flash")
+        : root.wb-mode == "auto" ? @tr("Auto")
+        : @tr("Custom");
 
     title: @tr("WHITE BALANCE");
     collapsed <=> root.collapsed-wb;
     superseded: root.monochrome;
     // WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
     superseded-why: @tr("Has no effect: this camera records no color");
-    // As shot's row carries Auto and the dropper between its label
-    // and its switch, which keeps the right edge every switch in the
-    // panel stands at; the label and the switch take only their own
-    // clicks, never the buttons' room.
-    if !root.local: as-shot-row := Rectangle {
-        height: as-shot-toggle.height;
-        // The dropper keeps its word while the row holds the whole
-        // label beside both buttons worded; narrower (the panel near
-        // its least width, a long translation), the pipette alone, so
-        // the label keeps its letters before the word does.
-        property <bool> picker-worded: as-shot-toggle.label-preferred + Theme.space-2
-            + auto-button.preferred-width + Theme.space-2 + neutral-button.worded-width
-            + 2 * Theme.space-2 + as-shot-toggle.switch-width <= self.width;
-        // Ahead of the switch in the tree, so the keys walk the row's
-        // controls left to right: Auto, the dropper, and the switch last,
-        // at the right edge.
-        wb-tools := HorizontalLayout {
-            x: as-shot-toggle.room-x;
-            width: self.preferred-width;
-            spacing: Theme.space-2;
-            // Auto, and on a raw the presets in a menu off its chevron, as
-            // the footer's Fit carries its zooms: no row and no width taken
-            // from the sliders. A preset only sets the two sliders, so the
-            // section shows none as chosen. A picture has no camera white
-            // for a preset's light to be read against: it has no menu, and
-            // a mask, whose white is an offset, no Auto. As tall as the
-            // switch's row, so the row is no taller for them.
-            auto-button := PanelButton {
-                height: Theme.control-height;
-                text: @tr("Auto");
-                enabled: !root.monochrome;
-                has-menu: !root.picture;
-                clicked => { root.wb-auto(); }
-                menu(x, y) => {
+    // The global white balance row: a single menu showing the active
+    // choice beside Auto and the Neutral dropper.
+    if !root.local: wb-row := HorizontalLayout {
+        height: Theme.control-height;
+        spacing: Theme.space-2;
+        // The dropper keeps its word while the row holds a legible
+        // dropdown beside both buttons worded; narrower (the panel near
+        // its least width, a long translation), the pipette alone.
+        property <bool> picker-worded: 120px + Theme.space-2
+            + auto-button.preferred-width + Theme.space-2 + neutral-button.worded-width <= self.width;
+        wb-mode-button := Rectangle {
+            horizontal-stretch: 1;
+            min-width: 80px;
+            height: Theme.control-height;
+            border-radius: Theme.radius-sm;
+            border-width: 1px;
+            border-color: root.monochrome ? Theme.border
+                : fs.has-focus ? Theme.focus-ring
+                : ta.has-hover ? Theme.border-strong
+                : Theme.border;
+            background: root.monochrome ? Theme.base
+                : ta.pressed ? Theme.pressed
+                : ta.has-hover ? Theme.hover
+                : Theme.raised;
+            animate background { duration: Theme.quick; }
+            forward-focus: fs;
+
+            accessible-role: button;
+            // White balance: the menu showing the current white balance mode
+            accessible-label: @tr("White balance");
+            accessible-value: root.wb-mode-label;
+            accessible-enabled: !root.monochrome;
+            accessible-action-default => {
+                if (!root.monochrome) {
                     root.menu-opening();
-                    presets.open(x, y);
+                    presets.open(0px, self.height + 2px);
                 }
-                // Raised from Rust, for a snapshot of the menu open.
-                property <bool> want: root.presets-shown;
-                changed want => {
-                    if (self.want) {
-                        root.presets-shown = false;
-                        if (self.has-menu && self.enabled) {
+            }
+
+            fs := FocusScope {
+                enabled: !root.monochrome;
+                key-pressed(e) => {
+                    if (e.text == " " || e.text == Key.Return) {
+                        if (!root.monochrome) {
                             root.menu-opening();
-                            presets.open(self.width - self.chevron-w, self.height);
+                            presets.open(0px, wb-mode-button.height + 2px);
                         }
+                        return accept;
                     }
+                    return ButtonKeys.pass(e) ? accept : reject;
                 }
-                presets := PopMenu {
-                    // The names are the Rust table's keys
-                    // (`panel::color::WHITE_PRESETS`), in its order. Each
-                    // has a Lucide icon beside it (the tube is ours, in
-                    // Lucide's style), tinted as the row's words are. Each
-                    // is cut to its strokes' reach and drawn a quarter
-                    // heavier, to stand at the menu's 14 px as the panel's
-                    // 16 px ones do.
-                    PopItem {
-                        // White balance preset: sunlight
-                        text: @tr("Daylight");
-                        icon: @image-url("../icons/menu/sun.svg");
-                        activated => { root.wb-preset("Daylight"); }
-                    }
-                    PopItem {
-                        // White balance preset: an overcast sky
-                        text: @tr("Cloudy");
-                        icon: @image-url("../icons/menu/cloud.svg");
-                        activated => { root.wb-preset("Cloudy"); }
-                    }
-                    PopItem {
-                        // White balance preset: in the shade on a sunny day
-                        text: @tr("Shade");
-                        icon: @image-url("../icons/menu/tree-deciduous.svg");
-                        activated => { root.wb-preset("Shade"); }
-                    }
-                    PopItem {
-                        // White balance preset: incandescent light bulbs
-                        text: @tr("Tungsten");
-                        icon: @image-url("../icons/menu/lightbulb.svg");
-                        activated => { root.wb-preset("Tungsten"); }
-                    }
-                    PopItem {
-                        // White balance preset: fluorescent tubes
-                        text: @tr("Fluorescent");
-                        icon: @image-url("../icons/menu/fluorescent-tube.svg");
-                        activated => { root.wb-preset("Fluorescent"); }
-                    }
-                    PopItem {
-                        // White balance preset: a camera's flash
-                        text: @tr("Flash");
-                        icon: @image-url("../icons/menu/zap.svg");
-                        activated => { root.wb-preset("Flash"); }
+            }
+
+            HorizontalLayout {
+                padding-left: Theme.space-2 + 2px;
+                padding-right: Theme.space-2;
+                spacing: Theme.space-1;
+                Text {
+                    accessible-role: none;
+                    text: root.wb-mode-label;
+                    color: !root.monochrome ? Theme.text : Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    overflow: elide;
+                }
+                Image {
+                    accessible-role: none;
+                    source: @image-url("../icons/chevron-down.svg");
+                    colorize: !root.monochrome && ta.has-hover ? Theme.text : Theme.text-muted;
+                    width: 11px;
+                    height: 11px;
+                    y: (parent.height - self.height) / 2;
+                }
+            }
+
+            ta := TouchArea {
+                enabled: !root.monochrome;
+                mouse-cursor: !root.monochrome ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if (!root.monochrome) {
+                        root.menu-opening();
+                        presets.open(0px, parent.height + 2px);
                     }
                 }
             }
-            neutral-button := WhitePicker {
-                height: Theme.control-height;
-                worded: as-shot-row.picker-worded;
-                enabled: !root.monochrome;
-                primary: root.picking == "White";
-                clicked => { root.pick-started("White"); }
+
+            // Raised from Rust, for a snapshot of the menu open.
+            property <bool> want: root.presets-shown;
+            changed want => {
+                if (self.want) {
+                    root.presets-shown = false;
+                    if (!root.monochrome) {
+                        root.menu-opening();
+                        presets.open(0px, self.height + 2px);
+                    }
+                }
+            }
+
+            presets := PopMenu {
+                min-menu-width: parent.width;
+                PopItem {
+                    text: @tr("As shot");
+                    checkable: true;
+                    checked: root.wb-mode == "as_shot";
+                    code: "as_shot";
+                    activated => { root.wb-mode-selected("as_shot"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance: use the active film stock's taking light
+                    text: @tr("Film reference");
+                    hint: root.film-reference-hint;
+                    enabled: root.film-reference-available;
+                    checkable: true;
+                    checked: root.wb-mode == "film_reference";
+                    code: "film_reference";
+                    activated => { root.wb-mode-selected("film_reference"); }
+                }
+                if !root.picture: PopLine { }
+                // The presets' names are the Rust table's keys
+                // (`panel::color::WHITE_PRESETS`), in its order. Each
+                // has a Lucide icon beside it (the tube is ours, in
+                // Lucide's style), tinted as the row's words are. Each
+                // is cut to its strokes' reach and drawn a quarter
+                // heavier, to stand at the menu's 14 px as the panel's
+                // 16 px ones do.
+                if !root.picture: PopItem {
+                    // White balance preset: sunlight
+                    text: @tr("Daylight");
+                    icon: @image-url("../icons/menu/sun.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Daylight";
+                    code: "Daylight";
+                    activated => { root.wb-mode-selected("Daylight"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance preset: an overcast sky
+                    text: @tr("Cloudy");
+                    icon: @image-url("../icons/menu/cloud.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Cloudy";
+                    code: "Cloudy";
+                    activated => { root.wb-mode-selected("Cloudy"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance preset: in the shade on a sunny day
+                    text: @tr("Shade");
+                    icon: @image-url("../icons/menu/tree-deciduous.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Shade";
+                    code: "Shade";
+                    activated => { root.wb-mode-selected("Shade"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance preset: incandescent light bulbs
+                    text: @tr("Tungsten");
+                    icon: @image-url("../icons/menu/lightbulb.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Tungsten";
+                    code: "Tungsten";
+                    activated => { root.wb-mode-selected("Tungsten"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance preset: fluorescent tubes
+                    text: @tr("Fluorescent");
+                    icon: @image-url("../icons/menu/fluorescent-tube.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Fluorescent";
+                    code: "Fluorescent";
+                    activated => { root.wb-mode-selected("Fluorescent"); }
+                }
+                if !root.picture: PopItem {
+                    // White balance preset: a camera's flash
+                    text: @tr("Flash");
+                    icon: @image-url("../icons/menu/zap.svg");
+                    checkable: true;
+                    checked: root.wb-mode == "Flash";
+                    code: "Flash";
+                    activated => { root.wb-mode-selected("Flash"); }
+                }
             }
         }
-        as-shot-toggle := Toggle {
-            label: @tr("As shot");
-            switch-at-end: true;
-            // The buttons' width, and as much again as the switch's gap
-            // between them and it, so a press meant for the dropper
-            // never lands on the switch.
-            end-room: wb-tools.preferred-width + Theme.space-2;
+        auto-button := PanelButton {
+            height: Theme.control-height;
+            text: @tr("Auto");
             enabled: !root.monochrome;
-            checked <=> root.as-shot;
-            toggled => { root.as-shot-toggled(); }
+            clicked => { root.wb-auto(); }
+        }
+        neutral-button := WhitePicker {
+            height: Theme.control-height;
+            worded: wb-row.picker-worded;
+            enabled: !root.monochrome;
+            primary: root.picking == "White";
+            clicked => { root.pick-started("White"); }
         }
     }
     if root.local && !root.picture: follow-global-toggle := Toggle {
@@ -245,7 +341,11 @@ export component WhiteBalanceSection inherits Section {
             ? (root.shown-mired >= 0 ? "+" : "") + root.shown-mired + " mired"
             : round(root.temperature) + " K";
         changed(v) => {
-            if (!root.local) { root.as-shot = false; }
+            if (!root.local) {
+                root.as-shot = false;
+                root.film-reference = false;
+                root.wb-mode = "custom";
+            }
             root.develop-changed();
         }
         owner-resets: true;
@@ -266,7 +366,11 @@ export component WhiteBalanceSection inherits Section {
             : root.shown-tint == 0 ? "+0.000"
             : (root.shown-tint > 0 ? "+" : "") + root.shown-tint;
         changed(v) => {
-            if (!root.local) { root.as-shot = false; }
+            if (!root.local) {
+                root.as-shot = false;
+                root.film-reference = false;
+                root.wb-mode = "custom";
+            }
             root.develop-changed();
         }
         owner-resets: true;

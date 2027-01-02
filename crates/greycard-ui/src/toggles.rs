@@ -376,32 +376,19 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     let app = crate::testing::window(1);
     app.set_panel_tab("Develop".into());
     app.set_collapsed_wb(false);
-    let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
-    assert_eq!(right(shot.switch), right(shot.row), "{shot:?}");
-    assert_eq!(left(shot.label), left(shot.row), "{shot:?}");
+    let menu = crate::testing::by_id(&app, "WhiteBalanceSection::wb-mode-button");
     let auto = crate::testing::by_id(&app, "WhiteBalanceSection::auto-button");
     let neutral = crate::testing::by_id(&app, "WhiteBalanceSection::neutral-button");
-    let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
     for b in [auto, neutral] {
         assert!(
-            b.0.y >= shot.row.0.y && b.0.y + b.1.height <= shot.row.0.y + shot.row.1.height,
-            "in the row: {b:?} {shot:?}"
+            (b.0.y - menu.0.y).abs() < 2.0 && (b.1.height - menu.1.height).abs() < 2.0,
+            "in the row: {b:?} {menu:?}"
         );
     }
-    assert!(right(shot.label) + GAP <= left(auto), "{shot:?} {auto:?}");
+    assert!(right(menu) <= left(auto), "{menu:?} {auto:?}");
     assert!(right(auto) <= left(neutral), "{auto:?} {neutral:?}");
-    assert!(
-        right(neutral) + 2.0 * GAP <= left(shot.switch),
-        "{neutral:?} {shot:?}"
-    );
-    let was = app.get_as_shot();
-    click(&app, right(neutral) + GAP, middle_y(shot.row));
-    assert_eq!(app.get_as_shot(), was, "between Neutral and the switch");
-    press(&app, " ");
-    assert_eq!(app.get_as_shot(), was, "Space after it");
-    // A click on Auto or on Neutral is theirs, never the switch's: each
-    // calls its own callback, counted here in place of the window's,
-    // and As shot stays as it was.
+    // A click on Auto or on Neutral calls its own callback without
+    // opening the white balance menu.
     let autos = std::rc::Rc::new(std::cell::Cell::new(0));
     let counted = autos.clone();
     app.on_wb_auto(move || counted.set(counted.get() + 1));
@@ -409,13 +396,13 @@ fn the_editors_switches_sit_where_their_rows_ask() {
     let counted = picks.clone();
     app.on_pick_started(move |_| counted.set(counted.get() + 1));
     click(&app, left(auto) + 12.0, middle_y(auto));
-    assert_eq!((autos.get(), app.get_as_shot()), (1, was), "Auto");
+    assert_eq!((autos.get(), app.get_menu_up()), (1, false), "Auto");
     click(
         &app,
         left(neutral) + neutral.1.width / 2.0,
         middle_y(neutral),
     );
-    assert_eq!((picks.get(), app.get_as_shot()), (1, was), "Neutral");
+    assert_eq!((picks.get(), app.get_menu_up()), (1, false), "Neutral");
 
     // FOLDERS is Library's.
     app.set_folder_tree_shown(true);
@@ -438,29 +425,22 @@ fn the_editors_switches_sit_where_their_rows_ask() {
         "Space after the row's empty right"
     );
 
-    app.set_grid_open(false);
-    crate::testing::settle(&app);
-    crate::testing::click_switch_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
-    assert_eq!(app.get_as_shot(), !was);
-    app.set_grid_open(true);
-    crate::testing::settle(&app);
     let sub = crate::testing::toggle_by_id(&app, "FoldersSection::subfolders-toggle");
     let was = was_sub;
     click(&app, left(sub.label) + 4.0, middle_y(sub.row));
     assert_eq!(app.get_folder_tree_subfolders(), !was, "the words");
 }
 
-/// In the editor: As shot's row keeps the whole of its label. At the
-/// default panel the dropper has its word; at the panel's least width
-/// it is the pipette alone, square, and still named Neutral, and the
-/// label is as wide as at the default: not cut.
+/// In the editor: the white balance row keeps the dropdown legible. At
+/// the default panel the dropper has its word; at the panel's least
+/// width it is the pipette alone, square, and still named Neutral, so
+/// the white balance menu keeps room for its label.
 #[test]
 fn the_as_shot_row_keeps_its_label_at_the_least_width() {
     let app = crate::testing::window(1);
     app.set_panel_tab("Develop".into());
     app.set_collapsed_wb(false);
     let id = "WhiteBalanceSection::neutral-button";
-    let mut labels = Vec::new();
     for least in [false, true] {
         if least {
             app.set_right_size(280.0);
@@ -470,12 +450,9 @@ fn the_as_shot_row_keeps_its_label_at_the_least_width() {
         let (_, size) = crate::testing::by_id(&app, id);
         assert_eq!(size.width == size.height, least, "{size:?}");
         assert_eq!(crate::testing::label_of(&app, id), "Neutral");
-        let shot = crate::testing::toggle_by_id(&app, "WhiteBalanceSection::as-shot-toggle");
-        assert_eq!(left(shot.label), left(shot.row), "{shot:?}");
-        labels.push(shot.label.1.width);
+        let (_, menu_size) = crate::testing::by_id(&app, "WhiteBalanceSection::wb-mode-button");
+        assert!(menu_size.width >= 100.0, "{menu_size:?}");
     }
-    assert!(labels[0] > 0.0, "{labels:?}");
-    assert_eq!(labels[0], labels[1], "the label whole at the least width");
 }
 
 /// In the editor: the switches of the sections that have sliders too,

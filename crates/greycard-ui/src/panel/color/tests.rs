@@ -1100,7 +1100,6 @@ fn a_screen_reader_hears_the_white_balance() {
     let m = mono("mono-heard", true);
     let app = &m.app;
     // The words heard, in the window's language.
-    let as_shot_words = crate::i18n::text("As shot");
     let undo_words = crate::i18n::text("Undo");
     let wb_words = crate::i18n::text("WHITE BALANCE");
     for (row, monochrome) in [(1, false), (0, true)] {
@@ -1109,18 +1108,14 @@ fn a_screen_reader_hears_the_white_balance() {
         m.open(row);
         assert_eq!(app.get_monochrome_open(), monochrome);
         let live = Some(!monochrome);
-        let as_shot = the_one(app, Switch, "As shot");
+        let wb_menu_words = crate::i18n::text("White balance");
+        let wb_menu = the_one(app, Button, "White balance");
         assert_eq!(
-            heard(&as_shot),
-            (
-                Some(Switch),
-                as_shot_words.clone(),
-                live,
-                Some(app.get_as_shot())
-            ),
+            heard(&wb_menu),
+            (Some(Button), wb_menu_words.clone(), live, None),
         );
         assert_eq!(
-            crate::testing::spoken(app, "As shot").len(),
+            crate::testing::spoken(app, "White balance").len(),
             1,
             "heard once"
         );
@@ -1465,13 +1460,13 @@ fn a_monochrome_frames_white_balance_rests() {
 
     let before = m.moved();
     assert!(!m.enabled(TEMPERATURE) && !m.enabled(TINT));
-    assert!(!control_enabled(app, "WhiteBalanceSection::as-shot-toggle"));
+    assert!(!control_enabled(app, "WhiteBalanceSection::wb-mode-button"));
     assert!(!control_enabled(app, "WhiteBalanceSection::neutral-button"));
     m.drag(TEMPERATURE);
     m.drag(TINT);
     m.double_click(TEMPERATURE);
     m.double_click(TINT);
-    crate::testing::click_switch_by_id(app, "WhiteBalanceSection::as-shot-toggle");
+    m.click_row("WhiteBalanceSection::wb-mode-button");
     m.settle();
     m.click_row("WhiteBalanceSection::auto-button");
     assert!(!app.get_menu_up(), "no presets' menu");
@@ -1495,7 +1490,7 @@ fn a_monochrome_frames_white_balance_rests() {
     app.invoke_wb_auto();
     assert_eq!(app.get_status(), "");
     crate::panel::viewport::AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = None);
-    app.invoke_wb_preset("Tungsten".into());
+    app.invoke_wb_mode_selected("Tungsten".into());
     app.invoke_pick_started("White".into());
     assert_eq!(app.get_picking(), "");
     // A press with the dropper somehow in hand reads nothing, nor
@@ -1505,11 +1500,10 @@ fn a_monochrome_frames_white_balance_rests() {
     app.invoke_pick_pressed(600.0, 300.0);
     assert_eq!(app.get_status(), "");
     app.set_picking("".into());
-    // The calls behind As shot and a slider's reset, as a key or a
-    // click that reached the control would make them: refused, the
-    // edit's white shown again.
-    app.set_as_shot(!app.get_as_shot());
-    app.invoke_as_shot_toggled();
+    // The calls behind the white balance menu and a slider's reset, as
+    // a key or a click that reached the control would make them:
+    // refused, the edit's white shown again.
+    app.invoke_wb_mode_selected("as_shot".into());
     m.settle();
     assert_eq!(m.moved(), before, "As shot");
     app.set_temperature(app.get_temperature() + 500.0);
@@ -1535,7 +1529,7 @@ fn a_monochrome_frames_white_balance_rests() {
     m.open(1);
     assert!(!app.get_monochrome_open());
     assert!(m.enabled(TEMPERATURE) && m.enabled(TINT));
-    assert!(control_enabled(app, "WhiteBalanceSection::as-shot-toggle"));
+    assert!(control_enabled(app, "WhiteBalanceSection::wb-mode-button"));
     assert!(control_enabled(app, "WhiteBalanceSection::neutral-button"));
     let before = m.moved();
     m.drag(TEMPERATURE);
@@ -1792,8 +1786,9 @@ fn stored_arrived(m: &Mono) {
     }
 }
 
-fn click_as_shot(m: &Mono) {
-    crate::testing::click_switch_by_id(&m.app, "WhiteBalanceSection::as-shot-toggle");
+fn click_neutral(m: &Mono) {
+    let (at, size) = crate::testing::by_id(&m.app, "WhiteBalanceSection::neutral-button");
+    crate::testing::click(&m.app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     m.settle();
 }
 
@@ -1803,14 +1798,12 @@ fn click_follow_global(m: &Mono) {
 }
 
 #[test]
-fn a_focused_as_shot_takes_no_key_on_a_monochrome_frame() {
-    // Left alone: As shot asks a develop, whose newer generation
-    // the open landing after it then gives way to.
+fn a_focused_neutral_takes_no_key_on_a_monochrome_frame() {
     a_focused_control_takes_no_key(
         "mono-focus-left",
         false,
         Route::Left,
-        click_as_shot,
+        click_neutral,
         &button_keys(),
     );
 }

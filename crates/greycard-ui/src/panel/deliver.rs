@@ -954,12 +954,31 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 }
             };
             st.develop.as_shot_white = Some(camera);
-            if st.develop.edit.white_balance == WhiteBalance::AsShot {
-                app.set_temperature(camera.0);
-                app.set_tint(camera.1);
+            match st.develop.edit.white_balance {
+                WhiteBalance::AsShot => {
+                    app.set_temperature(camera.0);
+                    app.set_tint(camera.1);
+                }
+                WhiteBalance::FilmReference
+                    if crate::panel::film::reference_white(&st.develop.edit).is_none() =>
+                {
+                    app.set_temperature(camera.0);
+                    app.set_tint(camera.1);
+                }
+                WhiteBalance::Custom { temperature, tint }
+                    if !crate::panel::color::open_is_picture(&st) =>
+                {
+                    let (t, d) = (temperature as f32, tint as f32);
+                    if st.develop.wb_from_auto != Some((t, d)) {
+                        let mode = crate::panel::color::matching_preset(&st, t, d, false)
+                            .unwrap_or("custom");
+                        crate::panel::color::set_wb_panel_mode(app, mode);
+                    }
+                }
+                _ => {}
             }
             if let Some(t) = st.launch.preview_temperature.take() {
-                app.set_as_shot(false);
+                crate::panel::color::set_wb_panel_mode(app, "custom");
                 app.set_temperature(t);
             }
             // A file read again under the Original on show: its

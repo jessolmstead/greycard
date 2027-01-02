@@ -2545,6 +2545,86 @@ fn a_rows_preview_ends_when_another_frame_opens() {
     assert!(st.develop.status_kept.is_none() && st.develop.view_kept.is_none());
 }
 
+/// A step at Film reference is previewed at the light of its own stock,
+/// not of the one in the panel; let go of, the panel's is back.
+#[test]
+fn a_hovered_step_at_film_reference_is_drawn_at_its_own_stocks_light() {
+    use crate::panel::color::{WhiteKind, local_white_shift, preview_white};
+    use crate::panel::picture::white_shown;
+    use greycard_core::color::{WhitePoint, profile_from_frame, resolve_white_balance};
+    use greycard_engine::film;
+    let app = crate::testing::window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    // A second stock beside the made one, made for another light.
+    let mut pack = (*film::made_pack()).clone();
+    let first = film::default_negative(&pack).unwrap();
+    let paper = film::default_paper(&pack, &first).unwrap();
+    let mut second = pack.profile(&first).unwrap().clone();
+    second.id = "test_second".into();
+    second.reference_illuminant = second.viewing_illuminant;
+    pack.profiles.insert(second.id.clone(), second);
+    let light = |id: &str| film::reference_temp_tint(&pack, id).unwrap();
+    let (lit_first, lit_second) = (light(&first), light("test_second"));
+    assert!((lit_first.cct - lit_second.cct).abs() > 100.0);
+    crate::panel::film::offer(&app, Arc::new(pack));
+    for negative in [first.as_str(), "test_second"] {
+        let edit = Edit {
+            white_balance: greycard_edit::WhiteBalance::FilmReference,
+            film: greycard_edit::Film {
+                enabled: true,
+                negative: negative.into(),
+                paper: paper.clone(),
+                base: Some(0.0),
+                ..Default::default()
+            },
+            ..state.borrow().develop.edit.clone()
+        };
+        {
+            let mut st = state.borrow_mut();
+            crate::panel::edit::show_edit(&st, &edit, &app, None);
+            st.develop.edit = edit;
+        }
+        save(&app, &state);
+    }
+    // The develop up is the panel's, at the second stock's light.
+    let frame = crate::panel::viewport::tests::daylight_frame();
+    let profile = profile_from_frame(&frame).unwrap();
+    let base = resolve_white_balance(&frame, &profile, WhitePoint::TempTint(lit_second)).unwrap();
+    {
+        let mut st = state.borrow_mut();
+        st.develop.held = None;
+        st.develop.base_white = Some(crate::worker::WhiteBase::from(&base, 1.0));
+        st.develop.frame = Some((Arc::new(frame), Box::new(profile)));
+    }
+    let shown = || white_shown(&mut state.borrow_mut(), &app);
+    assert!(crate::testing::is_identity(&shown().1), "the panel's own");
+
+    app.invoke_history_hovered(1);
+    let peeked = state.borrow().develop.peek.clone().expect("a preview");
+    assert_eq!(peeked.film.negative, first);
+    let (key, white) = shown();
+    assert_eq!(key.0, WhiteKind::FilmReference(Some(lit_first)));
+    assert!(!crate::testing::is_identity(&white), "the panel's light");
+    {
+        let mut st = state.borrow_mut();
+        let named = (
+            WhiteKind::Custom,
+            lit_first.cct as f32,
+            lit_first.duv as f32,
+        );
+        let by_hand = preview_white(&mut st, named);
+        for (a, b) in white.iter().flatten().zip(by_hand.iter().flatten()) {
+            assert!((a - b).abs() < 1e-4, "{white:?} and {by_hand:?}");
+        }
+        // The masks' whites are from the step's light too.
+        assert_eq!(local_white_shift(&mut st, key).unwrap().global, lit_first);
+    }
+
+    app.invoke_history_hovered(-1);
+    assert!(crate::testing::is_identity(&shown().1), "the panel's again");
+}
+
 /// The history panel's rows as built, newest first, found by their id,
 /// and which of them is shown chosen.
 fn history_rows(app: &App) -> (usize, Vec<usize>) {

@@ -807,7 +807,7 @@ pub(crate) fn sync_onto(
     // how far the source moved from it: one at As shot moved nowhere.
     let wants_white = (modes.temperature || modes.tint)
         && preset.sections.contains(&Section::WhiteBalance)
-        && from_edit.white_balance != WhiteBalance::AsShot;
+        && matches!(from_edit.white_balance, WhiteBalance::Custom { .. });
     let source_shot = if wants_white {
         frame_shot(st, from, &from_edit.camera)
     } else {
@@ -1214,7 +1214,7 @@ impl Shift {
     /// as-shot light: it moves the white of a source that moved (one
     /// at As shot leaves every target's white as it is).
     fn reads_targets(&self, preset: &Preset) -> bool {
-        self.moves_white() && preset.edit.white_balance != WhiteBalance::AsShot
+        self.moves_white() && matches!(preset.edit.white_balance, WhiteBalance::Custom { .. })
     }
 
     /// The shift in the status line's words: "Temperature +12 mired,
@@ -1290,9 +1290,11 @@ pub(crate) fn shift_of(
             Some(mired(shot.cct) - mired(*temperature)),
             Some(tint - shot.duv),
         ),
-        // A picture's offset, or a light with no As shot to measure it
-        // from: nothing to shift by.
-        (WhiteBalance::Custom { .. }, None) | (WhiteBalance::Offset { .. }, _) => (None, None),
+        // A picture's offset, film reference, or a light with no As shot
+        // to measure it from: nothing to shift by.
+        (WhiteBalance::Custom { .. }, None)
+        | (WhiteBalance::FilmReference, _)
+        | (WhiteBalance::Offset { .. }, _) => (None, None),
     };
     Shift {
         temperature: temperature.filter(|_| white && modes.temperature),
@@ -1300,7 +1302,7 @@ pub(crate) fn shift_of(
         exposure: (carries_exposure(preset) && modes.exposure)
             .then(|| source.light.exposure - Edit::default().light.exposure),
         from_kelvin: source_shot
-            .filter(|_| source.white_balance != WhiteBalance::AsShot)
+            .filter(|_| matches!(source.white_balance, WhiteBalance::Custom { .. }))
             .map(|t| t.cct),
     }
 }
@@ -1327,7 +1329,7 @@ pub(crate) fn shifted(
         let own = match &target.white_balance {
             WhiteBalance::Custom { temperature, tint } => Some((*temperature, *tint)),
             WhiteBalance::AsShot => target_shot.map(|t| (t.cct, t.duv)),
-            WhiteBalance::Offset { .. } => None,
+            WhiteBalance::FilmReference | WhiteBalance::Offset { .. } => None,
         };
         p.edit.white_balance = match (&preset.edit.white_balance, own) {
             (WhiteBalance::Custom { temperature, tint }, Some((t, d))) if !unmoved => {
@@ -2414,10 +2416,10 @@ fn sync_ready_pick(st: &mut State, app: &App, pick: impl Fn(Section) -> bool) ->
     st.sheets.paste_asked = None;
     app.set_sync_paste(false);
     let shown = edit_shown(st, app, c);
-    let shot = if shown.white_balance == WhiteBalance::AsShot {
-        None
-    } else {
+    let shot = if matches!(shown.white_balance, WhiteBalance::Custom { .. }) {
         frame_shot(st, c, &shown.camera)
+    } else {
+        None
     };
     st.sheets.sync_source = Some((shown.clone(), shot));
     let masks = carry::masks_of(&shown);

@@ -633,7 +633,7 @@ fn draw_original(st: &mut State, app: &App, edit: &Edit, view: &View, width: u32
         renderer.set_detail(hand.planes.as_ref());
         st.develop.beside.up = Some(of.clone());
     }
-    let key = white_key(&under.white_balance);
+    let key = white_key(&under);
     // The Original's own profile, which it was developed through; the
     // edit may name another.
     let profile = &under.camera.profile;

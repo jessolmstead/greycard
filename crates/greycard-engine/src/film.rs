@@ -435,6 +435,38 @@ fn lit(pack: &Pack, id: &str) -> bool {
     })
 }
 
+/// The correlated color temperature and Duv of stock `id`'s taking
+/// light (`reference_illuminant`) in `pack`. None when `id` is unknown
+/// or its illuminant is unavailable.
+pub fn reference_temp_tint(pack: &Pack, id: &str) -> Option<greycard_core::TempTint> {
+    let profile = pack.profile(id)?;
+    let spectrum = pack.illuminant(profile.reference_illuminant).ok()?;
+    let [x, y] = greycard_film::spectra::xy(&spectrum);
+    greycard_core::color::xy_to_temp_tint(x, y)
+}
+
+/// The taking light of `film`'s active stock, respecting
+/// [`without_waiting`]. None when `film` does not act on this machine
+/// or its pack is unavailable.
+pub fn edit_reference_white(film: &greycard_edit::Film) -> Option<greycard_core::TempTint> {
+    if !film.acts() {
+        return None;
+    }
+    let pack = if waits() {
+        pack()?
+    } else {
+        if !pack_read() {
+            let _ = unresolved("the film pack is still being read");
+            return None;
+        }
+        pack_if_loaded()?
+    };
+    if !(lit(&pack, &film.negative) && (scans(&pack, &film.negative) || lit(&pack, &film.paper))) {
+        return None;
+    }
+    reference_temp_tint(&pack, &film.negative)
+}
+
 /// The films the pack offers, by name: the negatives and the slides
 /// whose light it carries. A slide is scanned, not printed ([`scans`]).
 pub fn films(pack: &Pack) -> Vec<Stock> {

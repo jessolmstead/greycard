@@ -547,6 +547,11 @@ pub fn picture_neutral(px: [f32; 3], shown: TempTint) -> Option<TempTint> {
     rawcolor::cct::chromaticity_to_temp_tint(Chromaticity::from_xyz(xyz)?)
 }
 
+/// Correlated color temperature and Duv for a CIE 1931 2° xy chromaticity.
+pub fn xy_to_temp_tint(x: f64, y: f64) -> Option<TempTint> {
+    rawcolor::cct::chromaticity_to_temp_tint(Chromaticity { x, y })
+}
+
 /// A three by three matrix of the kind the color conversions are
 /// made of: camera to working, working to sRGB, sRGB to LMS. Rows.
 pub type Matrix3 = [[f32; 3]; 3];
@@ -1370,5 +1375,17 @@ pub(crate) mod tests {
                 assert!((back[k] - c[k]).abs() < 1e-5, "{c:?} came back {back:?}");
             }
         }
+    }
+
+    #[test]
+    fn xy_to_temp_tint_matches_daylight_and_tungsten() {
+        // CIE D55 (~5500 K, Duv ~+0.003)
+        let d55 = xy_to_temp_tint(0.3324, 0.3474).unwrap();
+        assert!((d55.cct - 5503.0).abs() < 20.0, "d55: {d55:?}");
+        assert!((d55.duv - 0.0032).abs() < 0.001, "d55: {d55:?}");
+        // NIST Incandescent T (~2813 K, near the Planckian locus)
+        let t = xy_to_temp_tint(0.4507325976, 0.4080496034).unwrap();
+        assert!((t.cct - 2813.0).abs() < 20.0, "T: {t:?}");
+        assert!(t.duv.abs() < 0.002, "T: {t:?}");
     }
 }

@@ -1008,6 +1008,42 @@ fn capture_the_negative_in_the_film_tab() {
     shot(&app, "3-develop-tab");
 }
 
+/// The window names the light of a Film reference that the develop
+/// takes, and none where the develop takes As shot: a film switched on
+/// with a stock unnamed (a file's written by hand) prints nothing.
+#[test]
+fn the_window_names_the_film_reference_the_develop_takes() {
+    let pack = film::made_pack();
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    offer(&app, pack.clone());
+    let stock = film::default_negative(&pack).unwrap();
+    let paper = film::default_paper(&pack, &stock).unwrap();
+    let (stock, paper) = (stock.as_str(), paper.as_str());
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.white_balance = greycard_edit::WhiteBalance::FilmReference;
+    for (negative, paper, lit) in [
+        (stock, paper, true),
+        ("", "", false),
+        (stock, "", false),
+        ("", paper, false),
+        ("no_such_film", paper, false),
+    ] {
+        edit.film = Film {
+            enabled: true,
+            negative: negative.into(),
+            paper: paper.into(),
+            ..Film::default()
+        };
+        let develops = film::with_read(Some(Some(pack.clone())), || {
+            film::edit_reference_white(&edit.film)
+        });
+        assert_eq!(develops.is_some(), lit, "{negative:?} {paper:?}");
+        assert_eq!(reference_white(&edit), develops, "{negative:?} {paper:?}");
+    }
+}
+
 /// Film switched on for the first time on a large picture starts at the
 /// format its size picks: in the edit, in the menu, and in the history's
 /// step, one step that undo takes back. From there it is the edit's own:

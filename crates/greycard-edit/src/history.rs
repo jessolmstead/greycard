@@ -578,9 +578,10 @@ fn mixer(x: &crate::Mixer, y: &crate::Mixer) -> String {
 }
 
 fn white_balance(b: &Edit, a: &Edit) -> String {
-    use crate::WhiteBalance::{AsShot, Custom, Offset};
+    use crate::WhiteBalance::{AsShot, Custom, FilmReference, Offset};
     match (&b.white_balance, &a.white_balance) {
         (_, AsShot) => "White balance as shot".to_string(),
+        (_, FilmReference) => "White balance film reference".to_string(),
         // A picture's offset, in the words of a mask's.
         (
             Offset {
@@ -1274,6 +1275,12 @@ mod tests {
         };
         assert_eq!(describe(&e, &f, &[]), "Tint +0.004");
         assert_eq!(describe(&f, &base, &[]), "White balance as shot");
+        let mut film_ref = base.clone();
+        film_ref.white_balance = WhiteBalance::FilmReference;
+        assert_eq!(
+            describe(&base, &film_ref, &[]),
+            "White balance film reference"
+        );
         // A picture's offset: in mired, and a tint alone as the tint.
         let mut warm = base.clone();
         warm.white_balance = WhiteBalance::Offset {

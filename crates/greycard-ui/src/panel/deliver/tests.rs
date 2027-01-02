@@ -4269,31 +4269,6 @@ fn a_move_in_culling_is_opened_by_leaving_culling() {
     );
 }
 
-/// As shot switched on before the frame's file moved gives the
-/// custom white back when switched off after it.
-#[test]
-fn as_shot_off_after_a_move_gives_the_white_back() {
-    let app = crate::testing::window(2);
-    let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
-    app.invoke_select(0);
-    let open = state.borrow().develop.generation;
-    deliver(&app, opened_raw(open, "Zero", 2, (5000.0, 0.0)));
-    app.set_as_shot(false);
-    app.set_temperature(3000.0);
-    app.set_tint(0.01);
-    app.set_as_shot(true);
-    app.invoke_as_shot_toggled();
-    assert_eq!(app.get_temperature(), 5000.0);
-    {
-        let mut st = state.borrow_mut();
-        st.move_file(0, "/nowhere/moved/IMG_0000.CR3".into());
-        assert!(crate::panel::browser::reopen_moved(&mut st, &app, &worker));
-    }
-    app.set_as_shot(false);
-    app.invoke_as_shot_toggled();
-    assert_eq!((app.get_temperature(), app.get_tint()), (3000.0, 0.01));
-}
-
 /// A middle click's way back from 200% follows the frame's file: it
 /// is still this frame's after a move.
 #[test]

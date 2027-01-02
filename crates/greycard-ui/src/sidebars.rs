@@ -160,6 +160,9 @@ pub(crate) fn tool_dots(
         rest.effects = plain.effects;
         rest.lens_blur = plain.lens_blur;
         rest.film = plain.film.clone();
+        if crate::panel::color::white_stands_as(edit, &plain) {
+            rest.white_balance = plain.white_balance.clone();
+        }
         rest.negative = plain.negative.clone();
         !greycard_library::is_untouched(&rest, start, path, iso)
     };

@@ -243,7 +243,7 @@ with; this build renders it using its own current rendering.
 
 | Key | Contents |
 |---|---|
-| `white_balance` | `mode` is `as_shot` or `custom`. Custom has `temperature` in kelvin and `tint` in Duv. An `as_shot` object can also have `offset` with `mired` and `tint` for a picture's relative white balance. An unknown mode reads as `as_shot`. |
+| `white_balance` | `mode` is `as_shot`, `film_reference`, or `custom`. `film_reference` uses the active film stock's taking light on a raw while Film is on, and falls back to `as_shot` otherwise. Custom has `temperature` in kelvin and `tint` in Duv. An `as_shot` object can also have `offset` with `mired` and `tint` for a picture's relative white balance. An unknown mode reads as `as_shot`. |
 | `noise` | `enabled`, `profiled`, and `strength` select the profiled denoiser. The learned denoiser's settings belong to the frame and are not applied by a preset. |
 | `detail` | `enabled`, `texture`, `clarity`, `structure`, and `dehaze`; the controls run from `-1` to `1`. |
 | `sharpen` | `enabled`, `auto_radius`, `radius`, `iterations`, `auto_threshold`, and `threshold`. Radius is a standard deviation in pixels; threshold is a fraction. If `iterations` is omitted, the reader uses `20`. |
@@ -606,3 +606,4 @@ the mask, or the picture.
 | `white_balance{as_shot}` | `mode`, `offset`, `temperature`, `tint` |
 | `white_balance{as_shot}.offset` | `mired`, `tint` |
 | `white_balance{custom}` | `mode`, `offset`, `temperature`, `tint` |
+| `white_balance{film_reference}` | `mode`, `offset`, `temperature`, `tint` |

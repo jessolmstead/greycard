@@ -94,6 +94,10 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of film reference white balance (`WhiteBalance::FilmReference`):
+/// a named number, settled at landing.
+pub const FILM_REFERENCE_WHITE_LEVEL: u32 = 48;
+
 /// The level of a lens corrected by its camera's tables: a named number,
 /// settled at landing.
 pub const CAMERA_TABLES_LEVEL: u32 = 50;
@@ -390,10 +394,18 @@ pub const LEVELS: &[Level] = &[
         name: "geometry.desqueeze",
         holds: |e| e.geometry.desqueeze != 1.0,
     },
+    // 2026-12-29: film reference white balance (`WhiteBalance::FilmReference`).
+    // A build before it reads the unknown mode as As shot and would drop it on
+    // a write.
+    Level {
+        level: FILM_REFERENCE_WHITE_LEVEL,
+        name: "WhiteBalance::FilmReference",
+        holds: |e| e.white_balance == crate::WhiteBalance::FilmReference,
+    },
     // 2026-12-30: the film's grain with its color at an amount of its
     // own, the film on or off, and the two alike too: a build before it
     // would drop the split on a write, and lays the color at the
-    // brightness's amount. 48 is promised (`PROMISED`, in the tests).
+    // brightness's amount.
     Level {
         level: GRAIN_COLOR_LEVEL,
         name: "film.grain_color_amount",
@@ -538,7 +550,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[43, 44, 48];
+    const PROMISED: &[u32] = &[43, 44];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and
@@ -717,6 +729,30 @@ mod tests {
                 };
                 assert_eq!(write_floor([&edit]), want, "{format:?}");
             }
+        }
+    }
+
+    /// Film reference white balance holds its level, past the film
+    /// format's, the film on or off; the other whites hold none.
+    #[test]
+    fn a_film_reference_white_holds_its_level() {
+        use crate::WhiteBalance;
+        assert_eq!(FILM_REFERENCE_WHITE_LEVEL, 48);
+        for enabled in [true, false] {
+            let mut edit = Edit::default();
+            edit.film.enabled = enabled;
+            edit.film.negative = "kodak_portra_400".into();
+            edit.film.format = crate::FilmFormat::SixSeven;
+            assert_eq!(write_floor([&edit]), FILM_FORMAT_LEVEL);
+            edit.white_balance = WhiteBalance::FilmReference;
+            assert_eq!(write_floor([&edit]), FILM_REFERENCE_WHITE_LEVEL);
+            edit.film.format = crate::FilmFormat::Mm35;
+            assert_eq!(write_floor([&edit]), FILM_REFERENCE_WHITE_LEVEL);
+            edit.white_balance = WhiteBalance::Custom {
+                temperature: 5000.0,
+                tint: 0.0,
+            };
+            assert_eq!(write_floor([&edit]), 21);
         }
     }
 

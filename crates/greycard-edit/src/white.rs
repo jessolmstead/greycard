@@ -469,7 +469,7 @@ pub fn picture_light(wb: &crate::WhiteBalance, own: TempTint) -> Option<TempTint
         crate::WhiteBalance::Offset { mired, tint } => {
             LocalWhite::Relative { mired, tint }.temp_tint(own)
         }
-        crate::WhiteBalance::Custom { .. } => None,
+        crate::WhiteBalance::Custom { .. } | crate::WhiteBalance::FilmReference => None,
     }
 }
 
@@ -514,9 +514,12 @@ pub fn landing(
     picture: bool,
     as_shot: impl FnOnce() -> Option<TempTint>,
 ) -> Result<crate::WhiteBalance, &'static str> {
-    use crate::WhiteBalance::{AsShot, Custom, Offset};
+    use crate::WhiteBalance::{AsShot, Custom, FilmReference, Offset};
     match (wb, picture) {
         (Custom { .. }, true) => Err("a kelvin light is a raw's, and a picture has none"),
+        (FilmReference, true) => {
+            Err("film reference white balance is a raw's, and a picture has none")
+        }
         (Offset { mired, tint }, false) => {
             let shot = as_shot().ok_or("the raw's as-shot white could not be read")?;
             match (LocalWhite::Relative {
@@ -529,7 +532,9 @@ pub fn landing(
                 _ => Err("the offset names no light at the raw's as-shot white"),
             }
         }
-        (AsShot | Offset { .. }, true) | (AsShot | Custom { .. }, false) => Ok(wb.clone()),
+        (AsShot | Offset { .. }, true) | (AsShot | FilmReference | Custom { .. }, false) => {
+            Ok(wb.clone())
+        }
     }
 }
 
@@ -1392,5 +1397,15 @@ mod picture {
         assert!((tint - 0.003).abs() < 1e-12);
         assert!(landing(&offset, false, || None).is_err());
         assert_eq!(landing(&light, false, || None), Ok(light));
+        assert!(landing(&Edited::FilmReference, true, never).is_err());
+        assert_eq!(
+            landing(&Edited::FilmReference, false, || None),
+            Ok(Edited::FilmReference)
+        );
+        assert!(picture_light(&Edited::FilmReference, shot).is_none());
+        let wire = serde_json::to_string(&Edited::FilmReference).unwrap();
+        assert_eq!(wire, r#"{"mode":"film_reference"}"#);
+        let back: Edited = serde_json::from_str(&wire).unwrap();
+        assert_eq!(back, Edited::FilmReference);
     }
 }

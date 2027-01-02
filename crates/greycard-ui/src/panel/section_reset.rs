@@ -207,7 +207,7 @@ pub(crate) fn section_at_reset(
     let (g, o) = (&edit.geometry, &original.geometry);
     match name {
         "look" => edit.look_lut == original.look_lut,
-        "white-balance" => edit.white_balance == original.white_balance,
+        "white-balance" => crate::panel::color::white_stands_as(edit, original),
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
         "film" => crate::panel::film::stands_as(&edit.film, &original.film),

@@ -2366,6 +2366,25 @@ fn auto_on_named_raws_and_films() {
     }
 }
 
+#[test]
+fn reference_temp_tint_resolves_daylight_and_tungsten() {
+    let mut pack = greycard_film::testing::synthetic_pack_for_frames();
+    let d55_id = default_negative(&pack).unwrap();
+    let d55 = reference_temp_tint(&pack, &d55_id).expect("daylight stock");
+    assert!((d55.cct - 5503.0).abs() < 30.0, "d55: {d55:?}");
+    assert!((d55.duv - 0.0032).abs() < 0.002, "d55: {d55:?}");
+
+    let mut tungsten = pack.profile(&d55_id).unwrap().clone();
+    tungsten.id = "test_tungsten".into();
+    tungsten.reference_illuminant = greycard_film::Illuminant::Incandescent;
+    pack.profiles.insert("test_tungsten".into(), tungsten);
+    let t = reference_temp_tint(&pack, "test_tungsten").expect("tungsten stock");
+    assert!((t.cct - 2813.0).abs() < 30.0, "T: {t:?}");
+    assert!(t.duv.abs() < 0.002, "T: {t:?}");
+
+    assert!(reference_temp_tint(&pack, "no_such_stock").is_none());
+}
+
 /// The format a switch-on starts at, by the picture's long edge: 35 mm up
 /// to 10000 pixels, then the smallest that keeps 3.5 µm on a pixel, and
 /// the largest past them all.

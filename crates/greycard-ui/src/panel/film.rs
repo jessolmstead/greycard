@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use greycard_edit::{Film, FilmFormat, LensFilter};
+use greycard_edit::{Edit, Film, FilmFormat, LensFilter};
 use greycard_engine::film::{self, Pack};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -104,6 +104,31 @@ pub(crate) fn offer(app: &App, pack: Arc<Pack>) {
     PACK.with(|p| *p.borrow_mut() = Some(pack));
     app.set_film_available(true);
     show_stocks(app, &current(app));
+    if let Some(state) = STATE.with(|s| s.borrow().clone())
+        && let Ok(st) = state.try_borrow()
+        && st.develop.edit.white_balance == greycard_edit::WhiteBalance::FilmReference
+    {
+        crate::panel::edit::show_white(&st, &st.develop.edit, app);
+    }
+}
+
+/// The taking light of `edit`'s film stock, the white a Film reference
+/// develops a raw at, or `None` where the develop takes As shot: Film
+/// off or naming no stocks, the pack not loaded yet, the stock
+/// unavailable, or a Negative that converts, whose scan was not lit by
+/// the stock's light (`stages::white_stage`).
+pub(crate) fn reference_white(edit: &Edit) -> Option<greycard_core::TempTint> {
+    let film = &edit.film;
+    if !film.acts() || edit.negative.converts() {
+        return None;
+    }
+    let pack = pack_here()?;
+    let known = film::offers(&pack, &film.negative)
+        && (film::scans(&pack, &film.negative) || film::offers(&pack, &film.paper));
+    if !known {
+        return None;
+    }
+    film::reference_temp_tint(&pack, &film.negative)
 }
 
 /// A stock menu's lines: the stocks by group (`film::grouped`), each

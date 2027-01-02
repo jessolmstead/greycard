@@ -238,6 +238,11 @@ pub enum WhiteBalance {
     /// What the camera recorded; on a picture, its own white.
     #[default]
     AsShot,
+    /// The light the active film stock was made for
+    /// (`reference_illuminant`). A raw's alone, and active only while
+    /// Film is on and its stock is known; otherwise the develop
+    /// resolves As shot.
+    FilmReference,
     /// A correlated color temperature in kelvin and a tint as Duv,
     /// positive toward green. A raw's alone: a picture has no light to
     /// name.
@@ -267,6 +272,7 @@ pub(crate) struct WhiteWire {
 #[serde(rename_all = "snake_case")]
 pub(crate) enum WhiteMode {
     AsShot,
+    FilmReference,
     Custom,
     /// A mode a later build writes: As shot here.
     #[serde(other)]
@@ -292,6 +298,7 @@ impl TryFrom<WhiteWire> for WhiteBalance {
             // same edit and no step.
             (WhiteMode::AsShot, Some(o)) => Self::offset_of(o.mired, o.tint),
             (WhiteMode::AsShot | WhiteMode::Unknown, _) => Self::AsShot,
+            (WhiteMode::FilmReference, _) => Self::FilmReference,
             // As before the offset: a light without its numbers is no
             // light, and the sidecar says so rather than guessing one.
             (WhiteMode::Custom, _) => Self::Custom {
@@ -312,6 +319,7 @@ impl From<WhiteBalance> for WhiteWire {
         };
         match wb {
             WhiteBalance::AsShot => wire(WhiteMode::AsShot, None, None, None),
+            WhiteBalance::FilmReference => wire(WhiteMode::FilmReference, None, None, None),
             WhiteBalance::Custom { temperature, tint } => {
                 wire(WhiteMode::Custom, Some(temperature), Some(tint), None)
             }
@@ -327,10 +335,12 @@ impl From<WhiteBalance> for WhiteWire {
 
 impl WhiteBalance {
     /// What the develop of a raw resolves: an offset, which no raw's
-    /// edit holds, is As shot there, as an older build reads it.
+    /// edit holds, is As shot there, as an older build reads it; a film
+    /// reference is resolved against the film pack in the engine and
+    /// falls back to As shot otherwise.
     pub fn white_point(&self) -> WhitePoint {
         match *self {
-            Self::AsShot | Self::Offset { .. } => WhitePoint::AsShot,
+            Self::AsShot | Self::FilmReference | Self::Offset { .. } => WhitePoint::AsShot,
             Self::Custom { temperature, tint } => WhitePoint::TempTint(TempTint {
                 cct: temperature,
                 duv: tint,

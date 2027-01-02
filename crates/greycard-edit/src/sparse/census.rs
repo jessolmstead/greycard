@@ -186,6 +186,36 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
     ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
     ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
+    (
+        "enum WhiteBalance::FilmReference",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "variant",
+    ),
+    (
+        "enum WhiteMode::FilmReference",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "variant",
+    ),
+    (
+        "white_balance{film_reference}.mode",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "(unread)",
+    ),
+    (
+        "white_balance{film_reference}.offset",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "null",
+    ),
+    (
+        "white_balance{film_reference}.temperature",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "null",
+    ),
+    (
+        "white_balance{film_reference}.tint",
+        crate::levels::FILM_REFERENCE_WHITE_LEVEL,
+        "null",
+    ),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -481,6 +511,7 @@ fn landscape_group_enum() -> Enum<LandscapeGroup> {
 fn white_balance_enum() -> Enum<WhiteBalance> {
     variants!("WhiteBalance", WhiteBalance {
         WhiteBalance::AsShot => "AsShot",
+        WhiteBalance::FilmReference => "FilmReference",
         WhiteBalance::Custom { .. } => "Custom {..}",
         WhiteBalance::Offset { .. } => "Offset {..}",
     })
@@ -489,6 +520,7 @@ fn white_balance_enum() -> Enum<WhiteBalance> {
 fn white_mode_enum() -> Enum<WhiteMode> {
     variants!("WhiteMode", WhiteMode {
         WhiteMode::AsShot => "AsShot",
+        WhiteMode::FilmReference => "FilmReference",
         WhiteMode::Custom => "Custom",
         WhiteMode::Unknown => "Unknown",
     })
@@ -1426,6 +1458,9 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         tint: 0.0,
     };
     out.push(("an offset with no tint", e));
+    let mut e = crate::testing::exposed(0.4);
+    e.white_balance = WhiteBalance::FilmReference;
+    out.push(("film reference white balance", e));
     out
 }
 
@@ -2113,6 +2148,7 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
             "### White balance, detail, and noise",
             &[
                 ("AsShot", "`as_shot`"),
+                ("FilmReference", "`film_reference`"),
                 ("Custom", "`custom`"),
                 ("Offset", "`offset`"),
             ],
@@ -2121,6 +2157,7 @@ fn preset_variant_in_guide(ty: &str, name: &str) -> Option<(&'static str, &'stat
             "### White balance, detail, and noise",
             &[
                 ("AsShot", "`as_shot`"),
+                ("FilmReference", "`film_reference`"),
                 ("Custom", "`custom`"),
                 ("Unknown", "unknown mode"),
             ],
@@ -2361,6 +2398,9 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         // this test is about the lift, so it goes out with it.
         e.negative = Default::default();
         e.lens.ca_mode = None;
+        if e.white_balance == WhiteBalance::FilmReference {
+            e.white_balance = WhiteBalance::AsShot;
+        }
         e.lens.camera_tables = false;
         for a in &mut e.adjustments {
             a.quick_brush = None;

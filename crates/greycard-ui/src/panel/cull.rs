@@ -645,9 +645,8 @@ pub(crate) fn leave_cull(st: &mut State, app: &App, worker: &Worker, with: Optio
             tiles,
         });
     }
-    // The panel shows the line's state, which may have moved in Cull:
-    // As shot's switch has nothing to give back.
-    crate::panel::color::forget_before_as_shot(st);
+    st.develop.wb_from_auto = None;
+    st.develop.clear_dormant_film_ref = false;
     set_loupe_cull(st, false);
     // A pick whose sidecar was on its way is left with the mode: the
     // frame stays current, and the open that would have followed
