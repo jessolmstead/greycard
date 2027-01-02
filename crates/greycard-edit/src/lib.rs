@@ -13,6 +13,7 @@
 //! [`migrate`]; a sidecar from a newer version than this build knows is
 //! refused rather than half read.
 
+pub mod adaptive;
 pub mod auto;
 pub mod baseline;
 pub mod brush;
@@ -66,6 +67,7 @@ mod start;
 #[cfg(test)]
 mod testing;
 
+pub use adaptive::Adaptive;
 pub use bw::BlackWhite;
 pub use camera::Camera;
 pub use color::Color;

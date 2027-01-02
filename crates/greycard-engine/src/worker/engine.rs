@@ -617,6 +617,12 @@ pub(super) fn run(
                     q.landscape = false;
                     break Job::Landscape;
                 }
+                if let Some(job) = q.adaptive.take() {
+                    break job;
+                }
+                if let Some(job) = q.adaptive_batch.pop_front() {
+                    break job;
+                }
                 if let Some(job) = q.mask_picture.take() {
                     break job;
                 }
@@ -3435,6 +3441,172 @@ pub(super) fn run(
                         lock,
                     );
                 }
+            }
+            Job::Adaptive {
+                file,
+                edit,
+                generation,
+                force_update,
+                require_models,
+            } => {
+                if !force_update
+                    && !require_models
+                    && let Some((map, upstream_hash, semantic_masks)) =
+                        crate::ai::cached_adaptive(&file, &edit)
+                {
+                    deliver(Outcome::Adaptive {
+                        generation,
+                        file,
+                        version: edit.adaptive.resolved_version().to_string(),
+                        upstream_hash,
+                        semantic_masks,
+                        map,
+                    });
+                } else if opened_path.as_deref() == Some(file.as_path())
+                    && let Some(b) = base.as_ref()
+                    && b.image.width > 0
+                    && b.image.height > 0
+                {
+                    let started = Instant::now();
+                    let analyzed_edit = b.developed_as.as_ref().map(|(e, _)| e).unwrap_or(&b.edit);
+                    match ai.generate_adaptive(
+                        &file,
+                        &b.image,
+                        b.meta.source,
+                        &edit,
+                        analyzed_edit,
+                        b.turn,
+                        require_models,
+                    ) {
+                        Ok(stored) => {
+                            tracing::info!(
+                                "Adaptive Color built for {} in {:.2} s (semantic_masks={})",
+                                file.display(),
+                                started.elapsed().as_secs_f64(),
+                                stored.semantic_masks,
+                            );
+                            deliver(Outcome::Adaptive {
+                                generation,
+                                file,
+                                version: stored.version,
+                                upstream_hash: stored.upstream_hash,
+                                semantic_masks: stored.semantic_masks,
+                                map: Arc::new(stored.map),
+                            });
+                        }
+                        Err(crate::ai::AdaptiveError::NeedsModel(model)) => {
+                            deliver(Outcome::AdaptiveNeedsModel {
+                                generation,
+                                file,
+                                model,
+                            });
+                        }
+                        Err(crate::ai::AdaptiveError::Failed(why)) => {
+                            tracing::warn!("adaptive profile {}: {why}", file.display());
+                            deliver(Outcome::AdaptiveFailed {
+                                generation,
+                                file,
+                                why,
+                            });
+                        }
+                    }
+                } else {
+                    deliver(Outcome::AdaptiveFailed {
+                        generation,
+                        file,
+                        why: "nothing developed yet".into(),
+                    });
+                }
+            }
+            Job::AdaptiveBatch { frames } => {
+                let total = frames.len();
+                let mut done = 0usize;
+                let mut failed = 0usize;
+                for (path, edit, turn) in frames {
+                    if !edit.adaptive.is_active() {
+                        continue;
+                    }
+                    if crate::ai::has_cached_adaptive(&path, &edit).is_some() {
+                        done += 1;
+                        continue;
+                    }
+                    let developed = (|| -> Result<(Arc<WorkingImage>, greycard_render::finish::Source), String> {
+                        use crate::stages::{Purpose, stages};
+                        use crate::walk::{Buf, ExportHold, Kept, plan, walk};
+                        let (input, _) = timed_open(&path).map_err(|e| format!("{e:#}"))?;
+                        if !matches!(input, Input::Raw(_)) {
+                            return Err("not a raw".into());
+                        }
+                        // Keep only the upstream develop settings that
+                        // feed adaptive analysis (WB, Camera DCP + look
+                        // table, demosaic, hot pixels, lift, own_render)
+                        // so DCP look tables and gain tables match the
+                        // real pipeline without running expensive
+                        // downstream stages (learned denoise, retouch,
+                        // masks, film).
+                        let upstream = Edit {
+                            white_balance: edit.white_balance.clone(),
+                            camera: edit.camera.clone(),
+                            demosaic: edit.demosaic,
+                            hot_pixels: edit.hot_pixels,
+                            lift: edit.lift,
+                            own_render: edit.own_render,
+                            own_tone_curve: edit.own_tone_curve,
+                            ..Edit::default()
+                        };
+                        let walked_input = input.walked();
+                        let facts = walked_input.facts(turn);
+                        let purpose = Purpose::Export(Box::default());
+                        let steps = stages(&upstream, &purpose, &facts, None);
+                        let plan = plan(&steps, &purpose, false);
+                        let hold = ExportHold {
+                            stop: greycard_core::stop::Stop::new(),
+                        };
+                        let mut kept = Kept::new();
+                        let mut batch_ai = Ai::new();
+                        let mut models = WorkerModels::new(&mut batch_ai, None, &deliver, 0);
+                        let walked = walk(
+                            &steps,
+                            &plan,
+                            &walked_input,
+                            &mut kept,
+                            &mut models,
+                            &mut None,
+                            &hold,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let Buf::Working(image) = walked.buf else {
+                            return Err("unexpected buffer from adaptive batch walk".into());
+                        };
+                        Ok((image, walked.meta.source))
+                    })();
+                    match developed {
+                        Ok((scene, source)) => {
+                            match ai
+                                .generate_adaptive(&path, &scene, source, &edit, &edit, turn, false)
+                            {
+                                Ok(_) => done += 1,
+                                Err(crate::ai::AdaptiveError::NeedsModel(_)) => {
+                                    unreachable!("require_models is false in AdaptiveBatch");
+                                }
+                                Err(crate::ai::AdaptiveError::Failed(why)) => {
+                                    tracing::warn!("adaptive batch {}: {why}", path.display());
+                                    failed += 1;
+                                }
+                            }
+                        }
+                        Err(why) => {
+                            tracing::warn!("adaptive batch decode {}: {why}", path.display());
+                            failed += 1;
+                        }
+                    }
+                }
+                deliver(Outcome::AdaptiveBatchDone {
+                    done,
+                    total,
+                    missing_model: None,
+                    failed,
+                });
             }
             Job::MaskPicture { edit, generation } => {
                 // An ask behind a newer develop is that develop's to

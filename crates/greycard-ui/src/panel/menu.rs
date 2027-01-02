@@ -256,6 +256,20 @@ fn show_facts(st: &mut State, app: &App, file: usize) {
             .as_ref()
             .map_or(0, |clip| clip.targets(st, &frames).len()) as i32,
     );
+    let adaptive_pending = frames
+        .iter()
+        .filter(|&&cell| {
+            st.path_at(cell).is_some_and(|p| {
+                !greycard_core::picture::is_picture_path(p)
+                    && st.line(cell).is_some_and(|line| {
+                        let e = line.current();
+                        e.adaptive.is_active()
+                            && greycard_engine::ai::has_cached_adaptive(p, e).is_none()
+                    })
+            })
+        })
+        .count();
+    app.set_menu_adaptive_pending_count(adaptive_pending as i32);
     app.set_menu_rating(shared(metas.iter().map(|m| i32::from(m.rating))));
     app.set_menu_flag(shared(metas.iter().map(|m| m.flag.code())));
     app.set_menu_label(shared(metas.iter().map(|m| m.label.code())));
@@ -314,6 +328,16 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if let Some(app) = app_weak.upgrade() {
                 selection_facts(&state, &app);
             }
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_menu_build_adaptive(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            crate::panel::assets::build_adaptive_for_selection(&mut st, &worker, &app);
         });
     }
     {

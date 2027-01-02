@@ -8,6 +8,7 @@ use crate::detail::DetailMeta;
 use crate::profile_tone::ProfileTone;
 use std::sync::Arc;
 
+use greycard_core::adaptive_map::AdaptiveMap;
 use greycard_core::color::Matrix3;
 use greycard_core::image::WorkingImage;
 use greycard_core::lut;
@@ -88,6 +89,20 @@ pub struct Baked {
     /// ([`greycard_edit::Grain::acting`]). The grain itself comes in by
     /// the pixel ([`finish_pixel_with`]).
     pub grain: f32,
+    /// Global only: scene-referred Adaptive Color map (PGTM + semantic
+    /// 3D RGBTs) applied before exposure/Light/Color/Masks.
+    pub adaptive: Option<AdaptiveBaked>,
+}
+
+/// An adaptive profile's PGTM + semantic RGBTs baked for the finish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdaptiveBaked {
+    pub map: Arc<AdaptiveMap>,
+    /// Strength (`0.0..=2.0`).
+    pub amount: f32,
+    /// Source width over source height, converting width-normalized
+    /// `(u, v)` coordinates to `[0, 1] × [0, 1]`.
+    pub aspect: f32,
 }
 
 /// What the finish is handed. A raw's develop is a scene, which the
@@ -576,6 +591,7 @@ impl Baked {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: look.grain.acting(),
+            adaptive: None,
         }
     }
 
@@ -593,8 +609,27 @@ impl Baked {
             output_sharpen: edit.output_sharpen,
             vignette_shown: edit.vignette.on_display(),
             grain: picture_grain(edit, source).acting(),
+            adaptive: None,
             ..Self::of(&edit.look())
         }
+    }
+
+    /// Attach an adaptive profile map (PGTM + semantic 3D RGBTs) for a scene edit.
+    pub fn with_adaptive(self, map: Option<Arc<AdaptiveMap>>, edit: &Edit, aspect: f32) -> Self {
+        let adaptive = if self.source.is_scene() && edit.adaptive.is_active() {
+            map.map(|map| AdaptiveBaked {
+                map,
+                amount: edit.adaptive.effective_amount(),
+                aspect: if aspect.is_finite() && aspect > 0.0 {
+                    aspect
+                } else {
+                    1.0
+                },
+            })
+        } else {
+            None
+        };
+        Self { adaptive, ..self }
     }
 
     /// This look with the profile's tone curve in the display curve's
@@ -658,6 +693,8 @@ impl PartialEq for DepthRef {
 pub struct Learned {
     pub rasters: std::collections::HashMap<(u64, usize), Arc<Raster>>,
     pub depth: Option<Arc<Raster16>>,
+    /// The frame's adaptive profile map (PGTM + semantic 3D RGBTs), if generated.
+    pub adaptive: Option<Arc<AdaptiveMap>>,
 }
 
 impl Learned {
@@ -684,6 +721,7 @@ impl From<std::collections::HashMap<(u64, usize), Arc<Raster>>> for Learned {
         Self {
             rasters,
             depth: None,
+            adaptive: None,
         }
     }
 }
@@ -1610,7 +1648,7 @@ pub fn finish_pixel_display(
     let placed = Placed::of(global, guide.map(|(_, range)| range));
     let guide = guide.map(|(g, _)| g);
     finish_pixel_placed(
-        px, global, &placed, locals, stops, reference, guide, detail, look,
+        px, global, &placed, locals, stops, reference, guide, detail, look, None,
     )
 }
 
@@ -1628,6 +1666,7 @@ fn finish_pixel_placed(
     guide: Option<f32>,
     detail: Option<([f32; 5], &DetailMeta)>,
     look: Option<&lut::Look>,
+    pos: Option<(f32, f32)>,
 ) -> [f32; 3] {
     // What stands for light goes on before the tonemapper: here for the
     // display curves below, and before the film for a film, which is a
@@ -1651,10 +1690,21 @@ fn finish_pixel_placed(
     // everything else: the look after it reads the picture at the
     // white the masks ask for. The masks' weights were read before it
     // (`finish_with`), so a range mask never moves under its own white.
-    let (px, reference) = match white_at(locals).filter(|_| !spent) {
+    let (mut px, reference) = match white_at(locals).filter(|_| !spent) {
         Some(m) => rebalanced(px, reference, &m),
         None => (px, reference),
     };
+    // Scene-referred adaptive profile map (PGTM + semantic 3D RGBTs),
+    // applied right before user Light / Color / Masks so every develop
+    // control edits cleanly on top of the adapted base.
+    if !spent
+        && let (Some(adaptive), Some((u, v))) = (&global.adaptive, pos)
+        && adaptive.amount > 0.0
+    {
+        px = adaptive
+            .map
+            .apply(u, v * adaptive.aspect, px, adaptive.amount);
+    }
     // The vignette in the exposure, or on the picture as shown below.
     let scene_stops = if global.vignette_shown { 0.0 } else { stops };
     let mut exposure = placed.exposure + scene_stops;
@@ -3530,8 +3580,11 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
             mean: r[i],
             wide: wide.as_ref().map(|w| w[i]),
         });
-        if !locals.is_empty() || guide.is_some() {
-            let (u, v) = position(x, y);
+        let pos = (!locals.is_empty() || guide.is_some() || global.adaptive.is_some())
+            .then(|| position(x, y));
+        if let Some((u, v)) = pos
+            && (!locals.is_empty() || guide.is_some())
+        {
             let s = reads.then(|| {
                 let px = source.map_or(*px, |s| s.pixel(x, y));
                 let mean_ab = match &mean {
@@ -3562,7 +3615,7 @@ fn finish_in_bands<'l, T: Copy + Default + Send, const N: usize>(
         };
         let bands = detail.map(|(d, meta)| (d.at(x, y), meta));
         (
-            finish_pixel_placed(*px, global, &placed, on, stops, ab, g, bands, look),
+            finish_pixel_placed(*px, global, &placed, on, stops, ab, g, bands, look, pos),
             grain,
             share,
         )
@@ -4450,6 +4503,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         };
         finish_pixel(px, &global, &[], m)
     }
@@ -4480,6 +4534,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         }
     }
 
@@ -5657,6 +5712,7 @@ mod tests {
                 output_sharpen: OutputSharpen::default(),
                 vignette_shown: false,
                 grain: 0.0,
+                adaptive: None,
             };
             let mut last = -1.0;
             for i in 0..=1400 {
@@ -6602,6 +6658,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         };
         let px = image.pixel(x, y);
         let own = guide_luminance(px);
@@ -8004,6 +8061,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         };
         let m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let out = finish_pixel(px, &global, &[], &m);
@@ -8052,6 +8110,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         };
         let bare = Baked {
             tint: idle,
@@ -8142,6 +8201,7 @@ mod tests {
             output_sharpen: OutputSharpen::default(),
             vignette_shown: false,
             grain: 0.0,
+            adaptive: None,
         };
         let local = Baked {
             tint,

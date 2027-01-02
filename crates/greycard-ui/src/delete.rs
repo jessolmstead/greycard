@@ -211,6 +211,7 @@ pub fn sidecars_of(frame: &Path, folders: &mut Folders) -> Vec<PathBuf> {
             std::iter::once(gcd).chain(asides)
         })
         .chain(greycard_edit_io::xmp::paths_of(frame))
+        .chain(greycard_edit::adaptive::aside_path(frame))
         .filter(|p| std::fs::symlink_metadata(p).is_ok())
         .collect();
     out.dedup();

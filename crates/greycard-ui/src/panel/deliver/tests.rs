@@ -3700,7 +3700,12 @@ fn no_hidden_count_is_said_with_no_frame_open() {
     {
         let st = state.borrow();
         assert!(st.develop.camera.1.is_empty());
-        crate::panel::assets::show_profiles(&st, &st.develop.edit.camera, &app);
+        crate::panel::assets::show_profiles(
+            &st,
+            &st.develop.edit.camera,
+            st.develop.edit.adaptive.enabled,
+            &app,
+        );
     }
     assert_eq!(PROFILE_FILTERS.get().1, logged);
 }

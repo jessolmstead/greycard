@@ -184,7 +184,17 @@ pub(super) fn keep_open(
     // not downloaded or failed, a look not in the directory) is not the
     // edit's, and would be kept under the edit's key for good: none is
     // kept, and the frame shows the camera's until one can be.
-    let (rasters, mut left_out) = learned_masks(&keep.edit, Some(&*base), ai);
+    let (mut rasters, mut left_out) = learned_masks(&keep.edit, Some(&*base), ai);
+    if keep.edit.adaptive.is_active() && base.meta.source.is_scene() {
+        match crate::ai::cached_adaptive_at(&path, &keep.edit, keep.turn) {
+            Some((map, _, _)) => rasters.adaptive = Some(map),
+            None if leaving => {
+                left(edited);
+                return None;
+            }
+            None => return Some(keep),
+        }
+    }
     left_out.extend(
         cpu.as_ref()
             .map(|(_, l)| l)

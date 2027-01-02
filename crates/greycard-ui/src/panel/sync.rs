@@ -240,7 +240,7 @@ fn choice_leaving(choice: &Choice, file: Option<&std::path::Path>) -> Choice {
     let mut out = choice.clone();
     if curveless(file) {
         out.sections
-            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film));
+            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film | Section::Adaptive));
     }
     out
 }

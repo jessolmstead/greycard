@@ -638,6 +638,10 @@ fn take_current_settled_with(st: &mut State, app: &App, worker: &Worker, save: b
     show_history(st, app);
     crate::panel::original::off(st, app, develop);
     if !develop || !crate::panel::edit::develops_here(st) {
+        if crate::panel::edit::develops_here(st) {
+            let kind = st.develop.drawn_kind;
+            crate::panel::assets::maybe_build_adaptive(st, worker, app, kind);
+        }
         app.window().request_redraw();
     } else {
         st.develop.generation += 1;
@@ -698,6 +702,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         hot_pixels,
         highlight_fill,
         camera,
+        adaptive: _,
         adjustments: _,
         retouch,
         lift,

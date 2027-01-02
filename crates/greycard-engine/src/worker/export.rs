@@ -392,6 +392,7 @@ pub(super) fn walk_for_export(
     let (image, mut finish, mut left_out) =
         walk_whole(input, edit, turn, models, lenses, Some(settings), kept, gpu)?;
     fill_edges(&image, edit, &mut finish, models, &mut left_out)?;
+    ensure_adaptive(&image, edit, turn, &mut finish, models, &mut left_out);
     Ok((image, finish, left_out))
 }
 
@@ -617,6 +618,43 @@ pub(super) fn points_drawn(
     let half = |v| half::f16::from_f32(greycard_core::image::admit(v)).to_f32();
     let read = BeforeFilm::of(image, kind, PrintedOn::default());
     read.grid().0.iter().map(|px| px.map(half)).collect()
+}
+
+/// Attach the frame's adaptive profile map to `finish` when
+/// active: reads the `.greycard/` aside first (0 ms) and falls back to
+/// generating it on the fly if missing (lazy sync/preset).
+fn ensure_adaptive(
+    image: &WorkingImage,
+    edit: &Edit,
+    turn: u8,
+    finish: &mut crate::finish::FinishInput,
+    models: &mut WorkerModels<'_>,
+    left_out: &mut Vec<String>,
+) {
+    if !edit.adaptive.is_active() || !finish.kind.is_scene() {
+        return;
+    }
+    let Some(file) = models.ai.open_file().map(std::path::Path::to_path_buf) else {
+        return;
+    };
+    if let Some((map, _, _)) = crate::ai::cached_adaptive_at(&file, edit, turn) {
+        finish.rasters.adaptive = Some(map);
+        return;
+    }
+    match models
+        .ai
+        .generate_adaptive(&file, image, finish.kind, edit, edit, turn, false)
+    {
+        Ok(stored) => {
+            finish.rasters.adaptive = Some(Arc::new(stored.map.turned(turn % 4)));
+        }
+        Err(crate::ai::AdaptiveError::NeedsModel(m)) => {
+            left_out.push(format!("the adaptive profile: needs the {} model", m.name));
+        }
+        Err(crate::ai::AdaptiveError::Failed(why)) => {
+            left_out.push(format!("the adaptive profile: {why}"));
+        }
+    }
 }
 
 /// What `edit`'s crop leaves empty past the edge of the developed

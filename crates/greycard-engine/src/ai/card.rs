@@ -1450,6 +1450,13 @@ impl Ai {
         {
             self.depth_session = None;
         }
+        if self
+            .adaptive_lut
+            .as_ref()
+            .is_some_and(|s| on_card(s.provider()))
+        {
+            self.adaptive_lut = None;
+        }
     }
 
     /// Whether a learned mask short of the card may run on the CPU
@@ -2597,6 +2604,7 @@ impl Ai {
             subject,
             sam,
             sky,
+            adaptive_lut,
             scene: _,
             sky_cut: _,
             last_sky: _,
@@ -2717,6 +2725,7 @@ impl Ai {
         *denoiser = None;
         *sam3 = None;
         *depth_session = None;
+        *adaptive_lut = None;
         // With every session gone, nothing of the remove's is held.
         *removes_ran = false;
         #[cfg(any(test, feature = "testing"))]
@@ -2773,6 +2782,7 @@ impl Ai {
             subject,
             sam,
             sky,
+            adaptive_lut,
             scene: _,
             sky_cut: _,
             last_sky: _,
@@ -2891,7 +2901,8 @@ impl Ai {
             || remove.is_some()
             || denoiser.is_some()
             || sam3.is_some()
-            || depth_session.is_some();
+            || depth_session.is_some()
+            || adaptive_lut.is_some();
         // A test's sessions are what it says they hold back.
         #[cfg(any(test, feature = "testing"))]
         let held = held || *freed_by_test > 0 || *core_ml_by_test;

@@ -1667,6 +1667,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // after the masks.
                     let focus_shown =
                         crate::panel::lens_blur::focus_shown(st, &app, &edit, &mut locals);
+                    let adaptive_turn = crate::panel::edit::current_turn(st) % 4;
                     let Some(renderer) = st.develop.renderer.as_mut() else {
                         return;
                     };
@@ -1678,6 +1679,21 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         renderer,
                     );
                     renderer.set_look(look.as_ref());
+                    let adaptive_grid = if edit.adaptive.is_active() && kind.is_scene() {
+                        let open_file = st
+                            .current
+                            .and_then(|c| st.cells.get(c))
+                            .and_then(|cell| st.files.get(cell.file));
+                        let expected_ver = edit.adaptive.resolved_version();
+                        st.develop
+                            .adaptive_grid
+                            .as_mut()
+                            .filter(|c| open_file == Some(&c.file) && c.version == expected_ver)
+                            .map(|c| c.oriented_at(adaptive_turn))
+                    } else {
+                        None
+                    };
+                    renderer.set_adaptive(adaptive_grid);
                     // A shape's row under the pointer: that shape alone.
                     let lit_shape =
                         crate::panel::mask::lit_shape(&app, st.develop.target, &mut locals);
@@ -3328,6 +3344,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         grain,
         film_grain,
         output_sharpen,
+        adaptive_amount,
         ..
     } = View::with_look(edit);
     let (sw, sh) = d.source;
@@ -3373,6 +3390,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         display_curve,
         profile_tone: d.tone,
         source_turn: d.lag,
+        adaptive_amount,
     }
 }
 

@@ -483,6 +483,7 @@ pub(crate) fn schedule_save(st: &mut State, app_weak: slint::Weak<App>) {
         }
         let panel = read_edit(&app, &st.develop.edit, st.develop.target);
         crate::panel::reset::show_panel_resettable(st, &app, &panel);
+        crate::panel::assets::show_adaptive_ui(st, &panel, &app);
         crate::panel::color::keep_wheel(st, &app);
         crate::panel::curve::keep_dropper(st, &app, &panel);
         // Timed for the log, only while it takes debug: the clock is not
@@ -1772,10 +1773,25 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.display_curve = greycard_edit::DisplayCurve::from_name(app.get_display_curve().as_str())
         .unwrap_or_default();
     let was_embedded = edit.camera.profile.is_embedded();
-    edit.camera
-        .choose(greycard_edit::camera::ProfileChoice::from_name(
-            app.get_camera_profile().as_str(),
-        ));
+    let picked_profile = app.get_camera_profile();
+    let adaptive_selected = picked_profile.as_str() == crate::panel::assets::ADAPTIVE_PROFILE_KEY;
+    if adaptive_selected {
+        edit.camera
+            .choose(greycard_edit::camera::ProfileChoice::Embedded);
+        edit.adaptive.set_enabled(true);
+        // Adaptive color replaces the file's own render / embedded tone curve
+        // (its switch is hidden while Adaptive color is selected).
+        if edit.wants_own_render() {
+            edit.own_render = Some(false);
+        }
+        edit.own_tone_curve = false;
+    } else {
+        edit.camera
+            .choose(greycard_edit::camera::ProfileChoice::from_name(
+                picked_profile.as_str(),
+            ));
+        edit.adaptive.set_enabled(false);
+    }
     // Off on the file's own profile, as the edit keeps it, and on a
     // profile with no curve, where the switch is not shown.
     edit.camera.tone_curve = app.get_camera_tone_curve()
@@ -1786,7 +1802,11 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     // `edit.own_render` (written only where it moved, so an edit that
     // never had the render keeps none). On a DNG with a curve alone,
     // the switch controls `edit.own_tone_curve`.
-    if was_embedded && edit.camera.profile.is_embedded() && app.get_camera_profile_has_curve() {
+    if !adaptive_selected
+        && was_embedded
+        && edit.camera.profile.is_embedded()
+        && app.get_camera_profile_has_curve()
+    {
         let on = app.get_camera_tone_curve();
         if app.get_camera_profile_own_render() || base.own_render.is_some() {
             if on != edit.wants_own_render() {
@@ -1799,6 +1819,10 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.look_lut.enabled = app.get_look_enabled();
     edit.look_lut.lut = greycard_edit::look::LutChoice::from_name(app.get_look_name().as_str());
     edit.look_lut.strength = app.get_look_strength().clamp(0.0, 1.0);
+    edit.adaptive.amount = app.get_adaptive_amount().clamp(
+        greycard_edit::adaptive::MIN_AMOUNT,
+        greycard_edit::adaptive::MAX_AMOUNT,
+    );
     edit.retouch.enabled = app.get_retouch_enabled();
     edit
 }
@@ -2156,8 +2180,9 @@ pub(crate) fn show_edit(st: &State, edit: &Edit, app: &App, target: Option<usize
     app.set_display_curve(edit.display_curve.name().into());
     // The list and its warning follow the choice, so an undo or a
     // preset that brings another camera's profile says so at once.
-    show_profiles(st, &edit.camera, app);
+    show_profiles(st, &edit.camera, edit.adaptive.enabled, app);
     app.set_camera_tone_curve(crate::panel::assets::tone_switch(edit));
+    crate::panel::assets::show_adaptive_ui(st, edit, app);
     // The list, its note and the strength follow the choice, so an
     // undo or a preset that brings a look says so at once.
     show_looks(st, &edit.look_lut, app);

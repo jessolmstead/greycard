@@ -526,6 +526,7 @@ fn when_quiet(state: Rc<Shared>, then: impl FnOnce() + 'static, tries: u32) {
         st.develop.asked.is_empty()
             && st.develop.part_pending.is_none()
             && st.develop.landscape_pending.is_none()
+            && st.develop.adaptive_busy.is_none()
             && !st.lightroom.busy()
             && !st.rawtherapee.busy()
     });

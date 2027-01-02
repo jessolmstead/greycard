@@ -62,6 +62,7 @@ fn takes(s: Section) -> Takes {
         | Section::Tint
         | Section::Look
         | Section::Camera
+        | Section::Adaptive
         | Section::Detail
         | Section::Grain
         | Section::Bloom

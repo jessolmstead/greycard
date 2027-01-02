@@ -66,6 +66,9 @@ pub enum Section {
     Demosaic,
     /// The camera profile the develop starts from.
     Camera,
+    /// Adaptive Color, carried by intent so each frame generates its
+    /// own adaptive map.
+    Adaptive,
     /// The crop: its rectangle, the aspect it keeps and which way up,
     /// and the straighten angle it was drawn level by. Not the quarter
     /// turns, the mirror, or the keystone, which say how one frame
@@ -103,6 +106,7 @@ impl Section {
         Section::LensBlur,
         Section::Demosaic,
         Section::Camera,
+        Section::Adaptive,
         Section::Crop,
         Section::Adjustments,
     ];
@@ -135,6 +139,7 @@ impl Section {
             Section::LensBlur => "lens-blur",
             Section::Demosaic => "demosaic",
             Section::Camera => "camera",
+            Section::Adaptive => "adaptive",
             Section::Crop => "crop",
             Section::Adjustments => "adjustments",
         }
@@ -168,6 +173,7 @@ impl Section {
             Section::LensBlur => "Lens blur",
             Section::Demosaic => "Demosaic",
             Section::Camera => "Camera profile",
+            Section::Adaptive => "Adaptive profile",
             Section::Crop => "Crop",
             Section::Adjustments => "Masks",
         }
@@ -280,6 +286,8 @@ impl Section {
             }
             // A DCP lands with its look table (`Camera::take`).
             Section::Camera => onto.camera.take(&from.camera),
+            // Carries intent only (`Adaptive::carried`), resetting per-frame revision.
+            Section::Adaptive => onto.adaptive = from.adaptive.carried(),
             // As it stands: a sync or a paste fits it to each frame
             // first (`Preset::crop_onto`).
             Section::Crop => {
@@ -366,6 +374,7 @@ impl Section {
             }
             // As `copy` would lay it (`Camera::take`).
             Section::Camera => b.camera.has(&a.camera),
+            Section::Adaptive => a.adaptive.same_intent(&b.adaptive),
             Section::Crop => a.geometry.same_crop(&b.geometry),
             Section::Adjustments => a.adjustments == b.adjustments,
         }
@@ -2579,6 +2588,7 @@ mod tests {
             for not in [
                 Section::Look,
                 Section::Camera,
+                Section::Adaptive,
                 Section::Lens,
                 Section::WhiteBalance,
                 Section::Demosaic,
@@ -3449,6 +3459,7 @@ mod tests {
                 Section::LensBlur,
                 Section::Demosaic,
                 Section::Camera,
+                Section::Adaptive,
                 Section::Crop,
                 Section::Adjustments,
             ]
@@ -3948,7 +3959,7 @@ mod tests {
             );
         }
         let on: Vec<_> = Section::ALL.iter().filter(|s| s.by_default()).collect();
-        assert_eq!(on.len(), 20);
+        assert_eq!(on.len(), 21);
         // A film preset is a look and a strength, so the look comes
         // across by default as the rest of the look does.
         assert!(on.contains(&&Section::Look));

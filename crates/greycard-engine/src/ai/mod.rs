@@ -37,6 +37,7 @@ use greycard_edit::key::{LANDSCAPE_PIPELINE, PART_PIPELINE, PERSON_EDGE, SKY_PIP
 use greycard_edit::mask::Shape;
 use greycard_edit::retouch::{Patch, Retouch};
 
+mod adaptive;
 mod card;
 mod depth;
 mod edges;
@@ -53,6 +54,7 @@ mod rasters;
 pub(crate) mod test_support;
 mod unified;
 
+pub use adaptive::*;
 pub use card::*;
 pub use depth::*;
 pub use edges::*;
@@ -96,6 +98,7 @@ pub struct Ai {
     subject: Option<Subject>,
     sam: Option<Sam>,
     sky: Option<Sky>,
+    adaptive_lut: Option<greycard_ai::adaptive::AdaptiveLut>,
     /// The sky's prior and the landscape's groups of base develop
     /// `stamp`, from one model run and one labeling, kept like the
     /// embedding: a pick on a Sky shape decodes again without running
@@ -726,6 +729,7 @@ impl Ai {
             window_card: None,
             window_loan: None,
             denoiser_tiling: None,
+            adaptive_lut: None,
         }
     }
 

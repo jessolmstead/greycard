@@ -194,6 +194,8 @@ struct Params {
     edge_size: [f32; 4],
     edge_reach: [f32; 4],
     edge_within: [f32; 4],
+    adaptive: [f32; 4],
+    adaptive_dims: [f32; 4],
 }
 
 impl Params {
@@ -223,6 +225,10 @@ impl Params {
             .with(Features::BW, self.bw[0] > 0.5)
             .with(Features::SHADE, masks || self.shaded > 0.5)
             .with(Features::LOOK, self.look[0] > 0.0)
+            .with(
+                Features::ADAPTIVE,
+                self.adaptive_dims[3] > 0.5 && self.adaptive[0] > 0.0,
+            )
             .with(Features::AGX, agx)
             .with(Features::PROFILE, self.curve > 2.5)
             .with(Features::GAMUT, !(self.curve > 1.5 && self.curve < 2.5))
@@ -746,6 +752,21 @@ impl Renderer {
             edge_size: past.size,
             edge_reach: past.reach,
             edge_within: past.within,
+            adaptive: [
+                if v.source.is_scene() {
+                    v.adaptive_amount.clamp(0.0, 2.0)
+                } else {
+                    0.0
+                },
+                self.adaptive.rgbt_meta[0],
+                self.adaptive.rgbt_meta[1],
+                self.adaptive.rgbt_meta[2],
+            ],
+            adaptive_dims: if v.source.is_scene() {
+                self.adaptive.dims
+            } else {
+                [1.0, 1.0, 2.0, 0.0]
+            },
         };
         // The output sharpen on the developed picture drawn whole: not
         // on the camera's JPEG, nor a compare view's tile.
@@ -899,6 +920,8 @@ impl Renderer {
             let wide_mean_view = wide_texture.create_view(&Default::default());
             let grain_view = grain_texture.create_view(&Default::default());
             let edge_view = past.strips.create_view(&Default::default());
+            let adaptive_rgbts_view = self.adaptive.rgbts.create_view(&Default::default());
+            let adaptive_masks_view = self.adaptive.masks.create_view(&Default::default());
             let texture = |binding: u32, view| gpu::BindGroupEntry {
                 binding,
                 resource: gpu::BindingResource::TextureView(view),
@@ -952,6 +975,12 @@ impl Renderer {
                     texture(18, &wide_mean_view),
                     texture(19, &grain_view),
                     texture(20, &edge_view),
+                    gpu::BindGroupEntry {
+                        binding: 21,
+                        resource: self.adaptive.pgtm.as_entire_binding(),
+                    },
+                    texture(22, &adaptive_rgbts_view),
+                    texture(23, &adaptive_masks_view),
                 ],
             });
             pass.set_pipeline(pipeline);
@@ -1906,6 +1935,8 @@ mod tests {
             ("edge_size", offset_of!(Params, edge_size)),
             ("edge_reach", offset_of!(Params, edge_reach)),
             ("edge_within", offset_of!(Params, edge_within)),
+            ("adaptive", offset_of!(Params, adaptive)),
+            ("adaptive_dims", offset_of!(Params, adaptive_dims)),
         ] {
             assert!(expected.insert(name.into(), offset).is_none(), "{name}");
         }
