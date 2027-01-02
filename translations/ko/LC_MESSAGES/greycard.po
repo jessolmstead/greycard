@@ -13584,6 +13584,11 @@ msgstr[0] "어댑티브 프로필 {n}개 중 {done}개 빌드됨; {failed}개 �
 msgid "built {done} adaptive profile"
 msgid_plural "built {done} adaptive profiles"
 msgstr[0] "어댑티브 프로필 {done}개 빌드됨"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "어댑티브 프로필"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1~5, 0"
 

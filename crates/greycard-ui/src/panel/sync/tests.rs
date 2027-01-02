@@ -399,7 +399,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 1);
     assert_eq!(
         crate::testing::toast(&app),
-        "synced 25 sections onto 3 frames"
+        "synced 26 sections onto 3 frames"
     );
     {
         let st = state.borrow();
@@ -420,7 +420,7 @@ fn a_sync_onto_unindexed_frames_reads_their_mosaics_off_the_window() {
     app.invoke_sync_applied();
     assert_eq!(
         crate::testing::toast(&app),
-        "synced 25 sections onto 3 frames"
+        "synced 26 sections onto 3 frames"
     );
     assert_eq!(crate::rows::land_pending(&state, &app, &worker), 0);
     assert_eq!(state.borrow().sidecars[3].current().light.exposure, -0.5);
@@ -472,7 +472,7 @@ fn a_sidecar_read_landing_under_a_mosaics_read_leaves_no_bar_behind() {
     assert!(ran.get());
     assert_eq!(
         crate::testing::toast(&app),
-        "synced 25 sections onto 1 frame"
+        "synced 26 sections onto 1 frame"
     );
     assert!(state.borrow().views.loads.since.is_none());
     let later = std::time::Instant::now() + std::time::Duration::from_secs(90);
@@ -480,7 +480,7 @@ fn a_sidecar_read_landing_under_a_mosaics_read_leaves_no_bar_behind() {
     assert!(!app.get_loading_shown());
     assert_eq!(
         crate::testing::toast(&app),
-        "synced 25 sections onto 1 frame"
+        "synced 26 sections onto 1 frame"
     );
     crate::rows::HOLD_MOSAICS.with(|h| h.set(false));
     crate::testing::remove_dir_retry(&dir);
@@ -568,7 +568,7 @@ fn apply_lays_the_current_frame_over_the_others_and_saves_them() {
     assert!(!app.get_sync_open());
     assert_eq!(
         crate::testing::toast(&app),
-        "synced 25 sections onto 1 frame"
+        "synced 26 sections onto 1 frame"
     );
 
     let st = state.borrow();

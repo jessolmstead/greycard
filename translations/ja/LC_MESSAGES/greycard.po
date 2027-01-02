@@ -13607,6 +13607,11 @@ msgstr[0] "アダプティブプロファイル {n}件中 {done}件を作成し�
 msgid "built {done} adaptive profile"
 msgid_plural "built {done} adaptive profiles"
 msgstr[0] "アダプティブプロファイルを{done}件作成しました"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "アダプティブプロファイル"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1～5、0"
 

@@ -14334,6 +14334,11 @@ msgid_plural "built {done} adaptive profiles"
 msgstr[0] "zbudowano {done} profil adaptacyjny"
 msgstr[1] "zbudowano {done} profile adaptacyjne"
 msgstr[2] "zbudowano {done} profili adaptacyjnych"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "Profil adaptacyjny"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1 do 5, 0"
 

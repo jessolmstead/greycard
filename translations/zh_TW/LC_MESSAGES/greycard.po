@@ -12379,6 +12379,11 @@ msgstr[0] "已建立 {done}/{n} 個自適應描述檔；{failed} 個失敗"
 msgid "built {done} adaptive profile"
 msgid_plural "built {done} adaptive profiles"
 msgstr[0] "已建立 {done} 個自適應描述檔"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "自適應描述檔"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1 到 5、0"
 
