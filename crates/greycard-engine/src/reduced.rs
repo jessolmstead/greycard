@@ -1598,7 +1598,13 @@ impl Reducer {
         {
             return Err(Why::OnOpen(vec!["the corners".into()]));
         }
-        let rasters = rasters(&mut self.ai(), path, edit, turn, developed.full)?;
+        let mut rasters = rasters(&mut self.ai(), path, edit, turn, developed.full)?;
+        if edit.adaptive.is_active() && developed.kind.is_scene() {
+            match crate::ai::cached_adaptive_at(path, edit, turn) {
+                Some((map, _, _)) => rasters.adaptive = Some(map),
+                None => return Err(Why::OnOpen(vec!["the adaptive profile".into()])),
+            }
+        }
         // The edit may have moved while the develop ran. A frame opened
         // meanwhile keeps this picture all the same, its key read from
         // its sidecar: the open frame's develop makes its own in its

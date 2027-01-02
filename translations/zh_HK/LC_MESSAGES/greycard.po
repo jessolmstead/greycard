@@ -12299,6 +12299,92 @@ msgstr "正在檢查..."
 msgid "the release page is open in the browser: {url}"
 msgstr "已在瀏覽器中開啟發佈頁面：{url}"
 
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Building adaptive profile..."
+msgstr "正在建立自適應設定檔..."
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Not built yet"
+msgstr "尚未建立"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Settings changed"
+msgstr "設定已變更"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgctxt "adaptive profile"
+msgid "Build"
+msgstr "建立"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgctxt "adaptive profile"
+msgid "Update"
+msgstr "更新"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Built without AI model"
+msgstr "未使用 AI 模型建立"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Download model..."
+msgstr "下載模型..."
+
+# draft
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Build adaptive profile"
+msgid_plural "Build adaptive profiles ({n})"
+msgstr[0] "建立自適應設定檔 ({n})"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Adaptive color (beta)"
+msgstr "自適應色彩 (beta)"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "without the model adaptive color uses its built-in map"
+msgstr "沒有模型時，自適應色彩使用其內建對應表"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "all selected adaptive profiles are up to date"
+msgstr "所有選取的自適應設定檔均為最新"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "building {count} adaptive profile..."
+msgid_plural "building {count} adaptive profiles..."
+msgstr[0] "正在建立 {count} 個自適應設定檔..."
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "adaptive profile failed; see the log"
+msgstr "自適應設定檔失敗；請查看日誌"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "built {done} of {n} adaptive profile; {failed} failed"
+msgid_plural "built {done} of {n} adaptive profiles; {failed} failed"
+msgstr[0] "已建立 {done}/{n} 個自適應設定檔；{failed} 個失敗"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "built {done} adaptive profile"
+msgid_plural "built {done} adaptive profiles"
+msgstr[0] "已建立 {done} 個自適應設定檔"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "自適應設定檔"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1 到 5、0"
 

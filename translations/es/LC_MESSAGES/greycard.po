@@ -13944,6 +13944,96 @@ msgstr "Comprobando..."
 msgid "the release page is open in the browser: {url}"
 msgstr "la página de la versión está abierta en el navegador: {url}"
 
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Building adaptive profile..."
+msgstr "Creando perfil adaptativo..."
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Not built yet"
+msgstr "Aún no creado"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Settings changed"
+msgstr "Configuración cambiada"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgctxt "adaptive profile"
+msgid "Build"
+msgstr "Crear"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgctxt "adaptive profile"
+msgid "Update"
+msgstr "Actualizar"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Built without AI model"
+msgstr "Creado sin modelo de IA"
+
+# draft
+#: crates/greycard-slint/ui/panel/assets.slint
+msgid "Download model..."
+msgstr "Descargar modelo..."
+
+# draft
+#: crates/greycard-slint/ui/panel/frame-menu.slint
+msgid "Build adaptive profile"
+msgid_plural "Build adaptive profiles ({n})"
+msgstr[0] "Crear perfil adaptativo"
+msgstr[1] "Crear perfiles adaptativos ({n})"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "Adaptive color (beta)"
+msgstr "Color adaptativo (beta)"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "without the model adaptive color uses its built-in map"
+msgstr "sin el modelo, el color adaptativo usa su mapa integrado"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "all selected adaptive profiles are up to date"
+msgstr "todos los perfiles adaptativos seleccionados están actualizados"
+
+# draft
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "building {count} adaptive profile..."
+msgid_plural "building {count} adaptive profiles..."
+msgstr[0] "creando {count} perfil adaptativo..."
+msgstr[1] "creando {count} perfiles adaptativos..."
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "adaptive profile failed; see the log"
+msgstr "error en el perfil adaptativo; consulta el registro"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "built {done} of {n} adaptive profile; {failed} failed"
+msgid_plural "built {done} of {n} adaptive profiles; {failed} failed"
+msgstr[0] "creado {done} de {n} perfil adaptativo; {failed} con error"
+msgstr[1] "creados {done} de {n} perfiles adaptativos; {failed} con error"
+
+# draft
+#: crates/greycard-ui/src/panel/deliver.rs
+msgid "built {done} adaptive profile"
+msgid_plural "built {done} adaptive profiles"
+msgstr[0] "creado {done} perfil adaptativo"
+msgstr[1] "creados {done} perfiles adaptativos"
+
+# draft
+#: crates/greycard-ui/src/carry.rs
+msgid "Adaptive profile"
+msgstr "Perfil adaptativo"
 #~ msgid "1 to 5, 0"
 #~ msgstr "1 a 5, 0"
 

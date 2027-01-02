@@ -307,6 +307,9 @@ export component App inherits Window {
     in property <int> menu-count: 1;
     /// How many of them a paste goes onto.
     in property <int> menu-paste-count: 0;
+    /// How many selected frames need an adaptive profile built.
+    in property <int> menu-adaptive-pending-count: 0;
+    callback menu-build-adaptive();
     /// What the selection shares, for the checks; -1 where it differs.
     in property <int> menu-rating: -1;
     in property <int> menu-flag: -1;
@@ -3389,9 +3392,19 @@ export component App inherits Window {
     in property <bool> camera-profile-has-curve;
     in property <bool> camera-profile-own-render;
     in-out property <bool> camera-tone-curve;
+    // Adaptive Color (selectable row in CAMERA PROFILE), with Amount 0..=2 (0% to 200%).
+    in property <bool> adaptive-enabled: false;
+    in-out property <float> adaptive-amount: 1.0;
+    in property <bool> adaptive-busy: false;
+    in property <bool> adaptive-stale: false;
+    in property <bool> adaptive-pending: false;
+    in property <bool> adaptive-no-masks: false;
     callback camera-profile-picked();
     callback camera-profile-group-toggled(string);
     callback camera-profiles-all-changed();
+    callback adaptive-amount-changed();
+    callback adaptive-update-clicked();
+    callback adaptive-upgrade-models-clicked();
     // Asked for when the section is opened, so a profile dropped into
     // the directory while the editor is running is listed without
     // reopening the file.
@@ -7990,10 +8003,19 @@ export component App inherits Window {
                                     camera-profiles-all <=> root.camera-profiles-all;
                                     camera-profile-has-curve: root.camera-profile-has-curve;
                                     camera-tone-curve <=> root.camera-tone-curve;
+                                    adaptive-enabled: root.adaptive-enabled;
+                                    adaptive-amount <=> root.adaptive-amount;
+                                    adaptive-busy: root.adaptive-busy;
+                                    adaptive-stale: root.adaptive-stale;
+                                    adaptive-pending: root.adaptive-pending;
+                                    adaptive-no-masks: root.adaptive-no-masks;
                                     view-changed => { root.view-changed(); }
                                     camera-profile-picked => { root.camera-profile-picked(); }
                                     camera-profile-group-toggled(key) => { root.camera-profile-group-toggled(key); }
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
+                                    adaptive-amount-changed => { root.adaptive-amount-changed(); }
+                                    adaptive-update-clicked => { root.adaptive-update-clicked(); }
+                                    adaptive-upgrade-models-clicked => { root.adaptive-upgrade-models-clicked(); }
                                 }
                                 if section == "light" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
                                     reorderable: develop-stack.movable;
@@ -10995,6 +11017,7 @@ export component App inherits Window {
         count: root.menu-count;
         paste-from: root.clip-from;
         paste-count: root.menu-paste-count;
+        adaptive-pending-count: root.menu-adaptive-pending-count;
         rating: root.menu-rating;
         flag: root.menu-flag;
         label: root.menu-label;
@@ -11036,6 +11059,10 @@ export component App inherits Window {
         paste => {
             root.paste-asked();
             if (!root.sync-open) { root.menu-done(); }
+        }
+        build-adaptive => {
+            root.menu-build-adaptive();
+            root.menu-done();
         }
         meta(k, v) => { root.menu-meta(k, v); root.menu-done(); }
         // The frame's own turn, over the selection as [ and ] have it.

@@ -1036,6 +1036,10 @@ impl Ai {
                 "depth",
                 self.depth_session.as_ref().map(|d| web(d.provider())),
             ),
+            held(
+                "adaptive",
+                self.adaptive_lut.as_ref().map(|m| web(m.provider())),
+            ),
             by_test,
         ]
         .into_iter()
@@ -1076,6 +1080,13 @@ impl Ai {
             .is_some_and(|d| web(d.provider()))
         {
             self.depth_session = None;
+        }
+        if self
+            .adaptive_lut
+            .as_ref()
+            .is_some_and(|m| web(m.provider()))
+        {
+            self.adaptive_lut = None;
         }
         #[cfg(any(test, feature = "testing"))]
         {

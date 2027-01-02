@@ -7,10 +7,10 @@ use greycard_core::develop::DevelopSettings;
 use greycard_core::develop::denoise::{DenoiseOptions, Strength};
 
 use crate::{
-    BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Film, Geometry,
-    Grading, HotPixels, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer, Negative,
-    Noise, OutputSharpen, Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask, migrate,
-    retouch, vignette,
+    Adaptive, BlackWhite, Camera, Color, Curves, Demosaic, Detail, DisplayCurve, Effects, Film,
+    Geometry, Grading, HotPixels, Lens, LensBlur, Light, Loader, LocalWhite, LookLut, Mask, Mixer,
+    Negative, Noise, OutputSharpen, Result, Sharpen, Tint, VERSION, WhiteBalance, grain, mask,
+    migrate, retouch, vignette,
 };
 
 /// A development, described.
@@ -131,6 +131,12 @@ pub struct Edit {
     /// The camera profile the sensor's color is taken through: the
     /// file's own calibrations, or a DCP from the profile directory.
     pub camera: Camera,
+    /// An image-aware scene-referred Adaptive Color profile applied
+    /// underneath the user's Light/Color/Mask sliders. Left out of a
+    /// sidecar at its default (Off), so untouched sidecars and keys
+    /// stay unchanged.
+    #[serde(default, skip_serializing_if = "Adaptive::is_default")]
+    pub adaptive: Adaptive,
     /// Local adjustments: each a mask and a look of its own, blended
     /// into the global look where the mask is.
     pub adjustments: Vec<Adjustment>,
@@ -804,6 +810,7 @@ impl Default for Edit {
             hot_pixels: HotPixels::default(),
             highlight_fill: None,
             camera: Camera::default(),
+            adaptive: Adaptive::default(),
             retouch: retouch::Retouch::default(),
             lift: None,
             own_render: None,

@@ -28,6 +28,10 @@ export component FrameMenu inherits Rectangle {
     /// How many frames a paste goes onto: the selection, less the
     /// frame the settings came from when it is in it.
     in property <int> paste-count;
+    /// How many selected frames have an active adaptive profile whose
+    /// adaptive map has not been built yet.
+    in property <int> adaptive-pending-count: 0;
+    callback build-adaptive();
     /// Whether any frame is chosen for a rating, a flag or a label to
     /// reach: none is, in the loupe under a filter that hides them all.
     in property <bool> can-meta: true;
@@ -244,6 +248,10 @@ export component FrameMenu inherits Rectangle {
                 // Fills {} in 'Sync N frames to {}...' for an unnamed open frame
                 root.current == "" ? @tr("this one") : root.current);
             activated => { root.sync(); }
+        }
+        if root.adaptive-pending-count > 0 && !root.queue: PopItem {
+            text: @tr("Build adaptive profile" | "Build adaptive profiles ({n})" % root.adaptive-pending-count);
+            activated => { root.build-adaptive(); }
         }
         if !root.queue: PopItem {
             text: @tr("Reset to original");

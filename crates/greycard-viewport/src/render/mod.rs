@@ -245,6 +245,22 @@ pub struct View {
     /// a frame turned shows turned at once, masks and all, while its
     /// develop is still on the way.
     pub source_turn: u8,
+    /// Adaptive Color strength (`0.0..=2.0`) when active on a scene.
+    pub adaptive_amount: f32,
+}
+
+/// The Adaptive Color PGTM + 3 semantic 3D RGBTs + semantic masks on the GPU,
+/// held across slider drags so moving Amount never re-uploads any buffer/texture.
+#[derive(Clone)]
+struct AdaptiveGpu {
+    pgtm: gpu::Buffer,
+    rgbts: gpu::Texture,
+    masks: gpu::Texture,
+    of: Option<Arc<greycard_core::adaptive_map::AdaptiveMap>>,
+    /// `[pgtm_w, pgtm_h, pgtm_entries, active (0/1)]`.
+    dims: [f32; 4],
+    /// `[rgbt_size, has_sky (0/1), has_subject (0/1)]`.
+    rgbt_meta: [f32; 3],
 }
 
 /// The look table on the GPU, and what the shader needs beside it.
@@ -324,6 +340,7 @@ impl View {
             display_curve: greycard_edit::DisplayCurve::Channels,
             profile_tone: None,
             source_turn: 0,
+            adaptive_amount: 0.0,
         }
     }
 
@@ -345,6 +362,11 @@ impl View {
             grain: edit.grain,
             film_grain: edit.film.grain_laid(),
             output_sharpen: edit.output_sharpen,
+            adaptive_amount: if edit.adaptive.is_active() {
+                edit.adaptive.effective_amount()
+            } else {
+                0.0
+            },
             ..View::blank()
         }
     }
@@ -478,6 +500,8 @@ pub struct Renderer {
     frame_range: [f32; 4],
     /// The look table the picture finishes through.
     look: LookTable,
+    /// The adaptive profile map (PGTM + semantic 3D RGBTs) on the GPU.
+    adaptive: AdaptiveGpu,
     /// Working space to the output's, rows: the export's space, so
     /// the viewport shows what the export will hold.
     output: [[f32; 3]; 3],
@@ -751,6 +775,40 @@ impl Renderer {
                     },
                     count: None,
                 },
+                // Adaptive Color PGTM (packed pairs of f16 log2 gains in u32).
+                gpu::BindGroupLayoutEntry {
+                    binding: 21,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Buffer {
+                        ty: gpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // Adaptive Color stacked 3D RGBTs (Global, Sky, Subject),
+                // read by node via `textureLoad` (tetrahedral).
+                gpu::BindGroupLayoutEntry {
+                    binding: 22,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D3,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // Adaptive Color compact semantic masks (Rg8Unorm: Sky in R, Subject in G).
+                gpu::BindGroupLayoutEntry {
+                    binding: 23,
+                    visibility: gpu::ShaderStages::FRAGMENT,
+                    ty: gpu::BindingType::Texture {
+                        sample_type: gpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: gpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
                 // The brushes, a layer each.
                 gpu::BindGroupLayoutEntry {
                     binding: 9,
@@ -896,6 +954,7 @@ impl Renderer {
                 [0.0, 0.0, 1.0, 0.0],
             ],
         };
+        let adaptive = Self::adaptive_placeholder(device, queue);
         let guide = Self::guide_texture(device, 1, 1);
         let detail = Self::detail_texture(device, 1, 1);
         let sharpen = Self::sharpen_texture(device, 1, 1);
@@ -951,6 +1010,7 @@ impl Renderer {
             detail_clip: [-1.0, 0.0, 0.0, 0.0],
             frame_range: Self::TYPICAL_RANGE,
             look,
+            adaptive,
             output,
             oklab: greycard_render::finish::Oklab::for_working_space(),
         }

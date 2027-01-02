@@ -208,6 +208,246 @@ impl Renderer {
         }
     }
 
+    pub(super) fn adaptive_pgtm_buffer(
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        pgtm: &greycard_core::adaptive_map::GainGrid,
+    ) -> gpu::Buffer {
+        let packed = pgtm.packed_f16_u32s();
+        let bytes = bytemuck::cast_slice(&packed);
+        let buffer = device.create_buffer(&gpu::BufferDescriptor {
+            label: Some("adaptive pgtm"),
+            size: (bytes.len().max(16)) as u64,
+            usage: gpu::BufferUsages::STORAGE | gpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buffer, 0, bytes);
+        buffer
+    }
+
+    pub(super) fn adaptive_rgbts_texture(
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        global: &greycard_core::adaptive_map::RgbTable3d,
+        sky: Option<&greycard_core::adaptive_map::RgbTable3d>,
+        subject: Option<&greycard_core::adaptive_map::RgbTable3d>,
+    ) -> gpu::Texture {
+        let n = u32::from(global.size).max(2);
+        let depth = n * 3;
+        let texture = device.create_texture(&gpu::TextureDescriptor {
+            label: Some("adaptive rgbts"),
+            size: gpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: depth,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D3,
+            format: gpu::TextureFormat::Rgba16Float,
+            usage: gpu::TextureUsages::TEXTURE_BINDING | gpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let id = greycard_core::adaptive_map::RgbTable3d::identity(n as u16);
+        let sky_lut = sky.filter(|l| u32::from(l.size) == n).unwrap_or(&id);
+        let subj_lut = subject.filter(|l| u32::from(l.size) == n).unwrap_or(&id);
+        let mut halves = Vec::with_capacity((n * n * depth * 4) as usize);
+        for lut in [global, sky_lut, subj_lut] {
+            for px in &lut.data {
+                halves.push(half::f16::from_f32(px[0]));
+                halves.push(half::f16::from_f32(px[1]));
+                halves.push(half::f16::from_f32(px[2]));
+                halves.push(half::f16::ZERO);
+            }
+        }
+        queue.write_texture(
+            gpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: gpu::Origin3d::ZERO,
+                aspect: gpu::TextureAspect::All,
+            },
+            bytemuck::cast_slice(&halves),
+            gpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(n * 8),
+                rows_per_image: Some(n),
+            },
+            gpu::Extent3d {
+                width: n,
+                height: n,
+                depth_or_array_layers: depth,
+            },
+        );
+        texture
+    }
+
+    pub(super) fn adaptive_masks_texture(
+        device: &gpu::Device,
+        queue: &gpu::Queue,
+        sky: Option<&greycard_core::adaptive_map::CompactMask>,
+        subject: Option<&greycard_core::adaptive_map::CompactMask>,
+    ) -> gpu::Texture {
+        let (w, h, bytes) = match (sky, subject) {
+            (None, None) => (1u32, 1u32, vec![0u8, 0u8]),
+            _ => {
+                let w = sky
+                    .map(|m| u32::from(m.width))
+                    .unwrap_or(0)
+                    .max(subject.map(|m| u32::from(m.width)).unwrap_or(0))
+                    .max(1);
+                let h = sky
+                    .map(|m| u32::from(m.height))
+                    .unwrap_or(0)
+                    .max(subject.map(|m| u32::from(m.height)).unwrap_or(0))
+                    .max(1);
+                let mut buf = vec![0u8; (w * h * 2) as usize];
+                for y in 0..h {
+                    let v = if h > 1 {
+                        y as f32 / (h - 1) as f32
+                    } else {
+                        0.0
+                    };
+                    for x in 0..w {
+                        let u = if w > 1 {
+                            x as f32 / (w - 1) as f32
+                        } else {
+                            0.0
+                        };
+                        let r = match sky {
+                            Some(m) if u32::from(m.width) == w && u32::from(m.height) == h => {
+                                m.data[(y * w + x) as usize]
+                            }
+                            Some(m) => (m.sample(u, v) * 255.0).round().clamp(0.0, 255.0) as u8,
+                            None => 0,
+                        };
+                        let g = match subject {
+                            Some(m) if u32::from(m.width) == w && u32::from(m.height) == h => {
+                                m.data[(y * w + x) as usize]
+                            }
+                            Some(m) => (m.sample(u, v) * 255.0).round().clamp(0.0, 255.0) as u8,
+                            None => 0,
+                        };
+                        let i = ((y * w + x) * 2) as usize;
+                        buf[i] = r;
+                        buf[i + 1] = g;
+                    }
+                }
+                (w, h, buf)
+            }
+        };
+        let texture = device.create_texture(&gpu::TextureDescriptor {
+            label: Some("adaptive masks"),
+            size: gpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: gpu::TextureDimension::D2,
+            format: gpu::TextureFormat::Rg8Unorm,
+            usage: gpu::TextureUsages::TEXTURE_BINDING | gpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            gpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: 0,
+                origin: gpu::Origin3d::ZERO,
+                aspect: gpu::TextureAspect::All,
+            },
+            &bytes,
+            gpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(w * 2),
+                rows_per_image: Some(h),
+            },
+            gpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        texture
+    }
+
+    pub(super) fn adaptive_placeholder(device: &gpu::Device, queue: &gpu::Queue) -> AdaptiveGpu {
+        let pgtm = greycard_core::adaptive_map::GainGrid::identity(1, 1, 2);
+        let id_rgbt = greycard_core::adaptive_map::RgbTable3d::identity(2);
+        AdaptiveGpu {
+            pgtm: Self::adaptive_pgtm_buffer(device, queue, &pgtm),
+            rgbts: Self::adaptive_rgbts_texture(device, queue, &id_rgbt, None, None),
+            masks: Self::adaptive_masks_texture(device, queue, None, None),
+            of: None,
+            dims: [1.0, 1.0, 2.0, 0.0],
+            rgbt_meta: [0.0, 0.0, 0.0],
+        }
+    }
+
+    /// Upload or clear the scene-referred Adaptive Color map (PGTM + 3 semantic
+    /// 3D RGBTs + compact masks). Avoids re-uploading when the same `Arc` is
+    /// passed again while the Amount slider drags.
+    pub fn set_adaptive(&mut self, map: Option<Arc<greycard_core::adaptive_map::AdaptiveMap>>) {
+        match map {
+            Some(map) => {
+                let same = self
+                    .adaptive
+                    .of
+                    .as_ref()
+                    .is_some_and(|held| Arc::ptr_eq(held, &map));
+                if !same {
+                    let has_sky = map.sky_rgbt.is_some() && map.sky_mask.is_some();
+                    let has_subject = map.subject_rgbt.is_some() && map.subject_mask.is_some();
+                    self.adaptive.pgtm =
+                        Self::adaptive_pgtm_buffer(&self.device, &self.queue, &map.pgtm);
+                    self.adaptive.rgbts = Self::adaptive_rgbts_texture(
+                        &self.device,
+                        &self.queue,
+                        &map.global_rgbt,
+                        if has_sky { map.sky_rgbt.as_ref() } else { None },
+                        if has_subject {
+                            map.subject_rgbt.as_ref()
+                        } else {
+                            None
+                        },
+                    );
+                    self.adaptive.masks = Self::adaptive_masks_texture(
+                        &self.device,
+                        &self.queue,
+                        if has_sky { map.sky_mask.as_ref() } else { None },
+                        if has_subject {
+                            map.subject_mask.as_ref()
+                        } else {
+                            None
+                        },
+                    );
+                    self.adaptive.dims = [
+                        f32::from(map.pgtm.width),
+                        f32::from(map.pgtm.height),
+                        f32::from(map.pgtm.entries),
+                        1.0,
+                    ];
+                    self.adaptive.rgbt_meta = [
+                        f32::from(map.global_rgbt.size),
+                        if has_sky { 1.0 } else { 0.0 },
+                        if has_subject { 1.0 } else { 0.0 },
+                    ];
+                    self.adaptive.of = Some(map);
+                    self.scopes.output_changed();
+                    self.changed();
+                }
+            }
+            None => {
+                if self.adaptive.of.is_some() || self.adaptive.dims[3] > 0.5 {
+                    self.adaptive = Self::adaptive_placeholder(&self.device, &self.queue);
+                    self.scopes.output_changed();
+                    self.changed();
+                }
+            }
+        }
+    }
+
     pub(super) fn guide_texture(device: &gpu::Device, width: u32, height: u32) -> gpu::Texture {
         device.create_texture(&gpu::TextureDescriptor {
             label: Some("tone guide"),

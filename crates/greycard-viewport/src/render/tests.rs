@@ -9026,6 +9026,8 @@ fn case_fields(case: &Case, seen: &mut Moved) {
         // The develop's, before the finish.
         highlight_fill: _,
         camera,
+        // Covered by `adaptive_profile_on_the_gpu_matches_the_cpu_reference`.
+        adaptive: _,
         adjustments,
         // The develop's, before the finish.
         retouch: _,
@@ -12204,4 +12206,177 @@ fn a_view_past_the_devices_textures_is_held_to_them() {
     assert_eq!(cut((100, 3, 10, 10), (100, 100)), None);
     let (t, _) = renderer.render(120, 80, &v);
     assert_eq!((t.width(), t.height()), (120, 80));
+}
+
+/// Adaptive Color on the GPU matches the CPU reference in `finish.rs`
+/// within one 8-bit level across amounts (0%, 100%, 160%) and when
+/// composed with local masks.
+#[test]
+fn adaptive_profile_on_the_gpu_matches_the_cpu_reference() {
+    let Some((device, queue)) = device("adaptive profile parity") else {
+        return;
+    };
+    let (w, h) = (32usize, 24usize);
+    let mut data = vec![0.0f32; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let i = (y * w + x) * 3;
+            let u = (x as f32 + 0.5) / w as f32;
+            let v = (y as f32 + 0.5) / h as f32;
+            data[i] = 0.02 + 0.9 * u;
+            data[i + 1] = 0.03 + 0.5 * (1.0 - v);
+            data[i + 2] = 0.04 + 1.2 * (1.0 - u * 0.6) * (1.0 - v * 0.5);
+        }
+    }
+    let image = greycard_core::image::WorkingImage {
+        width: w,
+        height: h,
+        data,
+    };
+    let halves = Halves::from_image(&image, None);
+    let seen_data: Vec<f32> = image
+        .data
+        .iter()
+        .map(|v| half::f16::from_f32(*v).to_f32())
+        .collect();
+    let seen = greycard_core::image::WorkingImage {
+        width: w,
+        height: h,
+        data: seen_data,
+    };
+
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&halves);
+    let to_out = greycard_render::export::Space::Srgb.matrix();
+    renderer.set_output(to_out);
+
+    let mut pgtm = greycard_core::adaptive_map::GainGrid::identity(16, 12, 33);
+    for y in 0..12 {
+        for x in 0..16 {
+            for z in 0..33 {
+                let idx = pgtm.index(x, y, z);
+                let xf = x as f32 / 15.0 - 0.5;
+                let yf = y as f32 / 11.0 - 0.5;
+                let zf = z as f32 / 32.0;
+                pgtm.log_gains[idx] = 0.7 * (1.0 - zf) - 0.5 * zf + 0.35 * xf - 0.25 * yf;
+            }
+        }
+    }
+    let mut global_rgbt = greycard_core::adaptive_map::RgbTable3d::identity(9);
+    for px in &mut global_rgbt.data {
+        let m = (px[0] + px[1] + px[2]) / 3.0;
+        px[0] = (m + (px[0] - m) * 1.18 + 0.015).clamp(0.0, 1.0);
+        px[1] = (m + (px[1] - m) * 1.10).clamp(0.0, 1.0);
+        px[2] = (m + (px[2] - m) * 1.22).clamp(0.0, 1.0);
+    }
+    let mut sky_rgbt = greycard_core::adaptive_map::RgbTable3d::identity(9);
+    for px in &mut sky_rgbt.data {
+        px[0] = (px[0] * 0.92).clamp(0.0, 1.0);
+        px[1] = (px[1] * 0.98).clamp(0.0, 1.0);
+        px[2] = (px[2] * 1.06 + 0.02).clamp(0.0, 1.0);
+    }
+    let mut subject_rgbt = greycard_core::adaptive_map::RgbTable3d::identity(9);
+    for px in &mut subject_rgbt.data {
+        px[0] = (px[0] * 1.05 + 0.02).clamp(0.0, 1.0);
+        px[1] = (px[1] * 1.02 + 0.01).clamp(0.0, 1.0);
+        px[2] = (px[2] * 0.96).clamp(0.0, 1.0);
+    }
+    let mut sky_mask = greycard_core::adaptive_map::CompactMask::empty(16, 12);
+    let mut subject_mask = greycard_core::adaptive_map::CompactMask::empty(16, 12);
+    for y in 0..12 {
+        for x in 0..16 {
+            let idx = y * 16 + x;
+            // Top half sky, overlapping center-right subject.
+            sky_mask.data[idx] = ((1.0 - y as f32 / 11.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+            subject_mask.data[idx] = ((x as f32 / 15.0).clamp(0.0, 1.0) * 255.0).round() as u8;
+        }
+    }
+    let mut m = greycard_core::adaptive_map::AdaptiveMap {
+        pgtm,
+        global_rgbt,
+        sky_rgbt: Some(sky_rgbt),
+        subject_rgbt: Some(subject_rgbt),
+        sky_mask: Some(sky_mask),
+        subject_mask: Some(subject_mask),
+    };
+    m.quantize_f16();
+    let map = Arc::new(m);
+    renderer.set_adaptive(Some(map.clone()));
+
+    let cases = [
+        (0.0f32, false),
+        (1.0f32, false),
+        (1.6f32, false),
+        (1.0f32, true),
+    ];
+
+    for (amount, with_local_mask) in cases {
+        let mut edit = greycard_edit::Edit::default();
+        edit.adaptive.set_enabled(true);
+        edit.adaptive.amount = amount;
+        if with_local_mask {
+            let mut adj = greycard_edit::Adjustment {
+                id: 1,
+                ..Default::default()
+            };
+            adj.mask.components.push(greycard_edit::mask::Component {
+                shape: greycard_edit::mask::Shape::FillFrame {},
+                ..Default::default()
+            });
+            adj.look.light.exposure = 0.25;
+            adj.look.color.saturation = 0.4;
+            adj.look.mixer.luminance[0] = 0.3;
+            edit.adjustments.push(adj);
+        }
+        let locals: Vec<_> = edit
+            .adjustments
+            .iter()
+            .map(|a| greycard_render::finish::Local::of(a, w as f32 / h as f32, vec![None], None))
+            .collect();
+        let view = View {
+            center: (w as f32 / 2.0, h as f32 / 2.0),
+            plane: (w as f32, h as f32),
+            frame_size: (w as f32, h as f32),
+            source: Source::SCENE,
+            locals: locals.clone(),
+            ..View::with_look(&edit)
+        };
+        let target = renderer.render(w as u32, h as u32, &view).0;
+        let shown = renderer.read_back(&target).expect("read back");
+        let global = Baked::global(&edit, Source::SCENE).with_adaptive(
+            Some(map.clone()),
+            &edit,
+            w as f32 / h as f32,
+        );
+        let cpu = greycard_render::finish::finish_with(
+            &seen,
+            None,
+            &global,
+            &locals,
+            |x, y| ((x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / w as f32),
+            |_, _| (0.0, None),
+            None,
+            None,
+            None,
+            &to_out,
+            |v| (v.clamp(0.0, 1.0) * 255.0).round() as u8,
+        );
+        let mut max_diff = 0i32;
+        for y in 0..h {
+            for x in 0..w {
+                let gp = shown.get_pixel(x as u32, y as u32);
+                let ci = (y * w + x) * 3;
+                for k in 0..3 {
+                    let d = (i32::from(gp[k]) - i32::from(cpu[ci + k])).abs();
+                    if d > max_diff {
+                        max_diff = d;
+                    }
+                }
+            }
+        }
+        assert!(
+            max_diff <= 1,
+            "amount={amount} local={with_local_mask}: max 8-bit diff {max_diff} > 1"
+        );
+    }
 }

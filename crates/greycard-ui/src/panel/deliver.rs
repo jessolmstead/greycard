@@ -846,7 +846,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // Another file, so the embedded profile behind the
             // white balance is another one too.
             st.develop.white_profile = None;
-            show_profiles(&st, &st.develop.edit.camera, app);
+            show_profiles(
+                &st,
+                &st.develop.edit.camera,
+                st.develop.edit.adaptive.enabled,
+                app,
+            );
             crate::panel::assets::profiles_shown(&mut st, app);
             // After the directory is read, not before: `show_edit`
             // ran earlier in this arm, when there was nothing to list.
@@ -1420,6 +1425,9 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // settle, whose working set a model's run would take.
             if !original && !settles {
                 crate::panel::mask::failed_ask_again(&mut st);
+                if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
+                    crate::panel::assets::maybe_build_adaptive(&mut st, &worker, app, kind);
+                }
             }
             // The learned denoiser answered where this machine's NPU
             // would run it but Intel's provider for it is not here:
@@ -1739,6 +1747,133 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
         Outcome::Landscape { file, offers } => {
             crate::panel::landscape::found(&mut state.borrow_mut(), app, file, offers);
         }
+        Outcome::Adaptive {
+            generation,
+            file,
+            version,
+            upstream_hash,
+            semantic_masks,
+            map,
+        } => {
+            let mut st = state.borrow_mut();
+            if st
+                .develop
+                .adaptive_busy
+                .as_ref()
+                .is_some_and(|(f, g)| *f == file && *g == generation)
+            {
+                st.develop.adaptive_busy = None;
+            }
+            let upgraded = st.develop.adaptive_upgrade_pending.as_deref() == Some(file.as_path());
+            if upgraded {
+                st.develop.adaptive_upgrade_pending = None;
+            }
+            let open_file = st.current.and_then(|c| st.path_at(c)).cloned();
+            if open_file.as_deref() == Some(file.as_path()) {
+                let was_no_masks = st
+                    .develop
+                    .adaptive_grid
+                    .as_ref()
+                    .is_some_and(|c| c.file == file && !c.semantic_masks);
+                let turn = crate::panel::edit::current_turn(&st) % 4;
+                st.develop.adaptive_grid = Some(crate::owners::AdaptiveCache::new(
+                    file,
+                    version,
+                    upstream_hash,
+                    semantic_masks,
+                    map,
+                    turn,
+                ));
+                if upgraded && semantic_masks && was_no_masks {
+                    st.develop.edit.adaptive.revision =
+                        st.develop.edit.adaptive.revision.saturating_add(1);
+                    crate::panel::edit::schedule_save(&mut st, app.as_weak());
+                }
+                let edit = st.develop.edit.clone();
+                crate::panel::assets::sync_adaptive_ui(&mut st, &edit, app);
+                app.window().request_redraw();
+            }
+        }
+        Outcome::AdaptiveNeedsModel {
+            generation,
+            file,
+            model,
+        } => {
+            let mut st = state.borrow_mut();
+            if st
+                .develop
+                .adaptive_busy
+                .as_ref()
+                .is_some_and(|(f, g)| *f == file && *g == generation)
+            {
+                st.develop.adaptive_busy = None;
+            }
+            let open_file = st.current.and_then(|c| st.path_at(c)).cloned();
+            if open_file.as_deref() == Some(file.as_path()) {
+                let edit = st.develop.edit.clone();
+                crate::panel::assets::sync_adaptive_ui(&mut st, &edit, app);
+                crate::panel::assets::offer_model(&mut st, app, model, false);
+            }
+        }
+        Outcome::AdaptiveFailed {
+            generation,
+            file,
+            why,
+        } => {
+            tracing::warn!("adaptive profile {}: {why}", file.display());
+            let mut st = state.borrow_mut();
+            if st
+                .develop
+                .adaptive_busy
+                .as_ref()
+                .is_some_and(|(f, g)| *f == file && *g == generation)
+            {
+                st.develop.adaptive_busy = None;
+            }
+            if st.develop.adaptive_upgrade_pending.as_deref() == Some(file.as_path()) {
+                st.develop.adaptive_upgrade_pending = None;
+            }
+            let open_file = st.current.and_then(|c| st.path_at(c)).cloned();
+            if open_file.as_deref() == Some(file.as_path()) {
+                let edit = st.develop.edit.clone();
+                crate::panel::assets::sync_adaptive_ui(&mut st, &edit, app);
+                app.set_status(tr!("adaptive profile failed; see the log").into());
+            }
+        }
+        Outcome::AdaptiveBatchDone {
+            done,
+            total,
+            missing_model,
+            failed,
+        } => {
+            let mut st = state.borrow_mut();
+            if done > 0 {
+                let edit = st.develop.edit.clone();
+                crate::panel::assets::sync_adaptive_ui(&mut st, &edit, app);
+                app.window().request_redraw();
+            }
+            if let Some(model) = missing_model {
+                crate::panel::assets::offer_model(&mut st, app, model, false);
+            } else if failed > 0 {
+                app.set_status(
+                    tr!(
+                        "built {done} of {n} adaptive profile; {failed} failed"
+                            | "built {done} of {n} adaptive profiles; {failed} failed" % total,
+                        done = done,
+                        failed = failed
+                    )
+                    .into(),
+                );
+            } else {
+                app.set_status(
+                    tr!(
+                        "built {done} adaptive profile" | "built {done} adaptive profiles" % done,
+                        done = done
+                    )
+                    .into(),
+                );
+            }
+        }
         Outcome::MaskPicture {
             generation,
             picture: Some(picture),
@@ -2021,6 +2156,10 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if model.id == greycard_ai::FILL.id {
                 crate::panel::corners::model_landed(&mut st, app);
             }
+            // An adaptive profile model upgrade waiting on this download goes on
+            // after `forget_subject` / `models_arrived` so the worker sees the
+            // newly fetched model.
+            crate::panel::assets::resume_adaptive_upgrade(&mut st, app);
             // A fetch of every model goes on to the next.
             crate::panel::models::landed(&mut st, app, model.id, None);
             app.window().request_redraw();
@@ -2057,6 +2196,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             if greycard_ai::registry::runtime(id).is_some() {
                 st.sheets.runtime_next = None;
                 st.develop.part_pending = None;
+                st.develop.adaptive_upgrade_pending = None;
+            } else if id == greycard_ai::ADAPTIVE_COLOR.id
+                || id == greycard_ai::SUBJECT.id
+                || id == greycard_ai::SUBJECT_WEBGPU.id
+                || id == greycard_ai::SKY.id
+                || id == greycard_ai::SAM3.id
+            {
+                st.develop.adaptive_upgrade_pending = None;
             }
             tracing::error!("{name} could not be fetched: {message}");
             let status =
@@ -2091,6 +2238,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             st.sheets.runtime_next = None;
             st.develop.part_pending = None;
             st.develop.landscape_pending = None;
+            st.develop.adaptive_upgrade_pending = None;
             crate::panel::models::runtime_landed(&mut st, app, id, Some(&message));
             app.set_status(message.into());
             app.window().request_redraw();
@@ -2589,6 +2737,7 @@ fn runtime_arrived(st: &mut State, app: &App) {
         }
     }
     crate::panel::landscape::resume(st, app);
+    crate::panel::assets::resume_adaptive_upgrade(st, app);
     // A learned denoiser or a fill the edit asks for: developed again,
     // which runs it, or offers its model where it is still to fetch.
     develop_for(st, app, |_| true);

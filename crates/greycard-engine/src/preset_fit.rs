@@ -71,7 +71,7 @@ pub fn curve_fitted(preset: &Preset, file: &Path) -> Preset {
     let mut out = preset.clone();
     if greycard_core::picture::is_picture_path(file) {
         out.sections
-            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film));
+            .retain(|s| !matches!(s, Section::DisplayCurve | Section::Film | Section::Adaptive));
     }
     out
 }

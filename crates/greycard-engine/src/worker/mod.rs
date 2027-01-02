@@ -286,6 +286,20 @@ pub enum Job {
     /// What the Landscape button offers on the open picture, from the
     /// sky's model run once on it: answered with `Landscape`.
     Landscape,
+    /// Generate (or regenerate, on Update) the open frame's adaptive
+    /// profile map (PGTM + semantic 3D RGBTs), write its `.greycard/`
+    /// aside, and deliver `Outcome::Adaptive` (or
+    /// `Outcome::AdaptiveNeedsModel` / `Outcome::AdaptiveFailed`).
+    Adaptive {
+        file: PathBuf,
+        edit: Box<Edit>,
+        generation: u64,
+        force_update: bool,
+        require_models: bool,
+    },
+    /// Batch-generate adaptive profiles for selected frames in Library
+    /// whose `.greycard/` aside has not been built yet.
+    AdaptiveBatch { frames: Vec<(PathBuf, Edit, u8)> },
     /// The picture the refined masks of `edit` are made against, for
     /// the open picture's develop `generation` drawn without one: made
     /// from the base in hand, answered with `MaskPicture`.
@@ -372,6 +386,8 @@ impl Job {
             Job::Mask { .. } => "a mask",
             Job::People => "finding people",
             Job::Landscape => "the landscape masks",
+            Job::Adaptive { .. } => "the adaptive profile",
+            Job::AdaptiveBatch { .. } => "adaptive profiles",
             Job::MaskPicture { .. } => "the refined masks' picture",
             Job::Edges { .. } => "the crop's corners",
             Job::Keep { .. } => "a save",
@@ -919,6 +935,36 @@ pub enum Outcome {
         file: Option<PathBuf>,
         offers: Result<(Vec<greycard_ai::landscape::Offer>, &'static str, f64), String>,
     },
+    /// The open frame's Adaptive Color map (PGTM + semantic 3D RGBTs)
+    /// was loaded or generated and saved to its `.greycard/` aside.
+    Adaptive {
+        generation: u64,
+        file: PathBuf,
+        version: String,
+        upstream_hash: u64,
+        semantic_masks: bool,
+        map: Arc<greycard_core::adaptive_map::AdaptiveMap>,
+    },
+    /// Generating Adaptive Color needs a Stage 1 model that is
+    /// not downloaded yet (`Subject`, `Sky`, or `People`).
+    AdaptiveNeedsModel {
+        generation: u64,
+        file: PathBuf,
+        model: &'static greycard_ai::Model,
+    },
+    /// Generating the adaptive profile failed.
+    AdaptiveFailed {
+        generation: u64,
+        file: PathBuf,
+        why: String,
+    },
+    /// Batch adaptive profile generation finished for a Library selection.
+    AdaptiveBatchDone {
+        done: usize,
+        total: usize,
+        missing_model: Option<&'static greycard_ai::Model>,
+        failed: usize,
+    },
     /// The picture the refined masks are made against, for the develop
     /// `generation` asked with (`Job::MaskPicture`); none with no base
     /// in hand.
@@ -1152,6 +1198,10 @@ struct Queue {
     people: bool,
     /// What the Landscape button offers is wanted (`Job::Landscape`).
     landscape: bool,
+    /// The open frame's adaptive profile map is wanted (`Job::Adaptive`).
+    adaptive: Option<Job>,
+    /// Batch adaptive profile generation queued from Library (`Job::AdaptiveBatch`).
+    adaptive_batch: std::collections::VecDeque<Job>,
     /// The refined masks' picture is wanted (`Job::MaskPicture`), the
     /// newest ask replacing an older.
     mask_picture: Option<Job>,
@@ -1536,6 +1586,7 @@ impl FrameDevelop {
         };
         let lift = greycard_edit::baseline::FrameStart::of_frame(raw).lift;
         let mut ai = Ai::new();
+        ai.forget(Some(path.to_path_buf()));
         let deliver: Deliver = Arc::new(|_| {});
         let (image, input, left_out) = walk_for_export(
             input.walked(),
@@ -1704,6 +1755,7 @@ enum Blame {
     },
     People,
     Landscape,
+    Adaptive(u64, PathBuf),
     PersonOn(u64, Frame),
     Edges(u64, greycard_render::edges::Reach),
     Nobody,
@@ -1730,6 +1782,10 @@ impl Blame {
             },
             Job::People => Blame::People,
             Job::Landscape => Blame::Landscape,
+            Job::Adaptive {
+                generation, file, ..
+            } => Blame::Adaptive(*generation, file.clone()),
+            Job::AdaptiveBatch { .. } => Blame::Nobody,
             Job::Edges {
                 generation, reach, ..
             } => Blame::Edges(*generation, *reach),
@@ -1767,6 +1823,11 @@ impl Blame {
             Blame::Landscape => Outcome::Landscape {
                 file: None,
                 offers: Err(message),
+            },
+            Blame::Adaptive(generation, file) => Outcome::AdaptiveFailed {
+                generation,
+                file,
+                why: message,
             },
             Blame::PersonOn(batch, frame) => Outcome::PersonOn {
                 batch,

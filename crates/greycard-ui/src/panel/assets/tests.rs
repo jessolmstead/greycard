@@ -2329,7 +2329,7 @@ fn profile_rows(
         profile: greycard_edit::camera::ProfileChoice::from_name(chosen),
         ..Default::default()
     };
-    show_profiles(&state.borrow(), &choice, &app);
+    show_profiles(&state.borrow(), &choice, false, &app);
     let rows: Vec<ProfileRow> = app.get_camera_profile_rows().iter().collect();
     let names = rows.iter().map(|r| r.name.to_string()).collect();
     let labels = rows.iter().map(|r| r.label.to_string()).collect();
@@ -2411,7 +2411,12 @@ fn profile_window() -> (App, Rc<Shared>, Rc<Worker>) {
         st.develop.other_names = vec!["EOS Rebel T8i".into()];
         hand_profiles(&mut st, three_cameras());
     }
-    show_profiles(&state.borrow(), &state.borrow().develop.edit.camera, &app);
+    show_profiles(
+        &state.borrow(),
+        &state.borrow().develop.edit.camera,
+        false,
+        &app,
+    );
     crate::testing::settle(&app);
     (app, state, worker)
 }
@@ -2526,7 +2531,12 @@ fn a_look_names_the_chosen_profile_with_every_camera_shown() {
             .collect();
         hand_profiles(&mut st, listed);
         st.develop.edit.camera.profile = greycard_edit::camera::ProfileChoice::from_name(chosen);
-        show_profiles(&st, &st.develop.edit.camera, &app);
+        show_profiles(
+            &st,
+            &st.develop.edit.camera,
+            st.develop.edit.adaptive.enabled,
+            &app,
+        );
         profiles_shown(&mut st, &app);
     }
     let named = PROFILE_LOOKED.with(|l| l.borrow().1.clone());
@@ -2544,7 +2554,12 @@ fn nothing_is_missing_while_the_start_s_listing_is_awaited() {
     let (app, state, _worker) = profile_window();
     let name = "Not Listed";
     let shown = |st: &State| {
-        show_profiles(st, &st.develop.edit.camera, &app);
+        show_profiles(
+            st,
+            &st.develop.edit.camera,
+            st.develop.edit.adaptive.enabled,
+            &app,
+        );
         let rows: Vec<String> = app
             .get_camera_profile_rows()
             .iter()
@@ -2594,7 +2609,10 @@ fn a_newer_listing_is_shown_when_it_comes() {
         .iter()
         .map(|r| r.name.to_string())
         .collect();
-    assert_eq!(names, [greycard_edit::camera::EMBEDDED]);
+    assert_eq!(
+        names,
+        [greycard_edit::camera::EMBEDDED, ADAPTIVE_PROFILE_KEY]
+    );
 }
 
 /// A sync, a paste, or a preset takes the listing held and looks at
@@ -2810,6 +2828,7 @@ fn show_all_cameras_groups_every_profile_by_camera() {
         profile_lines(&app),
         [
             "embedded",
+            "adaptive-color",
             "Camera/Canon EOS Rebel T8i/Adobe Standard",
             "Anything",
             "Camera/Canon EOS 850D/Camera Standard",
@@ -2824,6 +2843,7 @@ fn show_all_cameras_groups_every_profile_by_camera() {
         profile_lines(&app),
         [
             "embedded",
+            "adaptive-color",
             "[Canon EOS 850D]*",
             "  Camera/Canon EOS 850D/Camera Standard",
             "[Canon EOS Rebel T8i]*",
@@ -2840,7 +2860,7 @@ fn show_all_cameras_groups_every_profile_by_camera() {
         .iter()
         .map(|r| r.label.to_string())
         .collect();
-    assert_eq!(labels[2], "Camera Standard");
+    assert_eq!(labels[3], "Camera Standard");
 
     // A group opened, and folded again.
     app.invoke_camera_profile_group_toggled("canoneosr5".into());
@@ -2850,7 +2870,7 @@ fn show_all_cameras_groups_every_profile_by_camera() {
 
     click_all_cameras(&app);
     assert!(!app.get_camera_profiles_all());
-    assert_eq!(profile_lines(&app).len(), 4);
+    assert_eq!(profile_lines(&app).len(), 5);
 }
 
 /// Another camera's profile chosen with every camera shown is the
@@ -2921,7 +2941,7 @@ fn every_camera_of_a_large_folder_keeps_the_list_in_bounds() {
     let shown = t.elapsed();
     assert_eq!(
         app.get_camera_profile_rows().row_count(),
-        1 + 2 + 2 + 802 + 1
+        2 + 2 + 2 + 802 + 1
     );
     let list = i_slint_backend_testing::ElementHandle::find_by_element_id(
         &app,
@@ -2962,13 +2982,26 @@ fn a_profile_under_two_names_is_one_row() {
         ]
     };
     let (names, labels, app) = profile_rows(pair(), "embedded");
-    assert_eq!(names, ["embedded", "Canon EOS 850D Adobe Standard"]);
-    assert_eq!(labels, ["Embedded", "Adobe Standard"]);
+    assert_eq!(
+        names,
+        [
+            "embedded",
+            "adaptive-color",
+            "Canon EOS 850D Adobe Standard"
+        ]
+    );
+    assert_eq!(
+        labels,
+        ["Embedded", "Adaptive color (beta)", "Adobe Standard"]
+    );
     assert!(app.get_camera_profile_note().is_empty(), "nothing hidden");
     // A sidecar naming the other file: that file is the row.
     let (names, labels, app) = profile_rows(pair(), rebel);
-    assert_eq!(names, ["embedded", rebel]);
-    assert_eq!(labels, ["Embedded", "Adobe Standard"]);
+    assert_eq!(names, ["embedded", "adaptive-color", rebel]);
+    assert_eq!(
+        labels,
+        ["Embedded", "Adaptive color (beta)", "Adobe Standard"]
+    );
     assert!(app.get_camera_profile_warning().is_empty());
     // Two that differ: both, each with its file name.
     let twins = vec![
@@ -2978,7 +3011,12 @@ fn a_profile_under_two_names_is_one_row() {
     let (_, labels, _) = profile_rows(twins, "embedded");
     assert_eq!(
         labels,
-        ["Embedded", "Adobe Standard (new)", "Adobe Standard (old)"]
+        [
+            "Embedded",
+            "Adaptive color (beta)",
+            "Adobe Standard (new)",
+            "Adobe Standard (old)"
+        ]
     );
 }
 
@@ -2993,10 +3031,15 @@ fn a_body_s_two_names_profiles_list_with_their_file_names() {
         adobe_standard("R5", "Canon EOS R5", None),
     ];
     let (names, labels, _) = profile_rows(profiles, "embedded");
-    assert_eq!(names, ["embedded", "850D", "T8i"]);
+    assert_eq!(names, ["embedded", "adaptive-color", "850D", "T8i"]);
     assert_eq!(
         labels,
-        ["Embedded", "Adobe Standard (850D)", "Adobe Standard (T8i)"]
+        [
+            "Embedded",
+            "Adaptive color (beta)",
+            "Adobe Standard (850D)",
+            "Adobe Standard (T8i)"
+        ]
     );
 }
 

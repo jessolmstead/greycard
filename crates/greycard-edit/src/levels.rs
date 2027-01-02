@@ -98,6 +98,9 @@ pub const CONTACT_LEVEL: u32 = 46;
 /// settled at landing.
 pub const CAMERA_TABLES_LEVEL: u32 = 50;
 
+/// The level of Adaptive Color: a named number, settled at landing.
+pub const ADAPTIVE_LEVEL: u32 = 51;
+
 /// Every level, in order.
 pub const LEVELS: &[Level] = &[
     // 2026-11-27: a grain's Roughness away from its default. A build at
@@ -408,6 +411,13 @@ pub const LEVELS: &[Level] = &[
         level: CAMERA_TABLES_LEVEL,
         name: "lens.camera_tables",
         holds: |e| e.lens.camera_tables,
+    },
+    // Adaptive Color. An earlier build renders without the adaptive
+    // map and would drop the field on a write.
+    Level {
+        level: ADAPTIVE_LEVEL,
+        name: "adaptive",
+        holds: |e| !e.adaptive.is_default(),
     },
 ];
 

@@ -669,6 +669,8 @@ impl Worker {
             }
             Job::People => q.people = true,
             Job::Landscape => q.landscape = true,
+            job @ Job::Adaptive { .. } => q.adaptive = Some(job),
+            job @ Job::AdaptiveBatch { .. } => q.adaptive_batch.push_back(job),
             job @ Job::MaskPicture { .. } => q.mask_picture = Some(job),
             job @ Job::Edges { .. } => q.edges = Some(job),
             job @ Job::PersonOn(_) => q.people_on.push_back(job),

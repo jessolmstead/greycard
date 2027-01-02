@@ -267,6 +267,20 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.own_tone_curve != a.own_tone_curve {
         out.push(switched("Profile tone curve", a.own_tone_curve));
     }
+    if b.adaptive != a.adaptive {
+        out.push(if b.adaptive.enabled != a.adaptive.enabled {
+            switched("Adaptive Color", a.adaptive.enabled)
+        } else if (b.adaptive.amount - a.adaptive.amount).abs() > 1e-5 {
+            format!(
+                "Adaptive Color amount {:.0}%",
+                a.adaptive.effective_amount() * 100.0
+            )
+        } else if b.adaptive.revision != a.adaptive.revision {
+            "Adaptive Color updated".to_string()
+        } else {
+            "Adaptive Color".to_string()
+        });
+    }
     if b.look_lut != a.look_lut {
         // The table when it changed, then the section's switch,
         // otherwise the strength, the only other thing in the section.

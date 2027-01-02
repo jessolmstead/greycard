@@ -106,7 +106,10 @@ pub(crate) fn reset_section(
     match name {
         "look" => edit.look_lut = original.look_lut.clone(),
         "white-balance" => edit.white_balance = original.white_balance.clone(),
-        "camera" => edit.camera = original.camera.clone(),
+        "camera" => {
+            edit.camera = original.camera.clone();
+            edit.adaptive = original.adaptive.clone();
+        }
         // The display curve's choice is in the section, under the
         // sliders, on a raw (`reset_base` keeps it elsewhere); and the
         // zero an edit from before 0.8 keeps goes to the body's, as
@@ -208,7 +211,7 @@ pub(crate) fn section_at_reset(
     match name {
         "look" => edit.look_lut == original.look_lut,
         "white-balance" => edit.white_balance == original.white_balance,
-        "camera" => edit.camera == original.camera,
+        "camera" => edit.camera == original.camera && edit.adaptive == original.adaptive,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
         "film" => crate::panel::film::stands_as(&edit.film, &original.film),
         "color" => edit.color == original.color,

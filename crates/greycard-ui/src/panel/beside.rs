@@ -680,6 +680,7 @@ fn draw_original(st: &mut State, app: &App, edit: &Edit, view: &View, width: u32
         return;
     };
     renderer.set_look(look.look.as_ref());
+    renderer.set_adaptive(None);
     let original = original_view(view, &under, hand.kind, look.tone.clone(), matrix);
     let (texture, drew) = renderer.render(width, height, &original);
     if drew || !b.shown {
@@ -755,6 +756,7 @@ fn original_view(
         vignette: look.vignette,
         grain: look.grain,
         output_sharpen: look.output_sharpen,
+        adaptive_amount: look.adaptive_amount,
         white,
         locals: Vec::new(),
         show_mask: None,

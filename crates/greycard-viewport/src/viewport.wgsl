@@ -309,6 +309,12 @@ struct Params {
     // The frame positions they are shown within, lowest (xy) and highest
     // (zw): the crop, while the frame is the turned source's bounds.
     edge_within: vec4<f32>,
+    // Adaptive Color (PGTM + 3 semantic 3D RGBTs, `greycard_core::adaptive_map`):
+    // adaptive.x = amount (0..=2), adaptive.y = rgbt_size (33.0 or 0.0),
+    // adaptive.z = has_sky (0/1), adaptive.w = has_subject (0/1).
+    // adaptive_dims.xyz = pgtm_w, pgtm_h, pgtm_entries; adaptive_dims.w = 1.0 if active.
+    adaptive: vec4<f32>,
+    adaptive_dims: vec4<f32>,
 };
 
 // A local adjustment: its look's parameters as the global ones are
@@ -498,6 +504,14 @@ const LUMA: vec3<f32> = vec3<f32>(0.2627, 0.6780, 0.0593);
 // the right side by side, the top under them, and the bottom under that.
 // A texel of nothing where there are none.
 @group(0) @binding(20) var edge_strips: texture_2d<f32>;
+// Adaptive Color Profile Gain Table Map (PGTM): packed pairs of f16 log2 gains
+// indexed as (y * pgtm_w + x) * pgtm_entries + z, unpacked via `unpack2x16float`.
+@group(0) @binding(21) var<storage, read> adaptive_pgtm: array<u32>;
+// Adaptive Color 3D RGB Lookup Tables (RGBTs), stacked along Z:
+// slices 0..N = Global, N..2N = Sky, 2N..3N = Subject. Read by node (tetrahedral).
+@group(0) @binding(22) var adaptive_rgbts: texture_3d<f32>;
+// Adaptive Color compact semantic masks (Rg8Unorm): .r = Sky, .g = Subject.
+@group(0) @binding(23) var adaptive_masks: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
@@ -867,7 +881,14 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     // has it already, so here it takes none, as `finish_pixel_display`
     // has it. Its exposure still moves the regions `g` reads below.
     let light_stops = select(look.exposure, 0.0, p.tone.w > 0.5);
-    var c = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td)) * exp2(light_stops);
+    var base_px = vec3<f32>(dot(wm0, td), dot(wm1, td), dot(wm2, td));
+    // #if ADAPTIVE
+    if (p.tone.w < 0.5 && p.adaptive_dims.w > 0.5 && p.adaptive.x > 0.0) {
+        let uv_norm = clamp(at / max(p.image, vec2<f32>(1.0)), vec2<f32>(0.0), vec2<f32>(1.0));
+        base_px = apply_adaptive(base_px, uv_norm);
+    }
+    // #endif
+    var c = base_px * exp2(light_stops);
     // The pass only where it would change something, as
     // `oklab_pass_acts` in `finish.rs`: not for the switches alone.
     // #if OKLAB
@@ -3747,3 +3768,154 @@ fn look_kept(c: vec3<f32>) -> vec3<f32> {
     }
     return c + p.look.x * (back - base);
 }
+
+// #if ADAPTIVE
+// Evaluate Adobe-style Adaptive Color (`greycard_core::adaptive_map::AdaptiveMap::apply`):
+// 1. Dense 2D×1D Profile Gain Table Map (PGTM) pure luminance gain.
+// 2. Smooth zero-preserving shifted-log shaper -> up to 3 semantic 33^3 3D RGBTs
+//    (Global, Sky, Subject) with tetrahedral interpolation, blended by Sky/Subject masks.
+const ADAPTIVE_SHAPER_EPS: f32 = 0.00140625;
+const ADAPTIVE_SHAPER_LOG_RANGE: f32 = 12.000352;
+
+fn adaptive_shaper_encode_scalar(v: f32) -> f32 {
+    let x = max(v, 0.0);
+    return log2((x + ADAPTIVE_SHAPER_EPS) / ADAPTIVE_SHAPER_EPS) / ADAPTIVE_SHAPER_LOG_RANGE;
+}
+
+fn adaptive_shaper_encode(v: vec3<f32>) -> vec3<f32> {
+    let x = max(v, vec3<f32>(0.0));
+    return log2((x + vec3<f32>(ADAPTIVE_SHAPER_EPS)) / ADAPTIVE_SHAPER_EPS) / ADAPTIVE_SHAPER_LOG_RANGE;
+}
+
+fn adaptive_shaper_decode(s: vec3<f32>) -> vec3<f32> {
+    let sc = max(s, vec3<f32>(0.0));
+    return max(exp2(sc * ADAPTIVE_SHAPER_LOG_RANGE) - vec3<f32>(1.0), vec3<f32>(0.0)) * ADAPTIVE_SHAPER_EPS;
+}
+
+fn adaptive_pgtm_at(x: u32, y: u32, z: u32, w: u32, n: u32) -> f32 {
+    let idx = (y * w + x) * n + z;
+    let pair = unpack2x16float(adaptive_pgtm[idx >> 1u]);
+    return select(pair.x, pair.y, (idx & 1u) != 0u);
+}
+
+fn adaptive_rgbt_node(r: i32, g: i32, b: i32, z_off: i32) -> vec3<f32> {
+    return textureLoad(adaptive_rgbts, vec3<i32>(r, g, b + z_off), 0).rgb;
+}
+
+fn adaptive_rgbt_sample(e: vec3<f32>, z_off: i32, size_f: f32) -> vec3<f32> {
+    let last = max(size_f - 1.0, 1.0);
+    let pos = clamp(e, vec3<f32>(0.0), vec3<f32>(1.0)) * last;
+    let top = max(i32(last) - 1, 0);
+    let i = clamp(vec3<i32>(floor(pos)), vec3<i32>(0), vec3<i32>(top));
+    let f = pos - vec3<f32>(i);
+    let c000 = adaptive_rgbt_node(i.x, i.y, i.z, z_off);
+    var er: vec3<f32>;
+    var eg: vec3<f32>;
+    var eb: vec3<f32>;
+    if (f.x > f.y) {
+        if (f.y > f.z) {
+            er = adaptive_rgbt_node(i.x + 1, i.y, i.z, z_off) - c000;
+            eg = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z, z_off) - adaptive_rgbt_node(i.x + 1, i.y, i.z, z_off);
+            eb = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x + 1, i.y + 1, i.z, z_off);
+        } else if (f.x > f.z) {
+            er = adaptive_rgbt_node(i.x + 1, i.y, i.z, z_off) - c000;
+            eg = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x + 1, i.y, i.z + 1, z_off);
+            eb = adaptive_rgbt_node(i.x + 1, i.y, i.z + 1, z_off) - adaptive_rgbt_node(i.x + 1, i.y, i.z, z_off);
+        } else {
+            er = adaptive_rgbt_node(i.x + 1, i.y, i.z + 1, z_off) - adaptive_rgbt_node(i.x, i.y, i.z + 1, z_off);
+            eg = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x + 1, i.y, i.z + 1, z_off);
+            eb = adaptive_rgbt_node(i.x, i.y, i.z + 1, z_off) - c000;
+        }
+    } else if (f.z > f.y) {
+        er = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x, i.y + 1, i.z + 1, z_off);
+        eg = adaptive_rgbt_node(i.x, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x, i.y, i.z + 1, z_off);
+        eb = adaptive_rgbt_node(i.x, i.y, i.z + 1, z_off) - c000;
+    } else if (f.z > f.x) {
+        er = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x, i.y + 1, i.z + 1, z_off);
+        eg = adaptive_rgbt_node(i.x, i.y + 1, i.z, z_off) - c000;
+        eb = adaptive_rgbt_node(i.x, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x, i.y + 1, i.z, z_off);
+    } else {
+        er = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z, z_off) - adaptive_rgbt_node(i.x, i.y + 1, i.z, z_off);
+        eg = adaptive_rgbt_node(i.x, i.y + 1, i.z, z_off) - c000;
+        eb = adaptive_rgbt_node(i.x + 1, i.y + 1, i.z + 1, z_off) - adaptive_rgbt_node(i.x + 1, i.y + 1, i.z, z_off);
+    }
+    return c000 + f.x * er + f.y * eg + f.z * eb;
+}
+
+fn apply_adaptive(rgb_in: vec3<f32>, uv_norm: vec2<f32>) -> vec3<f32> {
+    let a = clamp(p.adaptive.x, 0.0, 2.0);
+    if (a <= 0.0 || p.adaptive_dims.w < 0.5) {
+        return rgb_in;
+    }
+    let rgb = max(rgb_in, vec3<f32>(0.0));
+    let y = dot(LUMA, rgb);
+    if (y <= 1e-7 && rgb.x <= 1e-7 && rgb.y <= 1e-7 && rgb.z <= 1e-7) {
+        return rgb;
+    }
+
+    // 1. PGTM pure luminance gain (trilinear in u, v, shaper(Y)).
+    let w = max(u32(p.adaptive_dims.x), 1u);
+    let h = max(u32(p.adaptive_dims.y), 1u);
+    let n = max(u32(p.adaptive_dims.z), 1u);
+    let zn = clamp(adaptive_shaper_encode_scalar(y), 0.0, 1.0);
+    let uvc = clamp(uv_norm, vec2<f32>(0.0), vec2<f32>(1.0));
+    let gx = uvc.x * f32(w - 1u);
+    let gy = uvc.y * f32(h - 1u);
+    let gz = zn * f32(n - 1u);
+    let x0 = min(u32(floor(gx)), w - 1u);
+    let y0 = min(u32(floor(gy)), h - 1u);
+    let z0 = min(u32(floor(gz)), n - 1u);
+    let x1 = min(x0 + 1u, w - 1u);
+    let y1 = min(y0 + 1u, h - 1u);
+    let z1 = min(z0 + 1u, n - 1u);
+    let fx = gx - f32(x0);
+    let fy = gy - f32(y0);
+    let fz = gz - f32(z0);
+
+    let c00 = adaptive_pgtm_at(x0, y0, z0, w, n) * (1.0 - fz) + adaptive_pgtm_at(x0, y0, z1, w, n) * fz;
+    let c10 = adaptive_pgtm_at(x1, y0, z0, w, n) * (1.0 - fz) + adaptive_pgtm_at(x1, y0, z1, w, n) * fz;
+    let c01 = adaptive_pgtm_at(x0, y1, z0, w, n) * (1.0 - fz) + adaptive_pgtm_at(x0, y1, z1, w, n) * fz;
+    let c11 = adaptive_pgtm_at(x1, y1, z0, w, n) * (1.0 - fz) + adaptive_pgtm_at(x1, y1, z1, w, n) * fz;
+    let top_g = c00 + (c10 - c00) * fx;
+    let bot_g = c01 + (c11 - c01) * fx;
+    let log_gain = clamp((top_g + (bot_g - top_g) * fy) * a, -4.0, 4.0);
+    let toned = rgb * exp2(log_gain);
+
+    // 2. Semantic 3D RGBTs in shifted-log shaper space.
+    let rgbt_size_f = p.adaptive.y;
+    if (rgbt_size_f < 1.5) {
+        return toned;
+    }
+    let rgbt_n = i32(rgbt_size_f);
+    let s_raw = adaptive_shaper_encode(toned);
+    let s_clamped = clamp(s_raw, vec3<f32>(0.0), vec3<f32>(1.0));
+    var delta = adaptive_rgbt_sample(s_clamped, 0, rgbt_size_f) - s_clamped;
+
+    let has_sky = p.adaptive.z > 0.5;
+    let has_subj = p.adaptive.w > 0.5;
+    if (has_sky || has_subj) {
+        let mdim = vec2<f32>(textureDimensions(adaptive_masks));
+        let muv = (uvc * (mdim - vec2<f32>(1.0)) + vec2<f32>(0.5)) / mdim;
+        let masks = textureSampleLevel(adaptive_masks, lut_samp, muv, 0.0).rg;
+        let w_subj = select(0.0, masks.g, has_subj);
+        let w_sky_raw = select(0.0, masks.r, has_sky);
+        let w_sky = w_sky_raw * (1.0 - w_subj);
+        let w_global = max(1.0 - w_subj - w_sky, 0.0);
+        if (w_subj > 0.0 || w_sky > 0.0) {
+            var acc = delta * w_global;
+            if (w_sky > 0.0) {
+                let d_sky = adaptive_rgbt_sample(s_clamped, rgbt_n, rgbt_size_f) - s_clamped;
+                acc = acc + d_sky * w_sky;
+            }
+            if (w_subj > 0.0) {
+                let d_subj = adaptive_rgbt_sample(s_clamped, rgbt_n * 2, rgbt_size_f) - s_clamped;
+                acc = acc + d_subj * w_subj;
+            }
+            delta = acc;
+        }
+    }
+
+    let s_out = max(s_raw + delta * a, vec3<f32>(0.0));
+    return adaptive_shaper_decode(s_out);
+}
+// #endif

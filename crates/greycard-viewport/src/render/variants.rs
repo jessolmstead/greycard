@@ -72,13 +72,15 @@ impl Features {
 
     /// What is past the picture's edge, filled or mirrored.
     pub const EDGE: Features = Features(1 << 10);
+    /// The scene-referred adaptive profile map (PGTM + semantic 3D RGBTs).
+    pub const ADAPTIVE: Features = Features(1 << 11);
 
     /// Every part: the full shader.
-    pub const ALL: Features = Features((1 << 11) - 1);
+    pub const ALL: Features = Features((1 << 12) - 1);
     pub const NONE: Features = Features(0);
 
     /// Each part's name in the source's markers.
-    pub const NAMES: [(&'static str, Features); 11] = [
+    pub const NAMES: [(&'static str, Features); 12] = [
         ("MASKS", Self::MASKS),
         ("OKLAB", Self::OKLAB),
         ("BW", Self::BW),
@@ -90,6 +92,7 @@ impl Features {
         ("OSHARP", Self::OSHARP),
         ("GRAIN", Self::GRAIN),
         ("EDGE", Self::EDGE),
+        ("ADAPTIVE", Self::ADAPTIVE),
     ];
 
     pub fn contains(self, other: Features) -> bool {

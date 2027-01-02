@@ -338,6 +338,7 @@ pub fn travelling(frame: &Path) -> Vec<PathBuf> {
     Sidecar::find(frame)
         .into_iter()
         .chain(greycard_edit_io::xmp::paths_of(frame))
+        .chain(greycard_edit::adaptive::aside_path(frame).filter(|p| p.exists()))
         .collect()
 }
 

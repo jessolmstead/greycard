@@ -252,6 +252,8 @@ fn section(kind: Kind) -> String {
         Kind::Mask => tr!("Masks"),
         Kind::Remove => tr!("Remove"),
         Kind::Denoise => tr!("Denoise"),
+        // Settings > Models: section heading for color/tone AI models
+        Kind::Color => tr!("Color"),
     }
 }
 
@@ -1496,7 +1498,7 @@ mod tests {
                 headings.push(l.section.to_string());
             }
         }
-        let kinds = [Kind::Mask, Kind::Remove, Kind::Denoise];
+        let kinds = [Kind::Mask, Kind::Remove, Kind::Denoise, Kind::Color];
         assert_eq!(headings, kinds.map(section));
         assert!(kinds.iter().all(|k| !section(*k).is_empty()));
         assert_eq!(line(&app, &greycard_ai::FILL).section, "Remove");

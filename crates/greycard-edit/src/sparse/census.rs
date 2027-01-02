@@ -65,9 +65,9 @@ use crate::{
     grain::Grain,
     harmony::{Harmony, Rule},
     levels::{
-        CAMERA_TABLES_LEVEL, CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL, FILL_FRAME_LEVEL,
-        FILM_FORMAT_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL, PERSPECTIVE_STRENGTH_LEVEL,
-        QUICK_BRUSH_LEVEL,
+        ADAPTIVE_LEVEL, CAMERA_TABLES_LEVEL, CURVATURE_LEVEL, DESQUEEZE_LEVEL, FILL_EDGE_LEVEL,
+        FILL_FRAME_LEVEL, FILM_FORMAT_LEVEL, HARMONY_LEVEL, NEGATIVE_LEVEL,
+        PERSPECTIVE_STRENGTH_LEVEL, QUICK_BRUSH_LEVEL,
     },
     look::LutChoice,
 };
@@ -186,6 +186,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum Range::Shadows", HARMONY_LEVEL, "variant"),
     ("enum Range::Midtones", HARMONY_LEVEL, "variant"),
     ("enum Range::Highlights", HARMONY_LEVEL, "variant"),
+    ("adaptive", ADAPTIVE_LEVEL, "{}"),
 ];
 
 /// What a reader fills at 10, and the variants at 10: with their paths
@@ -574,6 +575,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         hot_pixels => en_of(hot_pixels_enum),
         highlight_fill,
         camera => camera_tree,
+        adaptive => adaptive_tree,
         adjustments => list_of(adjustment_tree),
         retouch => retouch_tree,
         lift,
@@ -581,6 +583,18 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         own_tone_curve,
         placed_under,
     } never { unturned })
+}
+
+fn adaptive_tree(a: &crate::Adaptive) -> Value {
+    take!(
+        a,
+        crate::Adaptive {
+            enabled,
+            amount,
+            version,
+            revision,
+        }
+    )
 }
 
 fn light_tree(l: &Light) -> Value {
@@ -1415,6 +1429,12 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     p.seed = 3;
     p.remove = true;
     p.fast = true;
+    e.adaptive = crate::Adaptive {
+        enabled: true,
+        amount: 1.35,
+        version: crate::adaptive::SEMANTIC_V1.into(),
+        revision: 2,
+    };
     out.push(("every field away from its default", e));
     let mut e = crate::testing::exposed(0.2);
     e.lens.chosen = LensChoice::Lcp("a.lcp".into());
@@ -1923,6 +1943,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "noise.learned",
         "noise.learned_strength",
         "noise.learned_chroma_strength",
+        "adaptive.revision",
     ];
     let now = filled_now();
     let mut missing = Vec::new();
@@ -2357,9 +2378,10 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
                 *curvature = 0.0;
             }
         }
-        // The census's own edit holds the Negative level on its own;
-        // this test is about the lift, so it goes out with it.
+        // The census's own edit holds the Negative and Adaptive levels on
+        // their own; this test is about the lift, so they go out with it.
         e.negative = Default::default();
+        e.adaptive = Default::default();
         e.lens.ca_mode = None;
         e.lens.camera_tables = false;
         for a in &mut e.adjustments {

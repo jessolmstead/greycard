@@ -124,6 +124,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
         hot_pixels,
         highlight_fill,
         camera,
+        adaptive,
         adjustments,
         retouch,
         lift,
@@ -178,6 +179,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
     section!(hot_pixels, "hot_pixels");
     section!(highlight_fill, "highlight_fill");
     section!(camera, "camera");
+    section!(adaptive, "adaptive");
     section!(retouch, "retouch");
     section!(lift, "lift");
     section!(own_render, "own_render");

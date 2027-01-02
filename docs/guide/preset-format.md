@@ -67,6 +67,7 @@ key.
 | `lens-blur` | `lens_blur` |
 | `demosaic` | `demosaic`, `hot_pixels` and `highlight_fill` |
 | `camera` | `camera` |
+| `adaptive` | `adaptive` |
 | `adjustments` (Masks) | `adjustments` |
 
 ### Individual parts
@@ -204,6 +205,7 @@ editor are usually fractions in the file: `0.5` is 50%.
 | `negative.black`, `white` | `[0, 0, 0]`, `[2, 2, 2]` | 0 to 4 density each, used while `auto_black_white` is `false` |
 | `demosaic`, `hot_pixels`, `highlight_fill` | `amaze-vng4`, `normal`, `null` | Demosaic and hot pixel choices are listed below; fill names a model version |
 | `camera.profile` | `embedded` | `embedded` or a DCP name |
+| `adaptive.enabled`, `amount`, `version` | `false`, `1`, `""` | `true` or `false`; amount 0 to 2; generator version name |
 
 `enabled` defaults to `true` for Light, Color, Curves, Mixer, Grading,
 Tint, Noise, Detail, both sharpening sections, Lens, Vignette, Grain,
@@ -260,6 +262,7 @@ with; this build renders it using its own current rendering.
 | `lens.defringe` | Boolean. Its settings are `defringe_radius`, `defringe_threshold`, and `defringe_purple_center`, `defringe_purple_width`, `defringe_purple_amount`, `defringe_green_center`, `defringe_green_width`, `defringe_green_amount`. Centers and widths are Oklab hue degrees. |
 | `negative` | The film negative's conversion into a positive, after the lens and before the tone tools: `enabled`, `film_type` (`color-negative`, `black-white-negative`, or `slide`, which is shown as it is and adds no stage; an unknown film type reads as a color negative), `base` (the clear film's three linear working-space values) and `base_source` (`sampled`, `manual`, or `fallback`; an unknown base source reads as the fallback), `exposure` in stops, `balance` (three per-channel shifts in stops, plus brightening that channel in the positive), `black` and `white` (three density points each), `auto_black_white` (the points are measured from the frame while it is on), and `black_white_linked` (the channels share one black and one white point). A preset does not carry it by default: the base is one roll's. |
 | `camera` | `profile` is `embedded` or a DCP name; `look_table` and `tone_curve` are switches. Applying a named profile turns its look table on; the embedded profile has neither its own look table nor tone curve. |
+| `adaptive` | `enabled` switches Adaptive Color on or off (defaults to `false`); `amount` runs from `0` to `2` (default `1`); `version` names the adaptive generator version, or empty when unbuilt. A preset carries intent only and does not carry a frame's computed adaptive map or local update revision; each frame builds its own map when opened or exported. |
 | `look` | `enabled` is the section's switch, left out while on; `lut` is `none` or a look-table name, and `strength` runs from `0` to `1`. |
 | `vignette` | `enabled`, `amount` in stops, `midpoint`, `feather`, `roundness`, `place` (`scene` or `display`), and `center` (`[x, y]`, fractions of the frame from its top left, left out in the middle). An unknown place acts as `scene` and is dropped on write. |
 | `grain` | `enabled`, `amount` from `0` to `2`, `size` in thousandths of the frame width, `roughness` from `0` to `1`, and `kind` (`cubic` or `tabular`). |
@@ -530,6 +533,7 @@ the mask, or the picture.
 
 | Object | Fields |
 |---|---|
+| `adaptive` | `amount`, `enabled`, `version` |
 | `adjustments[]` | `enabled`, `id`, `look`, `mask`, `masking_brush`, `name`, `opacity` |
 | `adjustments[].masking_brush` | `feather`, `id`, `opacity`, `op`, `radius` |
 | `adjustments[].look` | `color`, `curves`, `detail`, `grading`, `grain`, `light`, `mixer`, `tint`, `white_balance` |
@@ -577,7 +581,7 @@ the mask, or the picture.
 | `curves` | `blue`, `blue_yellow`, `enabled`, `green`, `parametric`, `red`, `red_green`, `rgb` |
 | `curves.parametric` | `darks`, `highlights`, `lights`, `shadows`, `splits` |
 | `detail` | `clarity`, `dehaze`, `enabled`, `output_sharpen`, `output_sharpen_radius`, `output_sharpen_threshold`, `sharpen`, `structure`, `texture` |
-| `edit` | `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `geometry`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
+| `edit` | `adaptive`, `adjustments`, `bw`, `camera`, `color`, `curves`, `demosaic`, `detail`, `display_curve`, `effects`, `film`, `geometry`, `grading`, `grain`, `highlight_fill`, `hot_pixels`, `lens`, `lens_blur`, `light`, `look`, `mixer`, `negative`, `noise`, `output_sharpen`, `process`, `sharpen`, `tint`, `version`, `vignette`, `white_balance` |
 | `effects` | `bloom`, `diffusion`, `halation` |
 | `effects.bloom` | `amount`, `enabled`, `radius`, `threshold` |
 | `effects.diffusion` | `amount`, `enabled`, `radius` |

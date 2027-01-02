@@ -55,6 +55,8 @@ pub enum Kind {
     Remove,
     /// Learned denoise and demosaic.
     Denoise,
+    /// Adaptive color and tone grading.
+    Color,
 }
 
 /// A model file greycard changed and publishes under the upstream
@@ -780,6 +782,37 @@ pub fn core_ml_file(model: &Model) -> Option<&'static File> {
         .map(|(_, file)| file)
 }
 
+/// Image-Adaptive 3D LUT (Zeng et al., TPAMI 2020), trained on MIT-Adobe FiveK
+/// Expert C, ONNX export by square-zero-labs: predicts blending weights over
+/// three learned 33x33x33 sRGB basis LUTs for Adaptive Color.
+pub const ADAPTIVE_COLOR: Model = Model {
+    id: "adaptive-3dlut-fivek-v1",
+    name: "Image-Adaptive 3D LUT (Zeng et al.), MIT-Adobe FiveK, ONNX export by square-zero-labs",
+    purpose: "Adaptive color (beta) tone and color grading",
+    kind: Kind::Color,
+    source: "https://github.com/HuiZeng/Image-Adaptive-3DLUT and https://huggingface.co/square-zero-labs/image_adaptive_3dlut",
+    license: License {
+        name: "Apache-2.0",
+        url: "https://github.com/HuiZeng/Image-Adaptive-3DLUT/blob/master/LICENSE",
+    },
+    modified: None,
+    beside: None,
+    files: &[
+        File {
+            name: "image_adaptive_3dlut_classifier_srgb.onnx",
+            url: "https://huggingface.co/square-zero-labs/image_adaptive_3dlut/resolve/6cd79ebec4e6c99f6917f899151ded5b9e50db6b/image_adaptive_3dlut_classifier_srgb.onnx",
+            bytes: 1_084_765,
+            sha256: "8f29f082017c1864de6757b1f180c5cae6c1bff087163926305c03db5a403de9",
+        },
+        File {
+            name: "image_adaptive_3dlut_luts_srgb.bin",
+            url: "https://huggingface.co/square-zero-labs/image_adaptive_3dlut/resolve/6cd79ebec4e6c99f6917f899151ded5b9e50db6b/image_adaptive_3dlut_luts_srgb.bin",
+            bytes: 1_293_756,
+            sha256: "6df8549b6e5ccce9a6f93ef1799b5b1020e7b4426746ddbc5ca17685046dbe2d",
+        },
+    ],
+};
+
 pub const MODELS: &[Model] = &[
     SUBJECT,
     SUBJECT_WEBGPU,
@@ -796,6 +829,7 @@ pub const MODELS: &[Model] = &[
     DENOISE_XTRANS_BALANCED,
     DENOISE_XTRANS_BEST,
     DEPTH,
+    ADAPTIVE_COLOR,
 ];
 
 /// The denoiser's tiers by the names an edit and the CLI use: the

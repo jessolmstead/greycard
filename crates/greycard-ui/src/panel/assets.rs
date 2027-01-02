@@ -390,6 +390,7 @@ fn runtime_declined(
     }
     st.develop.part_pending = None;
     st.develop.landscape_pending = None;
+    st.develop.adaptive_upgrade_pending = None;
     app.set_status(why.to_string().into());
     // The masks waiting are asked again, and say the same line.
     app.window().request_redraw();
@@ -1553,15 +1554,29 @@ pub(crate) fn own_curve_offered(st: &State) -> bool {
 /// grouped by camera (`greycard_edit::camera::grouped`). The switch is
 /// a view of the list: the edit and its picture are the same either
 /// way, and a profile the edit names is listed either way.
-pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, app: &App) {
+/// Sentinel row key for Adaptive Color inside the CAMERA PROFILE list.
+pub(crate) const ADAPTIVE_PROFILE_KEY: &str = "adaptive-color";
+
+/// Populate the CAMERA PROFILE list, with `Embedded` and `Adaptive color`
+/// first followed by any `.dcp` profiles in the profile folder.
+pub(crate) fn show_profiles(
+    st: &State,
+    edit: &greycard_edit::camera::Camera,
+    adaptive_enabled: bool,
+    app: &App,
+) {
     use greycard_edit::camera;
     let chosen = &edit.profile;
     let body = body_of(st);
     let embedded = chosen.is_embedded();
     let chosen_name = chosen.name().to_string();
     let chosen = chosen_name.as_str();
-    // Camera profile picker: the raw's own embedded profile
-    let mut rows = vec![profile_row(camera::EMBEDDED, tr!("Embedded"), false)];
+    let mut rows = vec![
+        // Camera profile picker: the raw's own embedded profile
+        profile_row(camera::EMBEDDED, tr!("Embedded"), false),
+        // Camera profile picker: Adaptive Color profile (beta)
+        profile_row(ADAPTIVE_PROFILE_KEY, tr!("Adaptive color (beta)"), false),
+    ];
     let mut hidden = 0;
     if app.get_camera_profiles_all() {
         let listing = camera::Listing {
@@ -1624,7 +1639,11 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
     }
     app.set_camera_profile_rows(ModelRc::new(VecModel::from(rows)));
     app.set_camera_profiles_any(!st.develop.profiles.is_empty());
-    app.set_camera_profile(chosen.into());
+    app.set_camera_profile(if adaptive_enabled {
+        ADAPTIVE_PROFILE_KEY.into()
+    } else {
+        chosen.into()
+    });
     // The tone curve's switch, for a profile that carries one. For one
     // not in the list it is shown while the list is still being read,
     // and as the edit has it for a file not there, so a step of the
@@ -1633,9 +1652,11 @@ pub(crate) fn show_profiles(st: &State, edit: &greycard_edit::camera::Camera, ap
     // On the file's own profile, the switch is the file's own render
     // (when the frame carries a gain table map, with or without a
     // curve) or the file's own `ProfileToneCurve` (when it carries a
-    // curve alone).
-    app.set_camera_profile_own_render(embedded && own_render_offered(st));
-    app.set_camera_profile_has_curve(if embedded {
+    // curve alone). Hidden while Adaptive Color is selected.
+    app.set_camera_profile_own_render(!adaptive_enabled && embedded && own_render_offered(st));
+    app.set_camera_profile_has_curve(if adaptive_enabled {
+        false
+    } else if embedded {
         own_render_offered(st) || own_curve_offered(st)
     } else {
         match st.develop.profiles.iter().find(|e| e.name == chosen) {
@@ -1834,7 +1855,12 @@ fn take_listing(st: &mut State) -> bool {
 /// A listing came in off the window's thread: shown, if it is newer.
 fn listing_came(st: &mut State, app: &App) {
     if take_listing(st) {
-        show_profiles(st, &st.develop.edit.camera, app);
+        show_profiles(
+            st,
+            &st.develop.edit.camera,
+            st.develop.edit.adaptive.enabled,
+            app,
+        );
         // A profile put there by hand is the edits' that name it.
         crate::edited::looks_moved(st);
     }
@@ -2119,7 +2145,12 @@ pub(crate) fn warm_profiles(app: &App) -> bool {
 fn read_over(st: &mut State, app: &App) {
     st.develop.profiles_kept.awaiting = false;
     let came = take_listing(st);
-    show_profiles(st, &st.develop.edit.camera, app);
+    show_profiles(
+        st,
+        &st.develop.edit.camera,
+        st.develop.edit.adaptive.enabled,
+        app,
+    );
     if came {
         crate::edited::looks_moved(st);
     }
@@ -2723,6 +2754,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 (Fetch::Model(model), false) if model.id == greycard_ai::SAM3.id => {
                     st.sheets.declined.push(model.id);
+                    st.develop.adaptive_upgrade_pending = None;
                     crate::panel::parts::model_answered(&mut st, &app, false);
                     if st.develop.part_pending.is_none() {
                         app.set_status(
@@ -2748,6 +2780,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 (Fetch::Model(model), false) => {
                     st.sheets.declined.push(model.id);
+                    st.develop.adaptive_upgrade_pending = None;
                     let lost = if model.id == greycard_ai::SUBJECT_WEBGPU.id {
                         // The masks waiting on it turn to the original,
                         // which the next frame offers; a shape just
@@ -2757,6 +2790,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         tr!("without the GPU model the original Subject model is offered")
                     } else if model.id == greycard_ai::FILL.id {
                         tr!("without the model a fill is left as it was")
+                    } else if model.id == greycard_ai::ADAPTIVE_COLOR.id {
+                        tr!("without the model adaptive color uses its built-in map")
                     } else if greycard_ai::tier_of(model).is_some() {
                         tr!("without the model the engine's own denoise stands in")
                     } else if crate::panel::mask::drop_fresh(&mut st, &app, fresh.take(), false) {
@@ -2845,8 +2880,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             look_at_profiles(&mut state.borrow_mut(), &app, true);
         });
     }
-    // A camera profile chosen in the panel: the edit says so, the
-    // warning line follows, and the picture is developed again.
+    // A camera profile chosen in the panel (Embedded, Adaptive color, or
+    // a DCP): updates `camera.profile` and `adaptive.enabled`, builds the
+    // adaptive map when Adaptive color is selected, and re-develops when
+    // the underlying camera profile changes.
     {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.on_camera_profile_picked(move || {
@@ -2854,16 +2891,13 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             let mut st = state.borrow_mut();
+            let prev_camera = st.develop.edit.camera.clone();
+            let prev_own = (st.develop.edit.own_render, st.develop.edit.own_tone_curve);
+            let prev_adaptive = st.develop.edit.adaptive.enabled;
             st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
-            // The tone curve's switch is off for a profile with no curve
-            // (or one not in the list): kept, it would be written and
-            // change the develop key without changing a pixel, and come
-            // back unasked with the next profile that has one.
             if chosen_lacks_curve(&st) {
                 st.develop.edit.camera.tone_curve = false;
             }
-            // Another camera's profile is the user's to choose, and is
-            // applied as any is; the log says so.
             if let greycard_edit::camera::ProfileChoice::Named(name) =
                 &st.develop.edit.camera.profile
                 && let Some(e) = st.develop.profiles.iter().find(|e| &e.name == name)
@@ -2876,12 +2910,124 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     st.develop.camera.1
                 );
             }
-            show_profiles(&st, &st.develop.edit.camera, &app);
-            app.set_camera_tone_curve(tone_switch(&st.develop.edit));
-            develop_soon(&mut st, state.clone(), worker.clone(), app.as_weak());
-            // The profile picked by its file, so a header rewritten in
-            // place since is read again and its switch follows.
-            look_at_profiles(&mut st, &app, false);
+            let edit = st.develop.edit.clone();
+            let develop_changed =
+                prev_camera != edit.camera || prev_own != (edit.own_render, edit.own_tone_curve);
+            show_profiles(&st, &edit.camera, edit.adaptive.enabled, &app);
+            app.set_camera_tone_curve(tone_switch(&edit));
+            if prev_adaptive != edit.adaptive.enabled {
+                st.develop.adaptive_attempted = None;
+                if develop_changed {
+                    // The underlying camera/own-render develop inputs
+                    // changed: drop the cached map and let
+                    // `Outcome::Developed` build on the fresh image.
+                    st.develop.adaptive_grid = None;
+                    sync_adaptive_ui(&mut st, &edit, &app);
+                } else {
+                    sync_adaptive_ui(&mut st, &edit, &app);
+                    let kind = st.develop.drawn_kind;
+                    maybe_build_adaptive(&mut st, &worker, &app, kind);
+                }
+            }
+            if develop_changed {
+                develop_soon(&mut st, state.clone(), worker.clone(), app.as_weak());
+                look_at_profiles(&mut st, &app, false);
+            } else {
+                schedule_save(&mut st, app.as_weak());
+                crate::panel::section_reset::show_section_resets(
+                    &st,
+                    &app,
+                    &st.develop.edit,
+                    st.develop.target,
+                );
+                app.window().request_redraw();
+            }
+        });
+    }
+    // Adaptive Amount slider moved (0% to 200%): updates instantly on
+    // the GPU without regenerating the adaptive map.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_adaptive_amount_changed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            schedule_save(&mut st, app.as_weak());
+            crate::panel::section_reset::show_section_resets(
+                &st,
+                &app,
+                &st.develop.edit,
+                st.develop.target,
+            );
+            app.window().request_redraw();
+        });
+    }
+    // Update / Build button clicked: forces regeneration of the
+    // adaptive map from the current uncropped develop and bumps
+    // `adaptive.revision`.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_adaptive_update_clicked(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            if !st.develop.edit.adaptive.is_active() {
+                return;
+            }
+            let Some(file) = st.current.and_then(|c| st.path_at(c)).cloned() else {
+                return;
+            };
+            st.develop.edit.adaptive.revision = st.develop.edit.adaptive.revision.saturating_add(1);
+            let generation = st.develop.generation;
+            st.develop.adaptive_attempted = Some((file.clone(), st.develop.edit.adaptive.revision));
+            st.develop.adaptive_busy = Some((file.clone(), generation));
+            app.set_adaptive_busy(true);
+            app.set_adaptive_stale(false);
+            app.set_adaptive_pending(false);
+            worker.send(Job::Adaptive {
+                file,
+                edit: Box::new(st.develop.edit.clone()),
+                generation,
+                force_update: true,
+                require_models: false,
+            });
+            schedule_save(&mut st, app.as_weak());
+        });
+    }
+    // Download model... button clicked: prompts for the FiveK AI model
+    // or ONNX runtime via the model menu, or upgrades the adaptive map
+    // with the FiveK model immediately if already present.
+    // Does not bump `adaptive.revision` or save until an upgraded map
+    // actually lands, so cancelling the download menu leaves history clean.
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_adaptive_upgrade_models_clicked(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let mut st = state.borrow_mut();
+            st.develop.edit = read_edit(&app, &st.develop.edit, st.develop.target);
+            if !st.develop.edit.adaptive.is_active() {
+                return;
+            }
+            let Some(file) = st.current.and_then(|c| st.path_at(c)).cloned() else {
+                return;
+            };
+            let generation = st.develop.generation;
+            st.develop.adaptive_upgrade_pending = Some(file.clone());
+            st.develop.adaptive_busy = Some((file.clone(), generation));
+            app.set_adaptive_busy(true);
+            worker.send(Job::Adaptive {
+                file,
+                edit: Box::new(st.develop.edit.clone()),
+                generation,
+                force_update: true,
+                require_models: true,
+            });
         });
     }
     // A camera's group of the profile list folded or opened: kept for
@@ -2916,7 +3062,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 return;
             };
             st.develop.profile_groups_open.insert(key, folded);
-            show_profiles(&st, &st.develop.edit.camera, &app);
+            show_profiles(
+                &st,
+                &st.develop.edit.camera,
+                st.develop.edit.adaptive.enabled,
+                &app,
+            );
         });
     }
     // Every camera's profiles shown, or only this camera's: the list
@@ -2931,7 +3082,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let st = state.borrow();
             let on = app.get_camera_profiles_all();
             crate::panel::prefs::keep(&st, |s| s.profiles_all_cameras = on);
-            show_profiles(&st, &st.develop.edit.camera, &app);
+            show_profiles(
+                &st,
+                &st.develop.edit.camera,
+                st.develop.edit.adaptive.enabled,
+                &app,
+            );
         });
     }
     // The LOOK section opened: the listing held is on show already, and
@@ -3399,6 +3555,247 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             );
         });
     }
+}
+
+/// Whether `st.develop.adaptive_busy` applies to `file`.
+fn is_adaptive_busy_for(st: &State, file: Option<&Path>) -> bool {
+    let Some(file) = file else {
+        return false;
+    };
+    st.develop
+        .adaptive_busy
+        .as_ref()
+        .is_some_and(|(f, _)| f.as_path() == file)
+}
+
+/// Show the Adaptive Color controls inside CAMERA PROFILE for `edit`
+/// (strictly in-memory O(1) check, zero disk I/O, safe on every slider move).
+pub(crate) fn show_adaptive_ui(st: &State, edit: &Edit, app: &App) {
+    app.set_adaptive_enabled(edit.adaptive.enabled);
+    app.set_adaptive_amount(edit.adaptive.effective_amount());
+    let file = st.current.and_then(|c| st.path_at(c)).map(PathBuf::as_path);
+    app.set_adaptive_busy(is_adaptive_busy_for(st, file));
+
+    if !edit.adaptive.is_active() {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+        return;
+    }
+
+    let Some(file) = file else {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+        return;
+    };
+
+    let current_hash = greycard_edit::adaptive::upstream_hash(edit);
+    let expected_ver = edit.adaptive.resolved_version();
+
+    if let Some(cache) = &st.develop.adaptive_grid
+        && cache.file.as_path() == file
+        && cache.version == expected_ver
+    {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(cache.upstream_hash != current_hash);
+        app.set_adaptive_no_masks(!cache.semantic_masks);
+    } else {
+        app.set_adaptive_pending(true);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+    }
+}
+
+/// Sync the Adaptive Color controls inside CAMERA PROFILE to `edit`
+/// and load any cached `.greycard/` adaptive map aside into memory
+/// for the open frame.
+pub(crate) fn sync_adaptive_ui(st: &mut State, edit: &Edit, app: &App) {
+    app.set_adaptive_enabled(edit.adaptive.enabled);
+    app.set_adaptive_amount(edit.adaptive.effective_amount());
+    let file = st.current.and_then(|c| st.path_at(c)).cloned();
+    app.set_adaptive_busy(is_adaptive_busy_for(st, file.as_deref()));
+
+    if !edit.adaptive.is_active() {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+        return;
+    }
+
+    let Some(file) = file else {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+        return;
+    };
+
+    let current_hash = greycard_edit::adaptive::upstream_hash(edit);
+    let expected_ver = edit.adaptive.resolved_version();
+
+    // Already in memory for this file and version?
+    if let Some(cache) = &st.develop.adaptive_grid
+        && cache.file == file
+        && cache.version == expected_ver
+    {
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(cache.upstream_hash != current_hash);
+        app.set_adaptive_no_masks(!cache.semantic_masks);
+        return;
+    }
+
+    // Try loading the `.greycard/` companion aside (0 ms).
+    if let Some((map, stored_hash, semantic_masks)) =
+        greycard_engine::ai::cached_adaptive(&file, edit)
+    {
+        let turn = crate::panel::edit::current_turn(st) % 4;
+        st.develop.adaptive_grid = Some(crate::owners::AdaptiveCache::new(
+            file,
+            expected_ver.to_string(),
+            stored_hash,
+            semantic_masks,
+            map,
+            turn,
+        ));
+        app.set_adaptive_pending(false);
+        app.set_adaptive_stale(stored_hash != current_hash);
+        app.set_adaptive_no_masks(!semantic_masks);
+    } else {
+        app.set_adaptive_pending(true);
+        app.set_adaptive_stale(false);
+        app.set_adaptive_no_masks(false);
+    }
+}
+
+/// Resume a pending "Download model..." adaptive upgrade once the FiveK
+/// model or ONNX runtime finishes downloading: asks the worker again
+/// with `require_models = true`, which either offers the next missing
+/// component or rebuilds the adaptive map with the FiveK AI model.
+pub(crate) fn resume_adaptive_upgrade(st: &mut State, app: &App) {
+    let Some(pending) = st.develop.adaptive_upgrade_pending.clone() else {
+        return;
+    };
+    if st.sheets.fetching || st.sheets.fetch.is_some() {
+        return;
+    }
+    let open = st.current.and_then(|c| st.path_at(c)).cloned();
+    if open.as_deref() != Some(pending.as_path()) || !st.develop.edit.adaptive.is_active() {
+        st.develop.adaptive_upgrade_pending = None;
+        return;
+    }
+    if is_adaptive_busy_for(st, Some(&pending)) {
+        return;
+    }
+    let generation = st.develop.generation;
+    st.develop.adaptive_busy = Some((pending.clone(), generation));
+    app.set_adaptive_busy(true);
+    let edit = st.develop.edit.clone();
+    crate::WORKER.with(|w| {
+        if let Some(worker) = &*w.borrow() {
+            worker.send(Job::Adaptive {
+                file: pending,
+                edit: Box::new(edit),
+                generation,
+                force_update: true,
+                require_models: true,
+            });
+        }
+    });
+}
+
+/// Lazily load or queue background generation of the open frame's
+/// Adaptive Color map (on open after sync/paste, preset apply, or
+/// toggle) without looping if a model is missing or a build failed.
+pub(crate) fn maybe_build_adaptive(
+    st: &mut State,
+    worker: &Worker,
+    app: &App,
+    kind: crate::finish::Source,
+) {
+    let edit = st.develop.edit.clone();
+    sync_adaptive_ui(st, &edit, app);
+    if !edit.adaptive.is_active() || edit.film.enabled || !kind.is_scene() {
+        return;
+    }
+    let Some(file) = st.current.and_then(|c| st.path_at(c)).cloned() else {
+        return;
+    };
+    if greycard_core::picture::is_picture_path(&file) {
+        return;
+    }
+    let expected_ver = edit.adaptive.resolved_version();
+    // Already built and loaded in memory?
+    if st
+        .develop
+        .adaptive_grid
+        .as_ref()
+        .is_some_and(|c| c.file == file && c.version == expected_ver)
+    {
+        return;
+    }
+    // Already building?
+    if is_adaptive_busy_for(st, Some(&file)) {
+        return;
+    }
+    // Already attempted for this (file, revision) and waiting on user
+    // action (e.g. clicking Build)?
+    let attempt = (file.clone(), edit.adaptive.revision);
+    if st.develop.adaptive_attempted.as_ref() == Some(&attempt) {
+        return;
+    }
+    let generation = st.develop.generation;
+    st.develop.adaptive_attempted = Some(attempt);
+    st.develop.adaptive_busy = Some((file.clone(), generation));
+    app.set_adaptive_busy(true);
+    worker.send(Job::Adaptive {
+        file,
+        edit: Box::new(edit),
+        generation,
+        force_update: false,
+        require_models: false,
+    });
+}
+
+/// Queue background adaptive profile generation for any frames in the
+/// current Library selection whose edit has an active adaptive profile
+/// without a built `.greycard/` aside yet.
+pub(crate) fn build_adaptive_for_selection(st: &mut State, worker: &Worker, app: &App) {
+    let chosen = crate::panel::browser::chosen_frames(st);
+    let chosen = crate::rows::load_frames(st, app, &chosen);
+    let mut seen = std::collections::HashSet::new();
+    let mut frames = Vec::new();
+    for cell in chosen {
+        let Some(path) = st.path_at(cell).cloned() else {
+            continue;
+        };
+        if greycard_core::picture::is_picture_path(&path) || !seen.insert(path.clone()) {
+            continue;
+        }
+        let Some(line) = st.line(cell) else {
+            continue;
+        };
+        let turn = st.sidecar_at(cell).map_or(0, |s| s.turn);
+        let edit = line.current().clone();
+        if edit.adaptive.is_active()
+            && greycard_engine::ai::has_cached_adaptive(&path, &edit).is_none()
+        {
+            frames.push((path, edit, turn));
+        }
+    }
+    if frames.is_empty() {
+        app.set_status(tr!("all selected adaptive profiles are up to date").into());
+        return;
+    }
+    let count = frames.len();
+    app.set_status(
+        tr!(
+            "building {count} adaptive profile..."
+                | "building {count} adaptive profiles..." % count,
+            count = count
+        )
+        .into(),
+    );
+    worker.send(Job::AdaptiveBatch { frames });
 }
 
 #[cfg(test)]

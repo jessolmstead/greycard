@@ -26,10 +26,22 @@ export component CameraSection inherits Section {
     in property <bool> camera-profile-has-curve;
     /// The profile's tone curve in the display curve's place.
     in-out property <bool> camera-tone-curve;
+    /// Whether Adaptive Color is selected in the camera profile list.
+    in property <bool> adaptive-enabled: false;
+    /// Adaptive Color strength (0..=2, displayed as 0% to 200%).
+    in-out property <float> adaptive-amount: 1.0;
+    in property <bool> adaptive-busy: false;
+    in property <bool> adaptive-stale: false;
+    in property <bool> adaptive-pending: false;
+    /// True when the active adaptive map was built without the FiveK AI model.
+    in property <bool> adaptive-no-masks: false;
     callback view-changed();
     callback camera-profile-picked();
     callback camera-profile-group-toggled(string);
     callback camera-profiles-all-changed();
+    callback adaptive-amount-changed();
+    callback adaptive-update-clicked();
+    callback adaptive-upgrade-models-clicked();
 
     title: @tr("CAMERA PROFILE");
     // Camera profile: the hint by the heading when the frame is no raw
@@ -140,6 +152,63 @@ export component CameraSection inherits Section {
                     }
                 }
             }
+        }
+    }
+    // Directly beneath the profile list: the Amount slider (0% to 200%)
+    // when Adaptive color is selected, matching Lightroom's Profile Amount.
+    if root.raw-input && root.adaptive-enabled: adaptive-amount-slider := EditSlider {
+        // Adaptive Color strength slider (0% to 200%)
+        label: @tr("Amount");
+        minimum: 0;
+        maximum: 2;
+        default: 1;
+        step: 0.05;
+        steps: Steps.percent;
+        value <=> root.adaptive-amount;
+        scale: 100;
+        text: round(root.adaptive-amount * 100) + "%";
+        changed(v) => { root.adaptive-amount-changed(); }
+    }
+    if root.raw-input && root.adaptive-enabled && root.adaptive-busy: Text {
+        // Status while generating the frame's adaptive profile
+        text: @tr("Building adaptive profile...");
+        color: Theme.text-muted;
+        font-size: Theme.font-xs;
+        wrap: word-wrap;
+    }
+    if root.raw-input && root.adaptive-enabled && !root.adaptive-busy: HorizontalLayout {
+        spacing: Theme.space-2;
+        Text {
+            // Note beside Build/Update when the adaptive profile is missing or upstream settings changed
+            text: root.adaptive-pending ? @tr("Not built yet")
+                : root.adaptive-stale ? @tr("Settings changed") : "";
+            color: root.adaptive-stale ? Theme.warn-yellow : Theme.text-muted;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        adaptive-update-btn := PanelButton {
+            // Button to generate or refresh the frame's adaptive profile
+            text: root.adaptive-pending ? @tr("adaptive profile" => "Build") : @tr("adaptive profile" => "Update");
+            clicked => { root.adaptive-update-clicked(); }
+        }
+    }
+    if root.raw-input && root.adaptive-enabled && !root.adaptive-busy && !root.adaptive-pending && root.adaptive-no-masks: HorizontalLayout {
+        spacing: Theme.space-2;
+        Text {
+            // Note when Adaptive Color fell back without the downloaded AI model
+            text: @tr("Built without AI model");
+            color: Theme.text-muted;
+            font-size: Theme.font-xs;
+            wrap: word-wrap;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+        }
+        adaptive-models-btn := PanelButton {
+            // Button opening the model download menu to upgrade Adaptive Color with the AI model
+            text: @tr("Download model...");
+            clicked => { root.adaptive-upgrade-models-clicked(); }
         }
     }
     // Under the list: the chosen profile's own tone curve in the display

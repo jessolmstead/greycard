@@ -75,6 +75,7 @@ impl Renderer {
         }
         self.sample_held = other.sample_held.clone();
         self.look = other.look.clone();
+        self.adaptive = other.adaptive.clone();
         self.output = other.output;
         self.lut = other.lut.clone();
         self.lut_encoded = other.lut_encoded.clone();
