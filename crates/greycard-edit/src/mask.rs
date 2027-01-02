@@ -887,25 +887,25 @@ const fn part(
 }
 
 /// The People menu, in order: the whole person on their own at the
-/// top, then Face, Body, Clothing. Clothing is by where it is worn, so
+/// top, then Skin, Head, Clothing. Clothing is by where it is worn, so
 /// Top asks for "upper body clothing", which takes a coat and the top
 /// under it as one.
 pub const PARTS: &[PartKind] = &[
     part("Person", "Whole person", "person", Route::Whole),
-    part("Face", "Face", "face", Route::Whole),
-    part("Face", "Facial skin", "facial skin", Route::Whole),
-    part("Face", "Eyebrows", "eyebrows", Route::Whole),
-    part("Face", "Eyes", "eyes", Route::Whole),
-    part("Face", "Iris", "iris of the eye", Route::Eye),
-    part("Face", "Lips", "lips", Route::Mouth),
-    part("Face", "Teeth", "teeth", Route::Mouth),
-    part("Body", "Skin", "skin", Route::Whole),
-    part("Body", "Hair", "hair", Route::Whole),
-    part("Body", "Hands", "hands", Route::Whole),
+    part("Skin", "All skin", "skin", Route::Whole),
+    part("Skin", "Facial skin", "facial skin", Route::Whole),
+    part("Skin", "Hands", "hands", Route::Whole),
+    part("Head", "Face", "face", Route::Whole),
+    part("Head", "Eyebrows", "eyebrows", Route::Whole),
+    part("Head", "Eyes", "eyes", Route::Whole),
+    part("Head", "Iris", "iris of the eye", Route::Eye),
+    part("Head", "Lips", "lips", Route::Mouth),
+    part("Head", "Teeth", "teeth", Route::Mouth),
+    part("Head", "Hair", "hair", Route::Whole),
+    part("Clothing", "All clothing", "clothing", Route::Whole),
     part("Clothing", "Top", "upper body clothing", Route::Whole),
     part("Clothing", "Bottoms", "lower body clothing", Route::Whole),
     part("Clothing", "Shoes", "shoes", Route::Whole),
-    part("Clothing", "All clothing", "clothing", Route::Whole),
 ];
 
 /// The menu's entry for `phrase`, if it is one of the menu's.
@@ -2857,6 +2857,7 @@ mod tests {
         // Every label is the menu's once, and every route is named.
         for p in PARTS {
             assert_eq!(PARTS.iter().filter(|q| q.label == p.label).count(), 1);
+            assert_ne!(p.label, p.group, "a heading is not a mask's name too");
             assert_eq!(
                 Shape::of_kind(&format!("Part:{}", p.phrase)).name(),
                 p.label

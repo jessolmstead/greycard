@@ -10,25 +10,25 @@ component PeopleRows inherits VerticalLayout {
 
     PopItem { text: @tr("Whole person"); lift: root.y; activated => { root.part-picked("Whole person"); } }
     PopLine { }
-    PopItem { text: @tr("Face"); lift: root.y; enabled: false; }
-    PopItem { text: @tr("Face"); lift: root.y; activated => { root.part-picked("Face"); } }
+    PopItem { text: @tr("Skin"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("All skin"); lift: root.y; activated => { root.part-picked("All skin"); } }
     PopItem { text: @tr("Facial skin"); lift: root.y; activated => { root.part-picked("Facial skin"); } }
+    PopItem { text: @tr("Hands"); lift: root.y; activated => { root.part-picked("Hands"); } }
+    PopLine { }
+    PopItem { text: @tr("Head"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("Face"); lift: root.y; activated => { root.part-picked("Face"); } }
     PopItem { text: @tr("Eyebrows"); lift: root.y; activated => { root.part-picked("Eyebrows"); } }
     PopItem { text: @tr("Eyes"); lift: root.y; activated => { root.part-picked("Eyes"); } }
     PopItem { text: @tr("Iris"); lift: root.y; activated => { root.part-picked("Iris"); } }
     PopItem { text: @tr("Lips"); lift: root.y; activated => { root.part-picked("Lips"); } }
     PopItem { text: @tr("Teeth"); lift: root.y; activated => { root.part-picked("Teeth"); } }
-    PopLine { }
-    PopItem { text: @tr("Body"); lift: root.y; enabled: false; }
-    PopItem { text: @tr("Skin"); lift: root.y; activated => { root.part-picked("Skin"); } }
     PopItem { text: @tr("Hair"); lift: root.y; activated => { root.part-picked("Hair"); } }
-    PopItem { text: @tr("Hands"); lift: root.y; activated => { root.part-picked("Hands"); } }
     PopLine { }
     PopItem { text: @tr("Clothing"); lift: root.y; enabled: false; }
+    PopItem { text: @tr("All clothing"); lift: root.y; activated => { root.part-picked("All clothing"); } }
     PopItem { text: @tr("clothing" => "Top"); lift: root.y; activated => { root.part-picked("Top"); } }
     PopItem { text: @tr("Bottoms"); lift: root.y; activated => { root.part-picked("Bottoms"); } }
     PopItem { text: @tr("Shoes"); lift: root.y; activated => { root.part-picked("Shoes"); } }
-    PopItem { text: @tr("All clothing"); lift: root.y; activated => { root.part-picked("All clothing"); } }
 }
 
 export component PeopleMenuPopup inherits Rectangle {

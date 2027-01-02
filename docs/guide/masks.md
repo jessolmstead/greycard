@@ -381,9 +381,9 @@ parts in three groups:
 
 | Group | Parts |
 |---|---|
-| Face | Face, Facial skin, Eyebrows, Eyes, Iris, Lips, Teeth |
-| Body | Skin, Hair, Hands |
-| Clothing | Top, Bottoms, Shoes, All clothing |
+| Skin | All skin, Facial skin, Hands |
+| Head | Face, Eyebrows, Eyes, Iris, Lips, Teeth, Hair |
+| Clothing | All clothing, Top, Bottoms, Shoes |
 
 **Whole person** takes one person head to foot: hair, skin, clothes,
 and usually what they hold. Where **Subject** takes everything that
@@ -397,6 +397,10 @@ someone else, the line between them is the People model's. Without the
 Subject model on the machine, Whole person still works with a coarser
 edge, and the status line says so. The first Whole person you ask for
 offers the Subject model's download.
+
+**All skin** takes the skin of the face and the body together;
+**Facial skin** is meant for the face, but often takes some of the
+neck too.
 
 Clothing goes by where it is worn: **Top** takes a coat and the shirt
 under it as one, **Bottoms** whatever is worn below the waist.

@@ -74,7 +74,7 @@ fn finding(label: &str) -> String {
         "Iris" => tr!("finding the iris..."),
         "Lips" => tr!("finding the lips..."),
         "Teeth" => tr!("finding the teeth..."),
-        "Skin" => tr!("finding the skin..."),
+        "All skin" => tr!("finding the all skin..."),
         "Hair" => tr!("finding the hair..."),
         "Hands" => tr!("finding the hands..."),
         // Status line: the clothing on the upper body
@@ -1371,7 +1371,7 @@ pub(crate) mod tests {
         assert!(top.contains("part-picked(\"Whole person\""));
         let group = rest.split("PopItem").nth(1).unwrap();
         assert!(
-            group.contains("text: @tr(\"Face\");") && group.contains("enabled: false"),
+            group.contains("text: @tr(\"Skin\");") && group.contains("enabled: false"),
             "{group}"
         );
     }
