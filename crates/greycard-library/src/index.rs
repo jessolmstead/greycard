@@ -159,6 +159,10 @@ pub struct Report {
     pub rehashed: Vec<Rehash>,
     /// Files unchanged whose sidecar changed: the meta written again.
     pub meta_refreshed: usize,
+    /// Those files, by path: a frame whose sidecar the editor holds
+    /// read whole is looked at again, since its row no longer says
+    /// what the window holds.
+    pub sidecars_changed: Vec<PathBuf>,
     /// Files whose row was right already.
     pub unchanged: usize,
     /// Files unchanged whose maker's tags were read for the first
@@ -256,6 +260,7 @@ impl Report {
         self.changed_files.extend(other.changed_files);
         self.rehashed.extend(other.rehashed);
         self.meta_refreshed += other.meta_refreshed;
+        self.sidecars_changed.extend(other.sidecars_changed);
         self.unchanged += other.unchanged;
         self.styled += other.styled;
         self.scored += other.scored;
@@ -2187,6 +2192,64 @@ impl Library {
         )
     }
 
+    /// Bring up to date the rows of the frames that a sidecar or an
+    /// XMP at `beside` is beside, each as [`Library::index_file`] does,
+    /// the folder not listed: the watcher heard it change
+    /// ([`crate::Change::Beside`]). A `.gcd` is its frame's by its name
+    /// (`IMG.CR3.gcd`, beside the frame or under `.greycard`), an XMP's
+    /// long name names its frame (`IMG.CR3.xmp`), and the short one
+    /// (`IMG.xmp`) may be any frame of its stem's, a raw and its JPEG
+    /// sharing it, so each is read. Only the frames the index holds
+    /// present: a file new to the folder is a change of its own. A frame
+    /// whose sidecar is as its row says is left as it is, so the
+    /// editor's own save, whose row it wrote itself, comes back as
+    /// nothing. A frame that will not read is in the report's errors.
+    pub fn index_beside(&mut self, beside: &Path) -> Result<Report> {
+        let mut report = Report::default();
+        for frame in self.frames_beside(beside)? {
+            // One frame that will not read leaves the other its short
+            // XMP is shared with said.
+            match self.index_file(&frame) {
+                Ok(r) => report.add(r),
+                Err(e) => report.errors.push((frame, e.to_string())),
+            }
+        }
+        Ok(report)
+    }
+
+    /// The frames [`Library::index_beside`] reads for `beside`, by the
+    /// index alone: the folder's rows whose name starts with the
+    /// file's, ASCII case aside, and of those the ones it names.
+    fn frames_beside(&mut self, beside: &Path) -> Result<Vec<PathBuf>> {
+        let Some(name) = beside.file_stem().and_then(|n| n.to_str()) else {
+            return Ok(Vec::new());
+        };
+        let gcd = beside
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gcd"));
+        let folder = crate::key_folder(crate::roots::frames_folder(beside));
+        let lower = name.to_ascii_lowercase();
+        let mut stmt = self.conn_mut().prepare_cached(
+            "SELECT path, name FROM files WHERE folder = ? AND missing_since IS NULL \
+             AND substr(lower(name), 1, ?) = ?",
+        )?;
+        let rows = stmt.query_map(
+            params![path_bytes(&folder), lower.chars().count() as i64, lower],
+            |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?)),
+        )?;
+        let mut frames = Vec::new();
+        for row in rows {
+            let (path, row_name) = row?;
+            let stem = Path::new(&row_name).file_stem().and_then(|s| s.to_str());
+            let named = row_name.eq_ignore_ascii_case(name)
+                || (!gcd && stem.is_some_and(|s| s.eq_ignore_ascii_case(name)));
+            if named {
+                frames.push(path_from_bytes(&path));
+            }
+        }
+        Ok(frames)
+    }
+
     /// [`Library::index_file`] with `beat` called as the file is read:
     /// at every quarter megabyte where its reading falls back to the
     /// whole file. The file's reads are on this thread, a pass with no
@@ -3926,7 +3989,7 @@ fn write_looked(
                 {
                     write_meta(tx, row.id, seen)?;
                 }
-                settle_same(tx, &snapshot, row, seen, keep, report)?;
+                settle_same(tx, &snapshot, row, seen, keep, path, report)?;
             }
             Plan::Changed { row, hash, exif } => {
                 let snapshot = row.clone();
@@ -4151,6 +4214,7 @@ fn settle_same(
     row: Row,
     seen: Seen<'_>,
     keep: bool,
+    path: &Path,
     report: &mut Report,
 ) -> Result<()> {
     if row.missing {
@@ -4163,6 +4227,7 @@ fn settle_same(
     } else {
         write_meta(tx, row.id, seen)?;
         report.meta_refreshed += 1;
+        report.sidecars_changed.push(path.to_path_buf());
     }
     Ok(())
 }
@@ -12502,11 +12567,13 @@ pub(crate) mod tests {
         s.meta.set_keywords(vec!["sea".into()]);
         s.save(&a7).unwrap();
 
-        let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        let mut report = lib.index_folder(&dir, &mut quiet()).unwrap();
+        report.sidecars_changed.sort();
         assert_eq!(
             report,
             Report {
                 meta_refreshed: 2,
+                sidecars_changed: vec![canonical_file(&a7), canonical_file(&r5)],
                 unchanged: 1,
                 ..Report::default()
             }
@@ -13881,11 +13948,150 @@ pub(crate) mod tests {
         DISK_CALLS.with(|c| c.set((0, 0)));
         let report = lib.index_folder(&dir, &mut quiet()).unwrap();
         assert_eq!(report.meta_refreshed, 2, "{report:?}");
+        // Named, for the window to read again the frames it holds: a
+        // share no watcher hears is caught up by its poll's pass.
+        let mut changed = report.sidecars_changed.clone();
+        changed.sort();
+        let mut want = vec![canonical_file(&a7), canonical_file(&r5)];
+        want.sort();
+        assert_eq!(changed, want);
         assert_eq!(report.added, 1, "{report:?}");
         assert_eq!(report.moved, 1, "{report:?}");
         assert_eq!(DISK_CALLS.with(|c| c.get()).1, 0);
         assert_eq!(lib.by_path(&r5).unwrap().unwrap().meta.rating, 1);
         assert_eq!(lib.by_path(&a7).unwrap().unwrap().meta.rating, 3);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A sidecar or an XMP the watcher heard reads the rows of its
+    /// frames alone (issue 1223): the frame its `.gcd` names, beside it
+    /// or under `.greycard`, every frame its short XMP may be, and the
+    /// one its long XMP names. A row already as the file says (the
+    /// editor's own save, its row written by the save's `index_file`)
+    /// is left as it is and named nowhere.
+    #[test]
+    fn a_sidecar_heard_reads_its_frames_rows_alone() {
+        use greycard_edit_io::xmp;
+        let dir = scratch("beside");
+        let (r5, r6, a7) = shoot(&dir);
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let rating = |lib: &Library, p: &Path| lib.by_path(p).unwrap().unwrap().meta.rating;
+        // Heard, and nothing changed.
+        let report = lib.index_beside(&Sidecar::path_for(&r5)).unwrap();
+        assert_eq!((report.seen(), report.meta_refreshed), (1, 0), "{report:?}");
+        assert!(report.sidecars_changed.is_empty());
+        // Another program's rating in a7's short XMP: its row alone.
+        let five = Meta {
+            rating: 5,
+            ..Meta::default()
+        };
+        std::fs::write(xmp::short_path(&a7), xmp::fresh(&five, None)).unwrap();
+        let report = lib.index_beside(&xmp::short_path(&a7)).unwrap();
+        assert_eq!((report.seen(), report.meta_refreshed), (1, 1), "{report:?}");
+        assert_eq!(report.sidecars_changed, [canonical_file(&a7)]);
+        assert_eq!((rating(&lib, &a7), rating(&lib, &r5)), (5, 4));
+        // The long name, in another case, names its frame too.
+        std::fs::remove_file(xmp::short_path(&a7)).unwrap();
+        let three = Meta {
+            rating: 3,
+            ..Meta::default()
+        };
+        let long = dir.join("A7.TIF.xmp");
+        std::fs::write(xmp::long_path(&a7), xmp::fresh(&three, None)).unwrap();
+        let report = lib.index_beside(&long).unwrap();
+        assert_eq!(report.sidecars_changed, [canonical_file(&a7)]);
+        assert_eq!(rating(&lib, &a7), 3);
+        // A save of r6's `.gcd` under `.greycard`, as another editor's.
+        let mut s = Sidecar::load_as_file(&r6).unwrap().unwrap();
+        s.meta.rating = 1;
+        s.save_unchecked(&r6, Placement::Folder).unwrap();
+        let gcd = Sidecar::path_in(&r6, Placement::Folder);
+        let report = lib.index_beside(&gcd).unwrap();
+        assert_eq!(report.sidecars_changed, [canonical_file(&r6)]);
+        assert_eq!(rating(&lib, &r6), 1);
+        // The editor's own save: its row written by the save's
+        // `index_file`, then heard by the watcher. Nothing more.
+        s.meta.rating = 2;
+        s.save_unchecked(&r6, Placement::Folder).unwrap();
+        lib.index_file(&r6).unwrap();
+        let report = lib.index_beside(&gcd).unwrap();
+        assert_eq!((report.seen(), report.meta_refreshed), (1, 0), "{report:?}");
+        assert!(report.sidecars_changed.is_empty());
+        // A short XMP two pictures of one stem may share: both read.
+        write_frame(&dir.join("pair.tif"), &R5, 8);
+        write_frame(&dir.join("pair.tiff"), &R6, 9);
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let report = lib.index_beside(&dir.join("pair.xmp")).unwrap();
+        assert_eq!(report.seen(), 2, "{report:?}");
+        // A sidecar of no frame the index holds reads nothing.
+        let report = lib.index_beside(&dir.join("nobody.CR3.gcd")).unwrap();
+        assert_eq!(report.seen(), 0, "{report:?}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A share no watcher hears is caught up by its poll, a walk of its
+    /// tree: the walk names the frames whose sidecar changed, for the
+    /// window to read again.
+    #[test]
+    fn a_polls_walk_names_the_sidecars_changed() {
+        use greycard_edit_io::xmp;
+        let dir = scratch("beside-poll");
+        let (_, _, a7) = shoot(&dir);
+        let mut lib = Library::open_in_memory().unwrap();
+        let mut walk = lib.tree_walk(&dir).unwrap();
+        lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        let five = Meta {
+            rating: 5,
+            ..Meta::default()
+        };
+        std::fs::write(xmp::short_path(&a7), xmp::fresh(&five, None)).unwrap();
+        let mut walk = lib.tree_walk(&dir).unwrap();
+        let report = lib.walk_until(&mut walk, &mut quiet(), &|| false).unwrap();
+        assert_eq!(report.sidecars_changed, [canonical_file(&a7)]);
+        assert_eq!(lib.by_path(&a7).unwrap().unwrap().meta.rating, 5);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// In a folder of tens of thousands of frames, an XMP heard reads
+    /// its frame and nothing else: no listing of the folder, and no
+    /// other frame's sidecar.
+    #[test]
+    fn a_sidecar_heard_in_a_folder_of_thousands_reads_one_frame() {
+        use greycard_edit_io::xmp;
+        let dir = scratch("beside-thousands");
+        let (_, _, a7) = shoot(&dir);
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        // The rest of the folder as rows alone, its files never read.
+        let folder = path_bytes(&canonical(&dir).unwrap());
+        let tx = lib.conn.transaction().unwrap();
+        for n in 0..30_000 {
+            let name = format!("IMG_{n:05}.tif");
+            let mut path = folder.clone();
+            path.extend(path_bytes(Path::new(&format!("/{name}"))));
+            tx.execute(
+                "INSERT INTO files (path, folder, folder_text, name, size, mtime, hash) \
+                 VALUES (?1, ?2, '', ?3, 1, 1, ?3)",
+                params![path, folder, name],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let five = Meta {
+            rating: 5,
+            ..Meta::default()
+        };
+        std::fs::write(xmp::short_path(&a7), xmp::fresh(&five, None)).unwrap();
+        DISK_CALLS.with(|c| c.set((0, 0)));
+        let started = std::time::Instant::now();
+        let report = lib.index_beside(&xmp::short_path(&a7)).unwrap();
+        let took = started.elapsed();
+        assert_eq!((report.seen(), report.meta_refreshed), (1, 1), "{report:?}");
+        assert_eq!(report.sidecars_changed, [canonical_file(&a7)]);
+        let (calls, _) = DISK_CALLS.with(|c| c.get());
+        assert!(calls <= 4, "one frame's stat and sidecar: {calls}");
+        assert!(took < std::time::Duration::from_secs(5), "{took:?}");
         greycard_core::testing::remove_dir_retry(&dir);
     }
 

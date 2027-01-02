@@ -740,6 +740,7 @@ pub(crate) fn read_range(shape: &mut Shape, app: &App) {
 /// A learned shape just added, by its button or an Object's first
 /// pick, with its model yet to be downloaded ([`drop_fresh`]).
 #[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct FreshLearned {
     /// The adjustment it went into, by id, and its place there.
     id: u64,

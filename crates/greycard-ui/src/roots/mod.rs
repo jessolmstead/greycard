@@ -89,7 +89,10 @@ use self::{
 pub(crate) use self::{
     checks::{answer_of, answers, answers_of},
     counts::recount,
-    kept_up::{ask_owed, background_done, changed_among, folders_passed, placed},
+    kept_up::{
+        ask_owed, background_done, changed_among, edit_waits, folders_passed, placed,
+        recheck_on_disk, sidecars_changed,
+    },
     pane::{add_and_open, edit_roots, one_root_named, root_name, said, show, taken_from_file},
     view::{
         On, loading_done, loading_words, open_listing, open_nothing, open_view, open_view_on,
@@ -227,6 +230,11 @@ pub(crate) struct Library {
     /// over one has the list read again, even one that found nothing
     /// changed (the folder readable again, its files as they were).
     pub(crate) unreadable: HashSet<PathBuf>,
+    /// Frames held read whole whose sidecar or XMP another program
+    /// changed while an edit of theirs waited to be saved: the edit is
+    /// kept, and each is read again once nothing of it waits
+    /// ([`kept_up::recheck_on_disk`]).
+    pub(crate) changed_on_disk: HashSet<PathBuf>,
     /// The roots' rows as the pane shows them: one model for the
     /// session, its rows replaced only when they change, since `show`
     /// runs at every pass and recount and a row rebuilt under the

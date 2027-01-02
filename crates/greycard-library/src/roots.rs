@@ -743,29 +743,74 @@ pub enum Change {
     /// pass over the tree, which for a folder gone marks its rows
     /// missing.
     Tree(PathBuf),
+    /// A sidecar or an XMP beside a frame, at this path, was written,
+    /// renamed or removed, by another program or by the editor: the
+    /// rows of the frames it is beside are read again, and the folder
+    /// is not listed.
+    Beside(PathBuf),
 }
 
 impl Change {
+    /// The folder the change is in: for [`Change::Beside`], the
+    /// frames' folder, above the sidecars' own `.greycard`.
     pub fn path(&self) -> &Path {
         match self {
             Change::Folder(p) | Change::Tree(p) => p,
+            Change::Beside(p) => frames_folder(p),
         }
     }
 }
 
+/// Whether `path` names a sidecar or an XMP, by its name alone: a
+/// `.gcd` or an `.xmp` that is not hidden (a save's part file, a
+/// resource fork).
+fn is_beside(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str());
+    !greycard_core::decode::is_hidden(path)
+        && ext.is_some_and(|e| e.eq_ignore_ascii_case("gcd") || e.eq_ignore_ascii_case("xmp"))
+}
+
+/// Whether `path` is a `.gcd` in the sidecars' own `.greycard` folder.
+fn in_sidecar_folder(path: &Path) -> bool {
+    path.parent().and_then(Path::file_name)
+        == Some(std::ffi::OsStr::new(greycard_edit::SIDECAR_FOLDER))
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("gcd"))
+}
+
+/// The folder of the frames a sidecar or an XMP at `path` is beside.
+pub fn frames_folder(path: &Path) -> &Path {
+    let parent = path.parent().unwrap_or(Path::new(""));
+    match in_sidecar_folder(path) {
+        true => parent.parent().unwrap_or(parent),
+        false => parent,
+    }
+}
+
 /// What a path the watcher named means for the index, under these
-/// roots: nothing when it is outside them, under a hidden folder
-/// (the sidecars' own `.greycard`, whose writes the editor indexes
-/// itself), in another program's package below the root (Apple
-/// Photos' library, Lightroom's previews), which the walks pass over,
-/// a hidden file (a copier's temporary, `.DS_Store`), or a
-/// file the index does not hold (a sidecar beside its frame, an XMP,
-/// a half-copied `.part`). A raw or a picture is its folder's pass;
-/// a folder, one there or one gone, is a pass over its tree.
+/// roots: nothing when it is outside them, under a hidden folder, in
+/// another program's package below the root (Apple Photos' library,
+/// Lightroom's previews), which the walks pass over, a hidden file (a
+/// copier's temporary, `.DS_Store`, a save's part file), or a file the
+/// index does not hold (a half-copied `.part`). A sidecar or an XMP,
+/// beside its frame or in the sidecars' own `.greycard`, is a read of
+/// the rows of the frames it is beside ([`Change::Beside`]), however it
+/// changed: a rating given in another program shows while its folder
+/// is open, and the editor's own saves read again find their rows as
+/// the save left them. A raw or a picture is its folder's pass; a
+/// folder, one there or one gone, is a pass over its tree.
 pub fn change_for(roots: &[PathBuf], path: &Path) -> Option<Change> {
     let root = roots.iter().find(|r| path.starts_with(r))?;
     let rel = path.strip_prefix(root).ok()?;
-    let hidden = rel.components().any(|c| match c {
+    let beside = is_beside(path);
+    // The sidecars' own folder is hidden, and its `.gcd`s are heard
+    // all the same; any other hidden folder on the way is not gone into.
+    let looked = match beside && in_sidecar_folder(rel) {
+        true => rel.parent().and_then(Path::parent).unwrap_or(Path::new("")),
+        false => rel,
+    };
+    let hidden = looked.components().any(|c| match c {
         Component::Normal(name) => name.to_string_lossy().starts_with('.'),
         _ => false,
     });
@@ -778,6 +823,9 @@ pub fn change_for(roots: &[PathBuf], path: &Path) -> Option<Change> {
     // not to build.
     if !root.is_dir() {
         return None;
+    }
+    if beside {
+        return Some(Change::Beside(path.to_path_buf()));
     }
     if crate::is_indexed_path(path) {
         let parent = path.parent()?;
@@ -805,25 +853,66 @@ pub fn change_for(roots: &[PathBuf], path: &Path) -> Option<Change> {
     Some(Change::Tree(gone))
 }
 
-/// A batch of changes with the repeats out and every folder under a
-/// tree in the batch folded into it, in the order first met.
+/// How many sidecars or XMPs of one folder a batch reads frame by
+/// frame ([`Change::Beside`]); past it, the batch passes over the folder
+/// instead ([`settle`]).
+pub const BESIDE_MOST: usize = 64;
+
+/// A batch of changes with the repeats out, every folder under a tree
+/// in the batch folded into it, and every sidecar or XMP into a pass
+/// over its frames' folder or a tree above it, which read every
+/// frame's sidecar: in the order first met. More than [`BESIDE_MOST`]
+/// sidecars of one folder (another program writing a whole shoot's
+/// XMPs) are a pass over the folder: one listing and its rows written
+/// in batches, where each frame's read alone is a look-up and a write
+/// of its own.
 pub fn settle(changes: Vec<Change>) -> Vec<Change> {
+    let folded: HashSet<PathBuf> = {
+        let mut each: HashMap<&Path, HashSet<&Path>> = HashMap::new();
+        for c in &changes {
+            if let Change::Beside(p) = c {
+                each.entry(c.path()).or_default().insert(p);
+            }
+        }
+        each.into_iter()
+            .filter(|(_, files)| files.len() > BESIDE_MOST)
+            .map(|(folder, _)| folder.to_path_buf())
+            .collect()
+    };
+    let changes: Vec<Change> = changes
+        .into_iter()
+        .map(|c| match c {
+            Change::Beside(_) if folded.contains(c.path()) => Change::Folder(c.path().into()),
+            c => c,
+        })
+        .collect();
     let trees: Vec<PathBuf> = changes
         .iter()
         .filter_map(|c| match c {
             Change::Tree(p) => Some(p.clone()),
-            Change::Folder(_) => None,
+            Change::Folder(_) | Change::Beside(_) => None,
+        })
+        .collect();
+    let folders: HashSet<&Path> = changes
+        .iter()
+        .filter_map(|c| match c {
+            Change::Folder(p) => Some(p.as_path()),
+            Change::Tree(_) | Change::Beside(_) => None,
         })
         .collect();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for change in changes {
-        let covered = match &change {
+    for change in &changes {
+        let covered = match change {
             Change::Folder(p) => trees.iter().any(|t| p.starts_with(t)),
             Change::Tree(p) => trees.iter().any(|t| t != p && p.starts_with(t)),
+            Change::Beside(_) => {
+                let folder = change.path();
+                folders.contains(folder) || trees.iter().any(|t| folder.starts_with(t))
+            }
         };
-        if !covered && seen.insert(change.clone()) {
-            out.push(change);
+        if !covered && seen.insert(change) {
+            out.push(change.clone());
         }
     }
     out
@@ -1339,22 +1428,43 @@ mod tests {
             change_for(&roots, &root.join("2026.09.24")),
             Some(Change::Tree(root.join("2026.09.24")))
         );
-        // The sidecars' hidden folder, a hidden temporary, a sidecar
-        // beside its frame, an XMP, a part-copied file, and anything
-        // outside the roots, are nobody's business.
+        // A sidecar beside its frame or in the sidecars' own folder, and
+        // an XMP of either name in any case, there or gone, is a read of
+        // its frames' rows, in the frames' folder (issue 1223).
         std::fs::create_dir_all(shoot.join(".greycard")).unwrap();
         for file in ["a.CR3.gcd", "a.xmp", "a.CR3.part"] {
             std::fs::write(shoot.join(file), b"x").unwrap();
         }
-        for nothing in [
+        for beside in [
+            shoot.join("a.CR3.gcd"),
             shoot.join(".greycard").join("a.CR3.gcd"),
+            shoot.join("a.xmp"),
+            shoot.join("a.CR3.xmp"),
+            shoot.join("A.XMP"),
+            shoot.join("gone.xmp"),
+        ] {
+            let change = change_for(&roots, &beside);
+            assert_eq!(change, Some(Change::Beside(beside.clone())));
+            assert_eq!(change.unwrap().path(), shoot, "{}", beside.display());
+        }
+        // The sidecars' folder itself, a save's part file, a hidden
+        // temporary, another file in the sidecars' folder, a sidecar or
+        // an XMP under any other hidden folder or in a package, a
+        // part-copied file, and anything outside the roots, are
+        // nobody's business.
+        for nothing in [
             shoot.join(".greycard"),
             shoot.join(".a.CR3.Xyz12"),
             shoot.join(".~a.CR3.gcd.4242-0.tmp"),
             shoot.join(".a.CR3.gcd.4242-0.tmp"),
-            shoot.join("a.CR3.gcd"),
-            shoot.join("a.xmp"),
+            shoot.join("._a.xmp"),
+            shoot.join(".greycard").join("a.xmp"),
+            shoot.join(".greycard").join("sets.json"),
+            shoot.join(".other").join("a.CR3.gcd"),
+            shoot.join(".other").join(".greycard").join("a.CR3.gcd"),
+            shoot.join("Lib.photoslibrary").join("a.xmp"),
             shoot.join("a.CR3.part"),
+            dir.join("elsewhere").join("a.xmp"),
             dir.join("elsewhere").join("a.CR3"),
         ] {
             assert_eq!(change_for(&roots, &nothing), None, "{}", nothing.display());
@@ -1429,9 +1539,61 @@ mod tests {
         );
     }
 
+    /// A sidecar or an XMP is read on its own unless a pass in the same
+    /// batch reads it anyway: one over its frames' folder, or a tree
+    /// over it. Heard twice, it is read once.
+    #[test]
+    fn a_batch_folds_a_sidecar_into_a_pass_over_its_folder() {
+        let (r, s, t) = (
+            PathBuf::from("/r"),
+            PathBuf::from("/r/s"),
+            PathBuf::from("/r/t/u"),
+        );
+        let alone = s.join("a.xmp");
+        let settled = settle(vec![
+            Change::Beside(alone.clone()),
+            Change::Beside(r.join(".greycard").join("b.CR3.gcd")),
+            Change::Folder(r.clone()),
+            Change::Beside(t.join("c.CR3.xmp")),
+            Change::Tree(PathBuf::from("/r/t")),
+            Change::Beside(alone.clone()),
+        ]);
+        assert_eq!(
+            settled,
+            vec![
+                Change::Beside(alone),
+                Change::Folder(r),
+                Change::Tree(PathBuf::from("/r/t")),
+            ]
+        );
+    }
+
+    /// Another program writing a whole shoot's XMPs, tens of thousands
+    /// in one folder, is one pass over the folder, not a read a frame;
+    /// up to [`BESIDE_MOST`] are read on their own, and another folder's
+    /// few with them.
+    #[test]
+    fn a_batch_of_thousands_of_sidecars_in_one_folder_is_one_pass() {
+        let (big, small) = (PathBuf::from("/r/big"), PathBuf::from("/r/small"));
+        let mut changes: Vec<Change> = (0..30_000)
+            .map(|n| Change::Beside(big.join(format!("IMG_{n:05}.xmp"))))
+            .collect();
+        let few: Vec<Change> = (0..BESIDE_MOST)
+            .map(|n| Change::Beside(small.join(".greycard").join(format!("{n}.CR3.gcd"))))
+            .collect();
+        changes.splice(1..1, few.iter().cloned());
+        let started = Instant::now();
+        let settled = settle(changes);
+        assert!(started.elapsed() < Duration::from_secs(5));
+        let mut want = vec![Change::Folder(big)];
+        want.extend(few);
+        assert_eq!(settled, want);
+    }
+
     /// The watcher itself, on this platform's backend: a file copied
-    /// into a root is its folder's change, a new folder is a tree,
-    /// and the sidecars' hidden folder says nothing.
+    /// into a root is its folder's change, a new folder is a tree, the
+    /// sidecars' hidden folder says nothing of itself, and a sidecar in
+    /// it is a read of its frame's row in the shoot.
     #[test]
     fn the_watcher_hands_on_what_changed_under_a_root() {
         let dir = scratch("roots-watch");
@@ -1470,6 +1632,7 @@ mod tests {
             all.iter().any(|c| match c {
                 Change::Folder(p) => p == dir,
                 Change::Tree(t) => dir.starts_with(t),
+                Change::Beside(_) => false,
             })
         };
         let tree_over = |all: &[Change], dir: &Path| {
@@ -1486,9 +1649,9 @@ mod tests {
         .unwrap();
         std::fs::write(root.join("shoot").join("a.CR3"), b"not a raw").unwrap();
         let all = wait(&|c| reaches(c, &root.join("shoot")));
-        // Nothing under the hidden folder. A platform may say the
-        // folders the writes touched as well, which is a tree pass
-        // over them and harmless.
+        // Nothing under the hidden folder: its sidecar is the shoot's
+        // (`Change::path`). A platform may say the folders the writes
+        // touched as well, which is a tree pass over them and harmless.
         assert!(
             all.iter().all(|c| c.path().starts_with(&root)
                 && !c.path().components().any(|p| p.as_os_str() == ".greycard")),
@@ -1496,6 +1659,11 @@ mod tests {
         );
         std::fs::create_dir_all(root.join("new")).unwrap();
         wait(&|c| tree_over(c, &root.join("new")));
+        // Another program's XMP beside a frame: heard, as a read of its
+        // frames' rows (issue 1223).
+        let xmp = root.join("new").join("a.xmp");
+        std::fs::write(&xmp, b"<x:xmpmeta/>").unwrap();
+        wait(&|c| c.contains(&Change::Beside(xmp.clone())));
         drop(watcher);
         greycard_core::testing::remove_dir_retry(&dir);
     }
@@ -1710,6 +1878,7 @@ mod tests {
             move |c: &Change| match c {
                 Change::Folder(p) => *p == dir,
                 Change::Tree(t) => dir.starts_with(t),
+                Change::Beside(_) => false,
             }
         };
         std::fs::write(shoot.join("a.CR3"), b"not a raw").unwrap();

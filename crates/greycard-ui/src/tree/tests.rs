@@ -702,6 +702,7 @@ fn a_pass_that_only_refreshes_rows_leaves_the_tree_and_counts() {
                 path: root.clone(),
                 placed,
                 refreshed,
+                sidecars_changed: Vec::new(),
             },
         );
         land_sent(&state, &app, &worker);

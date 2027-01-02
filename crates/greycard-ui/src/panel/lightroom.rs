@@ -800,6 +800,22 @@ fn took_up(state: &Rc<Shared>, app: &App) {
 /// minutes over a share. `whose` names the import in the log. The
 /// RawTherapee profiles' import takes up its write the same way.
 pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, whose: &str) {
+    reread(state, app, keys, whose, false);
+}
+
+/// [`reread_written`] for frames whose sidecar or XMP changed on disk
+/// under the window (`roots::sidecars_changed`): each is taken only
+/// when the disk holds something else than the window does, so the
+/// window's own save heard again takes nothing; one the user changed
+/// since it was asked, or whose edit waits as it lands
+/// (`roots::edit_waits`), is kept and marked changed on disk again, to
+/// be read once its save is in; and the frame on screen is opened again
+/// only when its edit or its turn moved.
+pub(crate) fn reread_changed(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>) {
+    reread(state, app, keys, "changed on disk", true);
+}
+
+fn reread(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, whose: &str, changed_only: bool) {
     let st = state.borrow();
     let written: std::collections::HashSet<PathBuf> = keys.into_iter().collect();
     let (paths, marks): (Vec<PathBuf>, Vec<Mark>) = st
@@ -809,10 +825,16 @@ pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, 
         .filter(|(_, f)| written.contains(*f))
         .map(|(file, path)| (path.clone(), mark_of(&st, file, path)))
         .unzip();
-    tracing::info!(
+    // Every save of the window's names its own frame changed on disk
+    // (`library::Told::FilesIndexed`): said at debug, an import at info.
+    let said = |line: std::fmt::Arguments| match changed_only {
+        true => tracing::debug!("{line}"),
+        false => tracing::info!("{line}"),
+    };
+    said(format_args!(
         "{whose}: {} of the frames written held by the window, to be read again",
         paths.len()
-    );
+    ));
     if paths.is_empty() {
         return;
     }
@@ -820,6 +842,7 @@ pub(crate) fn reread_written(state: &Rc<Shared>, app: &App, keys: Vec<PathBuf>, 
         generation: st.views.view_generation,
         marks,
         whose: whose.to_string(),
+        changed_only,
     };
     let (write, fresh) = (st.window.sidecars(), st.window.fresh());
     let xmp = st.window.xmp_sidecars;
@@ -868,6 +891,9 @@ pub(crate) struct Reread {
     generation: u64,
     marks: Vec<Mark>,
     whose: String,
+    /// Only what the disk holds otherwise than the window is taken
+    /// ([`reread_changed`]).
+    changed_only: bool,
 }
 
 /// The sidecars at `paths`, each read as a request's read is off the
@@ -900,23 +926,25 @@ fn read_written(
 /// The written frames' sidecars in, on the window's thread: each taken
 /// by the frame its path is at now, as [`crate::rows::reread_file`]
 /// takes one, its cells' pictures asked again; the frame on screen
-/// opened again on what was written. Nothing is taken under another
+/// opened again on what was written (for a change heard on disk, only
+/// when its edit or its turn moved). Nothing is taken under another
 /// list than the one asked under (the new list read its own), nor over
 /// a frame the user changed since it was asked: a key, a save, an edit
 /// not saved, or the open frame's panel moved and waiting to be saved.
+/// How many frames it took.
 fn reread_landed(
     state: &Rc<Shared>,
     app: &App,
     reread: Reread,
     results: Vec<(PathBuf, crate::rows::Held)>,
-) {
+) -> usize {
     let mut st = state.borrow_mut();
     if st.views.view_generation != reread.generation {
         tracing::info!(
             "{}: the frames written read again under another list; nothing taken",
             reread.whose
         );
-        return;
+        return 0;
     }
     let moving = st
         .current
@@ -930,14 +958,72 @@ fn reread_landed(
         .enumerate()
         .map(|(i, p)| (p.clone(), i))
         .collect();
+    // What the frame on screen shows, before anything is taken: its
+    // line's edit and its turn. Only for a change heard on disk that
+    // read it.
+    let shown = |st: &State| {
+        let c = st.current.filter(|_| st.culling.cull.is_none())?;
+        let s = st.sidecar_at(c)?;
+        Some((c, st.line(c)?.current().clone(), s.turn, s.turn_owed))
+    };
+    let open = st.current.and_then(|c| st.files.get(st.file_at(c)?));
+    let shown_before = (reread.changed_only && results.iter().any(|(p, _)| Some(p) == open))
+        .then(|| shown(&st))
+        .flatten();
+    // The saves out, gathered once for every frame's ask.
+    let out = if reread.changed_only {
+        crate::panel::saves::held_paths(&st)
+    } else {
+        Default::default()
+    };
     let mut files = Vec::new();
-    let mut kept = 0;
+    let (mut kept, mut same) = (0, 0);
     for ((path, held), mark) in results.into_iter().zip(reread.marks) {
         let Some(&file) = at.get(&path) else {
             continue;
         };
-        if mark_of(&st, file, &path) != mark || moving == Some(file) {
+        // A change heard on disk is asked again whether the edit waits
+        // (`roots::edit_waits`): a stroke or a drag begun since the read
+        // was asked starts no save until it is let go.
+        let waits = reread.changed_only && crate::roots::edit_waits(&st, file, &out);
+        if mark_of(&st, file, &path) != mark || moving == Some(file) || waits {
             kept += 1;
+            if reread.changed_only {
+                st.views.library.changed_on_disk.insert(path);
+            }
+            continue;
+        }
+        // A `.gcd` the window read or wrote, gone or unreadable now: the
+        // default is no edit to take over the window's, which its next
+        // save writes back.
+        if reread.changed_only {
+            use greycard_edit_io::on_disk::Trouble;
+            let lost = match &held.trouble {
+                Some(Trouble::Unreadable(_)) => true,
+                Some(Trouble::Missing) => {
+                    st.sidecars.get(file).is_some_and(|s| s.on_disk.is_some())
+                }
+                None => false,
+            };
+            if lost {
+                tracing::info!(
+                    "{}: its sidecar went or will not read; the window's edit is kept",
+                    crate::panel::browser::file_name(&path)
+                );
+                kept += 1;
+                continue;
+            }
+        }
+        // The disk as the window holds it: the window's own save, or a
+        // write that changed nothing.
+        if reread.changed_only
+            && held.trouble.is_none()
+            && st
+                .sidecars
+                .get(file)
+                .is_some_and(|s| s.to_json() == held.sidecar.to_json())
+        {
+            same += 1;
             continue;
         }
         crate::rows::retake_file(&mut st, app, file, held);
@@ -949,17 +1035,32 @@ fn reread_landed(
     let on_screen = st.current.filter(|&c| {
         st.culling.cull.is_none() && st.file_at(c).is_some_and(|f| files.contains(&f))
     });
-    if let Some(c) = on_screen
+    // A change heard on disk opens it again only when what it shows
+    // moved: its line's edit or its turn. A rating or a label from
+    // elsewhere is in its marks already (`rows::take`), and the
+    // picture, the zoom, and the mask and tool in hand stay; its
+    // history's rows are shown again, nothing else of the panel. An
+    // import's write opens it as before.
+    let moved = !reread.changed_only || shown_before.is_none() || shown(&st) != shown_before;
+    if on_screen.is_some() && !moved {
+        crate::panel::history::show_history(&st, app);
+    } else if let Some(c) = on_screen
         && let Some(worker) = WORKER.with(|w| w.borrow().clone())
     {
         st.current = None;
         crate::panel::browser::open_frame(&mut st, app, &worker, c);
     }
-    tracing::info!(
-        "{}: {} of the frames written taken by the window, {kept} changed since and kept",
+    let line = format!(
+        "{}: {} of the frames written taken by the window, {same} as it held them, \
+         {kept} changed since and kept",
         reread.whose,
         files.len()
     );
+    match reread.changed_only {
+        true => tracing::debug!("{line}"),
+        false => tracing::info!("{line}"),
+    }
+    files.len()
 }
 
 /// A test's reads again, queued where the window would send them to a
@@ -983,13 +1084,20 @@ thread_local! {
 /// how many landed.
 #[cfg(test)]
 pub(crate) fn land_rereads(state: &Rc<Shared>, app: &App) -> usize {
+    land_rereads_taking(state, app).0
+}
+
+/// [`land_rereads`], and how many frames the window took from them.
+#[cfg(test)]
+pub(crate) fn land_rereads_taking(state: &Rc<Shared>, app: &App) -> (usize, usize) {
     let queued: Vec<QueuedReread> = REREADS.with(|q| q.borrow_mut().drain(..).collect());
     let n = queued.len();
+    let mut taken = 0;
     for (reread, paths, write, fresh, xmp) in queued {
         let results = read_written(paths, write, &fresh, xmp);
-        reread_landed(state, app, reread, results);
+        taken += reread_landed(state, app, reread, results);
     }
-    n
+    (n, taken)
 }
 
 fn say(app: &App, line: String) {

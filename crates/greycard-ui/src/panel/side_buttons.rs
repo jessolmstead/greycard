@@ -24,16 +24,19 @@
 //! It also tells the stall watch (`stall`) what it hears, and ends a
 //! develop slider's hold after the left button's release or as the
 //! window loses the focus (`edit::hold_ends`), whichever slider is left
-//! to hear it. The hook is
+//! to hear it. It keeps `mouse-held` for a button or a touch down, and as
+//! the last is let go asks again for the frames changed on disk while it
+//! was held (`roots::recheck_on_disk`). The hook is
 //! installed by `window_events`, which holds the window's frames while
 //! it is minimized as well.
 
 use std::cell::Cell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use slint::ComponentHandle;
 use slint::winit_030::EventResult;
-use slint::winit_030::winit::event::{ElementState, MouseButton, WindowEvent};
+use slint::winit_030::winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
 
 use crate::App;
 
@@ -48,6 +51,8 @@ pub(crate) struct SideButtons {
     /// The left, the middle, and the right button held, wherever in the
     /// window they went down: Alt's step waits for them (`mouse-held`).
     down: [bool; 3],
+    /// The touches on the window, by id: held as a button is.
+    touches: HashSet<u64>,
     /// The left button was let go, and a slider's hold is still to end
     /// with it unless the slider has ended it.
     released: Rc<Cell<bool>>,
@@ -88,7 +93,10 @@ impl SideButtons {
             WindowEvent::Focused(false) => {
                 self.held = [false; 2];
                 self.down = [false; 3];
-                app.set_mouse_held(false);
+                self.touches.clear();
+                // Not asked again: a stroke or a drag goes on in Slint
+                // past the focus, and its own release saves and asks.
+                self.show_held(app, false);
                 // Modifiers let go elsewhere are never reported here.
                 self.shift = false;
                 self.alt = false;
@@ -129,7 +137,7 @@ impl SideButtons {
                 };
                 if let Some(i) = main {
                     self.down[i] = *state == ElementState::Pressed;
-                    app.set_mouse_held(self.down.contains(&true));
+                    self.show_held(app, true);
                 }
                 let i = match button {
                     MouseButton::Back => 0,
@@ -152,9 +160,43 @@ impl SideButtons {
                     return EventResult::PreventDefault;
                 }
             }
+            // A finger or a pen on the glass, which winit reports apart
+            // from the mouse's buttons: held as a button is.
+            WindowEvent::Touch(touch) => {
+                match touch.phase {
+                    TouchPhase::Started => {
+                        self.touches.insert(touch.id);
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        self.touches.remove(&touch.id);
+                    }
+                    TouchPhase::Moved => {}
+                }
+                self.show_held(app, true);
+            }
             _ => {}
         }
         EventResult::Propagate
+    }
+
+    /// `mouse-held` as the buttons and touches now are. Let go of the
+    /// last, with `ask`, the frames changed on disk while it was held are
+    /// asked again, after Slint has routed the release: read now, or after
+    /// the save the release started (`roots::recheck_on_disk`).
+    fn show_held(&self, app: &App, ask: bool) {
+        let held = self.down.contains(&true) || !self.touches.is_empty();
+        let was = app.get_mouse_held();
+        app.set_mouse_held(held);
+        if ask && was && !held {
+            let app = app.as_weak();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let (Some(app), Some(state)) =
+                    (app.upgrade(), crate::STATE.with(|s| s.borrow().clone()))
+                {
+                    crate::roots::recheck_on_disk(&state, &app);
+                }
+            });
+        }
     }
 }
 
@@ -253,6 +295,63 @@ mod tests {
         let seen = steps.clone();
         app.on_step(move |by, extend| seen.borrow_mut().push((by, extend)));
         steps
+    }
+
+    /// A touch or a button held keeps `mouse-held`; letting go of the
+    /// last asks again for the frames changed on disk while it was held
+    /// (`roots::recheck_on_disk`), as Slint's routing of the release is
+    /// done: one marked that is no longer in the list is let go. A focus
+    /// lost lets go of them all and asks nothing: a stroke goes on in
+    /// Slint past it, and its own release asks.
+    #[test]
+    fn letting_go_asks_again_for_frames_changed_on_disk() {
+        use slint::winit_030::winit::dpi::PhysicalPosition;
+        use slint::winit_030::winit::event::Touch;
+        let app = window(1);
+        let (state, _worker) = state_for(&app, Vec::new());
+        crate::STATE.with(|s| *s.borrow_mut() = Some(state.clone()));
+        let marked = || !state.borrow().views.library.changed_on_disk.is_empty();
+        let touch = |phase, id| {
+            WindowEvent::Touch(Touch {
+                device_id: DeviceId::dummy(),
+                phase,
+                location: PhysicalPosition::new(10.0, 10.0),
+                force: None,
+                id,
+            })
+        };
+        let right = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Right,
+        };
+        let turn =
+            || i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(5));
+        state
+            .borrow_mut()
+            .views
+            .library
+            .changed_on_disk
+            .insert("/gone/a.tif".into());
+        let mut b = SideButtons::default();
+        b.event(&app, &touch(TouchPhase::Started, 1));
+        b.event(&app, &WindowEvent::Focused(false));
+        turn();
+        assert!(!app.get_mouse_held());
+        assert!(marked(), "nothing asked at a focus lost");
+        b.event(&app, &touch(TouchPhase::Started, 1));
+        assert!(app.get_mouse_held(), "a touch holds");
+        b.event(&app, &right(ElementState::Pressed));
+        b.event(&app, &touch(TouchPhase::Ended, 1));
+        turn();
+        assert!(app.get_mouse_held(), "the button still holds");
+        assert!(marked(), "nothing asked while held");
+        b.event(&app, &right(ElementState::Released));
+        assert!(!app.get_mouse_held());
+        assert!(marked(), "asked after Slint's routing");
+        turn();
+        assert!(!marked(), "asked again once let go");
+        crate::STATE.with(|s| *s.borrow_mut() = None);
     }
 
     /// Set to "Frame", the buttons step frames in the Loupe like the

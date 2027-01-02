@@ -1829,6 +1829,17 @@ pub(crate) fn held(st: &State, raw: &Path) -> bool {
         .any(|o| o.files.iter().any(|f| f == raw))
 }
 
+/// The files of every save still out, gathered once for asking it of
+/// many frames: [`held`] walks every batch's files for each.
+pub(crate) fn held_paths(st: &State) -> HashSet<PathBuf> {
+    st.work
+        .saves
+        .out
+        .values()
+        .flat_map(|o| o.files.iter().cloned())
+        .collect()
+}
+
 /// Whether a batch is out.
 #[cfg(test)]
 pub(crate) fn out(st: &State) -> bool {

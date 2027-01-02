@@ -308,6 +308,37 @@ fn the_indexer_passes_over_the_roots_and_the_changes() {
     assert_eq!(reader.count_under(&root).unwrap(), 4);
     drop(reader);
     eprintln!("counted");
+    // Another program's rating in an XMP beside a frame: its row
+    // alone, named for the window to read again (issue 1223).
+    use greycard_edit_io::xmp;
+    let b = root.join("day").join("b.tif");
+    let four = greycard_edit::meta::Meta {
+        rating: 4,
+        ..Default::default()
+    };
+    std::fs::write(xmp::short_path(&b), xmp::fresh(&four, None)).unwrap();
+    indexer
+        .asker()
+        .changes(vec![greycard_library::Change::Beside(xmp::short_path(&b))]);
+    match wait(&|t| matches!(t, Told::Background { .. })) {
+        Told::Background {
+            path,
+            launch,
+            report,
+            error,
+            ..
+        } => {
+            assert_eq!(path, root.join("day"));
+            assert!(!launch);
+            assert_eq!(error, None);
+            assert_eq!((report.seen(), report.meta_refreshed), (1, 1), "{report:?}");
+            assert_eq!(report.sidecars_changed, std::slice::from_ref(&b));
+        }
+        other => panic!("{other:?}"),
+    }
+    let reader = greycard_library::Library::open_read_only(&db).unwrap();
+    assert_eq!(reader.by_path(&b).unwrap().unwrap().meta.rating, 4);
+    drop(reader);
     // An asker still held, as the watcher holds one, does not keep
     // the thread from leaving.
     let _held = indexer.asker();

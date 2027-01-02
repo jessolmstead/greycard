@@ -39,6 +39,7 @@ fn the_window_pass_says_a_rename_it_completes() {
         generation: 1,
         started: Instant::now(),
         given_up: Vec::new(),
+        sidecars_changed: Vec::new(),
     };
     let said = std::cell::RefCell::new(None);
     let told = |t: Told| {
@@ -3805,6 +3806,210 @@ fn a_pass_stopped_for_a_save_says_the_rows_it_placed() {
         12,
         "every row said once: {placed} + {added}"
     );
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A background folder pass stopped for a save names the frames whose
+/// sidecar its first leg found changed: taken up again it finds their
+/// rows current, and its final report alone would leave the window's
+/// frames held read whole as they were (issue 1223).
+#[test]
+fn a_pass_stopped_for_a_save_names_the_sidecars_it_found_changed() {
+    use greycard_edit_io::xmp;
+    let dir = scratch("stopped-sidecars");
+    let folder = dir.join("shoot");
+    std::fs::create_dir_all(&folder).unwrap();
+    let frames: Vec<PathBuf> = (0..12u16)
+        .map(|i| {
+            let f = folder.join(format!("f{i:02}.tif"));
+            write_frame(&f, &R5, i);
+            f
+        })
+        .collect();
+    let (reached, at) = mpsc::channel();
+    let reached = Mutex::new(Some(reached));
+    let armed = Arc::new(AtomicBool::new(false));
+    let armed_in = armed.clone();
+    let asked = Arc::new(AtomicBool::new(false));
+    let saved = asked.clone();
+    let hold = frames[4].clone();
+    let guard = Guard {
+        answers: Box::new(|_| true),
+        each_file: Some(Arc::new(move |file: &Path| {
+            if file != hold || !armed_in.load(Ordering::SeqCst) {
+                return;
+            }
+            if let Some(tx) = reached.lock().unwrap().take() {
+                let _ = tx.send(());
+                while !saved.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::thread::sleep(Duration::from_millis(1200));
+            }
+        })),
+        ..Guard::default()
+    };
+    let (indexer, rx) = indexer_in(&dir, guard);
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(folder.clone())]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    // Another program rates every frame in its XMP.
+    let three = meta::Meta {
+        rating: 3,
+        ..meta::Meta::default()
+    };
+    for f in &frames {
+        std::fs::write(xmp::short_path(f), xmp::fresh(&three, None)).unwrap();
+    }
+    armed.store(true, Ordering::SeqCst);
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(folder.clone())]);
+    at.recv_timeout(Duration::from_secs(20))
+        .expect("the pass reaches f04");
+    indexer.file(frames[0].clone());
+    asked.store(true, Ordering::SeqCst);
+    let mut named = std::collections::HashSet::new();
+    let mut stopped = false;
+    loop {
+        match rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("the pass lands")
+        {
+            Told::BackgroundProgress {
+                sidecars_changed, ..
+            } => {
+                stopped |= !sidecars_changed.is_empty();
+                named.extend(sidecars_changed);
+            }
+            Told::Background { report, error, .. } => {
+                assert_eq!(error, None);
+                named.extend(report.sidecars_changed);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert!(stopped, "the stopped leg named its frames");
+    let mut named: Vec<PathBuf> = named.into_iter().collect();
+    named.sort();
+    assert_eq!(named, frames);
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// The window's own save, heard by the watcher after its row was
+/// written, says nothing to the window: no list read again, no
+/// recount. Another program's change after it is said.
+#[test]
+fn a_save_heard_after_its_row_says_nothing() {
+    use greycard_edit_io::xmp;
+    let dir = scratch("beside-quiet");
+    let folder = dir.join("shoot");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (a, b) = (folder.join("a.tif"), folder.join("b.tif"));
+    write_frame(&a, &R5, 1);
+    write_frame(&b, &R6, 2);
+    let (indexer, rx) = indexer_in(&dir, Guard::default());
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(folder.clone())]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    // The window's save of a: its sidecar, then its row.
+    let mut s = Sidecar::default();
+    s.meta.rating = 2;
+    s.save(&a).unwrap();
+    indexer.file(a.clone());
+    wait_for(&rx, &|t| matches!(t, Told::FilesIndexed(..)));
+    indexer
+        .asker()
+        .changes(vec![Change::Beside(Sidecar::path_for(&a))]);
+    // Then another program's rating of b.
+    let four = meta::Meta {
+        rating: 4,
+        ..meta::Meta::default()
+    };
+    std::fs::write(xmp::short_path(&b), xmp::fresh(&four, None)).unwrap();
+    indexer
+        .asker()
+        .changes(vec![Change::Beside(xmp::short_path(&b))]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, .. } => {
+            assert_eq!(
+                report.sidecars_changed,
+                std::slice::from_ref(&b),
+                "{report:?}"
+            );
+        }
+        _ => unreachable!(),
+    }
+    indexer.stop(Duration::from_secs(20));
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Another program's rating in a's XMP, then the window's save of a's
+/// `.gcd` alone indexed before the watcher's word of the XMP: the
+/// save's row names a's sidecar changed, so the window reads it, and
+/// the watcher's word after finds the row current and names nothing.
+/// The `.gcd` moved too, so the name alone does not show the XMP's
+/// rating was met: `roots::kept_up`'s test of the same order shows the
+/// read taking it.
+#[test]
+fn a_save_indexed_before_the_watcher_names_its_sidecar_changed() {
+    use greycard_edit_io::xmp;
+    let dir = scratch("beside-first");
+    let folder = dir.join("shoot");
+    std::fs::create_dir_all(&folder).unwrap();
+    let (a, b) = (folder.join("a.tif"), folder.join("b.tif"));
+    write_frame(&a, &R5, 1);
+    write_frame(&b, &R6, 2);
+    let (indexer, rx) = indexer_in(&dir, Guard::default());
+    indexer
+        .asker()
+        .changes(vec![Change::Folder(folder.clone())]);
+    wait_for(&rx, &|t| matches!(t, Told::Background { .. }));
+    let mut s = Sidecar::default();
+    s.meta.rating = 2;
+    s.save(&a).unwrap();
+    indexer.file(a.clone());
+    wait_for(&rx, &|t| matches!(t, Told::FilesIndexed(..)));
+    let five = meta::Meta {
+        rating: 5,
+        ..meta::Meta::default()
+    };
+    std::fs::write(xmp::short_path(&a), xmp::fresh(&five, None)).unwrap();
+    // The slider's save: the `.gcd` alone, its row in first.
+    let mut edit = s.current().clone();
+    edit.light.exposure = 0.75;
+    s.record(edit);
+    s.save(&a).unwrap();
+    indexer.file(a.clone());
+    match wait_for(&rx, &|t| matches!(t, Told::FilesIndexed(..))) {
+        Told::FilesIndexed(_, _, changed) => {
+            assert_eq!(changed, std::slice::from_ref(&a));
+        }
+        _ => unreachable!(),
+    }
+    // The watcher's word of a's XMP, then of b's: b's alone is named.
+    indexer
+        .asker()
+        .changes(vec![Change::Beside(xmp::short_path(&a))]);
+    std::fs::write(xmp::short_path(&b), xmp::fresh(&five, None)).unwrap();
+    indexer
+        .asker()
+        .changes(vec![Change::Beside(xmp::short_path(&b))]);
+    match wait_for(&rx, &|t| matches!(t, Told::Background { .. })) {
+        Told::Background { report, .. } => {
+            assert_eq!(
+                report.sidecars_changed,
+                std::slice::from_ref(&b),
+                "{report:?}"
+            );
+        }
+        _ => unreachable!(),
+    }
     indexer.stop(Duration::from_secs(20));
     crate::testing::remove_dir_retry(&dir);
 }
