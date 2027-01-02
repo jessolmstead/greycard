@@ -817,6 +817,34 @@ mod tests {
         assert!(y_of(&m, a.output, 0.18, Path::Exact) < 0.9 * GREY.display);
     }
 
+    /// A print with the compensation on, and no user exposure, fits as
+    /// it does without it and still lands the grey; a user exposure is
+    /// held out of the search with it on too.
+    #[test]
+    fn the_fit_lands_the_grey_with_print_compensation_and_holds_out_exposure() {
+        let pack = crate::pixel::tests::pack_with_slides();
+        let base = Params::new();
+        let compensated = Params {
+            print_exposure_compensation: true,
+            ..Params::new()
+        };
+        let fit = |p: &Params| {
+            match_grey(&pack, "test_film", "test_paper", p, Path::Exact, GREY).unwrap()
+        };
+        let fit_base = fit(&base);
+        let fit_comp = fit(&compensated);
+        assert_eq!(fit_comp, fit_base);
+        let got = fit_comp.apply(&compensated);
+        let model = Model::new(&pack, "test_film", "test_paper", &got).unwrap();
+        close(y_of(&model, got.output, 0.18, Path::Exact), GREY.display, 1e-6);
+
+        let up = Params {
+            exposure_ev: 1.0,
+            ..compensated
+        };
+        assert_eq!(fit(&up), fit_base);
+    }
+
     /// A grey the stock cannot print clamps to the limit on its side,
     /// not reached; a match that is not one is an error.
     #[test]
@@ -845,6 +873,34 @@ mod tests {
         let dark = fit(1e-9);
         assert!(!dark.reached);
         assert_eq!(dark.stops, MATCH_LIMIT_EV);
+
+        // A scan searches the other way: too bright drives the film
+        // exposure up to its limit, too dark down to its.
+        let slides = crate::pixel::tests::pack_with_slides();
+        let scanned = Params {
+            scan_film: true,
+            ..Params::new()
+        };
+        let scan_fit = |display: f64| {
+            match_grey(
+                &slides,
+                "test_slide",
+                "",
+                &scanned,
+                Path::Exact,
+                GreyMatch {
+                    scene: 0.18,
+                    display,
+                },
+            )
+            .unwrap()
+        };
+        let bright = scan_fit(10.0);
+        assert!(!bright.reached);
+        assert_eq!(bright.stops, MATCH_LIMIT_EV);
+        let dark = scan_fit(1e-9);
+        assert!(!dark.reached);
+        assert_eq!(dark.stops, -MATCH_LIMIT_EV);
         for (scene, display) in [(0.18, 0.0), (0.0, 0.2), (f64::NAN, 0.2), (0.18, f64::NAN)] {
             let m = GreyMatch { scene, display };
             assert!(match_grey(&pack, "test_film", "test_paper", &p, Path::Exact, m).is_err());
