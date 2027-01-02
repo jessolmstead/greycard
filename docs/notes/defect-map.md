@@ -36,7 +36,8 @@ the DNG bad-pixel repair (§513, §744), converting to row first in the
 first opcode list. It runs before measurements even with automatic
 repair off. The map shares one mask with a DNG's first OpcodeList1
 bad-pixel list, but not with a constant-bad-pixel opcode, so a mapped
-site may draw on a constant-bad neighbor. The map and its path stay out of settings and sidecars.
+site may draw on a constant-bad neighbor. The map and its path stay out
+of settings and sidecars.
 Overwrite if changed includes the map's contents in the export fingerprint
 because it decides whether to render before the camera is identified.
 

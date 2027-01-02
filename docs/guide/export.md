@@ -606,10 +606,10 @@ with the flags; the run says so.
 **Defect map.** The file is JSON for one camera body: `model` and
 `body_serial` (the raw's EXIF Model and BodySerialNumber), `raw_width`
 and `raw_height`, and `pixels`, a list of `[x, y]` pairs counted from
-0 at the top left of the full raw, before cropping or rotation. `greycard
-info` shows the raw size on its `sensor` line. A map that does not match
-a frame's camera or size is skipped with a warning; the frame is still
-written, and the run still succeeds.
+0 at the top left of the full raw, before cropping or rotation.
+`greycard info` shows the raw size on its `sensor` line. A map that does
+not match a frame's camera or size is skipped with a warning; the frame
+is still written, and the run still succeeds.
 
 An export preset with a border writes the border; there is no flag of
 its own for it.
