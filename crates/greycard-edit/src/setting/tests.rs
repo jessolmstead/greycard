@@ -153,7 +153,7 @@ fn a_field_left_out_at_its_default_is_a_setting_of_its_own() {
     );
     let base = Edit::default();
     type Change = fn(&mut Edit);
-    let left_out: [(Change, &str); 8] = [
+    let left_out: [(Change, &str); 9] = [
         (|e| e.vignette.center = [0.4, 0.5], "vignette/center"),
         (
             |e| e.vignette.place = crate::vignette::Place::Display,
@@ -166,6 +166,7 @@ fn a_field_left_out_at_its_default_is_a_setting_of_its_own() {
             |e| e.film.set_grain_color(Some(0.5)),
             "film/grain_color_amount",
         ),
+        (|e| e.film.paper_white = 0.5, "film/paper_white"),
         (
             |e| e.film.format = crate::FilmFormat::SixSeven,
             "film/format",

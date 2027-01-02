@@ -46,6 +46,14 @@ fn a_film_shown_reads_back_as_itself() {
     assert_eq!(moved.exposure, 0.7);
     // The recorded base stays through a move that is not the pair's.
     assert_eq!(moved.base, Some(-0.31));
+    // The Paper white, shown and read, and one past the track kept.
+    app.set_film_paper_white(0.4004);
+    assert_eq!(read_edit(&app, &edit, None).film.paper_white, 0.4);
+    let mut odd = edit.clone();
+    odd.film.paper_white = 1.5;
+    show_edit(&state.borrow(), &odd, &app, None);
+    assert_eq!(app.get_film_paper_white(), 1.0);
+    assert_eq!(read_edit(&app, &odd, None).film, odd.film);
 }
 
 /// The Halation and Grain sliders reach the edit in the one form each
@@ -566,6 +574,7 @@ fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
         "film-filter-menu",
         "film-format-menu",
         "film-exposure-slider",
+        "film-paper-white-slider",
         "film-halation-slider",
         "film-grain-slider",
         "film-grain-split-toggle",
@@ -1186,7 +1195,7 @@ fn a_change_of_the_negative_or_the_film_puts_the_base_dropper_down() {
         let (at, size) = crate::testing::section_bounds(app, section, "Section::header-switch");
         crate::testing::click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
     }
-    let changes: [Change; 7] = [
+    let changes: [Change; 8] = [
         ("FILM off", |a| switch(a, "FilmSection"), (true, false)),
         (
             "NEGATIVE off",
@@ -1214,6 +1223,14 @@ fn a_change_of_the_negative_or_the_film_puts_the_base_dropper_down() {
             |a| {
                 a.set_film_exposure(0.5);
                 a.invoke_develop_changed();
+            },
+            (true, true),
+        ),
+        (
+            "Paper white",
+            |a| {
+                a.set_film_paper_white(0.5);
+                a.invoke_view_changed();
             },
             (true, true),
         ),

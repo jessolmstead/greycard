@@ -2913,6 +2913,37 @@ fn the_exposure_develops_only_under_an_effect_or_the_film() {
     }
 }
 
+/// A tone slider, the picture's or a mask's, develops under the film,
+/// which it comes before, and is the finish's without one. The Paper
+/// white is the finish's under the film too.
+#[test]
+fn a_tone_slider_develops_only_under_the_film() {
+    let mut plain = Edit::default();
+    plain.adjustments.push(greycard_edit::Adjustment {
+        mask: greycard_edit::Mask {
+            components: vec![Default::default()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let mut printed = plain.clone();
+    film(&mut printed);
+    for move_it in [
+        |e: &mut Edit| e.light.tone.contrast = 1.3,
+        |e: &mut Edit| e.light.tone.blacks = -0.05,
+        |e: &mut Edit| e.adjustments[0].look.light.tone.shadows = 1.0,
+    ] {
+        for (e, same) in [(&plain, true), (&printed, false)] {
+            let mut moved = e.clone();
+            move_it(&mut moved);
+            assert_eq!(same_develop(e, &moved), same);
+        }
+    }
+    let mut whiter = printed.clone();
+    whiter.film.paper_white = 0.5;
+    assert!(same_develop(&printed, &whiter));
+}
+
 /// Two sliders moved within the rest are two steps, each the panel as
 /// its slider left it; one slider moved many times within the rest is
 /// one step, at its last value; and a rest between two runs of one

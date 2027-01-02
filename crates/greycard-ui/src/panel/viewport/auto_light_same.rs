@@ -315,6 +315,10 @@ fn the_jobs_light_is_the_buttons_under_a_film() {
     the_same(&gpu, "film", &edit, 0);
     edit.light.exposure = 0.7;
     the_same(&gpu, "film-exposed", &edit, 1);
+    // The tone sliders are on the scene printed, and not in what is read.
+    edit.light.tone.contrast = 0.4;
+    edit.light.tone.shadows = 0.5;
+    the_same(&gpu, "film-toned", &edit, 0);
 }
 
 /// With the global Clarity too, a stage past the fills that a device

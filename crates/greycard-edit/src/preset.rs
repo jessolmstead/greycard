@@ -3635,6 +3635,7 @@ mod tests {
         from.film.set_halation(0.4);
         from.film.set_grain(1.75);
         from.film.set_grain_color(Some(0.5));
+        from.film.paper_white = 0.6;
         let amounts = Preset::from_edit("Gold", &from, &[Section::Film]);
         let back = Preset::from_json(&amounts.to_json()).unwrap();
         assert_eq!(back, amounts);
@@ -3644,11 +3645,16 @@ mod tests {
         assert!(!back.is_applied(&laid), "the split is the preset's");
         laid.film.set_grain_color(Some(0.5));
         assert!(back.is_applied(&laid));
+        laid.film.paper_white = 0.2;
+        assert!(!back.is_applied(&laid), "the paper white is the preset's");
+        laid.film.paper_white = 0.6;
+        assert!(back.is_applied(&laid));
         laid.film.set_grain(1.5);
         assert!(!back.is_applied(&laid));
         let json = whole.to_json();
         assert!(!json.contains("halation_amount") && !json.contains("grain_amount"));
         assert!(!json.contains("grain_color_amount"));
+        assert!(!json.contains("paper_white"));
         let old = whole.applied(&laid).film;
         assert_eq!((old.halation_held(), old.grain_held()), (1.0, 0.0));
         assert_eq!(old.grain_color_held(), None);

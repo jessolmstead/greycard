@@ -1,6 +1,7 @@
 //! The light a film takes with the scene's own exposure: what the masks
-//! and a vignette in the scene change of the light itself, and the
-//! masks' Detail, which is worked out on the scene.
+//! and a vignette in the scene change of the light itself, the masks'
+//! Detail, which is worked out on the scene, and the tone sliders, the
+//! picture's own and the masks', which shape the scene.
 //!
 //! What stands for light goes on before the tonemapper. The display
 //! curves are the finish's, which puts it on first; a film prints before
@@ -8,16 +9,18 @@
 //! over part of the lens or a darker lens corner is, and the finish over
 //! the print leaves it out.
 
-use crate::{Adjustment, Detail, Edit, Geometry, Light, LocalWhite, Look, MAX_MASKS, Vignette};
+use crate::{
+    Adjustment, Detail, Edit, Geometry, Light, LocalWhite, Look, MAX_MASKS, Tone, Vignette,
+};
 
-/// The masks' and the vignette's light under a film. Compared by `==` to
-/// tell whether a film has to be printed again ([`Edit::film_light`]),
-/// so it holds nothing the film does not read.
+/// The masks', the vignette's, and the tone sliders' light under a film.
+/// Compared by `==` to tell whether a film has to be printed again
+/// ([`Edit::film_light`]), so it holds nothing the film does not read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct FilmLight {
     /// The masks that change the scene, in order: their shapes, their
-    /// Opacity, their Exposure, white balance, and Detail but for its
-    /// Output sharpen, and nothing else of their looks.
+    /// Opacity, their Exposure, tone sliders, white balance, and Detail
+    /// but for its Output sharpen, and nothing else of their looks.
     pub masks: Vec<Adjustment>,
     /// The Exposure the masks among them that read the picture read it
     /// at ([`Light::effective`]); zero where none does.
@@ -25,6 +28,24 @@ pub struct FilmLight {
     /// The vignette, in the scene, with the geometry its frame is cut
     /// by; none where it does nothing or is on the picture as shown.
     pub vignette: Option<(Vignette, Geometry)>,
+    /// The picture's own tone sliders, neutral with the Light section
+    /// off; a mask's are in its look.
+    pub tone: Tone,
+}
+
+impl FilmLight {
+    /// Whether a tone slider is set, the picture's own or a mask's: what
+    /// reads the scene's regions.
+    pub fn tones(&self) -> bool {
+        let set = |t: &Tone| *t != Tone::default();
+        set(&self.tone) || self.masks.iter().any(|a| set(&a.look.light.tone))
+    }
+
+    /// Whether the picture's own tone sliders are all of it: no mask and
+    /// no vignette beside them.
+    pub fn tone_alone(&self) -> bool {
+        self.tone != Tone::default() && self.masks.is_empty() && self.vignette.is_none()
+    }
 }
 
 /// Whether `a`'s mask reads the picture, its shapes or its Refine edge.
@@ -65,9 +86,27 @@ fn number(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
-/// What of `a` goes on before the film: the mask with its Exposure,
-/// white balance, and Detail alone, or none where it has none of them
-/// or does nothing.
+/// `light`'s tone sliders as they act, each at neutral where it is not a
+/// number.
+fn tone_of(light: &Light) -> Tone {
+    let t = light.effective().tone;
+    Tone {
+        contrast: if t.contrast.is_finite() {
+            t.contrast
+        } else {
+            Tone::default().contrast
+        },
+        highlights: number(t.highlights),
+        midtones: number(t.midtones),
+        shadows: number(t.shadows),
+        whites: number(t.whites),
+        blacks: number(t.blacks),
+    }
+}
+
+/// What of `a` goes on before the film: the mask with its Exposure, tone
+/// sliders, white balance, and Detail alone, or none where it has none of
+/// them or does nothing.
 fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
     let exposure = number(a.look.light.effective().exposure);
     let detail = detail_of(&a.look.detail, sharpened);
@@ -75,7 +114,11 @@ fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
         on @ (LocalWhite::Absolute { .. } | LocalWhite::Relative { .. }) => on,
         _ => LocalWhite::Off,
     };
-    let lit = exposure != 0.0 || white != LocalWhite::Off || detail != Detail::default();
+    let tone = tone_of(&a.look.light);
+    let lit = exposure != 0.0
+        || tone != Tone::default()
+        || white != LocalWhite::Off
+        || detail != Detail::default();
     (acts(a) && lit).then(|| Adjustment {
         id: a.id,
         mask: a.mask.clone(),
@@ -83,6 +126,7 @@ fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
         look: Look {
             light: Light {
                 exposure,
+                tone,
                 ..Light::default()
             },
             white_balance: white,
@@ -94,9 +138,9 @@ fn light_of(a: &Adjustment, sharpened: bool) -> Option<Adjustment> {
 }
 
 impl Edit {
-    /// The masks' and the vignette's light a film takes before it
-    /// prints ([`FilmLight`]); none while the film does not act, or
-    /// where nothing of the kind is on.
+    /// The masks' and the vignette's light and the tone sliders a film
+    /// takes before it prints ([`FilmLight`]); none while the film does
+    /// not act, or where nothing of the kind is on.
     pub fn film_light(&self) -> Option<FilmLight> {
         if !self.film.acts() {
             return None;
@@ -114,10 +158,13 @@ impl Edit {
         } else {
             0.0
         };
-        (!masks.is_empty() || vignette.is_some()).then_some(FilmLight {
+        let tone = tone_of(&self.light);
+        let on = !masks.is_empty() || vignette.is_some() || tone != Tone::default();
+        on.then_some(FilmLight {
             masks,
             exposure,
             vignette,
+            tone,
         })
     }
 
@@ -126,12 +173,21 @@ impl Edit {
     /// mask over it reads the picture.
     pub(crate) fn film_reads_masks(&self) -> bool {
         self.film.acts()
-            && (self.film_light().is_some()
+            && (self
+                .film_light()
+                .is_some_and(|l| !l.masks.is_empty() || l.vignette.is_some())
                 || self
                     .adjustments
                     .iter()
                     .take(MAX_MASKS)
                     .any(|a| acts(a) && reads(a)))
+    }
+
+    /// Whether this edit's print is one [`crate::key::FILM_TONE`]
+    /// versions: its film takes a tone slider, the picture's own or a
+    /// mask's.
+    pub(crate) fn film_takes_tone(&self) -> bool {
+        self.film_light().is_some_and(|l| l.tones())
     }
 }
 
@@ -153,9 +209,9 @@ mod tests {
         edit
     }
 
-    /// A film takes the masks' Exposure, white balance, and Detail and a
-    /// vignette in the scene, and nothing else of them: a move of
-    /// anything else leaves its light as it was.
+    /// A film takes the masks' Exposure, tone sliders, white balance, and
+    /// Detail and a vignette in the scene, and nothing else of them: a
+    /// move of anything else leaves its light as it was.
     #[test]
     fn a_film_takes_the_masks_light_and_nothing_else_of_them() {
         let mut edit = masked();
@@ -170,10 +226,10 @@ mod tests {
         assert_eq!(light.masks.len(), 1);
         assert!(light.vignette.is_some());
 
-        // Neither the tone sliders, the name, nor the picture's own
-        // Exposure, which the film has already.
+        // Neither the color, the name, nor the picture's own Exposure,
+        // which the film has already.
         let mut same = edit.clone();
-        same.adjustments[0].look.light.tone.shadows = 1.0;
+        same.adjustments[0].look.color.saturation = 0.5;
         same.adjustments[0].look.detail.output_sharpen = 1.0;
         same.adjustments[0].name = "Sky".into();
         same.light.exposure = 1.0;
@@ -184,6 +240,8 @@ mod tests {
 
         for change in [
             |e: &mut Edit| e.adjustments[0].look.light.exposure = -1.0,
+            |e: &mut Edit| e.adjustments[0].look.light.tone.shadows = 1.0,
+            |e: &mut Edit| e.light.tone.shadows = 1.0,
             |e: &mut Edit| e.adjustments[0].opacity = 0.5,
             |e: &mut Edit| e.adjustments[0].mask.invert = true,
             |e: &mut Edit| {
@@ -215,6 +273,54 @@ mod tests {
             off(&mut none);
             assert_eq!(none.film_light(), None);
         }
+    }
+
+    /// Each of the six tone sliders alone is a film's to take, the
+    /// picture's own and a mask's: not with its Light section off, nor
+    /// one that is not a number.
+    #[test]
+    fn the_tone_sliders_are_the_films() {
+        let mut edit = masked();
+        edit.light.tone.shadows = 1.0;
+        assert!(edit.film_light().is_none() && !edit.film_takes_tone());
+        edit.light.tone.shadows = 0.0;
+        edit.film.enabled = true;
+        edit.film.negative = "n".into();
+        edit.film.paper = "p".into();
+        let sliders: [fn(&mut Tone, f32); 6] = [
+            |t, v| t.contrast = 1.0 + v,
+            |t, v| t.highlights = v,
+            |t, v| t.midtones = v,
+            |t, v| t.shadows = v,
+            |t, v| t.whites = v,
+            |t, v| t.blacks = v,
+        ];
+        let owners: [fn(&mut Edit) -> &mut Light; 2] =
+            [|e| &mut e.light, |e| &mut e.adjustments[0].look.light];
+        for of in owners {
+            for set in sliders {
+                let mut on = edit.clone();
+                set(&mut of(&mut on).tone, 0.2);
+                assert!(on.film_light().is_some_and(|l| l.tones()));
+                assert!(on.film_takes_tone());
+                of(&mut on).enabled = false;
+                assert_eq!(on.film_light(), None, "the section off");
+                let mut none = edit.clone();
+                set(&mut of(&mut none).tone, f32::NAN);
+                assert_eq!(none.film_light(), None, "not a number");
+            }
+        }
+        // A mask's light with no tone asks nothing of the regions.
+        edit.adjustments[0].look.light.exposure = 1.0;
+        assert!(edit.film_light().is_some_and(|l| !l.tones()));
+        assert!(!edit.film_takes_tone());
+        edit.light.tone.whites = 0.5;
+        assert!(edit.film_light().is_some_and(|l| !l.tone_alone()));
+        edit.adjustments.clear();
+        assert!(edit.film_light().is_some_and(|l| l.tone_alone()));
+        edit.vignette.enabled = true;
+        edit.vignette.amount = -1.0;
+        assert!(edit.film_light().is_some_and(|l| !l.tone_alone()));
     }
 
     /// A mask's Detail alone is a film's to take: not with its section
@@ -273,8 +379,13 @@ mod tests {
         edit.film.enabled = true;
         edit.film.negative = "n".into();
         edit.film.paper = "p".into();
-        edit.adjustments[0].look.light.tone.shadows = 1.0;
-        assert!(!edit.film_reads_masks());
+        edit.adjustments[0].look.color.saturation = 0.5;
+        edit.light.tone.shadows = 1.0;
+        assert!(
+            !edit.film_reads_masks(),
+            "the picture's own tone has its own"
+        );
+        assert!(edit.film_takes_tone());
         let mut ranged = edit.clone();
         ranged.adjustments[0].mask.components[0].shape = mask::Shape::LUMINANCE;
         assert!(ranged.film_reads_masks());
@@ -283,5 +394,8 @@ mod tests {
         assert!(lit.film_reads_masks());
         lit.film.enabled = false;
         assert!(!lit.film_reads_masks());
+        let mut toned = edit.clone();
+        toned.adjustments[0].look.light.tone.shadows = 1.0;
+        assert!(toned.film_reads_masks());
     }
 }

@@ -1229,6 +1229,9 @@ export component FilmSection inherits Section {
     in-out property <bool> film-grain-split;
     in-out property <float> film-grain-chroma: 1;
     in property <bool> film-one-color;
+    // How far the print's white is brought to the display's: 0 as the
+    // paper has it, 1 all the way.
+    in-out property <float> film-paper-white;
     // The filter in front of the lens, by `greycard_edit::LensFilter`'s
     // names.
     in-out property <string> film-filter: "none";
@@ -1263,6 +1266,7 @@ export component FilmSection inherits Section {
         : root.film-format == "8x10" ? 5
         : 0;
     callback develop-changed();
+    callback view-changed();
     // Whether the film data is here. Without it the section offers the
     // download in its place, said as Settings' Models category says it
     // (the data's name, what it is, its licenses, its size, and where
@@ -1423,6 +1427,21 @@ export component FilmSection inherits Section {
         value <=> root.film-exposure;
         text: (root.film-exposure >= 0 ? "+" : "") + round(root.film-exposure * 100) / 100 + " EV";
         changed(v) => { root.develop-changed(); }
+    }
+    if root.available: film-paper-white-slider := EditSlider {
+        // Film: brightens the print's white from the paper's own toward the screen's full white
+        label: @tr("Paper white");
+        enabled: root.film-enabled;
+        // greycard_edit::film::PAPER_WHITE.
+        minimum: 0;
+        maximum: 1;
+        default: 0;
+        step: 0.01;
+        steps: Steps.percent;
+        value <=> root.film-paper-white;
+        scale: 100;
+        text: round(root.film-paper-white * 100) + "%";
+        changed(v) => { root.view-changed(); }
     }
     if root.available: film-halation-slider := EditSlider {
         label: @tr("Halation");

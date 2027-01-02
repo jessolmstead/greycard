@@ -40,9 +40,9 @@ pub fn of_develop(
         }
         // What is drawn is the print: Auto reads the scene it was made
         // of, which came with it.
-        Source::Film(print) => {
+        Source::Film(_) => {
             let before = guide.before_film.as_ref();
-            let Some(set) = before.and_then(|b| b.auto_light(print, edit)) else {
+            let Some(set) = before.and_then(|b| b.auto_light(guide, edit)) else {
                 tracing::info!("auto light: no raw's scene under the film");
                 return None;
             };

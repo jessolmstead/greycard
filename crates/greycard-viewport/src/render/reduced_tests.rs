@@ -507,7 +507,7 @@ fn a_tall_frames_raster_goes_up_within_every_devices_textures() {
 /// pictures past the device could be shown. A picture that fits must
 /// draw through the real shader byte for byte as through this one.
 fn mapping_free_shader() -> String {
-    let shader = include_str!("../viewport.wgsl");
+    let shader = WGSL;
     let start = shader.find("fn to_texture(").expect("to_texture");
     // Its closing brace's line, `\n` or `\r\n` as the checkout made it.
     let close = start + shader[start..].find("\n}").expect("its end") + 2;
@@ -559,7 +559,7 @@ fn a_picture_that_fits_draws_byte_for_byte_as_before() {
         return;
     };
     let reference = mapping_free_shader();
-    assert_ne!(reference, include_str!("../viewport.wgsl"));
+    assert_ne!(reference, WGSL);
     let (mut views, mut differ) = (0usize, Vec::new());
     for (w, h) in [(360usize, 240usize), (1001, 667), (257, 1031), (4100, 37)] {
         let mut image = busy(w, h);

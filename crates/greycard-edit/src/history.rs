@@ -384,6 +384,10 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
                 },
             ),
             (
+                x.paper_white_held() != y.paper_white_held(),
+                format!("Film paper white {:.0}%", y.paper_white_held() * 100.0),
+            ),
+            (
                 x.filter != y.filter,
                 format!("Film filter {}", y.filter.name()),
             ),

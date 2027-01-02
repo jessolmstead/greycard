@@ -384,7 +384,8 @@ pub(crate) fn peek(st: &mut State, app: &App, edit: Option<Edit>, what: &str) {
     match edit {
         Some(edit) => {
             let panel = read_edit(app, &st.develop.edit, st.develop.target);
-            let unseen = finish::not_previewed(&edit, &panel, st.open_mosaic().kind());
+            let printed = st.develop.drawn_kind.is_film();
+            let unseen = finish::not_previewed(&edit, &panel, st.open_mosaic().kind(), printed);
             let note = if unseen.is_empty() {
                 String::new()
             } else {
@@ -709,6 +710,11 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
     // The Bloom's and the Halation's thresholds, and the film, read
     // the picture at the Exposure (`stages::effects_stops`).
     let exposure_read = |e: &Edit| !e.effects.is_off() || e.film.acts();
+    // The Paper white is the finish's.
+    let printed = greycard_edit::Film {
+        paper_white: b.film.paper_white,
+        ..film.clone()
+    };
     *white_balance == b.white_balance
         && *noise == b.noise
         && *demosaic == b.demosaic
@@ -721,7 +727,7 @@ pub(crate) fn same_develop(a: &Edit, b: &Edit) -> bool {
         && *sharpen == b.sharpen
         && *lens_blur == b.lens_blur
         && *effects == b.effects
-        && *film == b.film
+        && printed == b.film
         && *lift == b.lift
         && *own_render == b.own_render
         && *negative == b.negative

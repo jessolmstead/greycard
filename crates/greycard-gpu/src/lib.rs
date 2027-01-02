@@ -74,6 +74,7 @@ mod pace;
 mod plumbing;
 mod sharpen;
 mod shrink;
+mod tone;
 mod transfer;
 #[cfg(test)]
 mod wgsl_layout;
@@ -82,12 +83,13 @@ mod xtrans_blend;
 
 pub use denoise::DenoiseTerms;
 pub use film::FilmTables;
-pub use film_frame::{FilmPasses, FilmRate, FilmStage, GuideGrid};
+pub use film_frame::{FilmPasses, FilmRate, FilmStage};
 pub use lens_blur::{Depth as LensBlurDepth, Planes as LensBlurPlanes};
 pub use local_contrast::KernelBuild;
 pub use memory::{Shortage, declined_for_room, no_room_lately};
 pub use pace::{Budget, PacedRun};
 pub use sharpen::{BACKGROUND_BUDGET, Batching, SUBMIT_BUDGET, SharpenWatch};
+pub use tone::{Regions, SceneShape};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -410,6 +412,8 @@ pub struct Context {
     /// The lens blur's pipelines, built on their first use as the
     /// defringe's are.
     lens_blur: OnceLock<std::result::Result<lens_blur::Pipelines, String>>,
+    /// The tone sliders' pipeline under a film, built on its first use.
+    scene_tone: tone::Built,
     /// The effects' measured speed, for their submissions' size.
     effects_pace: pace::Learned,
     /// The lens blur's measured speed, for its submissions' size.
@@ -593,6 +597,7 @@ impl Context {
             dehaze,
             effects: OnceLock::new(),
             lens_blur: OnceLock::new(),
+            scene_tone: OnceLock::new(),
             effects_pace: pace::Learned::default(),
             lens_blur_pace: pace::Learned::default(),
             film_pace: pace::Learned::default(),

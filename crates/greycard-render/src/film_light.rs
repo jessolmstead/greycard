@@ -1,9 +1,10 @@
 //! The light a film takes with the scene's exposure: a mask's Exposure
 //! and white balance, and a vignette in the scene
 //! ([`greycard_edit::FilmLight`]), put on the developed picture before
-//! the film prints it; and before them a mask's Detail, whose bands,
-//! haze, and airlight are measured on the scene and say nothing of a
-//! print.
+//! the film prints it; before them a mask's Detail, whose bands, haze,
+//! and airlight are measured on the scene and say nothing of a print;
+//! and after them the tone sliders, the picture's own and the masks',
+//! which shape the scene by its regions ([`finish::SceneTone`]).
 //!
 //! What stands for light goes on before the tonemapper, whichever it is.
 //! Before the per-channel curve, AgX, and a camera profile's curve the
@@ -22,13 +23,13 @@ use greycard_core::color::apply3;
 /// `image`, the developed picture in the scene, with the masks' Detail
 /// from `planes`, their white balances, and their exposures on it and
 /// `stops` more at each place, a fraction of the picture's width and
-/// height. In the finish's order,
-/// and with each mask's weight read as the finish reads it: a range
-/// mask's from `sampled` (else `image`) at the global `exposure`, its
-/// color the mean about the pixel, `reach` the picture's scale of the
-/// full one. `size` is what the masks and `stops` are placed on, in
-/// `image`'s pixels: its own, but for a held slider's picture, whose far
-/// pixels stand past the full one's edge
+/// height, and then the tone sliders, where there is a `tone`: its own
+/// and the masks'. In the finish's order, and with each mask's weight read
+/// as the finish reads it: a range mask's from `sampled` (else `image`) at
+/// the global `exposure`, its color the mean about the pixel, `reach` the
+/// picture's scale of the full one. `size` is what the masks and `stops`
+/// are placed on, in `image`'s pixels: its own, but for a held slider's
+/// picture, whose far pixels stand past the full one's edge
 /// ([`crate::reduce::reduce_to_cover`]).
 #[allow(clippy::too_many_arguments)]
 pub fn expose(
@@ -39,8 +40,10 @@ pub fn expose(
     reach: f32,
     size: (f32, f32),
     planes: Option<&DetailPlanes>,
+    tone: Option<&finish::SceneTone<'_>>,
     stops: impl Fn(f32, f32) -> f32 + Sync,
 ) -> WorkingImage {
+    let tone = tone.map(|t| t.placed());
     let locals = &locals[..locals.len().min(MAX_LOCALS)];
     let (w, h) = (image.width, image.height);
     let source = sampled
@@ -67,6 +70,7 @@ pub fn expose(
                     let ab = mean.as_ref().map(|m| m[y * w + x]);
                     finish::sample(source.pixel(x, y), ab, exposure)
                 });
+                let scene = *px;
                 let mut gain = stops(u, cy / size.1);
                 for local in locals.iter().filter(|l| l.enabled) {
                     let k = local.weight_sampled(u, v, s) * local.opacity;
@@ -78,18 +82,20 @@ pub fn expose(
                 if let Some(p) = planes
                     && let Some(k) = crate::detail::amounts(&on)
                 {
-                    let scene = px.map(greycard_core::image::admit);
-                    *px = crate::detail::apply(scene, p.at(x, y), k, &p.meta);
+                    let admitted = px.map(greycard_core::image::admit);
+                    *px = crate::detail::apply(admitted, p.at(x, y), k, &p.meta);
                 }
                 let white = finish::white_at(&on);
-                if white.is_none() && gain == 0.0 {
-                    continue;
+                if white.is_some() || gain != 0.0 {
+                    let lit = match &white {
+                        Some(m) => apply3(m, *px),
+                        None => *px,
+                    };
+                    *px = lit.map(|v| v * gain.exp2());
                 }
-                let lit = match &white {
-                    Some(m) => apply3(m, *px),
-                    None => *px,
-                };
-                *px = lit.map(|v| v * gain.exp2());
+                if let Some(tone) = &tone {
+                    *px = tone.apply(*px, scene, (cx, cy), gain, &on);
+                }
             }
         });
     out
@@ -159,6 +165,7 @@ mod tests {
             1.0,
             SIZE,
             None,
+            None,
             |_, _| 0.0,
         );
         let ratio = |y: usize| lit.pixel(20, y)[1] / image.pixel(20, y)[1];
@@ -180,6 +187,7 @@ mod tests {
             1.0,
             SIZE,
             None,
+            None,
             |u, _| if u < 0.5 { -1.0 } else { 0.0 },
         );
         let ratio = |x: usize| lit.pixel(x, 0)[1] / image.pixel(x, 0)[1];
@@ -200,7 +208,17 @@ mod tests {
         };
         let on = [local(bright, 1.0, LocalWhite::Off)];
         let moved = |exposure: f32, sampled: Option<&WorkingImage>| {
-            let out = expose(&image, &on, exposure, sampled, 1.0, SIZE, None, |_, _| 0.0);
+            let out = expose(
+                &image,
+                &on,
+                exposure,
+                sampled,
+                1.0,
+                SIZE,
+                None,
+                None,
+                |_, _| 0.0,
+            );
             let n = out.data.iter().zip(&image.data).filter(|(a, b)| a != b);
             n.count()
         };
@@ -228,7 +246,7 @@ mod tests {
         let on = [local(across, -1.5, LocalWhite::Off)];
         let light = |image: &WorkingImage, size: (f32, f32)| {
             let reach = image.width as f32 / w as f32;
-            expose(image, &on, 0.0, None, reach, size, None, |_, v| -v)
+            expose(image, &on, 0.0, None, reach, size, None, None, |_, v| -v)
         };
         let want = crate::reduce::reduce_to_cover(&light(&whole, (w as f32, h as f32)), k);
         let small = crate::reduce::reduce_to_cover(&whole, k);
@@ -282,6 +300,7 @@ mod tests {
                 1.0,
                 SIZE,
                 Some(planes),
+                None,
                 |_, _| 0.0,
             );
             let global = Baked::global(&Edit::default(), Source::SCENE);
@@ -312,7 +331,7 @@ mod tests {
         on.baked.detail = [0.0; 5];
         let of = |planes| {
             let on = std::slice::from_ref(&on);
-            expose(&image, on, 0.0, None, 1.0, SIZE, planes, |_, _| 0.0)
+            expose(&image, on, 0.0, None, 1.0, SIZE, planes, None, |_, _| 0.0)
         };
         assert!(of(Some(&whole)).data == of(None).data);
     }
@@ -343,6 +362,152 @@ mod tests {
         let film = Source::Film(FilmPrint::default());
         assert_eq!(finish(film, bands), finish(film, None));
         assert_ne!(finish(Source::SCENE, bands), finish(Source::SCENE, None));
+    }
+
+    /// The tone sliders on the scene are the ones the finish
+    /// puts on before a display curve, the picture's and a mask's at its
+    /// weight, beside a mask's Exposure: the picture toned here and
+    /// finished with none comes out as the finish tones it.
+    #[test]
+    fn the_tone_on_the_scene_is_the_one_before_a_curve() {
+        let m = crate::export::Space::Srgb.matrix();
+        let image = image();
+        let guide = finish::guide_plane(&image);
+        let tones = [
+            greycard_edit::Tone {
+                contrast: 1.3,
+                highlights: -1.0,
+                midtones: 0.5,
+                shadows: 0.8,
+                whites: -0.6,
+                blacks: 0.1,
+            },
+            greycard_edit::Tone {
+                contrast: 0.8,
+                highlights: 0.7,
+                midtones: -0.4,
+                shadows: -0.5,
+                whites: 0.5,
+                blacks: -0.1,
+            },
+        ];
+        for (own, masks) in [(tones[0], tones[1]), (tones[1], tones[0])] {
+            let mut on = local(sky(), -0.7, LocalWhite::Off);
+            on.baked.light.tone = masks;
+            let mut edit = Edit::default();
+            edit.light.exposure = 0.4;
+            let bare = Baked::global(&edit, Source::SCENE);
+            edit.light.tone = own;
+            let toned = Baked::global(&edit, Source::SCENE);
+            let baseline = Source::SCENE.baseline(&edit.light);
+            let tone = finish::SceneTone {
+                tone: own,
+                guide: &guide,
+                factor: 1.0,
+                exposure: baseline + 0.4,
+                headroom: 0.0,
+                baseline,
+            };
+            let lit = expose(
+                &image,
+                std::slice::from_ref(&on),
+                0.0,
+                None,
+                1.0,
+                SIZE,
+                None,
+                Some(&tone),
+                |_, _| 0.0,
+            );
+            let mut moved = 0;
+            for i in 0..W * H {
+                let (x, y) = (i % W, i / W);
+                let (cx, cy) = (x as f32 + 0.5, y as f32 + 0.5);
+                let k = on.weight_sampled(cx / W as f32, cy / W as f32, None);
+                let g = |px| {
+                    let own = finish::guide_luminance(px);
+                    Some((guide.at(cx, cy, own), guide.frame_range()))
+                };
+                let px = image.pixel(x, y);
+                let locals = [(&on.baked, k)];
+                let locals = if k > 0.0 { &locals[..] } else { &[] };
+                let finish = |px, global, locals: &[_]| {
+                    finish_pixel_with(px, global, locals, 0.0, None, None, g(px), None, None, &m)
+                };
+                let want = finish(px, &toned, locals);
+                let got = finish(lit.pixel(x, y), &bare, &[]);
+                for c in 0..3 {
+                    assert!((want[c] - got[c]).abs() < 2e-3, "{x} {y}: {want:?} {got:?}");
+                }
+                moved += usize::from((finish(px, &bare, &[])[1] - want[1]).abs() > 0.01);
+            }
+            assert!(moved > W * H / 2, "the tone acts: {moved}");
+        }
+    }
+
+    /// Tone sliders at neutral leave every pixel as it was, to the bit.
+    #[test]
+    fn a_neutral_tone_moves_nothing() {
+        let image = image();
+        let guide = finish::guide_plane(&image);
+        let tone = finish::SceneTone {
+            tone: greycard_edit::Tone::default(),
+            guide: &guide,
+            factor: 1.0,
+            exposure: 1.1,
+            headroom: 0.0,
+            baseline: 0.8,
+        };
+        let on = [local(sky(), -0.7, LocalWhite::Off)];
+        let of = |tone| {
+            expose(&image, &on, 0.0, None, 1.0, SIZE, None, tone, |u, _| {
+                0.1 * u
+            })
+        };
+        assert!(of(Some(&tone)).data == of(None).data);
+    }
+
+    /// A print takes no tone slider, the picture's own or a mask's: the
+    /// scene took them before the film.
+    #[test]
+    fn a_print_takes_no_tone_slider() {
+        let m = crate::export::Space::Srgb.matrix();
+        let tone = greycard_edit::Tone {
+            contrast: 1.4,
+            highlights: -1.5,
+            midtones: 0.6,
+            shadows: 1.2,
+            whites: -1.0,
+            blacks: -0.1,
+        };
+        let print = Source::Film(FilmPrint::of(0.8, 2.2));
+        let finish = |source, own, mask| {
+            let mut edit = Edit::default();
+            edit.light.tone = own;
+            let mut on = local(sky(), 0.0, LocalWhite::Off);
+            on.baked.light.tone = mask;
+            [0.01f32, 0.1, 0.3, 0.8].map(|v| {
+                finish_pixel_with(
+                    [v, 0.9 * v, 0.8 * v],
+                    &Baked::global(&edit, source),
+                    &[(&on.baked, 1.0)],
+                    0.0,
+                    None,
+                    None,
+                    Some((-1.0, [-2.0, 1.5])),
+                    None,
+                    None,
+                    &m,
+                )
+            })
+        };
+        let none = greycard_edit::Tone::default();
+        let bare = finish(print, none, none);
+        assert_eq!(finish(print, tone, none), bare);
+        assert_eq!(finish(print, none, tone), bare);
+        let scene = finish(Source::SCENE, none, none);
+        assert_ne!(finish(Source::SCENE, tone, none), scene);
+        assert_ne!(finish(Source::SCENE, none, tone), scene);
     }
 
     /// What stands for light goes on before the tonemapper, whichever it
@@ -400,6 +565,7 @@ mod tests {
                     None,
                     1.0,
                     SIZE,
+                    None,
                     None,
                     |_, _| vignetted,
                 );

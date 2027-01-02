@@ -754,6 +754,7 @@ fn original_view(
         display_curve: look.display_curve,
         vignette: look.vignette,
         grain: look.grain,
+        paper_white: look.paper_white,
         output_sharpen: look.output_sharpen,
         white,
         locals: Vec::new(),
@@ -1625,6 +1626,7 @@ mod tests {
             |v: &mut View| v.color.saturation = 0.2,
             |v: &mut View| v.curves.shaded = true,
             |v: &mut View| v.vignette.amount = -0.5,
+            |v: &mut View| v.paper_white = 0.5,
             |v: &mut View| v.show_mask = Some(0),
             |v: &mut View| v.white = [[1.2, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.8]],
         ] {
@@ -1635,6 +1637,19 @@ mod tests {
                 "a slider's move changed the Original's view"
             );
         }
+    }
+
+    /// An Original that is a film's print itself, by a default preset
+    /// with a film in it, is drawn at its own Paper white.
+    #[test]
+    fn the_original_keeps_its_own_paper_white() {
+        let mut original = Edit::default();
+        original.film.enabled = true;
+        original.film.paper_white = 0.6;
+        let print = finish::Source::Film(finish::FilmPrint::of(0.8, 0.9));
+        let view = View::with_look(&Edit::default());
+        let drawn = original_view(&view, &original, print, None, view.white);
+        assert_eq!((view.paper_white, drawn.paper_white), (0.0, 0.6));
     }
 
     /// The frame's develop up on a renderer of a device of the test's:

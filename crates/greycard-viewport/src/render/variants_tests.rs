@@ -3,8 +3,6 @@ use super::*;
 use crate::testing::device;
 use greycard_core::image::WorkingImage;
 
-const WGSL: &str = include_str!("../viewport.wgsl");
-
 /// Every variant of the shader, each combination of its parts, parses
 /// and validates, and the full one is the file itself.
 #[test]

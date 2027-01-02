@@ -2,8 +2,8 @@
 //! paper standing down for a slide, which is scanned), the filter in
 //! front of the lens, the film's format, its Exposure, and how much of
 //! its halation and its grain, the grain's luma and chroma apart where
-//! they are split, between the panel and the edit
-//! (`greycard_edit::Film`, the engine's `film`).
+//! they are split, and the Paper white of the print, between the panel and
+//! the edit (`greycard_edit::Film`, the engine's `film`).
 //!
 //! The section's controls show only where the film data is on this
 //! machine, read on a thread at start ([`install`]); without it the
@@ -177,6 +177,7 @@ pub(crate) fn show(app: &App, film: &Film) {
     app.set_film_grain(film.grain_held());
     app.set_film_grain_split(film.grain_color_held().is_some());
     app.set_film_grain_chroma(film.grain_color_held().unwrap_or(film.grain_held()));
+    app.set_film_paper_white(film.paper_white_held());
     app.set_film_filter(film.filter.name().into());
     app.set_film_format(film.format.name().into());
     show_stocks(app, film);
@@ -271,6 +272,10 @@ pub(crate) fn read(app: &App, base: &Film) -> Film {
     let grain = read_at(app.get_film_grain(), base.grain_held(), 100.0);
     if grain != base.grain_held() {
         f.set_grain(grain);
+    }
+    let white = read_at(app.get_film_paper_white(), base.paper_white_held(), 100.0);
+    if white != base.paper_white_held() {
+        f.paper_white = white;
     }
     let was = base.grain_color_held();
     let color = app.get_film_grain_split().then(|| {
