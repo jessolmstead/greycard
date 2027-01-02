@@ -124,9 +124,10 @@ pub const DEVELOP_RECIPE: u32 = 9;
 /// tap, and the finish is past it; and a picture file's grey profile, by
 /// `picture-decode-1`, and its profiled denoise, by `picture-decode-2`;
 /// and a Panasonic's as-shot blue taken from red, by the engine's
-/// recipes as they stood; and a DNG's own hue map and look table, by
-/// `dng-decode-4`; and a converted negative's tone range read on the
-/// picture alone, by `negative-range-1`, none of them released.
+/// recipes as they stood; and a DNG's own hue map on the embedded route
+/// and look table with its own render, by `dng-decode-4`; and a
+/// converted negative's tone range read on the picture alone, by
+/// `negative-range-1`, none of them released.
 pub const PROCESS_KEYED: u32 = 18;
 
 /// The processes re-keyed by [`greycard_core::decode::DNG_DECODE`]

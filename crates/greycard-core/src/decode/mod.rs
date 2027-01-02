@@ -639,8 +639,9 @@ pub fn may_have_lens_tables(path: &Path) -> bool {
 /// file's lens profile vignetting stands down, 2026-12-17; and with the
 /// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
 /// unreleased between the two, so one version.
-/// 4: a file's own hue map and look table applied with its own render,
-/// before the masks' tap, 2026-12-31.
+/// 4: a file's own hue map on the embedded route, and its look table
+/// with its own render, before the masks' tap, 2026-12-31, unreleased
+/// between the two, so one version.
 pub const DNG_DECODE: &str = "dng-decode-4";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:

@@ -431,9 +431,19 @@ fn a_phones_dng_opens_with_its_files_tone() {
     );
 }
 
+/// A unique scratch folder per helper call: `Scratch::new` keys by
+/// `SystemTime::now()`, which on macOS has microsecond resolution and
+/// collides when parallel tests call `new_edit` or `mean_of` together.
+fn unique_scratch(what: &str) -> crate::testing::Scratch {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    crate::testing::scratch_dir(&format!("{what}-{n}"))
+}
+
 /// The mean luminance of `edit`'s export of the DNG `bytes`, linear.
 fn mean_of(bytes: &[u8], edit: &Edit) -> f64 {
-    let dir = crate::testing::scratch_dir("linear-own");
+    let dir = unique_scratch("linear-own");
     let path = dir.join("frame.dng");
     std::fs::write(&path, bytes).unwrap();
     let p = export_of(&path, edit, export::Space::Srgb);
@@ -443,7 +453,7 @@ fn mean_of(bytes: &[u8], edit: &Edit) -> f64 {
 
 /// A new edit of `bytes`, as the frame starts it.
 fn new_edit(bytes: &[u8]) -> Edit {
-    let dir = crate::testing::scratch_dir("linear-start");
+    let dir = unique_scratch("linear-start");
     let path = dir.join("frame.dng");
     std::fs::write(&path, bytes).unwrap();
     let edit = greycard_edit_io::on_disk::frame_start(&path).start(Edit::default());
@@ -589,6 +599,38 @@ fn a_files_look_table_goes_on_with_its_own_render() {
     assert!(off.abs() < 0.1, "{off:+.3} stops off mid grey");
     let old = Edit::default();
     assert_eq!(mean_of(&with, &old), mean_of(&without, &old));
+}
+
+/// A DNG with a hue map and a look table and no gain table map (an
+/// Adobe-converted DNG): a new edit offers no own render, and the
+/// engine develops it with its hue map on and its look table off.
+#[test]
+fn a_converted_dngs_hue_map_runs_without_offering_an_own_render() {
+    use greycard_core::testing::own_render::{Linear, linear_dng, linear_dng_with, table_tags};
+    let l = Linear {
+        level: 10_000,
+        gain: None,
+        curve: false,
+        baseline: None,
+    };
+    let mut map = greycard_core::dcp::HueSatMap::identity(4, 2, 1);
+    for e in &mut map.data {
+        e[2] = 0.5;
+    }
+    let mut look = greycard_core::dcp::HueSatMap::identity(4, 2, 2);
+    for e in &mut look.data {
+        e[2] = 0.5;
+    }
+    let both = linear_dng_with(l, table_tags(&[(21, map.clone())], Some(&look)));
+    let map_only = linear_dng_with(l, table_tags(&[(21, map)], None));
+    let look_only = linear_dng_with(l, table_tags(&[], Some(&look)));
+    let bare = linear_dng(l);
+
+    let edit = new_edit(&both);
+    assert_eq!(edit.own_render, None);
+    assert_eq!(mean_of(&both, &edit), mean_of(&map_only, &edit));
+    assert!(mean_of(&both, &edit) < mean_of(&bare, &edit) * 0.8);
+    assert_eq!(mean_of(&look_only, &edit), mean_of(&bare, &edit));
 }
 
 /// A DNG carrying its maker's `BaselineExposure` of `t` and nothing
