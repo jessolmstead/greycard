@@ -458,6 +458,9 @@ fn clear_shot(app: &App) {
     app.set_shot_taking("".into());
     app.set_shot_exposure("".into());
     app.set_shot_size("".into());
+    app.set_frame_width(0);
+    app.set_frame_height(0);
+    app.set_frame_size_text("".into());
     app.set_shot_time("".into());
     app.set_shot_when("".into());
 }

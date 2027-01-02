@@ -4476,3 +4476,167 @@ fn the_panels_lists_hand_the_keys_back() {
     crate::testing::press(&app, Key::RightArrow);
     assert_eq!(steps.get(), 2, "Right is the window's");
 }
+
+#[test]
+fn cropped_size_in_pixels_shows_when_modified_and_hides_on_reset() {
+    let app = window(1);
+    app.window()
+        .set_size(slint::LogicalSize::new(1500.0, 1200.0));
+    let (state, _worker) = retouch_state(&app);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.source_size = (6000, 4000);
+        st.develop.zoom = 1.0;
+    }
+    super::show_aspects(&app, &[]);
+    show_geometry(&greycard_edit::geometry::Geometry::default(), &app);
+    app.set_file_name("IMG_0001.CR3".into());
+    app.set_shot_size("6000 × 4000 · 24 MP".into());
+    app.set_panel_tab("Crop".into());
+    assert!(!app.get_geo_has_crop());
+    assert_eq!(
+        crate::testing::count_labeled(&app, "6000 × 4000 · 24 MP"),
+        1
+    );
+
+    // Pick a 1:1 aspect ratio: crops 6000x4000 to 4000x4000 px.
+    app.set_aspect_name("1:1".into());
+    app.invoke_geometry_changed();
+    assert!(app.get_geo_has_crop());
+    assert_eq!(app.get_frame_width(), 4000);
+    assert_eq!(app.get_frame_height(), 4000);
+    assert_eq!(app.get_frame_size_text().as_str(), "4000 × 4000 · 16 MP");
+    let expected_full = "6000 × 4000 · 24 MP | Crop: 4000 × 4000 · 16 MP";
+    let expected_compact = "6000 × 4000 · 24 MP | Crop: 4000 × 4000";
+    let head_text = crate::testing::all_by_id(&app, "PanelHead::shot-size-text")
+        .into_iter()
+        .find_map(|el| el.accessible_label())
+        .expect("PanelHead shot-size-text element");
+    assert!(
+        head_text.as_str() == expected_full || head_text.as_str() == expected_compact,
+        "panel shows original size alongside cropped size, got {head_text:?}"
+    );
+    assert_eq!(
+        crate::testing::count_labeled(&app, "6000 × 4000 · 24 MP"),
+        0
+    );
+
+    // Develop Info tab's PhotoCard also shows original alongside cropped size.
+    app.set_panel_tab("Info".into());
+    app.set_info_expanded(true);
+    let card_text = crate::testing::all_by_id(&app, "PhotoCard::size-text")
+        .into_iter()
+        .find_map(|el| el.accessible_label())
+        .expect("PhotoCard size-text element");
+    assert!(
+        card_text.as_str() == expected_full || card_text.as_str() == expected_compact,
+        "PhotoCard shows original size alongside cropped size, got {card_text:?}"
+    );
+
+    // While dragging a crop border handle, the viewport shows live pixel dimensions
+    // below the crop when there is room.
+    app.set_panel_tab("Crop".into());
+    app.set_crop_mode(true);
+    app.set_crop_left(100.0);
+    app.set_crop_top(100.0);
+    app.set_crop_width(300.0);
+    app.set_crop_height(300.0);
+    assert_eq!(
+        crate::testing::count_id(&app, "Viewport::crop-drag-size"),
+        0,
+        "no drag overlay when not dragging"
+    );
+    let handle = ElementHandle::find_by_element_type_name(&app, "CropHandle")
+        .next()
+        .expect("a crop handle is shown in crop mode");
+    let pos = handle.absolute_position();
+    let size = handle.size();
+    let start = slint::LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    let moved = slint::LogicalPosition::new(start.x + 20.0, start.y + 20.0);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
+            position: start,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved { position: moved });
+    assert_eq!(
+        crate::testing::count_id(&app, "Viewport::crop-drag-size"),
+        1,
+        "live cropped size overlay appears while dragging a crop handle"
+    );
+    let live_text = format!("{} × {} px", app.get_frame_width(), app.get_frame_height());
+    let drag_el = ElementHandle::find_by_element_id(&app, "Viewport::crop-drag-size")
+        .next()
+        .expect("live cropped size overlay element");
+    let drag_label = drag_el
+        .accessible_label()
+        .expect("live cropped size overlay text");
+    assert_eq!(drag_label.as_str(), live_text);
+    let vp_top = ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("viewport element")
+        .absolute_position()
+        .y;
+    let crop_bottom = vp_top + app.get_crop_top() + app.get_crop_height();
+    assert!(
+        drag_el.absolute_position().y > crop_bottom,
+        "live crop size sits below the crop when there is room"
+    );
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position: moved,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    assert_eq!(
+        crate::testing::count_id(&app, "Viewport::crop-drag-size"),
+        0,
+        "live cropped size overlay hides on release"
+    );
+
+    // When the crop reaches the bottom of the viewport, the live label moves inside it.
+    let vp_height = ElementHandle::find_by_element_type_name(&app, "Viewport")
+        .next()
+        .expect("viewport element")
+        .size()
+        .height;
+    app.set_crop_top(vp_height - 300.0);
+    app.set_crop_height(300.0);
+    let handle = ElementHandle::find_by_element_type_name(&app, "CropHandle")
+        .next()
+        .expect("a crop handle is shown in crop mode");
+    let pos = handle.absolute_position();
+    let size = handle.size();
+    let start = slint::LogicalPosition::new(pos.x + size.width / 2.0, pos.y + size.height / 2.0);
+    let moved = slint::LogicalPosition::new(start.x + 10.0, start.y + 10.0);
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerPressed {
+            position: start,
+            button: slint::platform::PointerEventButton::Left,
+        });
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved { position: moved });
+    let drag_el = ElementHandle::find_by_element_id(&app, "Viewport::crop-drag-size")
+        .next()
+        .expect("live cropped size overlay element at bottom edge");
+    let crop_bottom = vp_top + app.get_crop_top() + app.get_crop_height();
+    assert!(
+        drag_el.absolute_position().y + drag_el.size().height <= crop_bottom,
+        "live crop size sits inside the crop when it reaches the bottom of the view"
+    );
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+            position: moved,
+            button: slint::platform::PointerEventButton::Left,
+        });
+
+    // Resetting geometry restores the original shot size.
+    app.invoke_geometry_reset();
+    assert!(!app.get_geo_has_crop());
+    assert_eq!(app.get_frame_width(), 6000);
+    assert_eq!(app.get_frame_height(), 4000);
+    assert_eq!(
+        crate::testing::count_labeled(&app, "6000 × 4000 · 24 MP"),
+        1
+    );
+}
