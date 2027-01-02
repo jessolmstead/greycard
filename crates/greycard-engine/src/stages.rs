@@ -1873,18 +1873,24 @@ pub fn stages(
     s
 }
 
+/// The zoom, physical view pixels a picture pixel, from which a held
+/// slider is developed in full: at 1:1 every pixel of the develop is
+/// seen.
+const HELD_IN_FULL_FROM: f32 = 1.0;
+
 /// The factor a held slider's picture is reduced by on a view at
 /// `zoom`, physical view pixels a picture pixel: the largest whole one
-/// that leaves it no smaller than it is shown, so it is never magnified.
-/// None under two, where the view shows too much of the picture for a
-/// reduced one to stand in.
+/// that leaves it no smaller than it is shown, and two where that would
+/// be one. Over a half the picture is then drawn larger than it is,
+/// under twice, and a little soft until the release: a develop in full
+/// does not keep up with the slider. None from [`HELD_IN_FULL_FROM`].
 pub fn held_factor(zoom: f32) -> Option<u32> {
-    if !(zoom.is_finite() && zoom > 0.0) {
+    if !(zoom > 0.0 && zoom < HELD_IN_FULL_FROM) {
         return None;
     }
-    // A zoom of exactly a half is a factor of two, whatever its float.
+    // A zoom of exactly a third is a factor of three, whatever its float.
     let factor = (1.0 / zoom + 1e-3).floor() as u32;
-    (factor >= 2).then_some(factor)
+    Some(factor.max(2))
 }
 
 /// Whether `edit` may be developed reduced while a slider of it is
@@ -1900,7 +1906,7 @@ pub fn may_reduce_held(edit: &Edit) -> bool {
 }
 
 /// What a held slider's develop of `edit` is for: reduced on a
-/// view at `fit`, its zoom there, that shows the picture small enough
+/// view at `fit`, its zoom there, that shows the picture under 1:1
 /// ([`held_factor`]) where the edit lets it ([`may_reduce_held`]); the
 /// viewport's own, in full, otherwise. `reduces` is false on a device
 /// that computes the Detail section wrongly at the reduced size

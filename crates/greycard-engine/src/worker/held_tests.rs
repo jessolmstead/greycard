@@ -1094,7 +1094,9 @@ fn viewed(im: &WorkingImage, full: (usize, usize), zoom: f32) -> Vec<f32> {
 /// From a held print to the whole one the grain is as strong all along:
 /// the window shows the held one until the whole one lands, and never
 /// the quick print between them, whose grain is weaker. That one is
-/// still what a round makes where the held print is not the edit's.
+/// still what a round makes where the held print is not the edit's, but
+/// not on a view over half the picture's size, which has no quick print
+/// and whose held one is drawn larger than it is.
 #[test]
 fn the_grain_is_as_strong_from_the_held_print_to_the_whole() {
     held_grain_is_as_strong(greycard_edit::FilmFormat::Mm35);
@@ -1111,15 +1113,15 @@ fn a_larger_format_s_grain_is_as_strong_from_the_held_print_to_the_whole() {
 
 fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
     const FULL: (usize, usize) = (1200, 800);
-    let seen = Seen {
-        rect: [0.0, 0.0, 1.0, 1.0],
-        zoom: 0.45,
-    };
-    let factor = held_factor(seen.zoom).unwrap();
     /// What a round made, by name, and how it shows at the view.
     type Shown = (&'static str, Vec<f32>);
     // Each round's, with the grain and without.
-    let shown = |grain: bool, last: f32| -> Option<Vec<Shown>> {
+    let shown = |zoom: f32, grain: bool, last: f32| -> Option<Vec<Shown>> {
+        let seen = Seen {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            zoom,
+        };
+        let factor = held_factor(zoom).unwrap();
         let mut open = Open::new("the grain past a held print")?;
         open.input = Input::Raw(Arc::new(aberrated_frame(FULL.0, FULL.1)));
         let at = |v: f32| {
@@ -1133,7 +1135,8 @@ fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
         (open.gpu.as_ref().unwrap()).note_film_seconds_per_megapixel(10.0);
         let mut all = vec![("held", open.held(&at(last), factor).0)];
         let up = print_up(open.held.as_ref(), &at(0.8), 0, Some(seen));
-        assert_eq!(up, last == 0.8, "of the edit's own value alone");
+        let own = last == 0.8 && zoom <= 0.5;
+        assert_eq!(up, own, "of the edit's own value alone");
         let mut round = Round::first_seen((!up).then_some(seen));
         loop {
             open.generation += 1;
@@ -1174,8 +1177,8 @@ fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
             |(what, image): &(&'static str, WorkingImage)| (*what, viewed(image, FULL, seen.zoom));
         Some(all.iter().map(view).collect())
     };
-    let strengths = |last: f32| -> Option<Vec<(&'static str, f64)>> {
-        let (with, without) = (shown(true, last)?, shown(false, last)?);
+    let strengths = |zoom: f32, last: f32| -> Option<Vec<(&'static str, f64)>> {
+        let (with, without) = (shown(zoom, true, last)?, shown(zoom, false, last)?);
         let rms = |(a, b): (&Shown, &Shown)| {
             assert_eq!(a.0, b.0);
             let off: Vec<f64> = (a.1.iter().zip(&b.1))
@@ -1191,7 +1194,7 @@ fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
         assert!(whole > 1e-4, "a grain to measure: {whole}");
         Some(all.into_iter().map(|(what, s)| (what, s / whole)).collect())
     };
-    let Some(after) = strengths(0.8) else {
+    let Some(after) = strengths(0.45, 0.8) else {
         return;
     };
     let order: Vec<_> = after.iter().map(|(what, _)| *what).collect();
@@ -1199,10 +1202,16 @@ fn held_grain_is_as_strong(format: greycard_edit::FilmFormat) {
     println!("{}: {after:?}", format.name());
     assert!((0.88..1.12).contains(&after[0].1), "{after:?}");
     // A drag whose last move was never printed.
-    let older = strengths(0.7).expect("as the first");
+    let older = strengths(0.45, 0.7).expect("as the first");
     let order: Vec<_> = older.iter().map(|(what, _)| *what).collect();
     assert_eq!(order, ["held", "quick", "whole"]);
     assert!(older[1].1 < 0.8, "{older:?}");
+    for zoom in [0.509, 0.95] {
+        let over = strengths(zoom, 0.8).expect("as the first");
+        let order: Vec<_> = over.iter().map(|(what, _)| *what).collect();
+        assert_eq!(order, ["held", "whole"], "nothing between them at {zoom}");
+        assert!((0.82..1.05).contains(&over[0].1), "at {zoom}: {over:?}");
+    }
 }
 
 /// The held print stands for the whole one only of its own edit, at its
@@ -1385,7 +1394,7 @@ fn a_device_not_trusted_with_the_reduce_walks_the_list_of_one_to_one() {
     for edit in [detail(0.5, 0.0), detail(0.0, 0.5), all] {
         let whole = stages(&edit, &Purpose::Viewport, &facts, None).steps;
         assert_eq!(list(&edit, None, true), whole, "at 1:1");
-        for (zoom, factor) in [(0.5, 2), (0.378, 2), (0.3, 3), (0.196, 5)] {
+        for (zoom, factor) in [(0.773, 2), (0.509, 2), (0.378, 2), (0.3, 3), (0.196, 5)] {
             let off = list(&edit, Some(zoom), false);
             assert!(!reduced(&off));
             assert_eq!(off, whole, "in full at {zoom}");
@@ -1394,33 +1403,44 @@ fn a_device_not_trusted_with_the_reduce_walks_the_list_of_one_to_one() {
             let held = stages(&edit, &Purpose::Held(factor), &facts, None).steps;
             assert_eq!(on, held, "reduced at {zoom}");
         }
-        assert_eq!(list(&edit, Some(0.6), true), whole, "too large a view");
+        assert_eq!(list(&edit, Some(1.0), true), whole, "too large a view");
     }
     let mut masked = detail(0.3, 0.0);
     masked.adjustments.push(range_mask());
     assert_eq!(held_purpose(&masked, Some(0.3), true), Purpose::Viewport);
 }
 
-/// The factor never takes the picture under the size it is shown at: a
+/// The factor takes the picture under the size it is shown at only
+/// where a whole one would else be none, and then by less than two: a
 /// 24 MP frame at fit, landscape and portrait, and a 102 MP one, in a
-/// window 1813 by 962 points at 2x with the panels open; a view at half
-/// size, and one just over.
+/// window 1813 by 962 points at 2x with the panels open; a 24 MP one
+/// full screen at 1920 by 1080 points at 2x, at Fit with the filmstrip
+/// and the side strips hidden, and at Fill on end; a view at half size,
+/// just over, and just under 1:1; and none from there on.
 #[test]
-fn the_factor_is_the_largest_the_view_does_not_magnify() {
+fn the_factor_magnifies_only_between_a_half_and_1_to_1() {
     for (zoom, factor) in [
         (2286.0 / 6048.0, Some(2)),
         (1492.0 / 4032.0, Some(2)),
         (1492.0 / 6048.0, Some(4)),
         (1492.0 / 8736.0, Some(5)),
         (0.5, Some(2)),
-        (0.51, None),
+        (0.501, Some(2)),
+        (2052.0 / 4032.0, Some(2)),
+        (3116.0 / 4032.0, Some(2)),
+        (0.999, Some(2)),
         (1.0, None),
+        (1.49, None),
+        (f32::INFINITY, None),
+        (-0.5, None),
         (0.0, None),
         (f32::NAN, None),
     ] {
         assert_eq!(held_factor(zoom), factor, "at {zoom}");
         if let Some(k) = factor {
-            assert!(zoom * k as f32 <= 1.001, "magnified at {zoom}");
+            let magnified = zoom * k as f32;
+            let most = if zoom > 0.5 { 2.0 } else { 1.001 };
+            assert!(magnified < most, "{magnified} times at {zoom}");
         }
     }
 }

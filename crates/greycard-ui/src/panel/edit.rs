@@ -1227,9 +1227,9 @@ fn only_the_print(was: &Edit, now: &Edit) -> bool {
 
 /// What the develop of a held slider's move from `was` is reduced by:
 /// Texture, Clarity, Structure, or Dehaze, or under a film what its print
-/// is made by, on a view at fit that shows the picture at half its size
-/// or under, and an edit nothing of which is drawn over the whole
-/// picture's size. None is in full, as every other slider's is, and as
+/// is made by, on a view at Fit or Fill that shows the picture under
+/// 1:1, and an edit nothing of which is drawn over the whole picture's
+/// size. None is in full, as every other slider's is, and as
 /// these are on a device not trusted with the reduced picture. Said in
 /// the log, once a drag, for these.
 fn held_by(st: &mut State, was: &Edit) -> Option<u32> {

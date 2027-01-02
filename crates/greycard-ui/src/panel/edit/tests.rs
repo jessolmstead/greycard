@@ -3051,9 +3051,10 @@ fn reduced_by(state: &Rc<Shared>) -> Option<u32> {
 }
 
 /// Which held sliders are developed reduced: the picture's own Texture,
-/// Clarity, Structure, and Dehaze, on a view at fit that shows it at half
-/// its size or under. Every other slider, and those four zoomed in or on
-/// a view too large for it, as they were.
+/// Clarity, Structure, and Dehaze, on a view at fit that shows it under
+/// 1:1, over half its size too (a 24 MP frame with the filmstrip and the
+/// side strips hidden). Every other slider, and those four zoomed in or
+/// at 1:1, as they were.
 #[test]
 fn only_the_detail_sliders_at_fit_are_developed_reduced() {
     for (id, zoom, fit, by) in [
@@ -3063,8 +3064,14 @@ fn only_the_detail_sliders_at_fit_are_developed_reduced() {
         ("DetailSection::structure-slider", 0.378, true, Some(2)),
         ("DetailSection::structure-slider", 1.0, false, None),
         ("SharpenSection::iterations-slider", 0.378, true, None),
-        (CLARITY, 0.6, true, None),
+        (CLARITY, 0.509, true, Some(2)),
+        ("DetailSection::texture-slider", 0.509, true, Some(2)),
+        ("DetailSection::structure-slider", 0.509, true, Some(2)),
+        ("DetailSection::dehaze-slider", 0.509, true, Some(2)),
+        (CLARITY, 0.773, true, Some(2)),
+        (CLARITY, 1.0, true, None),
         (CLARITY, 0.378, false, None),
+        (CLARITY, 0.509, false, None),
         (CLARITY, 1.0, false, None),
     ] {
         let (app, state, _worker, _) = held_setup(1);
@@ -3409,15 +3416,16 @@ fn film_setup() -> (App, Rc<Shared>, Rc<crate::worker::Worker>, impl Fn()) {
 const EXPOSURE: &str = "LightSection::exposure";
 
 /// Under a film the Exposure, which it spends, and a Bloom are drawn
-/// reduced while held at fit, and in full at 1:1 and on a view too large
-/// for it; the Highlights, which the finish draws over the print, ask for
+/// reduced while held at fit, over half size too, and in full at 1:1 and
+/// zoomed in; the Highlights, which the finish draws over the print, ask for
 /// no develop.
 #[test]
 fn under_a_film_a_held_exposure_is_developed_reduced_at_fit() {
     for (zoom, fit, by) in [
         (0.378, true, Some(2)),
         (0.256, true, Some(3)),
-        (0.6, true, None),
+        (0.6, true, Some(2)),
+        (1.0, true, None),
         (0.378, false, None),
         (1.0, false, None),
     ] {

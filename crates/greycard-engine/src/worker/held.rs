@@ -2,7 +2,8 @@
 //! held at fit, or, under a film, what the print is made by (the
 //! Exposure, the Effects, the film's own sliders): a develop for the
 //! screen alone, of the open frame reduced to about the size the window
-//! shows it.
+//! shows it, or to half its own where that is larger
+//! ([`crate::stages::held_factor`]).
 //!
 //! The list is the viewport's up to the picture the Detail section
 //! starts from, that picture reduced, and the rest as the reduced
