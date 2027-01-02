@@ -110,11 +110,11 @@ fn rows(learned: &Learned, before: &Learned) -> Vec<LearnedCamera> {
         .collect()
 }
 
-/// What a run that went to its end says: what it learned, the pairs that
-/// disagree, and how many DNGs of Adobe's it could not use. A camera's
-/// own DNG was never one of a pair, and is not counted. `known` is what
-/// is learned with it all in.
-fn end_lines(lessons: &[Lesson], known: &Learned, changed: usize, refused: usize) -> Vec<String> {
+/// What a run that went to its end says: what it learned, how many ISOs
+/// it did not, their DNGs disagreeing, and how many DNGs of Adobe's it
+/// could not use; which they are is in the log. A camera's own DNG was
+/// never one of a pair, and is not counted.
+fn end_lines(lessons: &[Lesson], changed: usize, refused: usize) -> Vec<String> {
     let mut out = vec![if lessons.is_empty() && refused > 0 {
         tr!("Nothing learned.")
     } else if lessons.is_empty() {
@@ -122,28 +122,29 @@ fn end_lines(lessons: &[Lesson], known: &Learned, changed: usize, refused: usize
     } else if changed == 0 {
         tr!("Done: nothing new.")
     } else {
-        tr!("Done: {n} camera and ISO learned." | "Done: {n} cameras and ISOs learned." % changed)
+        tr!("Done: learned {n} ISO." | "Done: learned {n} ISOs." % changed)
     }];
-    out.extend(lessons.iter().filter(|l| l.zero.is_err()).map(|l| {
-        if known.zero_of(&l.camera, l.iso).is_some() {
-            tr!(
-                "{camera} at ISO {iso} stays as it was: its DNGs disagree.",
-                camera = l.camera,
-                iso = l.iso
-            )
-        } else {
-            tr!(
-                "{camera} at ISO {iso} is not learned: its DNGs disagree.",
-                camera = l.camera,
-                iso = l.iso
-            )
-        }
-    }));
+    let unlearned = lessons.iter().filter(|l| l.zero.is_err()).count();
+    if unlearned > 0 {
+        out.push(tr!("{n} ISO was not learned; see the log."
+            | "{n} ISOs were not learned; see the log." % unlearned));
+    }
     if refused > 0 {
         out.push(tr!("{n} DNG could not be used; see the log."
             | "{n} DNGs could not be used; see the log." % refused));
     }
     out
+}
+
+/// A run that broke off: `why`, which may be a path and the system's
+/// words or a crash's, goes to the log alone.
+fn failed(why: &str) -> Ended {
+    tracing::error!("learning brightness: {why}");
+    Ended {
+        lines: vec![tr!("Nothing learned; see the log.")],
+        failed: true,
+        changed: None,
+    }
 }
 
 /// The places Learn may look, in the list's order.
@@ -215,6 +216,8 @@ fn show(st: &State, app: &App, before: &Learned) {
     app.set_brightness_running(!st.learning.idle());
     let rows = rows(&learned::user(), before);
     let first = rows.iter().position(|r| r.added);
+    // A row that goes from under a resting pointer hears no leaving.
+    app.invoke_hide_tip();
     app.set_brightness_learned(ModelRc::new(VecModel::from(rows)));
     if let Some(first) = first {
         app.set_brightness_first_added(first as i32);
@@ -276,7 +279,12 @@ fn folder_chosen(st: &mut State, app: &App, chosen: anyhow::Result<Option<PathBu
             }
         }
         Ok(None) => {}
-        Err(e) => app.set_brightness_lines(strings(&[crate::chooser::chooser_failed(&e)])),
+        Err(e) => {
+            tracing::error!("choosing a folder to learn brightness from: {e:#}");
+            let words = crate::chooser::chooser_missing(&e)
+                .unwrap_or_else(|| tr!("The file chooser failed; see the log."));
+            app.set_brightness_lines(strings(&[words]));
+        }
     }
     show_places(st, app);
 }
@@ -393,14 +401,7 @@ fn start(st: &mut State, app: &App) {
         }));
         let ended = ran
             .unwrap_or_else(|panic| Err(crate::worker::panic_message(&*panic)))
-            .unwrap_or_else(|why| {
-                tracing::error!("learning brightness: {why}");
-                Ended {
-                    lines: vec![tr!("Nothing learned: {why}", why = why)],
-                    failed: true,
-                    changed: None,
-                }
-            });
+            .unwrap_or_else(|why| failed(&why));
         post(Message::Finished(ended));
     });
 }
@@ -461,7 +462,22 @@ fn run(
     if changed > 0 {
         known.write(store).map_err(unread)?;
     }
-    let lines = end_lines(&lessons, &known, changed, refused);
+    for l in &lessons {
+        if let Err((low, high)) = l.zero {
+            let kept = match known.zero_of(&l.camera, l.iso) {
+                Some(zero) => format!("; {zero:+.2} stays, learned before"),
+                None => String::new(),
+            };
+            tracing::warn!(
+                "learning brightness: {} at ISO {} is not learned: its {} DNGs disagree, \
+                 {low:+.2} to {high:+.2}{kept}",
+                l.camera,
+                l.iso,
+                l.pairs
+            );
+        }
+    }
+    let lines = end_lines(&lessons, changed, refused);
     learned::follow(known);
     tracing::info!(
         "learning brightness: {} of {} files, {changed} learned, {refused} refused in {:.1} s",
@@ -548,8 +564,8 @@ fn clear(st: &mut State, app: &App) {
         return;
     };
     if let Err(e) = Learned::default().write(&store) {
-        tracing::warn!("{}: {e}", store.display());
-        app.set_brightness_lines(strings(&[tr!("Not cleared: {why}", why = e)]));
+        tracing::error!("clearing learned brightness: {}: {e}", store.display());
+        app.set_brightness_lines(strings(&[tr!("Not cleared; see the log.")]));
         return;
     }
     learned::follow(Learned::default());
@@ -721,33 +737,33 @@ mod tests {
     /// What a run says at its end, and what is learned body by body.
     #[test]
     fn the_end_says_what_was_learned_and_what_was_not() {
-        let none = Learned::default();
-        let said = end_lines(&[], &none, 0, 0);
+        let said = end_lines(&[], 0, 0);
         assert!(said[0].starts_with("Nothing learned"), "{said:?}");
         assert_eq!(said.len(), 1);
         assert_eq!(
-            end_lines(&[], &none, 0, 3),
+            end_lines(&[], 0, 3),
             ["Nothing learned.", "3 DNGs could not be used; see the log."]
         );
         let lessons = [lesson(100, Ok(0.64)), lesson(200, Err((0.6, 0.8)))];
         assert_eq!(
-            end_lines(&lessons, &none, 1, 2),
+            end_lines(&lessons, 1, 2),
             [
-                "Done: 1 camera and ISO learned.",
-                "Canon EOS R5m2 at ISO 200 is not learned: its DNGs disagree.",
+                "Done: learned 1 ISO.",
+                "1 ISO was not learned; see the log.",
                 "2 DNGs could not be used; see the log.",
             ]
         );
+        assert_eq!(end_lines(&lessons[..1], 0, 0), ["Done: nothing new."]);
+        // However many disagree, one line.
+        let many: Vec<Lesson> = (1..=9).map(|i| lesson(i * 100, Err((0.6, 0.8)))).collect();
         assert_eq!(
-            end_lines(&lessons[..1], &none, 0, 0),
-            ["Done: nothing new."]
+            end_lines(&many, 0, 0),
+            [
+                "Done: nothing new.",
+                "9 ISOs were not learned; see the log."
+            ]
         );
-        let mut kept = Learned::default();
-        kept.set("Canon EOS R5m2", 200, 0.82);
-        assert_eq!(
-            end_lines(&lessons[1..], &kept, 0, 0)[1],
-            "Canon EOS R5m2 at ISO 200 stays as it was: its DNGs disagree."
-        );
+        assert_eq!(end_lines(&lessons[..1], 3, 0), ["Done: learned 3 ISOs."]);
         let mut l = Learned::default();
         l.set("Canon EOS R5m2", 400, 0.6);
         l.set("Canon EOS R5m2", 100, 0.64);
@@ -799,6 +815,12 @@ mod tests {
         picked(&mut st, &app, 1);
         folder_chosen(&mut st, &app, Ok(None));
         assert_eq!(shown().1, 0);
+        // A chooser that breaks says so, and why to the log alone.
+        folder_chosen(&mut st, &app, Err(anyhow::anyhow!("/tmp/x: denied")));
+        assert_eq!(
+            app.get_brightness_lines().row_data(0).unwrap(),
+            "The file chooser failed; see the log."
+        );
         folder_chosen(&mut st, &app, Ok(Some(dir.path().join("Tests"))));
         assert_eq!(
             shown(),
@@ -898,7 +920,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(*counts.borrow(), [(false, 1), (true, 1)]);
-        assert_eq!(ended.lines, ["Done: 1 camera and ISO learned."]);
+        assert_eq!(ended.lines, ["Done: learned 1 ISO."]);
         assert!(!Learned::read(&store).unwrap().is_empty());
         assert_eq!(lifts(&st), [None; 4], "nothing moves before they follow");
         let stops = learned_for(&files[..3], None);
@@ -945,13 +967,24 @@ mod tests {
         let original: Edit = crate::panel::reset::original_of(&st, 0).unwrap();
         assert_eq!(original.learned_lift, None, "forgotten");
 
-        // A file that will not read ends a run before it begins.
+        // A file that will not read ends a run before it begins, and its
+        // path is for the log.
         std::fs::write(&store, "{").unwrap();
-        assert!(
-            run(from(), &store, &AtomicBool::new(false), &|_| panic!(
-                "begun"
-            ))
-            .is_err()
+        let why = run(from(), &store, &AtomicBool::new(false), &|_| {
+            panic!("begun")
+        })
+        .err()
+        .expect("unread");
+        assert!(why.contains("baselines.json"), "{why}");
+        assert_eq!(failed(&why).lines, ["Nothing learned; see the log."]);
+
+        // Nor does Clear show why the file cannot be written: here its
+        // folder is a file.
+        st.learning.store = Some(files[0].join("baselines.json"));
+        clear(&mut st, &app);
+        assert_eq!(
+            app.get_brightness_lines().row_data(0).unwrap(),
+            "Not cleared; see the log."
         );
     }
 
@@ -1117,5 +1150,89 @@ mod tests {
         app.set_settings_category("Editing".into());
         settle(&app);
         assert!(shows(0) && !shows(11));
+    }
+
+    /// A camera's ISOs the row cuts are whole at the pointer, over the
+    /// sheet, and gone with a scroll, the rows, or the sheet; ISOs that
+    /// fit say nothing.
+    #[test]
+    fn isos_the_row_cuts_are_whole_at_the_pointer() {
+        use crate::testing::{folder, rest_on_id, settle, state_for, window};
+        let app = window(1);
+        let (state, _worker) = state_for(&app, folder(1));
+        let isos = |n: u32| -> String {
+            let all: Vec<String> = (1..=n).map(|i| (i * 100).to_string()).collect();
+            format!("ISO {}", all.join(", "))
+        };
+        let show = |first: &str| {
+            let rows: Vec<LearnedCamera> = (0..12)
+                .map(|i| LearnedCamera {
+                    camera: format!("Camera {i}").into(),
+                    isos: if i == 0 { first } else { "ISO 100" }.into(),
+                    added: false,
+                })
+                .collect();
+            app.set_brightness_learned(ModelRc::new(VecModel::from(rows)));
+            settle(&app);
+        };
+        app.set_settings_category("Editing".into());
+        app.set_settings_open(true);
+        show("ISO 100, 200");
+        rest_on_id(&app, "RawBrightness::camera-isos");
+        assert_eq!(app.get_tip_text(), "");
+        let long = isos(30);
+        show(&long);
+        let up = || {
+            let at = rest_on_id(&app, "RawBrightness::camera-isos");
+            assert_eq!(app.get_tip_text(), long.as_str());
+            at
+        };
+        let (x, y) = up();
+        let position = slint::LogicalPosition::new(x, y);
+        let moved = || {
+            app.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+            slint::platform::update_timers_and_animations();
+        };
+        assert_eq!(
+            i_slint_backend_testing::ElementHandle::find_by_element_id(&app, "App::tip-box")
+                .count(),
+            1,
+            "drawn over the sheet"
+        );
+        // Less than half a row: the pointer is still on it.
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                position,
+                delta_x: 0.0,
+                delta_y: -8.0,
+            });
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_tip_text(), "", "a scroll takes it down");
+
+        // Nor does one come up for a row moved before it rested there.
+        show(&long);
+        moved();
+        app.set_brightness_first_added(11);
+        app.set_brightness_added(1);
+        for _ in 0..10 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(100));
+            slint::platform::update_timers_and_animations();
+        }
+        assert_eq!(app.get_tip_text(), "", "of a row moved away");
+        app.set_brightness_first_added(0);
+        app.set_brightness_added(2);
+
+        show(&long);
+        up();
+        super::show(&state.borrow(), &app, &learned::user());
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_tip_text(), "", "and so do other rows");
+
+        show(&long);
+        up();
+        app.set_settings_open(false);
+        slint::platform::update_timers_and_animations();
+        assert_eq!(app.get_tip_text(), "", "and the sheet's closing");
     }
 }

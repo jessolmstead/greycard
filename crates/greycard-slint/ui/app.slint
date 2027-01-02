@@ -4214,6 +4214,8 @@ export component App inherits Window {
     // cap typed and not yet entered is taken; Rust ignores one that
     // did not change.
     changed settings-open => {
+        // A control that goes with the sheet hears no pointer leave.
+        root.tip-text = "";
         if (!root.settings-open) {
             root.thumb-cache-cap-changed();
             root.preview-cache-cap-changed();

@@ -218,19 +218,23 @@ impl std::fmt::Display for Unreached {
 /// was missing and what to install when it was the desktop's
 /// plumbing, the error itself otherwise.
 pub fn chooser_failed(e: &anyhow::Error) -> String {
+    chooser_missing(e).unwrap_or_else(|| tr!("the file chooser failed: {e}", e = format!("{e:#}")))
+}
+
+/// What to install, when the error is the desktop's plumbing missing.
+pub fn chooser_missing(e: &anyhow::Error) -> Option<String> {
     #[cfg(target_os = "linux")]
-    match e.downcast_ref::<Unreached>() {
-        Some(Unreached::Bus) => {
-            return tr!("no file chooser: there is no D-Bus session bus; \
-                 install zenity, or see the user guide");
-        }
-        Some(Unreached::Portal) => {
-            return tr!("no file chooser: no desktop portal answered; \
-                 install xdg-desktop-portal-gtk or zenity");
-        }
-        None => {}
+    return Some(match e.downcast_ref::<Unreached>()? {
+        Unreached::Bus => tr!("no file chooser: there is no D-Bus session bus; \
+                 install zenity, or see the user guide"),
+        Unreached::Portal => tr!("no file chooser: no desktop portal answered; \
+                 install xdg-desktop-portal-gtk or zenity"),
+    });
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = e;
+        None
     }
-    tr!("the file chooser failed: {e}", e = format!("{e:#}"))
 }
 
 /// A program that draws a file chooser and prints the paths picked,

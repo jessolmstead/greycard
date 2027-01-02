@@ -442,8 +442,9 @@ brightness until **Reset**. An ISO you have not taught opens as before.
 **Clear** forgets all of it, after asking.
 
 A DNG that does not hold the raw's own samples is not used, and the
-log says why. Neither are DNGs of one camera and ISO that disagree; what
-you learned for it before stays.
+log says why. Neither are DNGs of one camera and ISO that disagree: the
+log names each such ISO, and what you learned for it before stays. Where
+a row is too short for a camera's ISOs, they all show at the pointer.
 
 The same from a terminal, where the first line only says what each
 pair would teach:

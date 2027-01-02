@@ -36,7 +36,7 @@ import { StripLook, StripTiling } from "../stores/strip-look.slint";
 import { GridLook } from "../stores/grid-look.slint";
 import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
 import { ChoiceRow, MenuOption } from "../kit/mod.slint";
-import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
+import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField, Tips } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
 // side reads it to build the row's list, which also holds each
@@ -723,6 +723,9 @@ export component SettingsSheet inherits Rectangle {
                         }
                     }
                     pane := ScrollPane {
+                        // What is scrolled from under a resting pointer
+                        // takes its words along.
+                        changed content-y => { Tips.hide(); }
                         width: root.pane-w;
                         min-height: 80px;
                         content-width: root.pane-w;
@@ -1599,6 +1602,7 @@ export component SettingsSheet inherits Rectangle {
                             Rule { }
                             raw-brightness-heading := Heading { text: @tr("RAW BRIGHTNESS"); }
                             raw-brightness := RawBrightness {
+                                scroll: pane.content-y;
                                 padding-left: root.indent;
                                 label-w: root.label-w;
                                 places: root.brightness-places;

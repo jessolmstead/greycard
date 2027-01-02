@@ -8,7 +8,7 @@
 // adds is scrolled to and lit for a moment.
 import { Theme } from "../theme.slint";
 import { LearnedCamera } from "../structs.slint";
-import { PanelButton, ScrollPane, Meter, IconChoice } from "../controls.slint";
+import { PanelButton, ScrollPane, Meter, IconChoice, TipArea, Tips } from "../controls.slint";
 
 export component RawBrightness inherits VerticalLayout {
     /// The sheet's label column.
@@ -37,6 +37,8 @@ export component RawBrightness inherits VerticalLayout {
     /// The section's category is the one on screen: what a run adds
     /// while another is waits to be shown.
     in property <bool> showing: true;
+    /// The scroll of the pane the section is in.
+    in property <length> scroll;
 
     /// Clear pressed and not yet answered.
     property <bool> asking;
@@ -222,11 +224,14 @@ export component RawBrightness inherits VerticalLayout {
                     if root.learned.length > 0 && root.asking: keep-button := PanelButton {
                         init => { self.focus(); }
                         text: @tr("Cancel");
+                        quiet: true;
                         side-padding: Theme.space-2;
                         clicked => { root.keep(); }
                     }
                     if root.learned.length > 0 && root.asking: clear-now-button := PanelButton {
                         text: @tr("Clear");
+                        quiet: true;
+                        destructive: true;
                         side-padding: Theme.space-2;
                         clicked => {
                             root.asking = false;
@@ -266,7 +271,7 @@ export component RawBrightness inherits VerticalLayout {
                                 color: Theme.text;
                                 vertical-alignment: center;
                             }
-                            Text {
+                            camera-isos := Text {
                                 text: line.isos;
                                 font-size: Theme.font-sm;
                                 color: Theme.text-secondary;
@@ -274,6 +279,24 @@ export component RawBrightness inherits VerticalLayout {
                                 vertical-alignment: center;
                                 overflow: elide;
                                 horizontal-stretch: 1;
+                                // Whole at the pointer where the row cuts them.
+                                TipArea {
+                                    // Scrolled from under a resting pointer,
+                                    // which may not hear it as a leaving: no
+                                    // words until it moves.
+                                    property <bool> shifted;
+                                    property <length> at: rows.content-y + root.scroll;
+                                    words: camera-isos.preferred-width > camera-isos.width && !self.shifted ? line.isos : "";
+                                    on-sheet: true;
+                                    changed at => {
+                                        if (self.has-hover) {
+                                            Tips.hide();
+                                            self.shifted = true;
+                                        }
+                                    }
+                                    changed mouse-x => { self.shifted = false; }
+                                    changed mouse-y => { self.shifted = false; }
+                                }
                             }
                         }
                     }
