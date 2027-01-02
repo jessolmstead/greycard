@@ -279,6 +279,56 @@ fn a_press_is_named_as_the_table_names_it() {
     );
 }
 
+#[test]
+fn option_signs_on_a_mac_find_what_they_type() {
+    reset_for_tests();
+    for view in [LOUPE, IN_HAND] {
+        for text in ["[", "]", "{", "}"] {
+            let plain = chord_on(text, false, false, false, false, true, view);
+            assert!(!plain.is_empty());
+            assert_eq!(chord_on(text, false, false, true, false, true, view), plain);
+            assert_eq!(chord_on(text, false, false, true, false, false, view), "");
+        }
+    }
+}
+
+/// A Mac ignores Option while Cmd or Control is held, so the sign is
+/// then the key's own and Cmd+Option+' is not Cmd+'.
+#[test]
+fn option_signs_with_cmd_or_control_stay_unbound() {
+    reset_for_tests();
+    for text in ["[", "]", "'", "-", "="] {
+        assert!(!chord_on(text, true, false, false, false, true, LOUPE).is_empty());
+        assert_eq!(chord_on(text, true, false, true, false, true, LOUPE), "");
+        assert_eq!(chord_on(text, false, false, true, true, true, LOUPE), "");
+    }
+}
+
+#[test]
+fn option_signs_leave_letters_digits_and_other_keys_alone() {
+    reset_for_tests();
+    for text in ["g", "ü", "5", "٥", " "] {
+        assert_eq!(chord_on(text, false, false, true, false, true, LOUPE), "");
+        assert_eq!(chord_on(text, true, false, true, false, true, LOUPE), "");
+    }
+    let f6 = SharedString::from(Key::F6);
+    assert_eq!(chord_on(&f6, false, false, true, false, true, LOUPE), "");
+}
+
+#[test]
+fn option_signs_a_bound_alt_chord_keeps_winning() {
+    reset_for_tests();
+    set_for_tests("loupe", "Alt+[");
+    assert_eq!(chord_on("[", false, false, true, false, true, LOUPE), "E");
+    assert_eq!(chord_on("[", false, false, true, false, false, LOUPE), "E");
+    let left = SharedString::from(Key::LeftArrow);
+    assert_eq!(
+        chord_on(&left, false, false, true, false, true, LOUPE),
+        "Alt+Left"
+    );
+    reset_for_tests();
+}
+
 /// F11 is full screen everywhere but a Mac, where the key is the
 /// system's and its line is off the sheet; nothing else there
 /// loses a line.

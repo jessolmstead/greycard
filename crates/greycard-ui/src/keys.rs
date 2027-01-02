@@ -1352,6 +1352,12 @@ pub(crate) fn chord(
     )
 }
 
+/// Whether `text` is a sign: one character that is no letter or digit
+/// in any script, no space and no named key.
+fn sign(text: &str) -> bool {
+    matches!(key_of(text), Some((key, false)) if !key.chars().all(char::is_alphanumeric))
+}
+
 fn chord_on(
     text: &str,
     ctrl: bool,
@@ -1362,7 +1368,16 @@ fn chord_on(
     view: View,
 ) -> String {
     let n = name(text, ctrl, shift, alt, meta);
-    with_map(|m| m.resolve(&n, mac, view))
+    let found = with_map(|m| m.resolve(&n, mac, view));
+    // On a Mac Option types a sign with Alt still held (a German
+    // board's Option+5 gives "["): a sign no Alt chord has is looked
+    // up without Alt, a bound Alt chord having kept it above. With
+    // Cmd or Control held a Mac gives the key without Option's sign.
+    if found.is_empty() && mac && alt && !ctrl && !meta && sign(text) {
+        let plain = name(text, false, shift, false, false);
+        return with_map(|m| m.resolve(&plain, mac, view));
+    }
+    found
 }
 
 /// A chord as the sheet writes it on this platform; "None" for none.
