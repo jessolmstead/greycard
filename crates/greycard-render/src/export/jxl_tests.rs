@@ -135,6 +135,62 @@ fn quality_100_is_the_render_to_the_bit() {
     }
 }
 
+/// At 100 a picture over 2,048 pixels on a side (where the format lays
+/// out more than one group) still comes back to the bit, wide or tall,
+/// in each named space.
+#[test]
+fn quality_100_is_the_render_to_the_bit_past_2048() {
+    for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+        for (w, h) in [(2100, 20), (20, 2100)] {
+            let r = picture(w, h, 3);
+            let bytes = encode(&r, &settings(space, 100), None, &Origin::default()).unwrap();
+            let (back, _) = open(&bytes);
+            let what = format!("{} {w}x{h}", space.name());
+            let got = back.as_rgb16().expect(&what).as_raw();
+            assert!(got == sixteen(&r), "{what}");
+        }
+    }
+}
+
+/// At 100 a picture of only pure black (0) and pure white (65,535) side
+/// by side comes back to the bit in each named space.
+#[test]
+fn quality_100_is_the_render_to_the_bit_at_black_and_white() {
+    let (w, h) = (64, 32);
+    let pixels: Vec<u16> = (0..h)
+        .flat_map(|y| {
+            (0..w).flat_map(move |x| {
+                if y < h / 2 {
+                    if (x + y) % 2 == 0 {
+                        [0, 0, 0]
+                    } else {
+                        [u16::MAX, u16::MAX, u16::MAX]
+                    }
+                } else {
+                    [
+                        if x % 2 == 0 { 0 } else { u16::MAX },
+                        if (x + 1) % 2 == 0 { 0 } else { u16::MAX },
+                        if y % 2 == 0 { 0 } else { u16::MAX },
+                    ]
+                }
+            })
+        })
+        .collect();
+    let r = Rendered {
+        width: w,
+        height: h,
+        pixels: Pixels::Sixteen(pixels),
+        picture: None,
+    };
+    for space in [Space::Srgb, Space::DisplayP3, Space::Rec2020] {
+        let bytes = encode(&r, &settings(space, 100), None, &Origin::default()).unwrap();
+        let (back, _) = open(&bytes);
+        let what = space.name();
+        let got = back.as_rgb16().expect(what).as_raw();
+        assert!(got == sixteen(&r), "{what}");
+    }
+}
+
 /// A lossless file says it is level 10, with metadata and without: its
 /// 16 bits are past level 5, which a file that says nothing is read as.
 /// The boxes are the ones `with_lossless` writes.
