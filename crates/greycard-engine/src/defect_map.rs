@@ -33,6 +33,8 @@ impl DefectMap {
     }
 
     fn parse(bytes: &[u8]) -> Result<Self> {
+        // A byte order mark, which some editors put on the front, is not JSON.
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
         // A serde type error can echo the serial supplied by the user.
         let map: FileMap = serde_json::from_slice(bytes).map_err(|e| {
             anyhow::anyhow!(
@@ -162,6 +164,14 @@ mod tests {
             };
             assert!(!error.to_string().contains("1234567"));
         }
+    }
+
+    #[test]
+    fn a_defect_map_may_begin_with_a_byte_order_mark() {
+        let plain = DefectMap::parse(MAP.as_bytes()).unwrap();
+        let marked = DefectMap::parse(format!("\u{feff}{MAP}").as_bytes()).unwrap();
+        assert_eq!(marked.map.pixels, plain.map.pixels);
+        assert_eq!(marked.digest, plain.digest);
     }
 
     #[test]
