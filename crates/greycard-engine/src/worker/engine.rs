@@ -357,7 +357,7 @@ pub(super) fn run(
         // the context goes, and the develop on screen, a texture on
         // the lost device, is made again on the CPU unless the editor
         // is starting again.
-        let told = lock.lock().expect("worker queue").gpu_lost.take();
+        let told = crate::lock_recover(lock).gpu_lost.take();
         if !gpu_gone && (told.is_some() || lost_seen || gpu.as_ref().is_some_and(|c| c.is_lost())) {
             gpu_gone = true;
             let again = told.unwrap_or(true);
@@ -366,10 +366,7 @@ pub(super) fn run(
             whole_due = None;
             held_frame = None;
             if let Some(job) = redo {
-                lock.lock()
-                    .expect("worker queue")
-                    .develop
-                    .get_or_insert(job);
+                crate::lock_recover(lock).develop.get_or_insert(job);
             }
         }
         lost_seen = false;
@@ -377,7 +374,7 @@ pub(super) fn run(
         // develop again.
         fill_redo = None;
         let job = {
-            let mut q = lock.lock().expect("worker queue");
+            let mut q = crate::lock_recover(lock);
             let job = loop {
                 q.doing = None;
                 // The editor is leaving: the engine's GPU context and
@@ -513,7 +510,7 @@ pub(super) fn run(
                 if let Some(card) = q.window_card.take() {
                     drop(q);
                     ai.set_window_card(Some(card));
-                    q = lock.lock().expect("worker queue");
+                    q = crate::lock_recover(lock);
                     continue;
                 }
                 if let Some((db, name)) = q.lenses.take() {
@@ -575,7 +572,7 @@ pub(super) fn run(
                             shared: here.fitted_ram().is_some(),
                         },
                     );
-                    q = lock.lock().expect("worker queue");
+                    q = crate::lock_recover(lock);
                     continue;
                 }
                 if q.merges_hold == 0
@@ -637,7 +634,10 @@ pub(super) fn run(
                         let quiet = aside_quiet(asides).checked_sub(edited.idle_for());
                         if let Some(left) = quiet.filter(|d| !d.is_zero()) {
                             let left = keep_in.map_or(left, |k| k.min(left));
-                            q = cv.wait_timeout(q, left).expect("worker queue").0;
+                            q = cv
+                                .wait_timeout(q, left)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .0;
                             continue;
                         }
                         break Job::Fill {
@@ -660,7 +660,7 @@ pub(super) fn run(
                             false,
                             lock,
                         );
-                        q = lock.lock().expect("worker queue");
+                        q = crate::lock_recover(lock);
                         continue;
                     }
                 }
@@ -671,7 +671,7 @@ pub(super) fn run(
                 if ai.window_lent() {
                     drop(q);
                     ai.end_window_loan();
-                    q = lock.lock().expect("worker queue");
+                    q = crate::lock_recover(lock);
                     continue;
                 }
                 // The editor left for the grid or the cull, once a
@@ -702,7 +702,7 @@ pub(super) fn run(
                             crate::ai::Moment::Left(unified::available_now(available_by_test)),
                             lock,
                         );
-                        q = lock.lock().expect("worker queue");
+                        q = crate::lock_recover(lock);
                         if gave {
                             continue;
                         }
@@ -828,7 +828,7 @@ pub(super) fn run(
                     drop(q);
                     let on_share = peeks.far(&next.1);
                     far = Some((next, on_share));
-                    q = lock.lock().expect("worker queue");
+                    q = crate::lock_recover(lock);
                     continue;
                 }
                 let at_rest = ahead::at_rest(
@@ -881,7 +881,7 @@ pub(super) fn run(
                             }
                             q = cv
                                 .wait_timeout(q, prefetch::BEHIND_REDUCED)
-                                .expect("worker queue")
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .0;
                             continue;
                         }
@@ -912,7 +912,7 @@ pub(super) fn run(
                         // its sidecar read here, in this slot, asking
                         // before and after whether to give way.
                         let asked = || {
-                            let q = lock.lock().expect("worker queue");
+                            let q = crate::lock_recover(lock);
                             prefetch::asked(
                                 &q,
                                 edited.any_open(),
@@ -943,7 +943,7 @@ pub(super) fn run(
                             Err(gave_way) => {
                                 edited.set_prefetching(false);
                                 wake();
-                                q = lock.lock().expect("worker queue");
+                                q = crate::lock_recover(lock);
                                 // Read again from the start once quiet,
                                 // as one abandoned between stages is.
                                 if gave_way
@@ -964,7 +964,7 @@ pub(super) fn run(
                         let clock = ahead::StageClock::new();
                         let ahead = |facts: &crate::stages::Facts| {
                             clock.tick();
-                            let q = lock.lock().expect("worker queue");
+                            let q = crate::lock_recover(lock);
                             prefetch::with_window(
                                 prefetch::ahead(
                                     &q,
@@ -1024,7 +1024,7 @@ pub(super) fn run(
                         {
                             b.kept.forget_device();
                         }
-                        q = lock.lock().expect("worker queue");
+                        q = crate::lock_recover(lock);
                         match held {
                             // Given way to a request on the open frame:
                             // made again from the start once it has been
@@ -1092,7 +1092,10 @@ pub(super) fn run(
                         let wait = masks::settling_left(&q.settling, Instant::now())
                             .map_or(wait, |left| wait.min(left));
                         let wait = keep_in.map_or(wait, |left| wait.min(left));
-                        q = cv.wait_timeout(q, wait).expect("worker queue").0;
+                        q = cv
+                            .wait_timeout(q, wait)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0;
                         continue;
                     }
                     Due::Nothing => {}
@@ -1104,8 +1107,14 @@ pub(super) fn run(
                     (a, b) => a.or(b),
                 };
                 q = match left {
-                    Some(left) => cv.wait_timeout(q, left).expect("worker queue").0,
-                    None => cv.wait(q).expect("worker queue"),
+                    Some(left) => {
+                        cv.wait_timeout(q, left)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0
+                    }
+                    None => cv
+                        .wait(q)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
                 };
             };
             q.doing = Some((job.kind(), Instant::now()));
@@ -1204,7 +1213,7 @@ pub(super) fn run(
             )
         {
             if let Job::Develop { edit, turn, .. } = &job {
-                let seen = lock.lock().expect("worker queue").seen;
+                let seen = crate::lock_recover(lock).seen;
                 print_up = super::held::print_up(held_frame.as_ref(), edit, *turn % 4, seen);
             }
             held_frame = None;
@@ -1443,7 +1452,7 @@ pub(super) fn run(
             // The run is over: its `Ai` goes, and the model with it
             // unless the open frame has a People shape of its own, as a
             // develop of an edit without one would have let it go.
-            if lock.lock().expect("worker queue").people_on.is_empty() {
+            if crate::lock_recover(lock).people_on.is_empty() {
                 people_ai = None;
                 if !picking && !base.as_ref().is_some_and(|b| has_live_part(&b.edit)) {
                     ai.release_parts();
@@ -1768,8 +1777,7 @@ pub(super) fn run(
                 failed_sets.remove(&set);
             }
             #[cfg(test)]
-            lock.lock()
-                .expect("worker queue")
+            crate::lock_recover(lock)
                 .waits_by_test
                 .push(crate::ai::waits_by_test());
             if panicked {
@@ -1819,9 +1827,7 @@ pub(super) fn run(
                     // standing in for it.
                     let available = greycard_ai::ram::measured_available();
                     #[cfg(test)]
-                    let available = lock
-                        .lock()
-                        .expect("worker queue")
+                    let available = crate::lock_recover(lock)
                         .export_free_by_test
                         .unwrap_or(available);
                     let beside = super::writer::room_beside(available, held, reserve);
@@ -1915,7 +1921,7 @@ pub(super) fn run(
         if let Job::Open { edit, .. } | Job::Develop { edit, .. } = &job
             && !has_live_part(edit)
             && !picking
-            && lock.lock().expect("worker queue").people_on.is_empty()
+            && crate::lock_recover(lock).people_on.is_empty()
         {
             ai.release_parts();
         }
@@ -2002,7 +2008,7 @@ pub(super) fn run(
                     };
                     #[cfg(test)]
                     {
-                        let mut q = lock.lock().expect("worker queue");
+                        let mut q = crate::lock_recover(lock);
                         let (held, panics) = (
                             q.open_held_by_test.take(),
                             q.open_panics_by_test
@@ -2031,23 +2037,18 @@ pub(super) fn run(
                 // open says of the frame lands at the generation the
                 // window waits on, and the develop runs once, under the
                 // newer edit, its blend seeded as the open's would be.
-                let (edit, generation, wanted) = match lock
-                    .lock()
-                    .expect("worker queue")
-                    .take_develop_of(&path, &version, generation)
-                {
-                    Some(folded) => {
-                        blame = Blame::Develop(folded.1);
-                        folded
-                    }
-                    None => (edit, generation, wanted),
-                };
+                let (edit, generation, wanted) =
+                    match crate::lock_recover(lock).take_develop_of(&path, &version, generation) {
+                        Some(folded) => {
+                            blame = Blame::Develop(folded.1);
+                            folded
+                        }
+                        None => (edit, generation, wanted),
+                    };
                 match read {
                     Ok((opened, m)) => {
                         #[cfg(test)]
-                        if lock
-                            .lock()
-                            .expect("worker queue")
+                        if crate::lock_recover(lock)
                             .open_panics_by_test
                             .take_if(|at| *at == super::OpenPanic::Landing)
                             .is_some()
@@ -2136,7 +2137,7 @@ pub(super) fn run(
                         // The look behind the open, asked once its list is
                         // out, so another list it finds lands after it; kept
                         // for the window to ask again.
-                        lock.lock().expect("worker queue").lens_look = Some(lens_look.clone());
+                        crate::lock_recover(lock).lens_look = Some(lens_look.clone());
                         lens_look.ask(&edit.lens.chosen, used, false, &deliver);
                         // The base in hand is shelved for a return to its
                         // file, and this file's taken back if it is there:
@@ -2182,9 +2183,7 @@ pub(super) fn run(
                         let switched = opened_path.as_ref() != Some(&path);
                         ai.forget(Some(path.clone()));
                         #[cfg(test)]
-                        if lock
-                            .lock()
-                            .expect("worker queue")
+                        if crate::lock_recover(lock)
                             .open_panics_by_test
                             .take_if(|at| *at == super::OpenPanic::Taking)
                             .is_some()
@@ -2213,7 +2212,7 @@ pub(super) fn run(
                         // already. Never while an export is under way.
                         if switched
                             && set_ai.is_none()
-                            && lock.lock().expect("worker queue").exports.is_empty()
+                            && crate::lock_recover(lock).exports.is_empty()
                         {
                             let facts = opened.walked().facts(0);
                             let beside = unified::unified_beside(
@@ -2297,7 +2296,7 @@ pub(super) fn run(
                             shown = None;
                             landed = None;
                             developed = None;
-                            lock.lock().expect("worker queue").landed = None;
+                            crate::lock_recover(lock).landed = None;
                             return;
                         }
                         fills_due =
@@ -2312,7 +2311,7 @@ pub(super) fn run(
                         landed = base.is_some().then_some(generation);
                         developed =
                             matches!(outcome, Outcome::Developed { .. }).then_some(generation);
-                        lock.lock().expect("worker queue").landed =
+                        crate::lock_recover(lock).landed =
                             landed.map(|g| (g, opened_path.clone().unwrap_or_default()));
                         // The frame's masks made already go just ahead
                         // of its picture, so it is drawn with them.
@@ -2344,7 +2343,7 @@ pub(super) fn run(
                     }
                     Err(e) => {
                         landed = None;
-                        lock.lock().expect("worker queue").landed = None;
+                        crate::lock_recover(lock).landed = None;
                         // Its develops asked for after this are answered
                         // with it (`handle::holds`).
                         failed_open = Some((path, e.to_string()));
@@ -2404,7 +2403,7 @@ pub(super) fn run(
                     }
                     // Nothing quick before the whole print where a held
                     // slider's is up.
-                    let seen = lock.lock().expect("worker queue").seen;
+                    let seen = crate::lock_recover(lock).seen;
                     let seen = seen.filter(|_| !print_up);
                     let mut round = Round::first_seen(seen).superseded();
                     // As the open's (above).
@@ -2532,7 +2531,7 @@ pub(super) fn run(
                     // edit's, so a move has a few at most. Not on the way
                     // out, where only the save is wanted.
                     let (seen, stopping) = {
-                        let q = lock.lock().expect("worker queue");
+                        let q = crate::lock_recover(lock);
                         (q.seen, q.stopping)
                     };
                     if !stopping && let Some(seen) = seen.filter(|s| due.quick.wants_more(s)) {
@@ -2627,7 +2626,7 @@ pub(super) fn run(
                     let mut round = Round::settle();
                     #[cfg(test)]
                     let fails = {
-                        let mut q = lock.lock().expect("worker queue");
+                        let mut q = crate::lock_recover(lock);
                         let asked = q.settle_fails_by_test.take();
                         let fails = asked.is_some();
                         q.mask_picture = asked.or(q.mask_picture.take());
@@ -2860,7 +2859,7 @@ pub(super) fn run(
                     }
                     #[cfg(test)]
                     {
-                        let mut q = lock.lock().expect("worker queue");
+                        let mut q = crate::lock_recover(lock);
                         q.ran_at_by_test.append(&mut ai.ran_at_by_test);
                         q.rooms_by_test.append(&mut ai.rooms_by_test);
                     }
@@ -2968,7 +2967,7 @@ pub(super) fn run(
                         gpu.as_ref(),
                     )
                     .filter(|_| fills_due.is_none() && set_ai.is_none());
-                    if beside.is_some() && lock.lock().expect("worker queue").exports.is_empty() {
+                    if beside.is_some() && crate::lock_recover(lock).exports.is_empty() {
                         unified::give_back_after_fills(
                             &mut ai,
                             [&mut people_ai, &mut set_ai, &mut masks_ai],
@@ -3127,7 +3126,7 @@ pub(super) fn run(
                 // frame opened: the rest is made after, from the front.
                 // The editor stopping has it give way before the first.
                 let waiting = |begun: bool| {
-                    let q = lock.lock().expect("worker queue");
+                    let q = crate::lock_recover(lock);
                     q.stopping
                         || begun
                             && (q.develop.is_some() || !q.keeps.is_empty() || edited.any_open())
@@ -3139,7 +3138,7 @@ pub(super) fn run(
                 ai.keep_depth(true);
                 // The window's row for these: this frame and those
                 // behind it.
-                let behind = lock.lock().expect("worker queue").masks_for.len();
+                let behind = crate::lock_recover(lock).masks_for.len();
                 deliver(Outcome::MasksWaiting {
                     frames: behind + 1,
                     held: false,
@@ -3147,9 +3146,7 @@ pub(super) fn run(
                 let made = masks_for(&frame, ai, lenses.as_deref(), &waiting);
                 // Given way to the editor: let go too, the user's work
                 // may want the card for longer than the queue waits.
-                if made == MasksMade::GaveWay
-                    || lock.lock().expect("worker queue").masks_for.is_empty()
-                {
+                if made == MasksMade::GaveWay || crate::lock_recover(lock).masks_for.is_empty() {
                     ai.keep_depth(false);
                 }
                 match made {
@@ -3184,16 +3181,13 @@ pub(super) fn run(
                         });
                     }
                     MasksMade::GaveWay => {
-                        lock.lock()
-                            .expect("worker queue")
-                            .masks_for
-                            .push_front(frame);
+                        crate::lock_recover(lock).masks_for.push_front(frame);
                     }
                 }
                 // Those left wait on the editor when this one gave way
                 // or a frame was opened meanwhile: the loop takes none
                 // up until it is closed.
-                let left = lock.lock().expect("worker queue").masks_for.len();
+                let left = crate::lock_recover(lock).masks_for.len();
                 deliver(Outcome::MasksWaiting {
                     frames: left,
                     held: left > 0 && (made == MasksMade::GaveWay || edited.any_open()),
@@ -3358,7 +3352,7 @@ pub(super) fn run(
                     // editor stops.
                     let asked = Arc::clone(&queue);
                     let wanted = Arc::new(move || {
-                        let q = asked.0.lock().expect("worker queue");
+                        let q = crate::lock_recover(&asked.0);
                         !q.stopping && q.develop.is_none() && q.edges.is_none()
                     });
                     made =
@@ -3451,7 +3445,7 @@ pub(super) fn run(
             // a failed open of that file, as one whose read failed.
             if let Some(path) = opening.filter(|p| opened_path.as_ref() != Some(p)) {
                 landed = None;
-                lock.lock().expect("worker queue").landed = None;
+                crate::lock_recover(lock).landed = None;
                 failed_open = Some((path, super::panicked(&message)));
             }
             if let Some(outcome) = blame.outcome(message) {
@@ -3499,7 +3493,7 @@ pub(super) fn run(
         if whole_due.is_none()
             && fills_due.is_none()
             && let Some(g) = &gpu
-            && lock.lock().expect("worker queue").develop.is_none()
+            && crate::lock_recover(lock).develop.is_none()
         {
             g.at_rest();
             if let Some(b) = base.as_mut() {
@@ -3602,7 +3596,7 @@ pub(super) struct Newer<'a>(pub &'a Mutex<Queue>);
 /// for the frame's return, and has a removal put aside
 /// ([`waits_on_fill`]). None is once the editor is leaving.
 pub(super) fn still_wanted(queue: &Mutex<Queue>, patch: &greycard_edit::retouch::Patch) -> bool {
-    let q = queue.lock().expect("worker queue");
+    let q = crate::lock_recover(queue);
     if q.stopping {
         return false;
     }
@@ -3623,7 +3617,7 @@ pub(super) fn still_wanted(queue: &Mutex<Queue>, patch: &greycard_edit::retouch:
 /// one is asked for; for another frame's open it makes none, as nobody
 /// looks at it any more.
 pub(super) fn waits_on_fill(queue: &Mutex<Queue>, made: usize) -> bool {
-    match &queue.lock().expect("worker queue").develop {
+    match &crate::lock_recover(queue).develop {
         Some(Job::Open { .. }) => true,
         Some(Job::Develop { .. } | Job::DevelopHeld { .. } | Job::DevelopAside { .. }) => made > 0,
         _ => false,
@@ -3647,7 +3641,7 @@ pub(super) fn aside_quiet(asides: u32) -> std::time::Duration {
 impl Newer<'_> {
     fn asked(&self) -> bool {
         #[allow(unused_mut)]
-        let mut q = self.0.lock().expect("worker queue");
+        let mut q = crate::lock_recover(self.0);
         // A test's develop, sent as the round asks its first.
         #[cfg(test)]
         if let Some(job) = q.develop_on_fill_ask.take() {
@@ -3671,7 +3665,7 @@ impl crate::walk::Hold for Newer<'_> {
     }
 
     fn leaving(&self) -> bool {
-        self.0.lock().expect("worker queue").stopping
+        crate::lock_recover(self.0).stopping
     }
 }
 
@@ -3744,7 +3738,7 @@ struct Settling<'a> {
 impl Settling<'_> {
     fn asked(&self) -> bool {
         #[allow(unused_mut)]
-        let mut q = self.lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(self.lock);
         #[cfg(test)]
         {
             if let Some(job) = q.develop_on_fill_ask.take() {
@@ -4129,7 +4123,7 @@ pub(super) fn after_develop(
 ) {
     ask_again(lock, now, of);
     masks::settle(
-        &mut lock.lock().expect("worker queue").settling,
+        &mut crate::lock_recover(lock).settling,
         rebased,
         of.map(std::path::Path::to_path_buf),
         at,
@@ -4203,7 +4197,7 @@ pub(super) fn ask_again(
     if again.is_empty() {
         return;
     }
-    let mut q = lock.lock().expect("worker queue");
+    let mut q = crate::lock_recover(lock);
     for (key, shape, model) in again {
         if !q.masks.iter().any(|(k, ..)| *k == key) {
             q.masks
@@ -4341,7 +4335,7 @@ fn give_back(ai: &mut Ai, others: [&mut Option<Ai>; 3], force: bool, lock: &Mute
     let mut gave = crate::ai::give_back_card(&mut all, force);
     #[cfg(test)]
     {
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         let elsewhere = if force { q.elsewhere_by_test } else { 0 };
         if elsewhere > 0
             && let Some(free) = all[0].free_memory_by_test.as_mut()

@@ -225,7 +225,7 @@ impl Set {
     /// none of them moved aside takes another's: the worker's, as it is
     /// handed the set.
     pub(crate) fn plan(&self, frames: &[Frame]) {
-        let mut names = self.names.lock().expect("the set's names");
+        let mut names = crate::lock_recover(&self.names);
         names.extend(frames.iter().map(|f| name_key(&f.out)));
         let _ = self
             .sources
@@ -241,7 +241,7 @@ impl Set {
     /// nothing there is proved the frame's; never a name another frame
     /// of the set has, nor a file the set is made from.
     fn aside_before(&self, frame: &Frame, fingerprint: &str) -> Option<Resolved> {
-        let mut names = self.names.lock().expect("the set's names");
+        let mut names = crate::lock_recover(&self.names);
         let mut stale = None;
         for (path, ours) in &frame.ours_beside {
             if names.contains(&name_key(path)) {
@@ -289,7 +289,7 @@ impl Set {
             .minds(frame)
             .then(|| Others::beside(path, frame.read_position));
         let version = frame.version.as_ref().map(|v| v.id.as_str());
-        let mut names = self.names.lock().expect("the set's names");
+        let mut names = crate::lock_recover(&self.names);
         let free = greycard_core::output::free_name_but(path, |p| {
             names.contains(&name_key(p))
                 || others
@@ -340,7 +340,7 @@ impl Set {
     /// Count what came of the frame named `name` ([`label`]), and say
     /// where the set stands.
     pub fn record(&self, name: &str, done: &Done) -> Tally {
-        let mut t = self.tally.lock().expect("the set's tally");
+        let mut t = crate::lock_recover(&self.tally);
         match done {
             Done::Exported { left_out, .. } => {
                 t.exported += 1;
@@ -356,7 +356,7 @@ impl Set {
     }
 
     pub fn tally(&self) -> Tally {
-        self.tally.lock().expect("the set's tally").clone()
+        crate::lock_recover(&self.tally).clone()
     }
 
     /// Whether frame `index` is the set's last, after which the worker

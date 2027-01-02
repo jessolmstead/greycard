@@ -275,7 +275,7 @@ impl Waiting {
 
 impl Outbox {
     fn lock(&self) -> std::sync::MutexGuard<'_, Waiting> {
-        self.inner.lock().expect("thumbnail outbox")
+        crate::lock_recover(&self.inner)
     }
 
     /// Put one in, and say whether the window needs telling: only
@@ -657,7 +657,7 @@ impl Pool {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Pending> {
-        self.shared.pending.lock().expect("thumbnail pool")
+        crate::lock_recover(&self.shared.pending)
     }
 
     /// Make `frame`'s picture, as cell `index` of the list. An ask for
@@ -1047,7 +1047,7 @@ fn serve(
 ) {
     loop {
         let (index, frame, size, epoch, full, what) = {
-            let mut q = shared.pending.lock().expect("thumbnail pool");
+            let mut q = crate::lock_recover(&shared.pending);
             loop {
                 if q.stopping {
                     return;
@@ -1154,8 +1154,17 @@ fn serve(
                 // An edit held back only until the editor is quiet is
                 // looked at again then, with nothing else to wake for it.
                 q = match again {
-                    Some(after) => shared.cv.wait_timeout(q, after).expect("thumbnail pool").0,
-                    None => shared.cv.wait(q).expect("thumbnail pool"),
+                    Some(after) => {
+                        shared
+                            .cv
+                            .wait_timeout(q, after)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .0
+                    }
+                    None => shared
+                        .cv
+                        .wait(q)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
                 };
             }
         };
@@ -1185,7 +1194,7 @@ fn serve(
             let made =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (hooks.make)(&frame)));
             {
-                let mut q = shared.pending.lock().expect("thumbnail pool");
+                let mut q = crate::lock_recover(&shared.pending);
                 if let Some(at) = q.making.iter().position(|f| *f == frame) {
                     q.making.swap_remove(at);
                 }
@@ -1244,7 +1253,7 @@ fn serve(
                 (hooks.make)(&frame.path)
             }));
             {
-                let mut q = shared.pending.lock().expect("thumbnail pool");
+                let mut q = crate::lock_recover(&shared.pending);
                 if let Some(at) = q.making.iter().position(|f| *f == frame) {
                     q.making.swap_remove(at);
                 }
@@ -1278,7 +1287,7 @@ fn serve(
             .ok()
             .flatten();
             {
-                let mut q = shared.pending.lock().expect("thumbnail pool");
+                let mut q = crate::lock_recover(&shared.pending);
                 if let Some(at) = q
                     .looking
                     .iter()
@@ -1319,7 +1328,7 @@ fn serve(
         };
         let seconds = started.elapsed().as_secs_f64();
         let current = {
-            let mut q = shared.pending.lock().expect("thumbnail pool");
+            let mut q = crate::lock_recover(&shared.pending);
             if let Some(at) = q.making.iter().position(|f| *f == frame) {
                 q.making.swap_remove(at);
             }
@@ -1347,7 +1356,7 @@ fn serve(
             && matches!(made, Ok(Ok(_)))
             && (hooks.owes)(&frame.path)
         {
-            let mut q = shared.pending.lock().expect("thumbnail pool");
+            let mut q = crate::lock_recover(&shared.pending);
             if q.epoch == epoch && !q.previews.iter().any(|(_, f)| *f == frame.path) {
                 q.previews.push_back((index, frame.path.clone()));
                 q.previews_wanted = None;
@@ -1363,7 +1372,7 @@ fn serve(
             _ => Wanted::default(),
         };
         if wanted.develop {
-            let mut q = shared.pending.lock().expect("thumbnail pool");
+            let mut q = crate::lock_recover(&shared.pending);
             if q.epoch == epoch && q.edits_queued.insert(frame.clone()) {
                 q.edits.push_back((index, frame.clone()));
                 q.edits_wanted = None;

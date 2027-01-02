@@ -984,7 +984,7 @@ impl Reducer {
     /// The quiet a develop waits for while a frame is open in the
     /// editor ([`begin`]).
     pub fn quiet(&self) -> std::time::Duration {
-        *self.quiet.lock().expect("reduced quiet")
+        *crate::lock_recover(&self.quiet)
     }
 
     /// The develops' pool, built on the first call.
@@ -1049,7 +1049,7 @@ impl Reducer {
             };
         };
         let at = (frame.clone(), key);
-        let failed = self.unmade.lock().expect("unmade keys").get(&at).copied();
+        let failed = crate::lock_recover(&self.unmade).get(&at).copied();
         let again = match failed {
             Some(Left::Unread(when)) => now.saturating_duration_since(when) >= RETRY_FAILED,
             Some(Left::Failed(stat)) => crate::worker::file_stat(&frame.path) != stat,
@@ -1057,8 +1057,8 @@ impl Reducer {
         };
         match failed {
             Some(_) if again => {
-                self.unmade.lock().expect("unmade keys").remove(&at);
-                self.tried.lock().expect("tried keys").remove(&at);
+                crate::lock_recover(&self.unmade).remove(&at);
+                crate::lock_recover(&self.tried).remove(&at);
             }
             Some(_) => {
                 return crate::thumbpool::Wanted {
@@ -1068,15 +1068,14 @@ impl Reducer {
             }
             None => {}
         }
-        if self.aside.lock().expect("aside keys").contains(&at) {
+        if crate::lock_recover(&self.aside).contains(&at) {
             return crate::thumbpool::Wanted {
                 develop: false,
                 picture: Picture::Camera,
             };
         }
         crate::thumbpool::Wanted {
-            develop: !edited.is_open(frame)
-                && !self.tried.lock().expect("tried keys").contains(&at),
+            develop: !edited.is_open(frame) && !crate::lock_recover(&self.tried).contains(&at),
             picture,
         }
     }
@@ -1087,34 +1086,26 @@ impl Reducer {
     /// known status instead of blocking if `edited` is locked.
     pub fn standing(&self, edited: &Edited, frame: &Key) -> Standing {
         let Ok(held) = edited.try_key_held(frame) else {
-            let said = self.said.lock().expect("standings said");
+            let said = crate::lock_recover(&self.said);
             return said.get(frame).copied().unwrap_or(Standing::Coming);
         };
         let key = match held {
             Some(key) => key,
-            None => self
-                .tile_keys
-                .lock()
-                .expect("tile keys")
-                .get(frame)
-                .copied(),
+            None => crate::lock_recover(&self.tile_keys).get(frame).copied(),
         };
         let at = key.map(|key| (frame.clone(), key));
-        let failed = |at| self.unmade.lock().expect("unmade keys").contains_key(at);
-        let aside = |at| self.aside.lock().expect("aside keys").contains(at);
+        let failed = |at| crate::lock_recover(&self.unmade).contains_key(at);
+        let aside = |at| crate::lock_recover(&self.aside).contains(at);
         let standing = if at.as_ref().is_some_and(failed) {
             Standing::Failed
         } else if at.as_ref().is_some_and(aside)
-            || self.unreadable.lock().expect("unreadable").contains(frame)
+            || crate::lock_recover(&self.unreadable).contains(frame)
         {
             Standing::Aside
         } else {
             Standing::Coming
         };
-        self.said
-            .lock()
-            .expect("standings said")
-            .insert(frame.clone(), standing);
+        crate::lock_recover(&self.said).insert(frame.clone(), standing);
         standing
     }
 
@@ -1122,20 +1113,20 @@ impl Reducer {
     /// `edited`'s lock, so not for a draw.
     pub fn failed_now(&self, edited: &Edited, frame: &Key) -> bool {
         edited.key_held(frame).flatten().is_some_and(|key| {
-            let unmade = self.unmade.lock().expect("unmade keys");
+            let unmade = crate::lock_recover(&self.unmade);
             unmade.contains_key(&(frame.clone(), key))
         })
     }
 
     /// Record the last [`TileWants`] result for [`Reducer::standing`].
     fn found(&self, frame: &Key, wants: TileWants) {
-        let mut keys = self.tile_keys.lock().expect("tile keys");
+        let mut keys = crate::lock_recover(&self.tile_keys);
         match wants {
             TileWants::Made(key) => keys.insert(frame.clone(), key),
             _ => keys.remove(frame),
         };
         drop(keys);
-        let mut unreadable = self.unreadable.lock().expect("unreadable");
+        let mut unreadable = crate::lock_recover(&self.unreadable);
         if wants == TileWants::Unreadable {
             unreadable.insert(frame.clone());
         } else {
@@ -1147,19 +1138,11 @@ impl Reducer {
     /// pictures are cached, so it can be retried if evicted later.
     fn kept(&self, frame: &Key) {
         let mut over = std::collections::HashSet::new();
-        self.unmade
-            .lock()
-            .expect("unmade keys")
+        crate::lock_recover(&self.unmade)
             .retain(|at, _| at.0 != *frame || !over.insert(at.clone()));
-        self.aside
-            .lock()
-            .expect("aside keys")
-            .retain(|at| at.0 != *frame || !over.insert(at.clone()));
+        crate::lock_recover(&self.aside).retain(|at| at.0 != *frame || !over.insert(at.clone()));
         if !over.is_empty() {
-            self.tried
-                .lock()
-                .expect("tried keys")
-                .retain(|at| !over.contains(at));
+            crate::lock_recover(&self.tried).retain(|at| !over.contains(at));
         }
     }
 
@@ -1167,8 +1150,8 @@ impl Reducer {
     /// to be tried on its frame's next ask. What is missing (a look, a
     /// raster) or left aside stands.
     pub fn retry_failed(&self) {
-        let mut unmade = self.unmade.lock().expect("unmade keys");
-        let mut tried = self.tried.lock().expect("tried keys");
+        let mut unmade = crate::lock_recover(&self.unmade);
+        let mut tried = crate::lock_recover(&self.tried);
         unmade.retain(|at, left| {
             let transient = *left != Left::Missing;
             if transient {
@@ -1181,7 +1164,7 @@ impl Reducer {
     /// The lens database the develops correct with: the worker's, or
     /// one loaded here the first time it is asked for.
     pub fn lenses(&self) -> Option<Arc<greycard_lens::Database>> {
-        let mut held = self.lenses.lock().expect("reduced lenses");
+        let mut held = crate::lock_recover(&self.lenses);
         held.get_or_insert_with(|| {
             greycard_lens::Store::user()
                 .ok()
@@ -1194,20 +1177,18 @@ impl Reducer {
     /// The worker's lens database, loaded or fetched: shared here so it
     /// is not loaded twice.
     pub fn set_lenses(&self, lenses: Option<Arc<greycard_lens::Database>>) {
-        *self.lenses.lock().expect("reduced lenses") = Some(lenses);
+        *crate::lock_recover(&self.lenses) = Some(lenses);
     }
 
     /// The roots on a network mount, as the window has them now.
     pub fn set_network(&self, roots: Vec<PathBuf>) {
-        *self.network.lock().expect("network roots") = roots;
+        *crate::lock_recover(&self.network) = roots;
     }
 
     /// Whether `frame` is developed alone: its file is under a root on
     /// a network mount.
     pub fn alone(&self, frame: &Key) -> bool {
-        self.network
-            .lock()
-            .expect("network roots")
+        crate::lock_recover(&self.network)
             .iter()
             .any(|root| frame.path.starts_with(root))
     }
@@ -1221,7 +1202,7 @@ impl Reducer {
     /// The reader of the mask cache and the store, on the folder the
     /// user chose for the models as it stands.
     fn ai(&self) -> AiGuard<'_> {
-        let mut ai = self.ai.lock().expect("reduced ai");
+        let mut ai = crate::lock_recover(&self.ai);
         ai.follow_user_store();
         AiGuard {
             ai,
@@ -1232,7 +1213,7 @@ impl Reducer {
     /// `frame`'s masks under `key` are to be asked of the worker; whether
     /// this is the first ask since they were last made.
     fn ask_masks(&self, frame: &Key, key: u64) -> bool {
-        let mut asked = self.asked.lock().expect("asked masks");
+        let mut asked = crate::lock_recover(&self.asked);
         if asked.contains_key(frame) {
             return false;
         }
@@ -1244,42 +1225,27 @@ impl Reducer {
     /// try of the frame is a making, or not every one, when the frame
     /// stays tried under its key and waits for a model to be fetched.
     pub fn masks_done(&self, frame: &Key, all: bool) {
-        let key = self.asked.lock().expect("asked masks").remove(frame);
+        let key = crate::lock_recover(&self.asked).remove(frame);
         if all {
             if let Some(key) = key {
-                self.masks_made
-                    .lock()
-                    .expect("masks made")
-                    .insert((frame.clone(), key));
+                crate::lock_recover(&self.masks_made).insert((frame.clone(), key));
             }
-            self.tried
-                .lock()
-                .expect("tried keys")
-                .retain(|(p, _)| p != frame);
-            self.unmade
-                .lock()
-                .expect("unmade keys")
-                .retain(|(p, _), _| p != frame);
-            self.aside
-                .lock()
-                .expect("aside keys")
-                .retain(|(p, _)| p != frame);
-            self.waiting.lock().expect("waiting").remove(frame);
+            crate::lock_recover(&self.tried).retain(|(p, _)| p != frame);
+            crate::lock_recover(&self.unmade).retain(|(p, _), _| p != frame);
+            crate::lock_recover(&self.aside).retain(|(p, _)| p != frame);
+            crate::lock_recover(&self.waiting).remove(frame);
         } else {
             // A model that ran and failed: a failure, until a fetch.
             if let Some(key) = key {
-                self.unmade
-                    .lock()
-                    .expect("unmade keys")
-                    .insert((frame.clone(), key), Left::Missing);
+                crate::lock_recover(&self.unmade).insert((frame.clone(), key), Left::Missing);
             }
-            self.waiting.lock().expect("waiting").insert(frame.clone());
+            crate::lock_recover(&self.waiting).insert(frame.clone());
             // Clear tried entries for newer keys that only waited on these
             // masks so the current edit can run.
             if let Some(key) = key {
-                let unmade = self.unmade.lock().expect("unmade keys");
-                let aside = self.aside.lock().expect("aside keys");
-                self.tried.lock().expect("tried keys").retain(|at| {
+                let unmade = crate::lock_recover(&self.unmade);
+                let aside = crate::lock_recover(&self.aside);
+                crate::lock_recover(&self.tried).retain(|at| {
                     at.0 != *frame || at.1 == key || unmade.contains_key(at) || aside.contains(at)
                 });
             }
@@ -1290,24 +1256,12 @@ impl Reducer {
     /// tried again when it is next asked for. Answers them, for their
     /// cells to ask.
     pub fn models_arrived(&self) -> Vec<Key> {
-        let waiting: Vec<Key> = self.waiting.lock().expect("waiting").drain().collect();
+        let waiting: Vec<Key> = crate::lock_recover(&self.waiting).drain().collect();
         if !waiting.is_empty() {
-            self.tried
-                .lock()
-                .expect("tried keys")
-                .retain(|(p, _)| !waiting.contains(p));
-            self.masks_made
-                .lock()
-                .expect("masks made")
-                .retain(|(p, _)| !waiting.contains(p));
-            self.unmade
-                .lock()
-                .expect("unmade keys")
-                .retain(|(p, _), _| !waiting.contains(p));
-            self.aside
-                .lock()
-                .expect("aside keys")
-                .retain(|(p, _)| !waiting.contains(p));
+            crate::lock_recover(&self.tried).retain(|(p, _)| !waiting.contains(p));
+            crate::lock_recover(&self.masks_made).retain(|(p, _)| !waiting.contains(p));
+            crate::lock_recover(&self.unmade).retain(|(p, _), _| !waiting.contains(p));
+            crate::lock_recover(&self.aside).retain(|(p, _)| !waiting.contains(p));
         }
         waiting
     }
@@ -1346,7 +1300,7 @@ impl Reducer {
         // The quiet the next waits for: longer after a give-way, as it
         // was once one is made.
         {
-            let mut quiet = self.quiet.lock().expect("reduced quiet");
+            let mut quiet = crate::lock_recover(&self.quiet);
             match &made {
                 Err(Why::GaveWay) => *quiet = (*quiet * 2).min(IDLE_MOST),
                 Ok(_) => {
@@ -1360,13 +1314,8 @@ impl Reducer {
         // once it has made every one, they never will be.
         if let (Err(Why::Masks(which)), Some(key)) = (&made, key) {
             let which = which.clone();
-            made = if self
-                .masks_made
-                .lock()
-                .expect("masks made")
-                .contains(&(frame.clone(), key))
-            {
-                self.waiting.lock().expect("waiting").insert(frame.clone());
+            made = if crate::lock_recover(&self.masks_made).contains(&(frame.clone(), key)) {
+                crate::lock_recover(&self.waiting).insert(frame.clone());
                 Err(Why::Without(vec![format!(
                     "the masks made for it do not read back: {}",
                     which.join(", ")
@@ -1390,15 +1339,12 @@ impl Reducer {
             Some(key),
         ) = (&made, key)
         {
-            self.tried
-                .lock()
-                .expect("tried keys")
-                .insert((frame.clone(), key));
+            crate::lock_recover(&self.tried).insert((frame.clone(), key));
         }
         if let (Err(why), Some(key)) = (&made, key) {
             self.left(frame, key, why);
         } else if let Err(Why::NoModel(_)) = &made {
-            self.waiting.lock().expect("waiting").insert(frame.clone());
+            crate::lock_recover(&self.waiting).insert(frame.clone());
         }
         made
     }
@@ -1415,18 +1361,12 @@ impl Reducer {
                 Why::Failed(_) => Left::Failed(crate::worker::file_stat(&frame.path)),
                 _ => Left::Missing,
             };
-            self.unmade
-                .lock()
-                .expect("unmade keys")
-                .insert((frame.clone(), key), left);
+            crate::lock_recover(&self.unmade).insert((frame.clone(), key), left);
         } else if why.aside() {
-            self.aside
-                .lock()
-                .expect("aside keys")
-                .insert((frame.clone(), key));
+            crate::lock_recover(&self.aside).insert((frame.clone(), key));
         }
         if let Why::NoModel(_) = why {
-            self.waiting.lock().expect("waiting").insert(frame.clone());
+            crate::lock_recover(&self.waiting).insert(frame.clone());
         }
     }
 

@@ -60,3 +60,10 @@ mod own_render_tests;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+
+/// Lock `mutex`, recovering the inner guard if another thread panicked while holding it.
+pub(crate) fn lock_recover<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

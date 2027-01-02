@@ -175,16 +175,14 @@ impl Previews {
     /// list was opened. A frame of a folder under no root gets none;
     /// its file is where the user put it and read from there.
     pub fn set_roots(&self, roots: Vec<PathBuf>) {
-        *self.roots.lock().expect("preview roots") = roots;
+        *crate::lock_recover(&self.roots) = roots;
         // What was owed was the last list's; this list's thumbnails
         // note their own.
-        self.owed.lock().expect("previews owed").clear();
+        crate::lock_recover(&self.owed).clear();
     }
 
     fn under_a_root(&self, path: &Path) -> bool {
-        self.roots
-            .lock()
-            .expect("preview roots")
+        crate::lock_recover(&self.roots)
             .iter()
             .any(|r| path.starts_with(r))
     }
@@ -197,13 +195,10 @@ impl Previews {
             return;
         }
         let tag = thumb_tag(path, stat);
-        let kept = self
-            .cache
-            .lock()
-            .expect("thumbnail cache")
+        let kept = crate::lock_recover(&self.cache)
             .as_ref()
             .is_none_or(|c| c.cap() == 0 || c.preview_cap() == 0 || c.has(hash, SIZE, tag));
-        let mut owed = self.owed.lock().expect("previews owed");
+        let mut owed = crate::lock_recover(&self.owed);
         if kept {
             owed.remove(path);
         } else {
@@ -220,7 +215,7 @@ impl Previews {
 
     /// Whether `path` is owed a preview: a question of memory.
     pub fn owes(&self, path: &Path) -> bool {
-        self.owed.lock().expect("previews owed").contains_key(path)
+        crate::lock_recover(&self.owed).contains_key(path)
     }
 
     /// The preview owed `path`, taken off the list, when it is still
@@ -228,7 +223,7 @@ impl Previews {
     /// [`ROOM`]. Until the cache's startup count is in, nothing is
     /// made, so no preview's write walks the cache under its lock.
     pub fn take(&self, path: &Path) -> Option<Owed> {
-        let owed = self.owed.lock().expect("previews owed").remove(path)?;
+        let owed = crate::lock_recover(&self.owed).remove(path)?;
         if !self.under_a_root(path) {
             return None;
         }
@@ -245,25 +240,19 @@ impl Previews {
     /// Whether the cache is on, counted, and under [`ROOM`] of the
     /// previews' cap.
     fn has_room(&self) -> bool {
-        self.cache
-            .lock()
-            .expect("thumbnail cache")
-            .as_ref()
-            .is_some_and(|c| {
-                c.cap() > 0
-                    && c.preview_cap() > 0
-                    && c.known_split()
-                        .is_some_and(|u| (u.previews.bytes as f64) < c.preview_cap() as f64 * ROOM)
-            })
+        crate::lock_recover(&self.cache).as_ref().is_some_and(|c| {
+            c.cap() > 0
+                && c.preview_cap() > 0
+                && c.known_split()
+                    .is_some_and(|u| (u.previews.bytes as f64) < c.preview_cap() as f64 * ROOM)
+        })
     }
 
     /// The bytes a folder's run may hold of thumbnails: [`ROOM`] of
     /// their cap, as the previews may hold of theirs, so the grid in use
     /// meanwhile keeps the rest.
     fn thumbs_room(&self) -> u64 {
-        self.cache
-            .lock()
-            .expect("thumbnail cache")
+        crate::lock_recover(&self.cache)
             .as_ref()
             .map_or(0, |c| (c.cap() as f64 * ROOM) as u64)
     }
@@ -317,7 +306,7 @@ impl Previews {
         if !self.has_room() {
             return Ok(Ahead::NoRoom);
         }
-        self.owed.lock().expect("previews owed").remove(path);
+        crate::lock_recover(&self.owed).remove(path);
         let started = Instant::now();
         let preview = from_file(path)?;
         let thumbs = self.keep_thumbs(path, &owed, &preview, &missing).and(held);
@@ -334,7 +323,7 @@ impl Previews {
     /// eviction, which goes by last use, must not take them first to
     /// make room for the rest. None with the thumbnails' cache off.
     fn thumbs_held(&self, owed: &Owed) -> (Vec<u32>, u64) {
-        let mut cache = self.cache.lock().expect("thumbnail cache");
+        let mut cache = crate::lock_recover(&self.cache);
         let Some(c) = cache.as_mut().filter(|c| c.cap() > 0) else {
             return (Vec::new(), 0);
         };
@@ -355,7 +344,7 @@ impl Previews {
     /// none kept under `owed`'s key; none with the thumbnails' cache
     /// off.
     fn thumbs_missing(&self, owed: &Owed) -> Vec<u32> {
-        let cache = self.cache.lock().expect("thumbnail cache");
+        let cache = crate::lock_recover(&self.cache);
         let Some(c) = cache.as_ref().filter(|c| c.cap() > 0) else {
             return Vec::new();
         };
@@ -396,7 +385,7 @@ impl Previews {
                     continue;
                 }
             };
-            let mut cache = self.cache.lock().expect("thumbnail cache");
+            let mut cache = crate::lock_recover(&self.cache);
             let Some(c) = cache.as_mut() else {
                 break;
             };
@@ -525,7 +514,7 @@ impl Previews {
     /// Whether the cache is off, still being counted after a launch,
     /// or counted.
     fn cache_state(&self) -> CacheState {
-        let cache = self.cache.lock().expect("thumbnail cache");
+        let cache = crate::lock_recover(&self.cache);
         match cache.as_ref() {
             None => CacheState::Off,
             Some(c) if c.cap() == 0 || c.preview_cap() == 0 => CacheState::Off,
@@ -539,7 +528,7 @@ impl Previews {
     /// reckon with: the mean of those kept, once there are enough of
     /// them to say, else [`TYPICAL_BYTES`].
     fn room_and_size(&self) -> (Option<u64>, u64) {
-        let cache = self.cache.lock().expect("thumbnail cache");
+        let cache = crate::lock_recover(&self.cache);
         let Some(c) = cache.as_ref() else {
             return (None, TYPICAL_BYTES);
         };
@@ -780,9 +769,7 @@ impl Previews {
     }
 
     fn kept_already(&self, owed: &Owed) -> bool {
-        self.cache
-            .lock()
-            .expect("thumbnail cache")
+        crate::lock_recover(&self.cache)
             .as_ref()
             .is_some_and(|c| c.has(&owed.hash, SIZE, owed.tag))
     }
@@ -806,7 +793,7 @@ impl Previews {
                 return None;
             }
         };
-        let mut cache = self.cache.lock().expect("thumbnail cache");
+        let mut cache = crate::lock_recover(&self.cache);
         let cache = cache.as_mut()?;
         if let Err(e) = cache.put_bytes(&owed.hash, SIZE, owed.tag, &entry) {
             tracing::debug!("preview {}: not kept: {e}", path.display());
@@ -842,14 +829,11 @@ impl Previews {
 
     fn get_at(&self, hash: &str, recipe: u16, stamp: u64) -> Option<Thumb> {
         let tag = Tag { recipe, stamp };
-        let bytes = self
-            .cache
-            .lock()
-            .expect("thumbnail cache")
+        let bytes = crate::lock_recover(&self.cache)
             .as_ref()?
             .read(hash, SIZE, tag)?;
         let thumb = greycard_library::thumbs::decode(&bytes, tag);
-        if let Some(cache) = self.cache.lock().expect("thumbnail cache").as_mut() {
+        if let Some(cache) = crate::lock_recover(&self.cache).as_mut() {
             cache.settle(hash, SIZE, tag, thumb.is_some(), bytes.len() as u64);
         }
         thumb

@@ -93,7 +93,7 @@ impl Worker {
                                 which.join(", ")
                             );
                             let (lock, cv) = &*queue;
-                            let mut q = lock.lock().expect("worker queue");
+                            let mut q = crate::lock_recover(lock);
                             if !q.masks_for.iter().any(|p| p == frame) {
                                 q.masks_for.push_back(frame.clone());
                             }
@@ -215,7 +215,7 @@ impl Worker {
     pub fn set_open_frame(&self, frame: Option<Frame>) {
         // No frame open: the neighbors of the last one are not wanted.
         if frame.is_none() {
-            self.queue.0.lock().expect("worker queue").neighbors = None;
+            crate::lock_recover(&self.queue.0).neighbors = None;
             self.queue.1.notify_one();
         }
         if self.edited.set_open(frame) {
@@ -225,7 +225,7 @@ impl Worker {
             // Told under the queue's lock, so a worker that has just
             // found no frame open (its fills paused) is already waiting.
             let (lock, cv) = &*self.queue;
-            let _q = lock.lock().expect("worker queue");
+            let _q = crate::lock_recover(lock);
             cv.notify_one();
         }
     }
@@ -237,7 +237,7 @@ impl Worker {
     /// again when the mounts may have changed, the folders the worker
     /// has said it passed over are said again.
     pub fn set_remote_check(&self, check: super::prefetch::RemoteFs) {
-        let mut q = self.queue.0.lock().expect("worker queue");
+        let mut q = crate::lock_recover(&self.queue.0);
         q.remote_check = Some(check);
         #[cfg(any(test, feature = "testing"))]
         {
@@ -250,11 +250,7 @@ impl Worker {
     /// last: what the window's tests read of its wiring.
     #[cfg(any(test, feature = "testing"))]
     pub fn remote_checks(&self) -> (usize, Option<super::prefetch::RemoteFs>) {
-        self.queue
-            .0
-            .lock()
-            .expect("worker queue")
-            .remote_checks_by_test
+        crate::lock_recover(&self.queue.0).remote_checks_by_test
     }
 
     /// The roots on a network mount: a frame under one has the reduced
@@ -283,9 +279,8 @@ impl Worker {
     /// a thread of its own, so neither the window nor a thumbnail waits
     /// on it.
     pub fn set_thumb_cache(&self, cache: Option<Thumbs>) {
-        *self.caps.lock().expect("thumbnail caps") =
-            cache.as_ref().map(|c| (c.cap(), c.preview_cap()));
-        *self.thumbs.lock().expect("thumbnail cache") = cache;
+        *crate::lock_recover(&self.caps) = cache.as_ref().map(|c| (c.cap(), c.preview_cap()));
+        *crate::lock_recover(&self.thumbs) = cache;
         count_thumb_cache(&self.thumbs, |_| {});
     }
 
@@ -297,7 +292,7 @@ impl Worker {
     /// The cache's caps in bytes, thumbnails' then previews', as last
     /// set, or `None` with no cache. Never waits on the cache.
     pub fn thumb_caps(&self) -> Option<(u64, u64)> {
-        *self.caps.lock().expect("thumbnail caps")
+        *crate::lock_recover(&self.caps)
     }
 
     /// The caps as last set, for a thread that applies them: one
@@ -310,14 +305,14 @@ impl Worker {
     /// Record a new thumbnails' cap for the sheet to show, ahead of the
     /// cache taking it on a thread of its own.
     pub fn note_thumbs_cap(&self, bytes: u64) {
-        if let Some(caps) = self.caps.lock().expect("thumbnail caps").as_mut() {
+        if let Some(caps) = crate::lock_recover(&self.caps).as_mut() {
             caps.0 = bytes;
         }
     }
 
     /// The same for the previews' cap.
     pub fn note_previews_cap(&self, bytes: u64) {
-        if let Some(caps) = self.caps.lock().expect("thumbnail caps").as_mut() {
+        if let Some(caps) = crate::lock_recover(&self.caps).as_mut() {
             caps.1 = bytes;
         }
     }
@@ -367,7 +362,7 @@ impl Worker {
     /// [`Worker::stop`], waiting `limit` rather than [`LEAVING`].
     pub(super) fn stop_within(&self, limit: std::time::Duration) -> bool {
         self.close();
-        let Some(thread) = self.thread.lock().expect("worker thread").take() else {
+        let Some(thread) = crate::lock_recover(&self.thread).take() else {
             return true;
         };
         let asked = std::time::Instant::now();
@@ -385,7 +380,7 @@ impl Worker {
             );
             // A fill left in the making is no crash.
             crate::ai::let_go_of_fill_marks();
-            *self.thread.lock().expect("worker thread") = Some(thread);
+            *crate::lock_recover(&self.thread) = Some(thread);
             false
         }
     }
@@ -408,7 +403,7 @@ impl Worker {
     /// it is still in the job a stop left it in, or has not been asked
     /// to stop.
     pub fn finished(&self) -> bool {
-        let mut held = self.thread.lock().expect("worker thread");
+        let mut held = crate::lock_recover(&self.thread);
         match held.take_if(|t| t.is_finished()) {
             Some(thread) => {
                 let _ = thread.join();
@@ -427,7 +422,7 @@ impl Worker {
     /// open that has not run, whose list the window has not had.
     /// Nothing for no frame open.
     pub fn look_at_lens_profiles(&self, chosen: &greycard_edit::LensChoice) {
-        let look = self.queue.0.lock().expect("worker queue").lens_look.clone();
+        let look = crate::lock_recover(&self.queue.0).lens_look.clone();
         if let Some(look) = look {
             look.ask(chosen, None, true, &self.deliver);
         }
@@ -437,9 +432,7 @@ impl Worker {
     /// panic outside any job's guard ends it, and whoever waits on an
     /// outcome would otherwise wait for ever.
     pub fn running(&self) -> bool {
-        self.thread
-            .lock()
-            .expect("worker thread")
+        crate::lock_recover(&self.thread)
             .as_ref()
             .is_some_and(|t| !t.is_finished())
     }
@@ -447,14 +440,14 @@ impl Worker {
     /// Whether the open frame's last develop sent, its open's or its
     /// own, prints a film with this `light`.
     pub fn film_light_sent(&self, light: Option<&greycard_edit::FilmLight>) -> bool {
-        self.film_light.lock().expect("the film's light").as_ref() == light
+        crate::lock_recover(&self.film_light).as_ref() == light
     }
 
     pub fn send(&self, job: Job) {
         if let Job::Open { edit, .. } | Job::Develop { edit, .. } | Job::DevelopHeld { edit, .. } =
             &job
         {
-            *self.film_light.lock().expect("the film's light") = edit.film_light();
+            *crate::lock_recover(&self.film_light) = edit.film_light();
         }
         if let Job::Fetch { model, warm } = job {
             let (deliver, reducer) = (self.deliver.clone(), self.background.clone());
@@ -589,9 +582,7 @@ impl Worker {
                         crate::edited_pictures::Picture::Camera
                     };
                     edit.or_else(|| {
-                        thumbs
-                            .lock()
-                            .expect("thumbnail cache")
+                        crate::lock_recover(&thumbs)
                             .as_mut()
                             .and_then(|c| {
                                 let at = |recipe| Tag { recipe, stamp };
@@ -638,7 +629,7 @@ impl Worker {
             return;
         }
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         match job {
             Job::Thumbnail { .. } | Job::CachedThumbnail { .. } => {
                 unreachable!("thumbnails go to the pool above")
@@ -739,7 +730,7 @@ impl Worker {
     /// taken, by its generation. For a develop that is slow to land:
     /// one still in the slot waits behind what the thread is on.
     pub fn doing(&self) -> (Option<(&'static str, std::time::Duration)>, Option<u64>) {
-        let q = self.queue.0.lock().expect("worker queue");
+        let q = crate::lock_recover(&self.queue.0);
         let doing = q.doing.map(|(what, since)| (what, since.elapsed()));
         let waiting = q.develop.as_ref().and_then(|job| match job {
             Job::Open { generation, .. }
@@ -755,7 +746,7 @@ impl Worker {
     /// kind, its generation, and the file it names.
     #[cfg(any(test, feature = "testing"))]
     pub fn slot_by_test(&self) -> Option<(&'static str, u64, Option<std::path::PathBuf>)> {
-        let q = self.queue.0.lock().expect("worker queue");
+        let q = crate::lock_recover(&self.queue.0);
         q.develop.as_ref().map(|job| match job {
             Job::Open {
                 generation, path, ..
@@ -781,7 +772,7 @@ impl Worker {
     /// an earlier open still waiting are let go.
     pub fn neighbors(&self, generation: u64, heading: Heading, neighbors: Vec<Neighbor>) {
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         let generation = q.folded_to(generation);
         q.neighbors = Some(super::prefetch::Neighbors::new(
             generation, heading, neighbors,
@@ -808,7 +799,7 @@ impl Worker {
         why: &str,
     ) -> bool {
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         let generation = q.folded_to(generation);
         let ours = match &q.neighbors {
             Some(waiting) => waiting.generation == generation,
@@ -843,7 +834,7 @@ impl Worker {
     /// what the window's tests read of what it sent.
     #[cfg(any(test, feature = "testing"))]
     pub fn neighbors_waiting(&self) -> Option<(u64, Vec<(std::path::PathBuf, Side)>)> {
-        let q = self.queue.0.lock().expect("worker queue");
+        let q = crate::lock_recover(&self.queue.0);
         q.neighbors.as_ref().map(|n| {
             (
                 n.generation,
@@ -860,10 +851,7 @@ impl Worker {
     /// under the new edit is then made afresh.
     pub fn edit_changed(&self, path: std::path::PathBuf, now: Option<FileNow>) {
         let (lock, cv) = &*self.queue;
-        lock.lock()
-            .expect("worker queue")
-            .edits_changed
-            .push((path, now));
+        crate::lock_recover(lock).edits_changed.push((path, now));
         cv.notify_one();
     }
 
@@ -872,7 +860,7 @@ impl Worker {
     /// there and not in the window's setup.
     pub fn set_gpu(&self, device: &greycard_gpu::wgpu::Device, queue: &greycard_gpu::wgpu::Queue) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").gpu = Some((device.clone(), queue.clone()));
+        crate::lock_recover(lock).gpu = Some((device.clone(), queue.clone()));
         cv.notify_one();
     }
 
@@ -882,7 +870,7 @@ impl Worker {
     /// it. Without one nothing is lent.
     pub fn set_window_card(&self, card: Arc<dyn crate::ai::WindowCard>) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").window_card = Some(card);
+        crate::lock_recover(lock).window_card = Some(card);
         cv.notify_one();
     }
 
@@ -892,7 +880,7 @@ impl Worker {
     /// to lend one and would otherwise build the ops' pipelines twice.
     pub fn set_context(&self, ctx: greycard_gpu::Context) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").context = Some(ctx);
+        crate::lock_recover(lock).context = Some(ctx);
         cv.notify_one();
     }
 
@@ -901,7 +889,7 @@ impl Worker {
     /// device sharpens only that, the round after it the whole frame
     /// (`seen`). Read when a develop starts.
     pub fn set_seen(&self, seen: Option<Seen>) {
-        self.queue.0.lock().expect("worker queue").seen = seen;
+        crate::lock_recover(&self.queue.0).seen = seen;
     }
 
     /// [`Worker::set_seen`] from another thread, as a test's window
@@ -909,13 +897,13 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn seen_setter(&self) -> impl Fn(Option<Seen>) + Send + 'static {
         let queue = self.queue.clone();
-        move |seen| queue.0.lock().expect("worker queue").seen = seen
+        move |seen| crate::lock_recover(&queue.0).seen = seen
     }
 
     /// What the window last said it shows: for the window's tests.
     #[cfg(any(test, feature = "testing"))]
     pub fn seen(&self) -> Option<Seen> {
-        self.queue.0.lock().expect("worker queue").seen
+        crate::lock_recover(&self.queue.0).seen
     }
 
     /// What tells the worker the window's device was lost, from
@@ -938,7 +926,7 @@ impl Worker {
     /// running.
     pub fn forget_subject(&self) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").forget_subject = true;
+        crate::lock_recover(lock).forget_subject = true;
         cv.notify_one();
     }
 
@@ -948,7 +936,7 @@ impl Worker {
     /// the store is then, at its next use.
     pub fn drop_model_sessions(&self) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").drop_sessions = true;
+        crate::lock_recover(lock).drop_sessions = true;
         cv.notify_one();
     }
 
@@ -957,7 +945,7 @@ impl Worker {
     /// develop makes it as it makes any fill still to come.
     pub fn try_fill_again(&self, id: u64) {
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         let of = q.opening.clone();
         q.fills_again.push((id, of));
         drop(q);
@@ -968,7 +956,7 @@ impl Worker {
     /// made again on the retouched picture is tried again.
     pub fn models_arrived(&self) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").models_arrived = true;
+        crate::lock_recover(lock).models_arrived = true;
         cv.notify_one();
     }
 
@@ -1006,7 +994,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn export_free_by_test(&self, free: Option<u64>) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").export_free_by_test = Some(free);
+        crate::lock_recover(lock).export_free_by_test = Some(free);
         cv.notify_one();
     }
 
@@ -1016,7 +1004,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn free_by_test(&self, free: u64, freed: u64, elsewhere: u64) {
         let (lock, cv) = &*self.queue;
-        let mut q = lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(lock);
         q.free_by_test = Some((free, freed));
         q.elsewhere_by_test = elsewhere;
         cv.notify_one();
@@ -1026,7 +1014,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn denoises_by_test(&self, learned: Box<dyn super::DenoisesByTest>) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").denoises_by_test = Some(learned);
+        crate::lock_recover(lock).denoises_by_test = Some(learned);
         cv.notify_one();
     }
 
@@ -1040,7 +1028,7 @@ impl Worker {
         cache: greycard_ai::DenoiseCache,
     ) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").denoiser_by_test = Some((load, tiling, cache));
+        crate::lock_recover(lock).denoiser_by_test = Some((load, tiling, cache));
         cv.notify_one();
     }
 
@@ -1049,7 +1037,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn others_by_test(&self, held: [bool; 3]) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").others_by_test = Some(held);
+        crate::lock_recover(lock).others_by_test = Some(held);
         cv.notify_one();
     }
 
@@ -1058,7 +1046,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn held_by_test(&self, held: Arc<std::sync::atomic::AtomicU64>) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").held_by_test = Some(held);
+        crate::lock_recover(lock).held_by_test = Some(held);
         cv.notify_one();
     }
 
@@ -1067,7 +1055,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn unet_by_test(&self, side: usize, bytes: u64) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").unet_by_test = Some((side, bytes));
+        crate::lock_recover(lock).unet_by_test = Some((side, bytes));
         cv.notify_one();
     }
 
@@ -1076,14 +1064,14 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn ran_at_by_test(&self) -> Vec<(String, usize)> {
         let (lock, _) = &*self.queue;
-        lock.lock().expect("worker queue").ran_at_by_test.clone()
+        crate::lock_recover(lock).ran_at_by_test.clone()
     }
 
     /// How many times the worker has given the card back.
     #[cfg(test)]
     pub(super) fn gave_back_by_test(&self) -> usize {
         let (lock, _) = &*self.queue;
-        lock.lock().expect("worker queue").gave_back_by_test
+        crate::lock_recover(lock).gave_back_by_test
     }
 
     /// The machine as unified memory of `ram` bytes, for a test.
@@ -1100,7 +1088,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn machine_by_test(&self, here: super::unified::Here) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").here_by_test = Some(here);
+        crate::lock_recover(lock).here_by_test = Some(here);
         cv.notify_one();
     }
 
@@ -1109,24 +1097,21 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn rooms_lent_by_test(&self) -> Vec<crate::memory::Beside> {
         let (lock, _) = &*self.queue;
-        lock.lock()
-            .expect("worker queue")
-            .rooms_lent_by_test
-            .clone()
+        crate::lock_recover(lock).rooms_lent_by_test.clone()
     }
 
     /// The room each of the open frame's removals was fitted to.
     #[cfg(test)]
     pub(super) fn rooms_by_test(&self) -> Vec<Option<u64>> {
         let (lock, _) = &*self.queue;
-        lock.lock().expect("worker queue").rooms_by_test.clone()
+        crate::lock_recover(lock).rooms_by_test.clone()
     }
 
     /// What the system could give without swapping, `bytes`, for a test.
     #[cfg(test)]
     pub(super) fn available_by_test(&self, bytes: u64) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").available_by_test = Some(bytes);
+        crate::lock_recover(lock).available_by_test = Some(bytes);
         cv.notify_one();
     }
 
@@ -1135,18 +1120,14 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn unified_gave_by_test(&self) -> Vec<usize> {
         let (lock, _) = &*self.queue;
-        lock.lock()
-            .expect("worker queue")
-            .unified_gave_by_test
-            .clone()
+        crate::lock_recover(lock).unified_gave_by_test.clone()
     }
 
     /// The generation landed at each of those give-backs.
     #[cfg(test)]
     pub(super) fn unified_gave_landed_by_test(&self) -> Vec<Option<u64>> {
         let (lock, _) = &*self.queue;
-        lock.lock()
-            .expect("worker queue")
+        crate::lock_recover(lock)
             .unified_gave_landed_by_test
             .clone()
     }
@@ -1161,7 +1142,7 @@ impl Worker {
         calls: Arc<std::sync::atomic::AtomicUsize>,
     ) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").fills_release_by_test =
+        crate::lock_recover(lock).fills_release_by_test =
             Some(super::engine::FillsReleaseByTest { bytes, calls });
         cv.notify_one();
     }
@@ -1171,14 +1152,14 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn release_left_by_test(&self) -> bool {
         let (lock, _) = &*self.queue;
-        lock.lock().expect("worker queue").release_left_by_test
+        crate::lock_recover(lock).release_left_by_test
     }
 
     /// The shelf made anew with `budget`, before the first open.
     #[cfg(test)]
     pub(super) fn shelf_by_test(&self, budget: super::shelf::Budget) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").shelf_by_test = Some((budget, None));
+        crate::lock_recover(lock).shelf_by_test = Some((budget, None));
         cv.notify_one();
     }
 
@@ -1191,7 +1172,7 @@ impl Worker {
         machine: super::shelf::Machine,
     ) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").shelf_by_test = Some((cap, Some(machine)));
+        crate::lock_recover(lock).shelf_by_test = Some((cap, Some(machine)));
         cv.notify_one();
     }
 
@@ -1201,7 +1182,7 @@ impl Worker {
     pub(super) fn let_go_by_test(&self) -> Arc<Mutex<Vec<super::shelf::Gone>>> {
         let (let_go, given) = super::let_go::LetGo::keeping();
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").let_go_by_test = Some(let_go);
+        crate::lock_recover(lock).let_go_by_test = Some(let_go);
         cv.notify_one();
         given
     }
@@ -1211,7 +1192,7 @@ impl Worker {
     #[cfg(any(test, feature = "testing"))]
     pub fn models_by_test(&self, store: greycard_ai::Store) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").models_by_test = Some(store);
+        crate::lock_recover(lock).models_by_test = Some(store);
         cv.notify_one();
     }
 
@@ -1220,7 +1201,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn lama_by_test(&self, v: f32) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").lama_by_test = Some(v);
+        crate::lock_recover(lock).lama_by_test = Some(v);
         cv.notify_one();
     }
 
@@ -1233,32 +1214,28 @@ impl Worker {
     ) -> (std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
         let (told, held) = std::sync::mpsc::channel();
         let (go, wait) = std::sync::mpsc::channel();
-        self.queue.0.lock().expect("worker queue").open_held_by_test = Some((told, wait));
+        crate::lock_recover(&self.queue.0).open_held_by_test = Some((told, wait));
         (held, go)
     }
 
     /// The next open panics where `at` says.
     #[cfg(test)]
     pub(super) fn open_panics_by_test(&self, at: super::OpenPanic) {
-        self.queue
-            .0
-            .lock()
-            .expect("worker queue")
-            .open_panics_by_test = Some(at);
+        crate::lock_recover(&self.queue.0).open_panics_by_test = Some(at);
     }
 
     /// The patient waits slept by the end of each export frame so far.
     #[cfg(test)]
     pub(super) fn waits_by_test(&self) -> Vec<usize> {
         let (lock, _) = &*self.queue;
-        lock.lock().expect("worker queue").waits_by_test.clone()
+        crate::lock_recover(lock).waits_by_test.clone()
     }
 
     /// The open frame's depth made with no model, by `made`.
     #[cfg(test)]
     pub(super) fn depth_by_test(&self, made: fn(&greycard_ai::Rgb8) -> greycard_ai::depth::Raw) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").depth_by_test = Some(made);
+        crate::lock_recover(lock).depth_by_test = Some(made);
         cv.notify_one();
     }
 
@@ -1267,7 +1244,7 @@ impl Worker {
     #[cfg(test)]
     pub(super) fn remove_by_test(&self, make: super::engine::RemoveByTest) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").remove_by_test = Some(make);
+        crate::lock_recover(lock).remove_by_test = Some(make);
         cv.notify_one();
     }
 
@@ -1275,7 +1252,7 @@ impl Worker {
     #[cfg(any(test, feature = "testing"))]
     pub fn fill_by_test(&self, v: f32) {
         let (lock, cv) = &*self.queue;
-        lock.lock().expect("worker queue").fill_by_test = Some(v);
+        crate::lock_recover(lock).fill_by_test = Some(v);
         cv.notify_one();
     }
 
@@ -1687,7 +1664,7 @@ fn fetch_lenses(queue: &Arc<(Mutex<Queue>, Condvar)>, deliver: &dyn Fn(Outcome))
         Ok(db) => {
             let (lock, cv) = &**queue;
             let name = crate::edited_pictures::lens_database_named(&store.dir());
-            lock.lock().expect("worker queue").lenses = Some((db, name));
+            crate::lock_recover(lock).lenses = Some((db, name));
             cv.notify_one();
             // The index's keys are made under the new name from here,
             // before the window asks it to clear the old ones.

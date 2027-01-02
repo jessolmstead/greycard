@@ -80,12 +80,12 @@ impl Gives {
 #[cfg(test)]
 impl Holder for Gives {
     fn available(&self) -> Option<u64> {
-        let at = self.asked.lock().unwrap().len();
+        let at = crate::lock_recover(&self.asked).len();
         Some(self.free[at.min(self.free.len() - 1)])
     }
 
     fn let_go(&self, needs: u64) {
-        self.asked.lock().unwrap().push(needs);
+        crate::lock_recover(&self.asked).push(needs);
     }
 }
 

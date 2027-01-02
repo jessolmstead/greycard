@@ -530,7 +530,7 @@ const CAMERAS_READ_HELD: usize = 1 << 16;
 /// made, a decode, a develop); a read that fails is not kept, and is
 /// tried again when next asked. [`camera_known`] reads nothing.
 pub fn camera_of(path: &Path) -> Frame {
-    if let Some(c) = CAMERAS.lock().expect("cameras").known(path) {
+    if let Some(c) = crate::lock_recover(&CAMERAS).known(path) {
         return c;
     }
     if !greycard_core::decode::may_have_camera_frame(path) {
@@ -538,7 +538,7 @@ pub fn camera_of(path: &Path) -> Frame {
     }
     match greycard_core::decode::camera_frame_path(path) {
         Ok(read) => {
-            CAMERAS.lock().expect("cameras").read(path, read);
+            crate::lock_recover(&CAMERAS).read(path, read);
             read
         }
         Err(e) => {
@@ -559,7 +559,7 @@ pub fn camera_known(path: &Path) -> Frame {
 /// nothing read: `None` when nothing is, `Some(None)` when it is known
 /// that the camera framed the whole.
 pub fn camera_state(path: &Path) -> Option<Frame> {
-    CAMERAS.lock().expect("cameras").known(path)
+    crate::lock_recover(&CAMERAS).known(path)
 }
 
 /// Whether [`note_camera`] of `row`, or [`forget_camera`] where the row
@@ -576,7 +576,7 @@ pub fn note_camera(path: &Path, camera: Frame) -> bool {
     if !greycard_core::decode::may_have_camera_frame(path) {
         return false;
     }
-    CAMERAS.lock().expect("cameras").tell(path, camera)
+    crate::lock_recover(&CAMERAS).tell(path, camera)
 }
 
 /// The camera frame a decode of the file at `path` took
@@ -585,14 +585,14 @@ pub fn note_camera(path: &Path, camera: Frame) -> bool {
 /// stand-in and the keys frame as the develop does.
 pub fn note_decoded(path: &Path, camera: Frame) {
     if greycard_core::decode::may_have_camera_frame(path) {
-        CAMERAS.lock().expect("cameras").tell(path, camera);
+        crate::lock_recover(&CAMERAS).tell(path, camera);
     }
 }
 
 /// The file at `path` has a row whose maker's tags are not read: what
 /// was known of its frame goes, to be read with them.
 pub fn forget_camera(path: &Path) {
-    CAMERAS.lock().expect("cameras").forget(path);
+    crate::lock_recover(&CAMERAS).forget(path);
 }
 
 /// The pictures in hand, and word to whoever waits on one when any is
@@ -677,7 +677,7 @@ impl Edited {
             undepthed: Mutex::new(HashMap::new()),
             tiles: Mutex::new(HashMap::new()),
         };
-        *this.made_under.lock().expect("made under") = this.under_now();
+        *crate::lock_recover(&this.made_under) = this.under_now();
         // The index makes its keys with the same name.
         greycard_library::set_lens_database(this.lenses());
         this
@@ -686,7 +686,7 @@ impl Edited {
     /// The frame open in the editor, or none (culling, the grid, no
     /// frame). Whether that changed.
     pub fn set_open(&self, frame: Option<Key>) -> bool {
-        let mut open = self.open.lock().expect("open frame");
+        let mut open = crate::lock_recover(&self.open);
         let changed = *open != frame;
         *open = frame;
         changed
@@ -695,20 +695,20 @@ impl Edited {
     /// Whether `frame` is the one open in the editor: another version
     /// of the open file is not.
     pub fn is_open(&self, frame: &Key) -> bool {
-        self.open.lock().expect("open frame").as_ref() == Some(frame)
+        crate::lock_recover(&self.open).as_ref() == Some(frame)
     }
 
     /// A develop was asked for or ended, or a control on the frame
     /// moved.
     pub fn touch(&self) {
-        *self.touched.lock().expect("touched") = Instant::now();
+        *crate::lock_recover(&self.touched) = Instant::now();
     }
 
     /// A develop the worker began at `began` ended, which is a touch as
     /// any end is ([`Edited::touch`]): when that was, if nothing else
     /// had touched the editor since the develop began.
     pub fn touch_at_rest(&self, began: Instant) -> Option<Instant> {
-        let mut touched = self.touched.lock().expect("touched");
+        let mut touched = crate::lock_recover(&self.touched);
         let at_rest = *touched <= began;
         *touched = Instant::now();
         at_rest.then_some(*touched)
@@ -717,12 +717,12 @@ impl Edited {
     /// How long since a develop was last asked for or ended, or a
     /// control on the frame last moved.
     pub fn idle_for(&self) -> std::time::Duration {
-        self.touched.lock().expect("touched").elapsed()
+        crate::lock_recover(&self.touched).elapsed()
     }
 
     /// Whether the editor was touched ([`Edited::touch`]) after `at`.
     pub fn touched_after(&self, at: Instant) -> bool {
-        *self.touched.lock().expect("touched") > at
+        *crate::lock_recover(&self.touched) > at
     }
 
     /// Whether the window is at work on a frame open in the editor: it
@@ -762,7 +762,7 @@ impl Edited {
 
     /// Whether any frame is open in the editor.
     pub fn any_open(&self) -> bool {
-        self.open.lock().expect("open frame").is_some()
+        crate::lock_recover(&self.open).is_some()
     }
 
     /// The ISO the frame is held with, as its row gave it.
@@ -793,26 +793,26 @@ impl Edited {
     }
 
     fn wants(&self) -> std::sync::MutexGuard<'_, HashMap<Key, Held>> {
-        self.wants.lock().expect("edited frames")
+        crate::lock_recover(&self.wants)
     }
 
     /// The lens database's name for the keys ([`lens_database`]).
     pub fn lenses(&self) -> Option<String> {
-        self.lenses.lock().expect("edited lenses").clone()
+        crate::lock_recover(&self.lenses).clone()
     }
 
     /// The lens database changed (fetched, or updated): every key found
     /// is read again, since a key of an edit that corrects the lens
     /// names the database. Whether it changed.
     pub fn set_lenses(&self, now: Option<String>) -> bool {
-        let mut lenses = self.lenses.lock().expect("edited lenses");
+        let mut lenses = crate::lock_recover(&self.lenses);
         if *lenses == now {
             return false;
         }
         *lenses = now.clone();
         drop(lenses);
         greycard_library::set_lens_database(now);
-        *self.made_under.lock().expect("made under") = self.under_now();
+        *crate::lock_recover(&self.made_under) = self.under_now();
         // A look moved since is in that too, and [`Edited::files_moved`]
         // will find nothing to say of it.
         let (looks, profiles) = self.key_dirs();
@@ -853,7 +853,7 @@ impl Edited {
     /// window's.
     pub fn files_moved(&self) -> bool {
         let now = self.under_now();
-        let mut was = self.made_under.lock().expect("made under");
+        let mut was = crate::lock_recover(&self.made_under);
         if *was == now {
             return false;
         }
@@ -883,8 +883,8 @@ impl Edited {
     /// for a test.
     #[cfg(any(test, feature = "testing"))]
     pub fn set_dirs(&self, looks: PathBuf, profiles: PathBuf) {
-        *self.dirs.lock().expect("key dirs") = Some((looks, profiles));
-        *self.made_under.lock().expect("made under") = self.under_now();
+        *crate::lock_recover(&self.dirs) = Some((looks, profiles));
+        *crate::lock_recover(&self.made_under) = self.under_now();
     }
 
     /// The key of `edit` on the file at `path` under the lens database
@@ -922,7 +922,7 @@ impl Edited {
 
     /// The look and the profile directories the keys are made under.
     fn key_dirs(&self) -> (Option<PathBuf>, Option<PathBuf>) {
-        match self.dirs.lock().expect("key dirs").clone() {
+        match crate::lock_recover(&self.dirs).clone() {
             Some((looks, profiles)) => (Some(looks), Some(profiles)),
             None => (
                 greycard_edit_io::looks::store_dir(),
@@ -1169,11 +1169,8 @@ impl Edited {
             self.wants.try_lock().is_err(),
             "remove_key must run while holding the wants lock"
         );
-        self.undepthed
-            .lock()
-            .expect("undepthed")
-            .remove(&(hash.to_string(), key));
-        match self.cache.lock().expect("thumbnail cache").as_mut() {
+        crate::lock_recover(&self.undepthed).remove(&(hash.to_string(), key));
+        match crate::lock_recover(&self.cache).as_mut() {
             Some(cache) => {
                 EDIT_RECIPES
                     .iter()
@@ -1231,18 +1228,14 @@ impl Edited {
         &self,
         tiles: impl IntoIterator<Item = (Key, greycard_edit_io::on_disk::Fresh)>,
     ) {
-        *self.tiles.lock().expect("developed tiles") = tiles.into_iter().collect();
+        *crate::lock_recover(&self.tiles) = tiles.into_iter().collect();
     }
 
     /// What a raw with no sidecar starts with, for a frame shown
     /// developed with or without an edit ([`Edited::set_tiles`]); none
     /// for any other.
     pub fn tile_fresh(&self, frame: &Key) -> Option<greycard_edit_io::on_disk::Fresh> {
-        self.tiles
-            .lock()
-            .expect("developed tiles")
-            .get(frame)
-            .cloned()
+        crate::lock_recover(&self.tiles).get(frame).cloned()
     }
 
     /// What `frame` shows where it is shown developed whether or not it
@@ -1310,7 +1303,7 @@ impl Edited {
             _ => false,
         };
         let (tag, bytes) = {
-            let cache = self.cache.lock().expect("thumbnail cache");
+            let cache = crate::lock_recover(&self.cache);
             let cache = cache.as_ref().filter(|c| c.cap() > 0)?;
             let tags: Vec<Tag> = match shows {
                 Shows::Camera => return None,
@@ -1328,7 +1321,7 @@ impl Edited {
                 .find_map(|tag| Some((tag, cache.read(hash, size, tag)?)))?
         };
         let thumb = greycard_library::thumbs::decode(&bytes, tag);
-        if let Some(cache) = self.cache.lock().expect("thumbnail cache").as_mut() {
+        if let Some(cache) = crate::lock_recover(&self.cache).as_mut() {
             cache.settle(hash, size, tag, thumb.is_some(), bytes.len() as u64);
         }
         thumb
@@ -1353,10 +1346,7 @@ impl Edited {
     /// a lookup shows them then as it would, but they do not count as
     /// kept, so the reduced develop looks again.
     pub fn undepthed_stands(&self, hash: &str, key: u64) -> Option<bool> {
-        let wait = self
-            .undepthed
-            .lock()
-            .expect("undepthed")
+        let wait = crate::lock_recover(&self.undepthed)
             .get(&(hash.to_string(), key))
             .cloned()?;
         Some(!wait.made())
@@ -1370,27 +1360,19 @@ impl Edited {
         if wait.made() || !self.all_kept_by(hash, undepthed(key), REDUCED_RECIPE) {
             return false;
         }
-        self.undepthed
-            .lock()
-            .expect("undepthed")
-            .insert((hash.to_string(), key), wait.clone());
+        crate::lock_recover(&self.undepthed).insert((hash.to_string(), key), wait.clone());
         true
     }
 
     /// The pictures of content `hash` under `key` kept without the
     /// frame's depth taken out, and forgotten; whether there were any.
     fn drop_undepthed(&self, hash: &str, key: u64) -> bool {
-        self.undepthed
-            .lock()
-            .expect("undepthed")
-            .remove(&(hash.to_string(), key));
+        crate::lock_recover(&self.undepthed).remove(&(hash.to_string(), key));
         let tag = Tag {
             recipe: REDUCED_RECIPE,
             stamp: undepthed(key),
         };
-        self.cache
-            .lock()
-            .expect("thumbnail cache")
+        crate::lock_recover(&self.cache)
             .as_mut()
             .is_some_and(|c| c.remove_tag(hash, tag) > 0)
     }
@@ -1416,10 +1398,7 @@ impl Edited {
             .collect();
         keys.into_iter()
             .filter(|(_, k)| {
-                let wait = self
-                    .undepthed
-                    .lock()
-                    .expect("undepthed")
+                let wait = crate::lock_recover(&self.undepthed)
                     .get(&(hash.clone(), *k))
                     .cloned();
                 // One waiting on another map (another lens correction
@@ -1437,7 +1416,7 @@ impl Edited {
     /// so it takes the reduced develop's pictures' place.
     pub fn all_kept_by(&self, hash: &str, key: u64, recipe: u16) -> bool {
         let tag = Tag { recipe, stamp: key };
-        let cache = self.cache.lock().expect("thumbnail cache");
+        let cache = crate::lock_recover(&self.cache);
         cache.as_ref().is_some_and(|c| {
             c.cap() > 0
                 && crate::made::MADE
@@ -1453,11 +1432,7 @@ impl Edited {
     /// way has its pictures made from its own develop all the same.
     pub fn mark(&self, hash: &str, key: u64, recipe: u16) -> Option<Marked> {
         let which = (hash.to_string(), key, recipe);
-        let fresh = self
-            .in_hand
-            .0
-            .lock()
-            .expect("edited in hand")
+        let fresh = crate::lock_recover(&self.in_hand.0)
             .held
             .insert(which.clone());
         fresh.then(|| Marked {
@@ -1482,7 +1457,7 @@ impl Edited {
         let which = (hash.to_string(), key, recipe);
         let (hands, let_go) = &*self.in_hand;
         #[allow(unused_mut)]
-        let mut hands = hands.lock().expect("edited in hand");
+        let mut hands = crate::lock_recover(hands);
         #[cfg(any(test, feature = "testing"))]
         {
             hands.waiting += 1;
@@ -1490,7 +1465,7 @@ impl Edited {
         #[allow(unused_mut)]
         let (mut hands, _) = let_go
             .wait_timeout_while(hands, at_most, |h| h.held.contains(&which))
-            .expect("edited in hand");
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         #[cfg(any(test, feature = "testing"))]
         {
             hands.waiting -= 1;
@@ -1502,14 +1477,12 @@ impl Edited {
     /// a test's stage, so it lets the making go only once one waits.
     #[cfg(any(test, feature = "testing"))]
     pub fn waiting_in_hand(&self) -> usize {
-        self.in_hand.0.lock().expect("edited in hand").waiting
+        crate::lock_recover(&self.in_hand.0).waiting
     }
 
     /// Whether there is a cache to keep pictures in.
     pub fn cache_on(&self) -> bool {
-        self.cache
-            .lock()
-            .expect("thumbnail cache")
+        crate::lock_recover(&self.cache)
             .as_ref()
             .is_some_and(|c| c.cap() > 0)
     }
@@ -1554,7 +1527,7 @@ impl Edited {
     ///
     /// [`reset`]: Edited::reset
     pub fn content_rewritten(&self, hash: &str) -> usize {
-        let mut hands = self.in_hand.0.lock().expect("edited in hand");
+        let mut hands = crate::lock_recover(&self.in_hand.0);
         let over: Vec<Which> = hands
             .held
             .iter()
@@ -1562,7 +1535,7 @@ impl Edited {
             .cloned()
             .collect();
         hands.written_over.extend(over);
-        match self.cache.lock().expect("thumbnail cache").as_mut() {
+        match crate::lock_recover(&self.cache).as_mut() {
             Some(cache) => cache.remove_recipes(hash, &EDIT_RECIPES),
             None => 0,
         }
@@ -1590,7 +1563,7 @@ impl Edited {
         let Some(bytes) = self.put_made(hash, tag, made, marked)? else {
             return Ok(None);
         };
-        if let Some(cache) = self.cache.lock().expect("thumbnail cache").as_mut() {
+        if let Some(cache) = crate::lock_recover(&self.cache).as_mut() {
             cache.remove_tag(
                 hash,
                 Tag {
@@ -1647,10 +1620,7 @@ impl Edited {
             }
             return Ok(kept);
         };
-        self.undepthed
-            .lock()
-            .expect("undepthed")
-            .insert((hash.to_string(), key), wait.clone());
+        crate::lock_recover(&self.undepthed).insert((hash.to_string(), key), wait.clone());
         let tag = Tag {
             recipe: REDUCED_RECIPE,
             stamp: undepthed(key),
@@ -1682,10 +1652,7 @@ impl Edited {
         marked: &Marked,
     ) -> std::io::Result<Option<u64>> {
         let written_over = || {
-            self.in_hand
-                .0
-                .lock()
-                .expect("edited in hand")
+            crate::lock_recover(&self.in_hand.0)
                 .written_over
                 .contains(&marked.which)
         };
@@ -1704,7 +1671,7 @@ impl Edited {
             return Ok(None);
         }
         let written = {
-            let mut cache = self.cache.lock().expect("thumbnail cache");
+            let mut cache = crate::lock_recover(&self.cache);
             match cache.as_mut().filter(|c| c.cap() > 0) {
                 None => return Ok(Some(0)),
                 Some(cache) => encoded.iter().try_fold(0, |bytes, (size, entry)| {
@@ -1714,9 +1681,9 @@ impl Edited {
                 }),
             }
         };
-        let hands = self.in_hand.0.lock().expect("edited in hand");
+        let hands = crate::lock_recover(&self.in_hand.0);
         if hands.written_over.contains(&marked.which) {
-            if let Some(cache) = self.cache.lock().expect("thumbnail cache").as_mut() {
+            if let Some(cache) = crate::lock_recover(&self.cache).as_mut() {
                 cache.remove_tag(hash, tag);
             }
             return Ok(None);
@@ -1853,13 +1820,13 @@ impl Keeper {
     /// Nothing running and nothing waiting.
     #[cfg(any(test, feature = "testing"))]
     fn idle(&self) -> bool {
-        let state = self.inner.0.lock().expect("keeper");
+        let state = crate::lock_recover(&self.inner.0);
         !state.busy && state.waiting.is_none()
     }
 
     fn put(&self, task: Task) {
         let (lock, cv) = &*self.inner;
-        let mut state = lock.lock().expect("keeper");
+        let mut state = crate::lock_recover(lock);
         state.waiting = Some(task);
         if !state.started {
             state.started = true;
@@ -1870,7 +1837,7 @@ impl Keeper {
                     let (lock, cv) = &*inner;
                     loop {
                         let task = {
-                            let mut state = lock.lock().expect("keeper");
+                            let mut state = crate::lock_recover(lock);
                             loop {
                                 if state.closed {
                                     return;
@@ -1879,7 +1846,9 @@ impl Keeper {
                                     state.busy = true;
                                     break task;
                                 }
-                                state = cv.wait(state).expect("keeper");
+                                state = cv
+                                    .wait(state)
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                             }
                         };
                         // A panic costs this picture and nothing else.
@@ -1891,7 +1860,7 @@ impl Keeper {
                                 crate::worker::panic_message(payload.as_ref())
                             );
                         }
-                        lock.lock().expect("keeper").busy = false;
+                        crate::lock_recover(lock).busy = false;
                     }
                 });
             if let Err(e) = spawned {

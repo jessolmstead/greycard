@@ -74,9 +74,7 @@ pub fn count_thumb_cache(
     let spawned = std::thread::Builder::new()
         .name("thumbnail cache count".into())
         .spawn(move || {
-            let root = cache
-                .lock()
-                .expect("thumbnail cache")
+            let root = crate::lock_recover(&cache)
                 .as_ref()
                 .map(|c| (c.root().to_path_buf(), c.previews_from()));
             let Some((root, previews_from)) = root else {
@@ -84,14 +82,10 @@ pub fn count_thumb_cache(
             };
             // The thumbnails and the previews apart, each under its cap.
             let counted = greycard_library::thumbs::split_at(&root, previews_from);
-            let known = cache
-                .lock()
-                .expect("thumbnail cache")
-                .as_mut()
-                .and_then(|c| {
-                    c.seed_split(counted);
-                    c.known_usage()
-                });
+            let known = crate::lock_recover(&cache).as_mut().and_then(|c| {
+                c.seed_split(counted);
+                c.known_usage()
+            });
             then(known);
         });
     if let Err(e) = spawned {
@@ -161,9 +155,7 @@ pub(super) fn thumb_lookup(
     edited: Option<&crate::edited_pictures::Edited>,
 ) -> (Option<(u64, u64)>, Option<(String, Tag)>, Option<Thumb>) {
     let path = frame.path.as_path();
-    let on = cache
-        .lock()
-        .expect("thumbnail cache")
+    let on = crate::lock_recover(cache)
         .as_ref()
         .is_some_and(|c| c.cap() > 0);
     let before = if on { file_stat(path) } else { None };
@@ -181,9 +173,7 @@ pub(super) fn thumb_lookup(
     let hit = from_edit.or_else(|| {
         key.as_ref()
             .and_then(|(hash, tag)| {
-                cache
-                    .lock()
-                    .expect("thumbnail cache")
+                crate::lock_recover(cache)
                     .as_mut()
                     .and_then(|c| c.get(hash, size, *tag))
             })
@@ -228,7 +218,7 @@ pub(super) fn cached_thumbnail_noting(
                 "thumbnail {}: the file changed while it was made; not cached",
                 path.display()
             );
-        } else if let Some(c) = cache.lock().expect("thumbnail cache").as_mut()
+        } else if let Some(c) = crate::lock_recover(cache).as_mut()
             && let Err(e) = c.put(&hash, size, tag, &thumb)
         {
             tracing::debug!("thumbnail {}: not cached: {e}", path.display());

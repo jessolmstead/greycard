@@ -637,7 +637,7 @@ fn render_all(cases: &[&Case]) -> Vec<Picture8> {
                         break;
                     };
                     let picture = render(case, &edit(case), &mut None);
-                    made.lock().expect("the pictures")[i] = Some(picture);
+                    crate::lock_recover(&made)[i] = Some(picture);
                 }
             });
         }

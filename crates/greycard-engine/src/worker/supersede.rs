@@ -104,7 +104,7 @@ impl<'a> Superseded<'a> {
     /// when its generation is not `known`, whose lists are made.
     fn newer(&self, stage: &'static str, known: Option<u64>) -> Newer {
         #[allow(unused_mut)]
-        let mut q = self.lock.lock().expect("worker queue");
+        let mut q = crate::lock_recover(self.lock);
         // A test's request, sent as the walk asks at the stage it names.
         #[cfg(test)]
         if q.newer_at_by_test
@@ -199,11 +199,7 @@ impl<'a> Superseded<'a> {
                  it gives way at the {name}"
             );
             #[cfg(test)]
-            self.lock
-                .lock()
-                .expect("worker queue")
-                .gave_way_by_test
-                .push(name);
+            crate::lock_recover(self.lock).gave_way_by_test.push(name);
             self.stop.stop();
         }
         stops
