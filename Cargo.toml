@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/greycard-core",
+    "crates/greycard-folders",
     "crates/greycard-edit",
     "crates/greycard-edit-io",
     "crates/greycard-cli",

@@ -19,21 +19,23 @@ use std::sync::OnceLock;
 /// page's short names: `core` is `greycard-core`.
 const EDGES: &[(&str, &[&str])] = &[
     ("greycard-core", &[]),
-    ("greycard-edit", &["core"]),
-    ("greycard-edit-io", &["core", "edit"]),
-    ("greycard-lens", &["core"]),
+    ("greycard-folders", &[]),
+    ("greycard-edit", &["core", "folders"]),
+    ("greycard-edit-io", &["core", "folders", "edit"]),
+    ("greycard-lens", &["core", "folders"]),
     ("greycard-gpu", &["core", "film"]),
-    ("greycard-ai", &["core"]),
+    ("greycard-ai", &["core", "folders"]),
     ("greycard-match", &["core"]),
-    ("greycard-film", &[]),
+    ("greycard-film", &["folders"]),
     ("greycard-tether", &[]),
     ("greycard-render", &["core", "edit"]),
-    ("greycard-library", &["core", "edit", "edit-io"]),
+    ("greycard-library", &["core", "folders", "edit", "edit-io"]),
     ("greycard-viewport", &["core", "edit", "gpu", "render"]),
     (
         "greycard-engine",
         &[
-            "core", "edit", "edit-io", "lens", "gpu", "render", "ai", "match", "library", "film",
+            "core", "folders", "edit", "edit-io", "lens", "gpu", "render", "ai", "match",
+            "library", "film",
         ],
     ),
     ("greycard-slint", &[]),
@@ -42,14 +44,15 @@ const EDGES: &[(&str, &[&str])] = &[
     (
         "greycard-ui",
         &[
-            "core", "edit", "edit-io", "lens", "gpu", "render", "ai", "library", "match", "engine",
-            "viewport", "slint", "version",
+            "core", "folders", "edit", "edit-io", "lens", "gpu", "render", "ai", "library",
+            "match", "engine", "viewport", "slint", "version",
         ],
     ),
     (
         "greycard-cli",
         &[
-            "core", "edit", "edit-io", "lens", "gpu", "ai", "library", "engine", "version",
+            "core", "folders", "edit", "edit-io", "lens", "gpu", "ai", "library", "engine",
+            "version",
         ],
     ),
     ("greycard-bench", &["core", "ai"]),
@@ -62,6 +65,7 @@ const EDGES: &[(&str, &[&str])] = &[
 /// feature), and these besides, which only its tests use.
 const DEV_ONLY: &[(&str, &str)] = &[
     ("ort-dylib", "core"),
+    ("greycard-folders", "core"),
     ("greycard-film", "core"),
     ("greycard-render", "film"),
 ];

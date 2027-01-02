@@ -221,10 +221,12 @@ impl Store {
     /// The cache's store: `$XDG_CACHE_HOME/greycard/models` when that
     /// is set, else `greycard/models` under the platform's cache
     /// directory: `~/.cache` on Linux, `~/Library/Caches` on macOS,
-    /// `%LOCALAPPDATA%` on Windows.
+    /// `%LOCALAPPDATA%` on Windows. Under the folder chosen for Caches
+    /// when one is (Settings > About).
     pub fn default_user() -> Result<Self> {
-        let base = cache_home().ok_or(Error::NoCacheDir)?;
-        Ok(Self::at(base.join("greycard").join("models")))
+        let base =
+            greycard_folders::dir(greycard_folders::Kind::Caches).ok_or(Error::NoCacheDir)?;
+        Ok(Self::at(base.join("models")))
     }
 
     /// Whether the folder is the user's choice.
@@ -727,16 +729,6 @@ impl Store {
             _ => Ok(()),
         }
     }
-}
-
-/// The user's cache directory: `$XDG_CACHE_HOME` when that is set and
-/// absolute, else the platform's (`~/.cache`, `~/Library/Caches`,
-/// `%LOCALAPPDATA%`). greycard's own things go under `greycard/` in it.
-pub(crate) fn cache_home() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::cache_dir)
 }
 
 /// How long a part no fetch has written to is kept for one to resume

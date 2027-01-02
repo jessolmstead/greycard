@@ -1,0 +1,80 @@
+// The folder move question: shown after a folder is changed in
+// Settings > About. Move moves the old folder's files to the new folder
+// now; Leave them uses the new folder and keeps the old files where
+// they are. Escape and a click outside leave them; Enter moves.
+
+import { Theme } from "../theme.slint";
+import { PanelButton } from "../controls.slint";
+
+export component FolderMoveSheet inherits Rectangle {
+    in property <string> sheet-title;
+    in property <string> sheet-dest;
+    in property <string> sheet-note;
+    callback answered(bool);
+
+    background: #000000a0;
+    TouchArea { clicked => { root.answered(false); } }
+    Rectangle {
+        width: 520px;
+        height: sheet.preferred-height;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: 32px;
+        drop-shadow-color: #00000099;
+        TouchArea { }
+        keys := FocusScope {
+            focus-on-tab-navigation: false;
+            init => { self.focus(); }
+            key-pressed(e) => {
+                if (e.text == Key.Escape) {
+                    root.answered(false);
+                    return accept;
+                }
+                if (e.text == Key.Return && !e.repeat) {
+                    root.answered(true);
+                    return accept;
+                }
+                return accept;
+            }
+            sheet := VerticalLayout {
+                padding: Theme.space-5;
+                spacing: Theme.space-3;
+                Text {
+                    text: root.sheet-title;
+                    font-size: Theme.font-lg;
+                    font-weight: Theme.weight-medium;
+                    color: Theme.text;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.sheet-dest;
+                    font-size: Theme.font-xs;
+                    font-family: Theme.path-font;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: root.sheet-note;
+                    font-size: Theme.font-sm;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+                Rectangle { height: Theme.space-2; }
+                HorizontalLayout {
+                    spacing: Theme.space-2;
+                    PanelButton {
+                        text: @tr("Leave them");
+                        clicked => { root.answered(false); }
+                    }
+                    PanelButton {
+                        text: @tr("Move");
+                        primary: true;
+                        clicked => { root.answered(true); }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -4377,6 +4377,10 @@ msgstr "缓存"
 msgid "Log"
 msgstr "日志"
 
+#: crates/greycard-slint/ui/panel/settings-sheet.slint
+msgid "Change..."
+msgstr "更改..."
+
 #. The strip's bar: what the strip and the grid show
 #: crates/greycard-slint/ui/panel/strip-bar.slint
 msgid "Source: {}"
@@ -6083,6 +6087,34 @@ msgstr "{}（无法读取）"
 #: crates/greycard-ui/src/move_frames.rs
 msgid "read-only"
 msgstr "只读"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "The folder was not changed; see the log."
+msgstr "文件夹未更改；见日志。"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "Choose a folder that does not contain the current folder and is not inside it."
+msgstr "请选择一个不包含当前文件夹、也不在其中的文件夹。"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "Move the files to the new folder?"
+msgstr "将文件移到新文件夹？"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "Leave them uses the new folder and keeps the files in the old folder."
+msgstr "“留在原处”会使用新文件夹，并把文件留在旧文件夹。"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "Moving the files..."
+msgstr "正在移动文件..."
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "The files were not moved; they stay in the old folder. See the log."
+msgstr "文件未移动；仍留在旧文件夹。见日志。"
+
+#: crates/greycard-ui/src/panel/about_folders.rs
+msgid "The folder was changed, but greycard could not use it. See the log."
+msgstr "文件夹已更改，但 greycard 无法使用它。见日志。"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "backing up to {label}: {done} of {total}"

@@ -2293,6 +2293,23 @@ pub(crate) fn looks_changed(
     app.window().request_redraw();
 }
 
+/// A folder holding looks or profiles moved (Settings on Windows,
+/// Library elsewhere): what the panel held from the old folder is let
+/// go, and the lists are read again from the new folder.
+#[cfg(not(test))]
+pub(crate) fn folders_moved(st: &mut State, app: &App) {
+    st.develop.looks_kept = Default::default();
+    st.develop.profiles_kept = Default::default();
+    st.develop.looks.clear();
+    st.develop.look_for = None;
+    st.develop.by_name.looks_moved();
+    st.develop.by_name.profiles_moved();
+    looks_wanted(st, app);
+    profiles_shown(st, app);
+    show_profiles(st, &st.develop.edit.camera, app);
+    show_looks_again(st, app);
+}
+
 /// The look directory walked on this thread, and its listing taken: for
 /// a capture, which waits for its picture, and a test's setup.
 pub(crate) fn looks_now(st: &mut State) {

@@ -14,10 +14,10 @@ workspace = true
 [dependencies]
 log.workspace = true
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-dirs.workspace = true
 # State ids and revisions in the sidecar (§233); the hash the library
 # and the editor already use for a file's identity.
 blake3.workspace = true

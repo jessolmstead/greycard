@@ -28,13 +28,11 @@ use crate::kept::Files;
 /// that is set, else `greycard/looks` under the platform's data
 /// directory — `~/.local/share` on Linux, `~/Library/Application
 /// Support` on macOS, `%APPDATA%` on Windows (notes §106). The same
-/// logic the profile directory uses, one name along.
+/// logic the profile directory uses, one name along. Under Settings on
+/// Windows and Library elsewhere when either was chosen (Settings >
+/// About).
 pub fn store_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::data_dir)?;
-    Some(base.join("greycard").join("looks"))
+    greycard_folders::looks_dir()
 }
 
 /// Where a table of this name is kept. A name that is a path, or tries

@@ -1706,6 +1706,136 @@ fn the_about_category_says_the_version_and_the_folders() {
     }
 }
 
+/// About's FOLDERS rows: each has Change..., a folder apart from the
+/// current one asks whether to move the files there now, one inside the
+/// current folder is refused, and a canceled chooser leaves all as it
+/// was. Move and Leave them both close the question and keep the rows as
+/// they are until Rust finishes the change.
+#[test]
+fn the_about_folders_ask_whether_to_move_the_files_now() {
+    use crate::panel::about_folders;
+    use crate::testing::{click_id, count_id, label_of, press, settle};
+    about_folders::forget_for_test();
+    let temp = scratch("about-folders");
+    // A test has no settings file unless it gives one, and the Settings
+    // row shows only with its folder.
+    crate::settings::use_file(Some(temp.join("settings.json")));
+    let app = crate::testing::window(0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_settings_category("About".into());
+    app.invoke_settings_asked();
+    settle(&app);
+    for id in [
+        "settings-change-button",
+        "library-change-button",
+        "caches-change-button",
+        "log-change-button",
+    ] {
+        let full = format!("SettingsSheet::{id}");
+        assert_eq!(count_id(&app, &full), 1, "{id}");
+        assert_eq!(label_of(&app, &full), crate::tr!("Change..."));
+    }
+    assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
+    assert!(!app.get_folder_move_open());
+    let before = about_dirs();
+    let from = greycard_folders::dir(greycard_folders::Kind::Library).expect("library folder");
+    // A folder inside the current one is refused, with the reason.
+    about_folders::choose_in_test(Some(from.join("inside")));
+    click_id(&app, "SettingsSheet::library-change-button");
+    let refused = label_of(&app, "SettingsSheet::folders-note");
+    assert_eq!(
+        refused,
+        crate::tr!(
+            "Choose a folder that does not contain the current folder and is not inside it."
+        ),
+        "the reason the folder is refused"
+    );
+    assert!(!app.get_folder_move_open());
+    assert_eq!(about_dirs(), before);
+    // A folder apart from it asks whether to move the files there now.
+    let elsewhere = temp.join("library-elsewhere");
+    about_folders::choose_in_test(Some(elsewhere.clone()));
+    click_id(&app, "SettingsSheet::library-change-button");
+    assert!(app.get_folder_move_open());
+    assert_eq!(
+        app.get_folder_move_title(),
+        crate::tr!("Move the files to the new folder?")
+    );
+    assert_eq!(
+        app.get_folder_move_dest(),
+        crate::report::path_shown(&elsewhere)
+    );
+    assert_eq!(
+        app.get_folder_move_note(),
+        crate::tr!("Leave them uses the new folder and keeps the files in the old folder.")
+    );
+    assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
+    // Leave them (or Escape over the settings sheet) closes the question
+    // and leaves Settings open; the folder change is left to Rust.
+    press(&app, slint::platform::Key::Escape);
+    assert!(!app.get_folder_move_open());
+    assert!(app.get_settings_open(), "Escape leaves Settings open");
+    assert_eq!(
+        about_folders::last_answer_in_test(),
+        Some((greycard_folders::Kind::Library, false, elsewhere))
+    );
+    assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
+    assert_eq!(about_dirs(), before, "the test seam changes no folder");
+    // Move answers the same way, with yes.
+    let second = temp.join("library-elsewhere-2");
+    about_folders::choose_in_test(Some(second.clone()));
+    click_id(&app, "SettingsSheet::library-change-button");
+    assert!(app.get_folder_move_open());
+    app.invoke_folder_move_answered(true);
+    assert!(!app.get_folder_move_open());
+    assert_eq!(
+        about_folders::last_answer_in_test(),
+        Some((greycard_folders::Kind::Library, true, second))
+    );
+    assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
+    // A canceled chooser leaves the note as it was and asks nothing.
+    about_folders::choose_in_test(None);
+    click_id(&app, "SettingsSheet::library-change-button");
+    assert!(!app.get_folder_move_open());
+    assert_eq!(count_id(&app, "SettingsSheet::folders-note"), 0);
+    // A folder apart from the default offers Use default beside Change...
+    for id in [
+        "settings-default-button",
+        "library-default-button",
+        "caches-default-button",
+        "log-default-button",
+    ] {
+        assert_eq!(
+            count_id(&app, &format!("SettingsSheet::{id}")),
+            0,
+            "{id} with every folder the default"
+        );
+    }
+    app.set_about_library_chosen(true);
+    settle(&app);
+    assert_eq!(count_id(&app, "SettingsSheet::library-default-button"), 1);
+    assert_eq!(
+        label_of(&app, "SettingsSheet::library-default-button"),
+        crate::tr!("Use default")
+    );
+    click_id(&app, "SettingsSheet::library-default-button");
+    assert_eq!(
+        about_folders::last_default_in_test(),
+        Some((
+            greycard_folders::Kind::Library,
+            greycard_folders::default_dir(greycard_folders::Kind::Library)
+        ))
+    );
+    // With no custom folder to leave, the default is the folder already
+    // in use, so no question opens; one opened on a machine with a
+    // custom folder is closed again here.
+    if app.get_folder_move_open() {
+        app.invoke_folder_move_answered(false);
+    }
+    assert!(!app.get_folder_move_open());
+    about_folders::forget_for_test();
+}
+
 /// About's tip jar: a click, or Tab from the column and Return, asks
 /// for the Ko-fi page, and the host's own handler opens nothing in a
 /// test.

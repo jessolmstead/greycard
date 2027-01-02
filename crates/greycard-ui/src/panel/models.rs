@@ -685,7 +685,7 @@ pub(crate) fn move_answered(st: &mut State, app: &App, yes: bool) {
 ///
 /// [`Worker::drop_model_sessions`]: crate::worker::Worker::drop_model_sessions
 #[cfg(not(test))]
-fn drop_model_sessions() {
+pub(crate) fn drop_model_sessions() {
     crate::WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.drop_model_sessions();
@@ -694,7 +694,7 @@ fn drop_model_sessions() {
 }
 
 #[cfg(test)]
-fn drop_model_sessions() {}
+pub(crate) fn drop_model_sessions() {}
 
 /// Calls its closure with what the move did once the move's thread
 /// ends, however it ends: a panic in the move is a move that failed,

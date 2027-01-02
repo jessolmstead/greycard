@@ -40,6 +40,7 @@ testing = []
 [dependencies]
 log.workspace = true
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 rayon.workspace = true
 # Loaded at first use (`load-dynamic`), never linked: pyke's prebuilt
 # ONNX Runtime is compiled for x86-64-v3, and linked in, its static
@@ -65,7 +66,6 @@ sha2.workspace = true
 flate2.workspace = true
 thiserror.workspace = true
 same-file.workspace = true
-dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

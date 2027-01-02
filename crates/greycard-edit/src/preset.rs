@@ -1706,13 +1706,10 @@ impl Store {
     /// `$XDG_CONFIG_HOME/greycard/presets` when that is set, else
     /// `greycard/presets` under the platform's configuration
     /// directory: `~/.config` on Linux, `~/Library/Application
-    /// Support` on macOS, `%APPDATA%` on Windows.
+    /// Support` on macOS, `%APPDATA%` on Windows. Under the folder
+    /// chosen for Settings when one is (Settings > About).
     pub fn user() -> Option<Self> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(dirs::config_dir)?;
-        Some(Self::at(base.join("greycard").join("presets")))
+        greycard_folders::dir(greycard_folders::Kind::Settings).map(|d| Self::at(d.join("presets")))
     }
 
     pub fn at(dir: PathBuf) -> Self {

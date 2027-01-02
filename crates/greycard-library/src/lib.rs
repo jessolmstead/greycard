@@ -33,6 +33,7 @@ use greycard_core::names;
 use greycard_core::raw::{Shot, Taking, camera_name};
 use greycard_edit::baseline::FrameStart;
 use greycard_edit::meta::{Meta, Position};
+use greycard_folders as folders;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub mod brackets;
@@ -2221,25 +2222,17 @@ impl Library {
     /// (local, not roaming: an index of this machine's disks has no
     /// business following a profile to another). Under data rather
     /// than cache, since a rebuild of a large library is hours and
-    /// cache cleaners wipe `~/.cache` (§72).
+    /// cache cleaners wipe `~/.cache` (§72). In the folder chosen for
+    /// Library when one is (Settings > About).
     pub fn user_path() -> Option<PathBuf> {
-        Some(Self::path_under(&Self::data_base()?))
+        folders::dir(folders::Kind::Library).map(|d| d.join(FILE_NAME))
     }
 
     /// greycard's own folder of this machine's data, where the library
     /// is ([`Library::user_path`]), resolved as it is: for what else
     /// belongs to this machine rather than to a folder of pictures.
     pub fn data_dir() -> Option<PathBuf> {
-        Some(Self::data_base()?.join("greycard"))
-    }
-
-    /// The data directory the library's folder is under: `$XDG_DATA_HOME`
-    /// when that is set and absolute, else the platform's local one.
-    fn data_base() -> Option<PathBuf> {
-        std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(dirs::data_local_dir)
+        folders::dir(folders::Kind::Library)
     }
 
     /// The library's path under a data directory.

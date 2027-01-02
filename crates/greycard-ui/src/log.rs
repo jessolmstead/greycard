@@ -15,7 +15,7 @@
 use std::fs::File;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use tracing_subscriber::fmt::writer::MakeWriter;
 use tracing_subscriber::layer::SubscriberExt;
@@ -65,26 +65,10 @@ const OURS: [&str; 14] = [
 /// place for logs: `~/Library/Logs/greycard` on macOS, where
 /// Console.app looks; `~/.local/state/greycard` on Linux, which is
 /// the XDG state directory's default; `%LOCALAPPDATA%\greycard\logs`
-/// on Windows.
+/// on Windows. In the folder chosen for Log when one is (Settings >
+/// About).
 pub fn dir() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-    {
-        return Some(p.join("greycard"));
-    }
-    if cfg!(target_os = "macos") {
-        Some(
-            dirs::home_dir()?
-                .join("Library")
-                .join("Logs")
-                .join("greycard"),
-        )
-    } else if cfg!(windows) {
-        Some(dirs::data_local_dir()?.join("greycard").join("logs"))
-    } else {
-        Some(dirs::state_dir()?.join("greycard"))
-    }
+    greycard_folders::dir(greycard_folders::Kind::Log)
 }
 
 /// Start listening, and say where the file is: none when there is no
@@ -220,11 +204,11 @@ fn install(file: Option<&File>, verbose: u8, terminal: bool) {
         _ => ("debug", "debug"),
     };
     let file_layer = file.map(|f| {
-        let sink = Sink(Mutex::new(
-            f.try_clone().expect("a duplicate of the log's handle"),
-        ));
+        let sink = open_slot();
+        *sink.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(f.try_clone().expect("a duplicate of the log's handle"));
         tracing_subscriber::fmt::layer()
-            .with_writer(sink)
+            .with_writer(Sink(sink.clone()))
             .with_ansi(false)
             .with_target(true)
             .with_thread_names(true)
@@ -312,19 +296,34 @@ impl tracing_subscriber::fmt::time::FormatTime for Uptime {
     }
 }
 
+/// The log's open file, shared with the writer of every event: taken
+/// out while the log moves to another folder and put back there, or
+/// left empty when no file is open (the terminal alone, or a test
+/// before the subscriber is installed).
+fn open_slot() -> &'static Arc<Mutex<Option<File>>> {
+    static OPEN: OnceLock<Arc<Mutex<Option<File>>>> = OnceLock::new();
+    OPEN.get_or_init(|| Arc::new(Mutex::new(None)))
+}
+
 /// The file behind a lock, taken even when poisoned: the panic hook
 /// writes through here, and a panic while writing must not become a
-/// second one.
-struct Sink(Mutex<File>);
+/// second one. No file open drops the line.
+struct Sink(Arc<Mutex<Option<File>>>);
 
-struct Held<'a>(MutexGuard<'a, File>);
+struct Held<'a>(MutexGuard<'a, Option<File>>);
 
 impl Write for Held<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
+        match self.0.as_mut() {
+            Some(file) => file.write(buf),
+            None => Ok(buf.len()),
+        }
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        match self.0.as_mut() {
+            Some(file) => file.flush(),
+            None => Ok(()),
+        }
     }
 }
 
@@ -333,6 +332,94 @@ impl<'a> MakeWriter<'a> for Sink {
     fn make_writer(&'a self) -> Held<'a> {
         Held(self.0.lock().unwrap_or_else(|e| e.into_inner()))
     }
+}
+
+/// Close the log's file for a moment, flushing it first; done before the
+/// folder holding it moves, since Windows will not move an open file.
+fn close_open() {
+    let slot = open_slot();
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(mut file) = guard.take() {
+        let _ = file.flush();
+    }
+}
+
+/// Write at `dir` from now on: a new log file there, or the one already
+/// there, kept and added to.
+fn open_at(dir: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut options = File::options();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(dir.join(FILE))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
+    }
+    *open_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+    Ok(())
+}
+
+/// Move the log's folder while the editor runs: the log's file and the
+/// runs kept beside it move from `from` to `to` with the folder's other
+/// files, and the editor goes on writing at the new folder. On a failed
+/// move, what moved goes back and the log is written at `from` again.
+pub fn move_to(from: &Path, to: &Path) -> Result<Vec<std::ffi::OsString>, String> {
+    close_open();
+    match greycard_folders::move_entries(greycard_folders::Kind::Log, from, to) {
+        Ok(moved) => {
+            if let Err(e) = open_at(to) {
+                // The files are at `to` but the log cannot be written
+                // there: put them back, so they stay where the editor
+                // says they are, and write at `from` again.
+                if let Err(r) = greycard_folders::move_back(to, from, &moved) {
+                    tracing::warn!("log: the files moved back from {}: {r}", to.display());
+                }
+                if let Err(r) = open_at(from) {
+                    eprintln!("log: {}: {r}", from.join(FILE).display());
+                }
+                return Err(format!("{}: {e}", to.join(FILE).display()));
+            }
+            Ok(moved)
+        }
+        Err(why) => {
+            if let Err(e) = open_at(from) {
+                eprintln!("log: {}: {e}", from.join(FILE).display());
+            }
+            Err(why)
+        }
+    }
+}
+
+/// Put back the log files named `names` from `from` to `to` while the
+/// editor runs: write at `to` again, or at `from` if the files could not
+/// move back.
+pub fn move_back(from: &Path, to: &Path, names: &[std::ffi::OsString]) -> Result<(), String> {
+    close_open();
+    match greycard_folders::move_back(from, to, names) {
+        Ok(()) => {
+            open_at(to).map_err(|e| format!("{}: {e}", to.join(FILE).display()))?;
+            Ok(())
+        }
+        Err(why) => {
+            if let Err(e) = open_at(from) {
+                eprintln!("log: {}: {e}", from.join(FILE).display());
+            }
+            Err(why)
+        }
+    }
+}
+
+/// Use the log folder `to` from now on, leaving the old folder's log
+/// files where they are: the log is written in `to` from this line on.
+pub fn switch_to(to: &Path) -> std::io::Result<()> {
+    close_open();
+    open_at(to)
 }
 
 #[cfg(test)]

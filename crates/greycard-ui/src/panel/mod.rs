@@ -1,3 +1,4 @@
+pub(crate) mod about_folders;
 pub(crate) mod archive;
 pub(crate) mod assets;
 pub(crate) mod auto_light_all;

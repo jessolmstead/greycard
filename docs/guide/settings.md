@@ -532,6 +532,15 @@ Under **UPDATES** the version you are running, **Support greycard**,
 and the check for a newer one, then the folders greycard keeps its
 files in (see
 [Where greycard keeps its files](#where-greycard-keeps-its-files)).
+**Change...** beside a folder opens a folder chooser to pick another
+folder for it. After you pick one, greycard asks whether to move the
+old folder's files to the new folder now. **Move** moves them at once,
+and the running editor uses the new folder from then on. **Leave them**
+uses the new folder and leaves the old files where they are; for
+Settings, a copy of `settings.json` goes to the new folder so your
+preferences carry on. When a folder is not the one greycard uses by
+default, **Use default** beside it goes back to that folder and asks
+the same question.
 
 ### Updates
 
@@ -612,6 +621,20 @@ library takes a long time.
 On Linux, and on any system where they are set, the standard
 `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` and
 `XDG_STATE_HOME` variables move these folders.
+
+To move one of the four folders that Settings > About names (Settings,
+Library, Caches, or Log), click **Change...** beside it and pick the
+new folder. greycard then asks whether to move the old folder's files
+to the new folder now. **Move** moves them at once; the running editor
+closes what holds them open, moves them, and uses the new folder from
+then on. **Leave them** uses the new folder and leaves the old files
+where they are. **Use default**, shown when a folder is not the one
+greycard uses by default, goes back to that folder the same way.
+If an item of the same name is already in the new
+folder, nothing moves and the old folder stays. The choice is kept in
+`folders.json` in the default settings folder. Looks and profiles move
+with Settings on Windows and with Library elsewhere. The log folder
+moves as it is.
 
 `GREYCARD_MODELS_CPU=1` runs the learned models on the CPU alone,
 without the generative remove; the picture itself keeps the GPU. Set

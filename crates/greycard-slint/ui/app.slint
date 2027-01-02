@@ -59,6 +59,7 @@ import { RejectsSheet } from "panel/rejects-sheet.slint";
 import { DeleteSheet } from "panel/delete-sheet.slint";
 import { LookRemoveSheet } from "panel/look-remove-sheet.slint";
 import { MoveConfirmSheet } from "panel/move-confirm-sheet.slint";
+import { FolderMoveSheet } from "panel/folder-move-sheet.slint";
 import { LocalPreviewsSheet } from "panel/local-previews-sheet.slint";
 import { LookRenameSheet } from "panel/look-rename-sheet.slint";
 import { TimeShiftSheet } from "panel/time-shift-sheet.slint";
@@ -3442,6 +3443,14 @@ export component App inherits Window {
     in property <string> move-confirm-dest: "";
     in property <string> move-confirm-note: "";
     callback move-confirm-answered(bool);
+    /// The folder move question, after a folder is changed in Settings >
+    /// About: Move moves the old folder's files to the new folder now,
+    /// Leave them keeps them where they are.
+    in-out property <bool> folder-move-open: false;
+    in property <string> folder-move-title: "";
+    in property <string> folder-move-dest: "";
+    in property <string> folder-move-note: "";
+    callback folder-move-answered(bool);
     /// Make local previews... from a folder's menu in the tree, by its
     /// row, and the sheet it opens (`panel::local_previews`): the
     /// folder, the count as it comes, and the answer.
@@ -4213,9 +4222,24 @@ export component App inherits Window {
     in property <string> about-library-dir;
     in property <string> about-caches-dir;
     in property <string> about-log-dir;
+    /// The note under the About FOLDERS rows: what a change does, or
+    /// why one was not taken; empty for nothing.
+    in property <string> about-folders-note;
+    /// A folder's files are moving on their thread: its Change... waits.
+    in property <bool> about-folders-busy: false;
     /// A folder of the About rows clicked, by its row: 0 the
     /// settings', 1 the library's, 2 the caches', 3 the log's.
     callback about-dir-clicked(int);
+    /// A folder's Change... asked for, by its row.
+    callback about-dir-change-asked(int);
+    /// The About rows whose folder is apart from the default: Use
+    /// default is offered beside its Change...
+    in property <bool> about-settings-chosen: false;
+    in property <bool> about-library-chosen: false;
+    in property <bool> about-caches-chosen: false;
+    in property <bool> about-log-chosen: false;
+    /// A folder's Use default asked for, by its row.
+    callback about-dir-default-asked(int);
     /// A web page of the About rows asked for, by its address.
     callback about-link-clicked(string);
     // However the sheet is closed — Done, Escape, a click outside — a
@@ -4936,6 +4960,7 @@ export component App inherits Window {
     changed delete-open => { if (!root.delete-open && !root.sheet-open()) { keys.focus(); } }
     changed look-remove-open => { if (!root.look-remove-open && !root.sheet-open()) { keys.focus(); } }
     changed move-confirm-open => { if (!root.move-confirm-open && !root.sheet-open()) { keys.focus(); } }
+    changed folder-move-open => { if (!root.folder-move-open && !root.sheet-open()) { keys.focus(); } }
     changed local-previews-open => { if (!root.local-previews-open && !root.sheet-open()) { keys.focus(); } }
     changed look-rename-open => { if (!root.look-rename-open && !root.sheet-open()) { keys.focus(); } }
     changed time-shift-open => { if (!root.time-shift-open && !root.sheet-open()) { keys.focus(); } }
@@ -4966,7 +4991,7 @@ export component App inherits Window {
     // every sheet, and Tab goes into the ring from there.
     property <int> sheets-up: (root.export-open ? 1 : 0) + (root.fetch-open ? 1 : 0)
         + (root.preset-open ? 1 : 0) + (root.rejects-open ? 1 : 0) + (root.delete-open ? 1 : 0)
-        + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.local-previews-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
+        + (root.look-remove-open ? 1 : 0) + (root.move-confirm-open ? 1 : 0) + (root.folder-move-open ? 1 : 0) + (root.local-previews-open ? 1 : 0) + (root.look-rename-open ? 1 : 0)
         + (root.overwrite-open ? 1 : 0) + (root.archive-open ? 1 : 0)
         + (root.archive-rejects-open ? 1 : 0) + (root.time-shift-open ? 1 : 0)
         + (root.geotag-open ? 1 : 0)
@@ -6360,8 +6385,11 @@ export component App inherits Window {
             // what else it means; under a sheet, only that.
             if (chord == "Esc" && !root.sheet-open()) { root.wheel-hand = -1; }
             if (chord == "Esc" && root.keys-open) { root.keys-open = false; return EventResult.accept; }
-            // The settings sheet is declared last and so drawn over the
-            // rest: Escape closes it first.
+            // The folder move question is drawn over the settings sheet:
+            // Escape closes it before Settings.
+            if (chord == "Esc" && root.folder-move-open) { root.folder-move-answered(false); return EventResult.accept; }
+            // The settings sheet is drawn over the rest: Escape closes it
+            // before anything under it.
             if (chord == "Esc" && root.settings-open) { root.settings-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.export-open) { root.export-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.import-open) { root.import-open = false; return EventResult.accept; }
@@ -10766,7 +10794,15 @@ export component App inherits Window {
         library-dir: root.about-library-dir;
         caches-dir: root.about-caches-dir;
         log-dir: root.about-log-dir;
+        folders-note: root.about-folders-note;
+        folders-busy: root.about-folders-busy;
+        settings-folder-chosen: root.about-settings-chosen;
+        library-folder-chosen: root.about-library-chosen;
+        caches-folder-chosen: root.about-caches-chosen;
+        log-folder-chosen: root.about-log-chosen;
         dir-clicked(i) => { root.about-dir-clicked(i); }
+        dir-default-asked(i) => { root.about-dir-default-asked(i); }
+        dir-change-asked(i) => { root.about-dir-change-asked(i); }
         link-clicked(url) => { root.about-link-clicked(url); }
         sidecar-placement <=> root.sidecar-placement;
         xmp-sidecars <=> root.xmp-sidecars;
@@ -11129,6 +11165,18 @@ export component App inherits Window {
         delete => {
             if (!root.sheet-open()) { root.delete-asked("selection"); }
             if (!root.delete-open) { root.menu-done(); }
+        }
+    }
+
+    // The folder move question, over the settings sheet: declared after
+    // it so the question is drawn over Settings.
+    if root.folder-move-open: FolderMoveSheet {
+        sheet-title: root.folder-move-title;
+        sheet-dest: root.folder-move-dest;
+        sheet-note: root.folder-move-note;
+        answered(ok) => {
+            root.folder-move-answered(ok);
+            keys.focus();
         }
     }
 

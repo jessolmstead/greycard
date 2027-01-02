@@ -19,30 +19,31 @@ Start here, in this order:
 
 ## 1. The crates and the layer rule
 
-Twenty crates under `crates/`, and the fuzz targets in `fuzz/`.
+Twenty-one crates under `crates/`, and the fuzz targets in `fuzz/`.
 "Depends on" is the crate's normal dependencies among our own crates,
 as its `Cargo.toml` has them; test-only dependencies are left out.
 
 | Crate | Owns | Depends on |
 |---|---|---|
 | `greycard-core` | Decode (rawler behind `decode::Decoder`), every develop op's CPU reference, color, DCP profiles, the linear DNG writer, EXIF, registration and stacking, and the HDR merge | none |
-| `greycard-edit` | The edit schema in physical units, its sections, migrations, the sidecar and its history, versions, sync, and the `Loader` trait for profiles and looks | core |
-| `greycard-edit-io` | Other tools' files read into the edit (Lightroom, RawTherapee, XMP), preset import, the profile and look stores (`Stores`), and a frame's sidecar as an open reads it (`on_disk`) | core, edit |
-| `greycard-lens` | The lensfun database and Adobe's `.lcp` files, fetched and matched to a frame | core |
+| `greycard-folders` | Where greycard keeps its own files: the default and chosen folders of Settings, Library, Caches, and Log, and moving a folder's files (`folders.json`) | none |
+| `greycard-edit` | The edit schema in physical units, its sections, migrations, the sidecar and its history, versions, sync, and the `Loader` trait for profiles and looks | core, folders |
+| `greycard-edit-io` | Other tools' files read into the edit (Lightroom, RawTherapee, XMP), preset import, the profile and look stores (`Stores`), and a frame's sidecar as an open reads it (`on_disk`) | core, folders, edit |
+| `greycard-lens` | The lensfun database and Adobe's `.lcp` files, fetched and matched to a frame | core, folders |
 | `greycard-gpu` | The device versions of core's ops (CA, demosaic, denoise, lens, defringe, lens blur, local contrast, dehaze, effects, sharpen), each held to its reference, the film's whole print from its own baked tables, and the `Context` a device's owner lends the engine | core, film |
-| `greycard-ai` | ONNX Runtime, the model store and registry, the learned masks, the learned denoiser, and the fill | core |
+| `greycard-ai` | ONNX Runtime, the model store and registry, the learned masks, the learned denoiser, and the fill | core, folders |
 | `greycard-match` | The camera match's fit: the maker's look from the JPEG a raw carries | core |
-| `greycard-film` | The film simulation, a port of spektrafilm: its pack of film and paper profiles read and checked, the store entry that pins it, the spectra the model works in, and the per-pixel model with its baked tables; the engine develops with it as its last stage, and greycard-gpu holds its device twin | none |
+| `greycard-film` | The film simulation, a port of spektrafilm: its pack of film and paper profiles read and checked, the store entry that pins it, the spectra the model works in, and the per-pixel model with its baked tables; the engine develops with it as its last stage, and greycard-gpu holds its device twin | folders |
 | `greycard-tether` | A camera on a cable: PTP, its USB transport and the one through Windows' camera driver, and Canon's, Nikon's, Sony's, and Fujifilm's own operations. A prototype no other crate uses yet | none |
 | `greycard-render` | A developed frame made into a picture or a file: the CPU finish the shader is held to, AgX, the profile tone curve, the output sharpen, the masks' detail bands, geometry, the border, the watermark, and the export (JPEG, PNG, 16-bit TIFF, lossless WebP, and JPEG XL) | core, edit |
-| `greycard-library` | The SQLite index, the roots, the thumbnail cache, collections, stacks and their carried copies, the catalog import, and a sidecar held or noted from disk | core, edit, edit-io |
+| `greycard-library` | The SQLite index, the roots, the thumbnail cache, collections, stacks and their carried copies, the catalog import, and a sidecar held or noted from disk | core, folders, edit, edit-io |
 | `greycard-viewport` | The viewport's shader and its renderer, the scopes' binning, the monitor's display table, and the device's loss flag; no Slint type | core, edit, gpu, render |
-| `greycard-engine` | The stage list and the walk, the worker and its jobs, the reduced develop, the thumbnail pool, the previews, the edit's pictures, the models' side, the export queue, sheet, and headless run, the settings subset, and the camera match's runner and the measurement runners over the export's develop | core, edit, edit-io, lens, gpu, render, ai, match, library, film |
+| `greycard-engine` | The stage list and the walk, the worker and its jobs, the reduced develop, the thumbnail pool, the previews, the edit's pictures, the models' side, the export queue, sheet, and headless run, the settings subset, and the camera match's runner and the measurement runners over the export's develop | core, folders, edit, edit-io, lens, gpu, render, ai, match, library, film |
 | `greycard-slint` | The `.slint` files compiled to Rust, a crate of its own so a change to the editor's code does not recompile them | none |
 | `greycard-version` | The build's version and its label, the commit stamped by the build script, a crate of its own so a new commit recompiles only the two binaries' crates | none |
 | `greycard-i18n-probe` | A test of the window's translation mechanism on a catalog of its own: one `.slint` component, one French `.po`, select and read; never shipped (`publish = false`) | none |
-| `greycard-ui` | The editor: the window, its `State`, the panels and sheets; a library target of its windowless modules beside the `greycard-ui` binary | core, edit, edit-io, lens, gpu, render, ai, library, match, engine, viewport, slint, version |
-| `greycard-cli` | The `greycard` binary: `develop`, `export`, `merge`, `library`, `models`, `lenses`, and the rest | core, edit, edit-io, lens, gpu, ai, library, engine, version |
+| `greycard-ui` | The editor: the window, its `State`, the panels and sheets; a library target of its windowless modules beside the `greycard-ui` binary | core, folders, edit, edit-io, lens, gpu, render, ai, library, match, engine, viewport, slint, version |
+| `greycard-cli` | The `greycard` binary: `develop`, `export`, `merge`, `library`, `models`, `lenses`, and the rest | core, folders, edit, edit-io, lens, gpu, ai, library, engine, version |
 | `greycard-bench` | The demosaic benchmark and the denoiser's training data | core, ai |
 | `ort-dylib` | A build tool: makes the ONNX Runtime shared library `scripts/ort-dylib.sh` installs | none |
 | `greycard-fuzz` | The fuzz targets over every reader of outside text, a workspace of its own (`fuzz/`) | core, edit, edit-io, library |
@@ -56,7 +57,7 @@ The layers, each crate naming only crates on rows below its own:
 2   greycard-render     greycard-edit-io
 1   greycard-edit   greycard-gpu   greycard-ai   greycard-lens   greycard-match
 0   greycard-core   (rawler, rawcolor)        greycard-slint (Slint)   greycard-version
-    greycard-film     greycard-tether (nusb)
+    greycard-film     greycard-tether (nusb)     greycard-folders
 
     tools: greycard-bench (core, ai), ort-dylib, greycard-i18n-probe,
            fuzz/ (core, edit, edit-io, library)
@@ -387,6 +388,8 @@ first). One file, two readers that agree by construction:
 needs (the export sheet and presets, sidecar switches, the last file),
 and the window's `Settings` flattens `Shared` into itself, so every
 name is defined once (§514).
+
+**The folders.** `folders.json`, in the default settings folder, holds the folder chosen for Settings, Library, Caches, and Log (`crates/greycard-folders`). Settings > About asks whether to move the old folder's files there now, then writes the choice there; the running editor closes what holds them open, moves them, and uses the new folder from then on. Leave them writes the choice and leaves the old files where they are. Use default, shown beside Change... for a folder apart from the default, picks the default folder and asks the same question; picking the default is kept as no choice.
 
 **The export record.** An export is noted in the frame's sidecar
 (`Sidecar::record_export`); for a frame no window holds, the library's

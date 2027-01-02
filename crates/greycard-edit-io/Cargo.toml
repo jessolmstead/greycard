@@ -14,11 +14,10 @@ workspace = true
 [dependencies]
 log.workspace = true
 greycard-core = { path = "../greycard-core" }
+greycard-folders = { path = "../greycard-folders" }
 greycard-edit = { path = "../greycard-edit" }
 thiserror.workspace = true
 roxmltree.workspace = true
-# Where the profile and look directories are on each platform.
-dirs.workspace = true
 # The develop key's hash of the files an edit names.
 blake3.workspace = true
 # The kelvin and Duv of a chromaticity, for a RawTherapee profile's

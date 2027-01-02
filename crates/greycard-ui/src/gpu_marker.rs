@@ -454,9 +454,9 @@ fn by_hand_in(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<String
         .then(|| value.to_string_lossy().into_owned())
 }
 
-/// The marker's place under a cache root.
+/// The marker's place in a caches folder.
 fn path_under(cache: &Path) -> PathBuf {
-    cache.join("greycard").join("gpu-setup")
+    cache.join("gpu-setup")
 }
 
 /// The lock beside the marker, held by a start through its setup: the
@@ -499,14 +499,11 @@ fn take_lock(marker: &Path) -> Option<Option<std::fs::File>> {
     }
 }
 
-/// The marker's place: beside the thumbnail cache, under
+/// The marker's place: in the folder chosen for Caches when one is
+/// (Settings > About), else beside the thumbnail cache, under
 /// `$XDG_CACHE_HOME` when that is set, else the platform's cache.
 fn path() -> Option<PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::cache_dir)
-        .map(|c| path_under(&c))
+    greycard_folders::dir(greycard_folders::Kind::Caches).map(|c| path_under(&c))
 }
 
 /// The marker's text written to `path` whole

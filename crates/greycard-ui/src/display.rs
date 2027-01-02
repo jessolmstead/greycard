@@ -814,15 +814,10 @@ struct Display {
 }
 
 /// Where the displays' profiles are written: beside the thumbnail
-/// cache, under `$XDG_CACHE_HOME` when that is set, else the
-/// platform's cache.
+/// cache, in the folder Caches is kept in (Settings > About).
 #[cfg(target_os = "macos")]
 fn profile_cache() -> Option<std::path::PathBuf> {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(std::path::PathBuf::from)
-        .filter(|p| p.is_absolute())
-        .or_else(dirs::cache_dir)
-        .map(|c| c.join("greycard").join("monitors"))
+    greycard_folders::dir(greycard_folders::Kind::Caches).map(|c| c.join("monitors"))
 }
 
 /// The displays as monitors, primary first, each display's ICC data

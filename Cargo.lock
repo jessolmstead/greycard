@@ -1995,9 +1995,9 @@ name = "greycard-ai"
 version = "0.15.0"
 dependencies = [
  "ash",
- "dirs 7.0.0",
  "flate2",
  "greycard-core",
+ "greycard-folders",
  "half",
  "image",
  "libc",
@@ -2043,6 +2043,7 @@ dependencies = [
  "greycard-edit",
  "greycard-edit-io",
  "greycard-engine",
+ "greycard-folders",
  "greycard-gpu",
  "greycard-lens",
  "greycard-library",
@@ -2090,9 +2091,9 @@ name = "greycard-edit"
 version = "0.15.0"
 dependencies = [
  "blake3",
- "dirs 7.0.0",
  "gethostname",
  "greycard-core",
+ "greycard-folders",
  "log",
  "rawcolor",
  "serde",
@@ -2106,9 +2107,9 @@ name = "greycard-edit-io"
 version = "0.15.0"
 dependencies = [
  "blake3",
- "dirs 7.0.0",
  "greycard-core",
  "greycard-edit",
+ "greycard-folders",
  "log",
  "rawcolor",
  "roxmltree",
@@ -2123,13 +2124,13 @@ dependencies = [
  "blake3",
  "bytemuck",
  "chrono",
- "dirs 7.0.0",
  "dunce",
  "greycard-ai",
  "greycard-core",
  "greycard-edit",
  "greycard-edit-io",
  "greycard-film",
+ "greycard-folders",
  "greycard-gpu",
  "greycard-lens",
  "greycard-library",
@@ -2149,8 +2150,8 @@ dependencies = [
 name = "greycard-film"
 version = "0.15.0"
 dependencies = [
- "dirs 7.0.0",
  "greycard-core",
+ "greycard-folders",
  "half",
  "image",
  "libm",
@@ -2162,6 +2163,17 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "greycard-folders"
+version = "0.15.0"
+dependencies = [
+ "dirs 7.0.0",
+ "dunce",
+ "greycard-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2196,8 +2208,8 @@ name = "greycard-lens"
 version = "0.15.0"
 dependencies = [
  "bzip2",
- "dirs 7.0.0",
  "greycard-core",
+ "greycard-folders",
  "log",
  "roxmltree",
  "tar",
@@ -2217,6 +2229,7 @@ dependencies = [
  "greycard-core",
  "greycard-edit",
  "greycard-edit-io",
+ "greycard-folders",
  "image",
  "log",
  "notify",
@@ -2294,6 +2307,7 @@ dependencies = [
  "greycard-edit",
  "greycard-edit-io",
  "greycard-engine",
+ "greycard-folders",
  "greycard-gpu",
  "greycard-lens",
  "greycard-library",

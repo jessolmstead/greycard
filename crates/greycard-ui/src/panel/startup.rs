@@ -57,6 +57,10 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         "after a lost device"
     };
     let cli = Cli::parse();
+    // The folders chosen in Settings > About, read before anything
+    // looks at a folder. A file that will not read is said in the log
+    // once it starts.
+    let folders_warning = greycard_folders::load();
     // A launch with a path alone, or with nothing, hands it to the
     // editor this user has running, and ends. Before the log starts,
     // which would move the running editor's file up a place.
@@ -91,6 +95,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // terminal, not the log, which knows where it is.
     if let Some(log) = log::start(cli.verbose, greycard_version::LABEL) {
         eprintln!("log: {}", log.display());
+    }
+    if let Some(warning) = folders_warning {
+        tracing::warn!("{warning}");
     }
     // As soon as the log is there, ahead of the window's `adapter:`
     // line: the runs with no window make instances of their own too.
@@ -2215,7 +2222,7 @@ fn ends_at_once(worker_finished: bool, model_loaded: bool, windows: bool) -> boo
 /// The index's two connections closed, the indexer's pass stopping at its
 /// next batch, so the write-ahead log and its index are folded in and
 /// removed rather than left beside the library.
-fn close_index(st: &mut State) {
+pub(crate) fn close_index(st: &mut State) {
     st.views.index_reader = None;
     // The watcher first, which holds a way to the indexer's thread.
     st.views.library.watcher = None;
