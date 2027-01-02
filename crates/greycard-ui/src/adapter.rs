@@ -6,10 +6,19 @@
 //! adapter". It draws through Vulkan (Metal on a Mac, DX12 or Vulkan on
 //! Windows) and never GL, so a GPU only GL can drive counts as none:
 //! an Ivy Bridge, whose Mesa Vulkan driver wgpu will not take, is one.
-//! Such a machine has a software adapter all the same, Mesa's lavapipe
-//! or WARP on Windows. When Slint's select fails we look for one, and
-//! where it is all there is, let Slint take it and select again. The
-//! window draws there, and the engine's ops run on their CPU paths as
+//! A Vulkan driver that reports conformance 0.0.0.0 (Mesa's Asahi
+//! drivers on Apple Silicon, Borealis on an M4 among them) is hidden by
+//! wgpu too, unless `ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` is set. When
+//! Slint's select fails we look for compliant adapters first; where none
+//! is a hardware GPU, and `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`
+//! is not set by hand, we look again for a GPU on greycard's list of
+//! non-compliant ones that have been tested
+//! (`greycard_gpu::on_noncompliant_list`), and select again on it. One
+//! a start died on is skipped (`gpu_marker`), and one whose device or
+//! surface is then refused goes to software by `software_start`. Where
+//! only a software adapter (Mesa's lavapipe or WARP on Windows) is
+//! left, we let Slint take it and select again. The window
+//! draws there, and the engine's ops run on their CPU paths as
 //! `--cpu-ops` puts them: the same ops as shaders on a software adapter
 //! took minutes a frame where the CPU paths take seconds. A machine
 //! Slint selects on at the first try pays nothing for any of this.
@@ -170,6 +179,65 @@ pub(crate) fn decide(found: &[wgpu::DeviceType], asked: bool) -> Drawing {
     }
 }
 
+/// What [`probe`] tells the start to do after Slint's first select
+/// failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Probe {
+    /// Either the adapter was asked for by hand, or a compliant hardware
+    /// GPU was already present so Slint failed for another reason: keep
+    /// Slint's error.
+    KeepError,
+    /// No compliant hardware GPU was found, but a GPU on greycard's
+    /// list of non-compliant ones (a Vulkan driver reporting conformance
+    /// 0.0.0.0, tested) was: retry Slint's select with
+    /// `ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER`, falling back to software
+    /// if that fails and `has_software` is true.
+    NonCompliantGpu { has_software: bool },
+    /// Only software adapters exist: let Slint take one and run the
+    /// engine's ops on the CPU.
+    Software,
+    /// No adapter at all, not even a software one.
+    Nothing,
+}
+
+/// The probe's choice from the compliant adapters `compliant`, the
+/// listed non-compliant GPUs found with
+/// `ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` (`noncompliant`, empty when
+/// not looked for), and whether the adapter was asked for by hand.
+pub(crate) fn decide_probe(
+    compliant: &[wgpu::DeviceType],
+    noncompliant: &[wgpu::DeviceType],
+    asked: bool,
+) -> Probe {
+    match decide(compliant, asked) {
+        Drawing::AsAsked | Drawing::Gpu => Probe::KeepError,
+        Drawing::Software => {
+            if noncompliant.iter().any(|t| *t != wgpu::DeviceType::Cpu) {
+                Probe::NonCompliantGpu { has_software: true }
+            } else {
+                Probe::Software
+            }
+        }
+        Drawing::Nothing => {
+            if noncompliant.iter().any(|t| *t != wgpu::DeviceType::Cpu) {
+                Probe::NonCompliantGpu {
+                    has_software: false,
+                }
+            } else {
+                Probe::Nothing
+            }
+        }
+    }
+}
+
+fn format_adapters<'a>(adapters: impl IntoIterator<Item = &'a wgpu::AdapterInfo>) -> String {
+    adapters
+        .into_iter()
+        .map(|i| format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// The backends Slint's check looks on, given those asked for (what
 /// `WGPU_BACKEND` names, or the default): those less the ones Slint
 /// does not draw with here (GL everywhere, Metal off Apple, DX12 off
@@ -189,25 +257,42 @@ fn backends(requested: wgpu::Backends) -> wgpu::Backends {
 }
 
 /// After Slint's select failed with no adapter asked for by hand: what
-/// is there, said in the log, and where only a software adapter is,
-/// the variable Slint's check reads set, for a second select. Called
-/// on the window's thread, once.
-pub(crate) fn probe() -> Drawing {
+/// is there, said in the log; if no compliant hardware GPU is present
+/// and `WGPU_ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER` is unset, looks
+/// for a listed non-compliant GPU no start died on; and where only a software
+/// adapter is left, sets the variable Slint's check reads for a second
+/// select. Called on the window's thread, once.
+pub(crate) fn probe() -> Probe {
     let started = std::time::Instant::now();
-    let found = greycard_gpu::adapters(backends(wgpu::Backends::from_env().unwrap_or_default()));
+    let target = backends(wgpu::Backends::from_env().unwrap_or_default());
+    let found = greycard_gpu::adapters(target);
     let types: Vec<_> = found.iter().map(|i| i.device_type).collect();
-    let drawing = decide(&types, false);
-    let names = found
-        .iter()
-        .map(|i| format!("{} ({:?}, {:?})", i.name, i.backend, i.device_type))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let names = format_adapters(&found);
     tracing::info!(
         "Slint's select failed; on {API}: {} in {:.0} ms",
         if names.is_empty() { "none" } else { &names },
         started.elapsed().as_secs_f64() * 1000.0
     );
-    if drawing == Drawing::Software {
+    let no_compliant_gpu = matches!(decide(&types, false), Drawing::Software | Drawing::Nothing);
+    let noncompliant_types: Vec<_> = if no_compliant_gpu
+        && greycard_gpu::may_try_noncompliant(|name| std::env::var_os(name))
+        && !crate::gpu_marker::noncompliant_skipped()
+    {
+        let nc_started = std::time::Instant::now();
+        let listed = greycard_gpu::adapters_noncompliant(target);
+        if !listed.is_empty() {
+            tracing::info!(
+                "non-compliant GPU on greycard's list on {API}: {} in {:.0} ms; selecting on it",
+                format_adapters(&listed),
+                nc_started.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+        listed.iter().map(|i| i.device_type).collect()
+    } else {
+        Vec::new()
+    };
+    let result = decide_probe(&types, &noncompliant_types, false);
+    if result == Probe::Software {
         // The warning comes once the window's device is made, with the
         // adapter Slint took.
         tracing::info!(
@@ -220,7 +305,7 @@ pub(crate) fn probe() -> Drawing {
         // all loaded.
         allow_cpu();
     }
-    drawing
+    result
 }
 
 /// The variable Slint's check reads to take a CPU adapter set, with
@@ -330,6 +415,38 @@ mod tests {
         let said = nothing_error();
         assert!(said.contains("not even a software one"), "{said}");
         assert!(!said.contains("SLINT_WGPU_CPU"), "{said}");
+    }
+
+    /// When no compliant hardware GPU is found, a listed non-compliant
+    /// GPU (an Apple GPU under Mesa on Linux, reporting conformance
+    /// 0.0.0.0) is preferred over falling back to software,
+    /// while remembering whether a compliant software adapter is beside
+    /// it. A compliant GPU or an adapter asked for by hand keeps Slint's
+    /// error.
+    #[test]
+    fn a_noncompliant_gpu_is_tried_before_software() {
+        assert_eq!(
+            decide_probe(&[Cpu], &[IntegratedGpu, Cpu], false),
+            Probe::NonCompliantGpu { has_software: true }
+        );
+        assert_eq!(
+            decide_probe(&[], &[IntegratedGpu], false),
+            Probe::NonCompliantGpu {
+                has_software: false
+            }
+        );
+        assert_eq!(decide_probe(&[Cpu], &[Cpu], false), Probe::Software);
+        assert_eq!(decide_probe(&[Cpu], &[], false), Probe::Software);
+        assert_eq!(decide_probe(&[], &[], false), Probe::Nothing);
+        assert_eq!(decide_probe(&[], &[Cpu], false), Probe::Nothing);
+        assert_eq!(
+            decide_probe(&[DiscreteGpu], &[DiscreteGpu, IntegratedGpu], false),
+            Probe::KeepError
+        );
+        assert_eq!(
+            decide_probe(&[Cpu], &[IntegratedGpu, Cpu], true),
+            Probe::KeepError
+        );
     }
 
     /// An adapter asked for by hand keeps Slint's and wgpu's meaning,
