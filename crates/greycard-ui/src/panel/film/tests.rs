@@ -590,6 +590,30 @@ fn the_film_section_shows_only_with_the_film_data_and_a_raw() {
     assert!(app.get_right_hidden());
 }
 
+/// On a JPEG, Shift+F opens Film with just Negative, even with the film
+/// data installed. Pressing it again hides the panel.
+#[test]
+fn shift_f_opens_film_on_a_jpeg() {
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, vec!["/nowhere/scan.jpg".into()]);
+    app.invoke_select(0);
+    app.set_raw_input(false);
+    app.set_film_available(true);
+    app.set_panel_tab("Develop".into());
+    crate::testing::settle(&app);
+    assert!(!app.get_right_hidden());
+
+    crate::testing::press_shift(&app, "F");
+    crate::testing::settle(&app);
+    assert_eq!(app.get_panel_tab(), "Film");
+    assert!(!app.get_right_hidden());
+    assert_eq!(crate::testing::count_id(&app, "NegativeSection::root"), 1);
+    assert_eq!(crate::testing::count_id(&app, "FilmSection::root"), 0);
+
+    crate::testing::press_shift(&app, "F");
+    assert!(app.get_right_hidden());
+}
+
 /// NEGATIVE is the Film tab's, above FILM, and the Develop tab's no
 /// longer: its header and its dropper's button on Film, under the
 /// film data's offer or its controls alike, and none of it on Develop.
