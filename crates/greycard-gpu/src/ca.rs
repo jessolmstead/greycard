@@ -1007,27 +1007,11 @@ mod tests {
     #[test]
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::{Params, TileResample};
+        use crate::wgsl_layout::assert_laid_out;
         use std::mem::{offset_of, size_of};
-        let module = naga::front::wgsl::parse_str(&super::source()).unwrap();
-        let laid_out = |name: &str, size: usize, fields: &[(&str, usize)]| {
-            let (_, ty) = module
-                .types
-                .iter()
-                .find(|(_, t)| t.name.as_deref() == Some(name))
-                .unwrap_or_else(|| panic!("ca.wgsl has no {name}"));
-            let naga::TypeInner::Struct { members, span } = &ty.inner else {
-                panic!("{name} is not a struct");
-            };
-            assert_eq!(*span as usize, size, "{name}");
-            for &(field, offset) in fields {
-                let member = members
-                    .iter()
-                    .find(|m| m.name.as_deref() == Some(field))
-                    .unwrap_or_else(|| panic!("{name}.{field}"));
-                assert_eq!(member.offset as usize, offset, "{name}.{field}");
-            }
-        };
-        laid_out(
+        let source = super::source();
+        assert_laid_out(
+            &source,
             "Params",
             size_of::<Params>(),
             &[
@@ -1040,7 +1024,8 @@ mod tests {
                 ("axis", offset_of!(Params, axis)),
             ],
         );
-        laid_out(
+        assert_laid_out(
+            &source,
             "TileResample",
             size_of::<TileResample>(),
             &[
