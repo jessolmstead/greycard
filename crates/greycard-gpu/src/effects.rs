@@ -508,40 +508,29 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        let module = naga::front::wgsl::parse_str(with_halves!("effects.wgsl")).unwrap();
-        let (_, ty) = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Params"))
-            .expect("effects.wgsl has Params");
-        let naga::TypeInner::Struct { members, span } = &ty.inner else {
-            panic!("Params is not a struct");
-        };
-        assert_eq!(*span as usize, std::mem::size_of::<Params>());
-        for (field, offset) in [
-            ("size", offset_of!(Params, size)),
-            ("grid", offset_of!(Params, grid)),
-            ("factor", offset_of!(Params, factor)),
-            ("kind", offset_of!(Params, kind)),
-            ("count", offset_of!(Params, count)),
-            ("gain", offset_of!(Params, gain)),
-            ("threshold", offset_of!(Params, threshold)),
-            ("shoulder", offset_of!(Params, shoulder)),
-            ("diffusion", offset_of!(Params, diffusion)),
-            ("halation", offset_of!(Params, halation)),
-            ("luma", offset_of!(Params, luma)),
-            ("weights", offset_of!(Params, weights)),
-            ("glow", offset_of!(Params, glow)),
-            ("base", offset_of!(Params, base)),
-            ("parts", offset_of!(Params, parts)),
-            ("offsets", offset_of!(Params, offsets)),
-            ("band", offset_of!(Params, band)),
-        ] {
-            let member = members
-                .iter()
-                .find(|m| m.name.as_deref() == Some(field))
-                .unwrap_or_else(|| panic!("Params.{field}"));
-            assert_eq!(member.offset as usize, offset, "Params.{field}");
-        }
+        crate::wgsl_layout::assert_laid_out(
+            with_halves!("effects.wgsl"),
+            "Params",
+            std::mem::size_of::<Params>(),
+            &[
+                ("size", offset_of!(Params, size)),
+                ("grid", offset_of!(Params, grid)),
+                ("factor", offset_of!(Params, factor)),
+                ("kind", offset_of!(Params, kind)),
+                ("count", offset_of!(Params, count)),
+                ("gain", offset_of!(Params, gain)),
+                ("threshold", offset_of!(Params, threshold)),
+                ("shoulder", offset_of!(Params, shoulder)),
+                ("diffusion", offset_of!(Params, diffusion)),
+                ("halation", offset_of!(Params, halation)),
+                ("luma", offset_of!(Params, luma)),
+                ("weights", offset_of!(Params, weights)),
+                ("glow", offset_of!(Params, glow)),
+                ("base", offset_of!(Params, base)),
+                ("parts", offset_of!(Params, parts)),
+                ("offsets", offset_of!(Params, offsets)),
+                ("band", offset_of!(Params, band)),
+            ],
+        );
     }
 }

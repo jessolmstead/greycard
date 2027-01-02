@@ -1712,40 +1712,29 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        let module = naga::front::wgsl::parse_str(with_halves!("lens_blur.wgsl")).unwrap();
-        let (_, ty) = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Params"))
-            .expect("lens_blur.wgsl has Params");
-        let naga::TypeInner::Struct { members, span } = &ty.inner else {
-            panic!("Params is not a struct");
-        };
-        assert_eq!(*span as usize, std::mem::size_of::<Params>());
-        for (field, offset) in [
-            ("frame", offset_of!(Params, frame)),
-            ("plane", offset_of!(Params, plane)),
-            ("other", offset_of!(Params, other)),
-            ("origin", offset_of!(Params, origin)),
-            ("ints", offset_of!(Params, ints)),
-            ("ints2", offset_of!(Params, ints2)),
-            ("ints3", offset_of!(Params, ints3)),
-            ("focus", offset_of!(Params, focus)),
-            ("blur", offset_of!(Params, blur)),
-            ("est", offset_of!(Params, est)),
-            ("up", offset_of!(Params, up)),
-            ("luma", offset_of!(Params, luma)),
-            ("consts", offset_of!(Params, consts)),
-            ("bins", offset_of!(Params, bins)),
-            ("grid", offset_of!(Params, grid)),
-            ("band", offset_of!(Params, band)),
-        ] {
-            let member = members
-                .iter()
-                .find(|m| m.name.as_deref() == Some(field))
-                .unwrap_or_else(|| panic!("Params.{field}"));
-            assert_eq!(member.offset as usize, offset, "Params.{field}");
-        }
+        crate::wgsl_layout::assert_laid_out(
+            with_halves!("lens_blur.wgsl"),
+            "Params",
+            std::mem::size_of::<Params>(),
+            &[
+                ("frame", offset_of!(Params, frame)),
+                ("plane", offset_of!(Params, plane)),
+                ("other", offset_of!(Params, other)),
+                ("origin", offset_of!(Params, origin)),
+                ("ints", offset_of!(Params, ints)),
+                ("ints2", offset_of!(Params, ints2)),
+                ("ints3", offset_of!(Params, ints3)),
+                ("focus", offset_of!(Params, focus)),
+                ("blur", offset_of!(Params, blur)),
+                ("est", offset_of!(Params, est)),
+                ("up", offset_of!(Params, up)),
+                ("luma", offset_of!(Params, luma)),
+                ("consts", offset_of!(Params, consts)),
+                ("bins", offset_of!(Params, bins)),
+                ("grid", offset_of!(Params, grid)),
+                ("band", offset_of!(Params, band)),
+            ],
+        );
     }
 
     /// Every kernel the table names is one the shader has, at the

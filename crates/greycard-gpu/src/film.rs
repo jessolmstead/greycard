@@ -518,38 +518,27 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        let module = naga::front::wgsl::parse_str(include_str!("film.wgsl")).unwrap();
-        let (_, ty) = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Params"))
-            .expect("film.wgsl has Params");
-        let naga::TypeInner::Struct { members, span } = &ty.inner else {
-            panic!("Params is not a struct");
-        };
-        assert_eq!(*span as usize, std::mem::size_of::<Params>());
-        for (field, offset) in [
-            ("shape", offset_of!(Params, shape)),
-            ("input", offset_of!(Params, input)),
-            ("coupler", offset_of!(Params, coupler)),
-            ("dmax", offset_of!(Params, dmax)),
-            ("langmuir_k", offset_of!(Params, langmuir_k)),
-            ("langmuir_ref", offset_of!(Params, langmuir_ref)),
-            ("logs", offset_of!(Params, logs)),
-            ("enl_min", offset_of!(Params, enl_min)),
-            ("enl_scale", offset_of!(Params, enl_scale)),
-            ("scan_min", offset_of!(Params, scan_min)),
-            ("scan_scale", offset_of!(Params, scan_scale)),
-            ("curve_at", offset_of!(Params, curve_at)),
-            ("curve_len", offset_of!(Params, curve_len)),
-            ("band", offset_of!(Params, band)),
-        ] {
-            let member = members
-                .iter()
-                .find(|m| m.name.as_deref() == Some(field))
-                .unwrap_or_else(|| panic!("Params.{field}"));
-            assert_eq!(member.offset as usize, offset, "Params.{field}");
-        }
+        crate::wgsl_layout::assert_laid_out(
+            include_str!("film.wgsl"),
+            "Params",
+            std::mem::size_of::<Params>(),
+            &[
+                ("shape", offset_of!(Params, shape)),
+                ("input", offset_of!(Params, input)),
+                ("coupler", offset_of!(Params, coupler)),
+                ("dmax", offset_of!(Params, dmax)),
+                ("langmuir_k", offset_of!(Params, langmuir_k)),
+                ("langmuir_ref", offset_of!(Params, langmuir_ref)),
+                ("logs", offset_of!(Params, logs)),
+                ("enl_min", offset_of!(Params, enl_min)),
+                ("enl_scale", offset_of!(Params, enl_scale)),
+                ("scan_min", offset_of!(Params, scan_min)),
+                ("scan_scale", offset_of!(Params, scan_scale)),
+                ("curve_at", offset_of!(Params, curve_at)),
+                ("curve_len", offset_of!(Params, curve_len)),
+                ("band", offset_of!(Params, band)),
+            ],
+        );
     }
 
     /// CPU vs GPU parity with `presets/couplers.toml` and Langmuir DIR
