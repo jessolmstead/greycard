@@ -13,7 +13,14 @@ fn defect_map_is_checked_by_both_commands() {
     let valid = r#"{"model":"Test Cam","body_serial":"001","raw_width":128,"raw_height":96,"pixels":[[8,9]]}"#;
     for command in ["develop", "export"] {
         let mut run = Command::new(env!("CARGO_BIN_EXE_greycard"));
-        run.arg(command).arg("--defect-map").arg(&map).arg(&raw);
+        run.arg(command)
+            .arg("--defect-map")
+            .arg(&map)
+            .arg(&raw)
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_DATA_HOME", dir.join("data"))
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env("XDG_STATE_HOME", dir.join("state"));
         let output = if command == "develop" {
             run.args(["--no-hot-pixels", "--dng"]);
             dir.join("result.dng")
