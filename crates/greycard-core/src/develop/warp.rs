@@ -1,10 +1,14 @@
-//! A DNG's rectilinear warps on the demosaiced picture: `OpcodeList3`'s
-//! `WarpRectilinear` and `WarpRectilinear2`, a lens's distortion and,
-//! with a set of coefficients a plane, its lateral chromatic aberration.
+//! A DNG's `OpcodeList3` corrections on the demosaiced picture, run in
+//! file order: `GainMap` and `FixVignetteRadial` for lens shading, and
+//! `WarpRectilinear` / `WarpRectilinear2` for distortion and (with a
+//! set of coefficients per plane) lateral chromatic aberration.
 //!
-//! Each output pixel is mapped to where the picture as taken has it and
-//! read there, bilinear between the four samples around it. The mapping
-//! is the specification's `WarpRectilinear` formula, read as: pixels at
+//! `FixVignetteRadial` scales each pixel by its radial polynomial in
+//! the same active-area coordinates, normalized to the farthest corner
+//! and capped at each channel's clip like `GainMap`. For warps, each
+//! output pixel is mapped to where the picture as taken has it and read
+//! there, bilinear between the four samples around it. The mapping is
+//! the specification's `WarpRectilinear` formula, read as: pixels at
 //! their whole coordinates in the image the list runs on (the active
 //! area), the center at its relative position over that image's bounds,
 //! the radius relative to the farthest corner and held at 1, the read
@@ -823,7 +827,7 @@ mod tests {
         // Overflowing f64 polynomial stays continuous (saturates to limit / 0)
         // and a non-finite center is a no-op.
         let huge_pos = VignetteRadial {
-            k: [1e308, 1e308, 0.0, 0.0, 0.0],
+            k: [1.7e308, 1.7e308, 0.0, 0.0, 0.0],
             center_x: 0.5,
             center_y: 0.5,
         };
@@ -831,7 +835,7 @@ mod tests {
         apply_vignette_radial_rgb(&mut sat, w, area, 1, [2.0; 3], &huge_pos);
         assert_eq!(sat[0], 2.0);
         let huge_neg = VignetteRadial {
-            k: [-1e308, -1e308, 0.0, 0.0, 0.0],
+            k: [-1.7e308, -1.7e308, 0.0, 0.0, 0.0],
             center_x: 0.5,
             center_y: 0.5,
         };

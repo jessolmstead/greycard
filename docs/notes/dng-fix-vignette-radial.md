@@ -51,3 +51,14 @@ stops too dark.
   `apply_post_ops` at `bin = 1` and `bin = 2`.
 - `DNG_DECODE` stays at `dng-decode-4` and `PROCESS` at `18` (both
   unreleased, following the `dng-decode-3` convention).
+
+## Limits
+
+These match the existing limits for `GainMap`:
+
+- Lifted highlights are held at the per-channel clip rather than raised
+  above it.
+- A lens picked by hand in the Lens section still applies its own
+  vignetting on top of the file's `FixVignetteRadial`.
+- Merging an HDR, building a focus stack, or exporting a `--dng` file
+  does not record that the correction is already baked in.
