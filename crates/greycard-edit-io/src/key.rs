@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use greycard_edit::camera::ProfileChoice;
 use greycard_edit::key::{
-    ASPECT_FRAME, CROP_DECIDED, DEPTH_VERSION, DEVELOP_RECIPE, FILM, HIGHLIGHT_FILL,
+    ASPECT_FRAME, CROP_DECIDED, DEPTH_VERSION, DEVELOP_RECIPE, FILM, FILM_LIGHT, HIGHLIGHT_FILL,
     HOT_PIXELS_AGGRESSIVE, LANDSCAPE_PIPELINE, LENS_BLUR, LINEAR_RAMP, LOOK_READ, MIDTONES_SHAPE,
     NEGATIVE_CONVERT, NEGATIVE_MEASURE, NEGATIVE_RANGE, OUTPUT_SHARPEN, PART_PIPELINE, PERSON_EDGE,
     Read, SHARPEN_GUIDE, SKY_PIPELINE, WHITES_SHAPE,
@@ -211,6 +211,7 @@ fn contents(path: &Path) -> Option<[u8; 32]> {
 /// ([`HOT_PIXELS_AGGRESSIVE`]), how a look table is read
 /// ([`LOOK_READ`]), the lens blur's op ([`LENS_BLUR`]) and the depth map
 /// it reads ([`DEPTH_VERSION`]), the film's model and pack ([`FILM`]),
+/// the film light's version ([`FILM_LIGHT`]),
 /// how the Negative section measures its points
 /// ([`NEGATIVE_MEASURE`]) and converts ([`NEGATIVE_CONVERT`]), and where
 /// its tone range is read ([`NEGATIVE_RANGE`]), the saturation table's version
@@ -295,7 +296,7 @@ pub fn keys_made_under_in(
          {PERSON_EDGE}; {SHARPEN_GUIDE}; {MIDTONES_SHAPE}; {WHITES_SHAPE}; {LINEAR_RAMP}; \
          {ASPECT_FRAME}; {CROP_DECIDED}; {OUTPUT_SHARPEN}; {HIGHLIGHT_FILL}; \
          {HOT_PIXELS_AGGRESSIVE}; {LOOK_READ}; {LENS_BLUR}; {DEPTH_VERSION}; {FILM}; \
-         {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {NEGATIVE_RANGE}; {}; {}; {}; {}; \
+         {FILM_LIGHT}; {NEGATIVE_MEASURE}; {NEGATIVE_CONVERT}; {NEGATIVE_RANGE}; {}; {}; {}; {}; \
          lenses {lenses:?}; files {}",
         greycard_core::decode::HEADROOM,
         greycard_core::decode::DNG_DECODE,
@@ -477,6 +478,7 @@ mod tests {
             LENS_BLUR,
             DEPTH_VERSION,
             FILM,
+            FILM_LIGHT,
             NEGATIVE_MEASURE,
             NEGATIVE_CONVERT,
             NEGATIVE_RANGE,
