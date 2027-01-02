@@ -4,11 +4,11 @@
 //! A list is big-endian whatever the file's byte order: a count, then
 //! each opcode as its id, the DNG version it was written for, its flags,
 //! the byte count of its parameters, and the parameters. Of the opcodes
-//! the gain maps, the two sample maps, the rectilinear warps, and the
-//! two bad-pixel lists are read; every other is named in the log and
-//! left, as a reader may leave one flagged optional. One that is not
-//! optional is left too, with the log saying so: a picture with a
-//! correction missing is more use than no picture.
+//! the gain maps, radial vignettes, the two sample maps, the rectilinear
+//! warps, and the two bad-pixel lists are read; every other is named in
+//! the log and left, as a reader may leave one flagged optional. One
+//! that is not optional is left too, with the log saying so: a picture
+//! with a correction missing is more use than no picture.
 //!
 //! Where the specification leaves a reader a choice, the choice is
 //! ours, said where it is made; the rule between `WarpRectilinear2`
@@ -27,6 +27,7 @@ const OPTIONAL: u32 = 1;
 /// The opcodes' ids.
 const WARP_RECTILINEAR: u32 = 1;
 const WARP_FISHEYE: u32 = 2;
+const FIX_VIGNETTE_RADIAL: u32 = 3;
 const FIX_BAD_PIXELS_CONSTANT: u32 = 4;
 const FIX_BAD_PIXELS_LIST: u32 = 5;
 const MAP_TABLE: u32 = 7;
@@ -292,18 +293,69 @@ pub enum MosaicOp {
     BadPixels(OpcodeList, BadPixels),
 }
 
+/// A `FixVignetteRadial` opcode: a lens's radial light falloff as an
+/// even-power polynomial of the normalized distance from the optical
+/// center, run on demosaiced camera RGB (`OpcodeList3`).
+///
+/// For a pixel at `(x, y)` in the active area, with center `(cx, cy)`
+/// in pixels and `m` the distance from the center to the farthest
+/// corner: `dx = (x - cx) / m`, `dy = (y - cy) / m`, `r^2 = dx^2 + dy^2`,
+/// and every channel is multiplied by
+///
+/// ```text
+/// g = 1 + k0 r^2 + k1 r^4 + k2 r^6 + k3 r^8 + k4 r^10
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct VignetteRadial {
+    /// The polynomial's coefficients, `k0` through `k4` (powers 2
+    /// through 10 of `r`).
+    pub k: [f64; 5],
+    /// The optical center, relative to the image: 0 at its left or top
+    /// edge, 1 at its right or bottom.
+    pub center_x: f64,
+    pub center_y: f64,
+}
+
+impl VignetteRadial {
+    /// Whether the opcode leaves every pixel unchanged.
+    pub fn is_identity(&self) -> bool {
+        self.k == [0.0; 5]
+    }
+
+    /// The radial gain at squared normalized radius `r2`.
+    #[inline]
+    pub fn gain(&self, r2: f64) -> f64 {
+        let [k0, k1, k2, k3, k4] = self.k;
+        1.0 + r2 * (k0 + r2 * (k1 + r2 * (k2 + r2 * (k3 + r2 * k4))))
+    }
+}
+
 /// One opcode of `OpcodeList3`, run on demosaiced camera RGB.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PostOp {
     /// `OpcodeList3`'s gain map.
     GainMap(GainMap),
+    /// `OpcodeList3`'s radial vignette correction.
+    VignetteRadial(VignetteRadial),
     /// `OpcodeList3`'s rectilinear warp.
     Warp(Warp),
+}
+
+impl PostOp {
+    /// Whether this opcode corrects lens shading or vignetting (left
+    /// out when `DevelopSettings::file_shading` is off).
+    pub fn is_shading(&self) -> bool {
+        matches!(self, PostOp::GainMap(_) | PostOp::VignetteRadial(_))
+    }
 }
 
 /// The most warps a file's correction is read with: a camera writes one
 /// or two, and each is a resample of every pixel.
 pub const MAX_WARPS: usize = 4;
+
+/// The most radial vignettes `OpcodeList3` is read with: a camera
+/// writes one, and each is a pass over every pixel.
+pub const MAX_VIGNETTES: usize = 4;
 
 /// The most gain maps `OpcodeList3` is read with: a camera writes one
 /// a plane, and each is a pass over every pixel it covers.
@@ -328,9 +380,10 @@ pub struct Corrections {
     /// opcodes before it made. Capped at [`MAX_MOSAIC_MAPS`] and
     /// [`MAX_BAD_PIXEL_OPS`].
     pub mosaic: Vec<MosaicOp>,
-    /// `OpcodeList3`'s gain maps and rectilinear warps in file order
-    /// (superseded warps left out, warps capped at [`MAX_WARPS`], gain
-    /// maps at [`MAX_POST_GAIN_MAPS`]).
+    /// `OpcodeList3`'s gain maps, radial vignettes, and rectilinear
+    /// warps in file order (superseded warps left out, warps capped at
+    /// [`MAX_WARPS`], vignettes at [`MAX_VIGNETTES`], gain maps at
+    /// [`MAX_POST_GAIN_MAPS`]).
     pub post: Vec<PostOp>,
 }
 
@@ -359,8 +412,13 @@ impl Corrections {
     pub fn post_gain_maps(&self) -> impl Iterator<Item = &GainMap> {
         self.post.iter().filter_map(|op| match op {
             PostOp::GainMap(map) => Some(map),
-            PostOp::Warp(_) => None,
+            PostOp::VignetteRadial(_) | PostOp::Warp(_) => None,
         })
+    }
+
+    /// `OpcodeList3`'s radial vignettes, in order.
+    pub fn vignettes(&self) -> impl Iterator<Item = &VignetteRadial> {
+        vignettes_of(&self.post)
     }
 
     /// `OpcodeList3`'s rectilinear warps, in order.
@@ -377,11 +435,19 @@ pub fn gain_maps_of(ops: &[MosaicOp]) -> impl Iterator<Item = &GainMap> {
     })
 }
 
+/// The radial vignettes of `OpcodeList3`'s opcodes, in order.
+pub fn vignettes_of(ops: &[PostOp]) -> impl Iterator<Item = &VignetteRadial> {
+    ops.iter().filter_map(|op| match op {
+        PostOp::VignetteRadial(vig) => Some(vig),
+        PostOp::GainMap(_) | PostOp::Warp(_) => None,
+    })
+}
+
 /// The rectilinear warps of `OpcodeList3`'s opcodes, in order.
 pub fn warps_of(ops: &[PostOp]) -> impl Iterator<Item = &Warp> {
     ops.iter().filter_map(|op| match op {
         PostOp::Warp(warp) => Some(warp),
-        PostOp::GainMap(_) => None,
+        PostOp::GainMap(_) | PostOp::VignetteRadial(_) => None,
     })
 }
 
@@ -488,57 +554,71 @@ pub fn corrections(
         let Some(bytes) = bytes else { continue };
         let mut after_warp_2 = false;
         let mut warp_count = 0usize;
+        let mut vignette_count = 0usize;
         let mut map_count = 0usize;
         for op in parse_list(bytes) {
             let name = which.name();
             let follows_warp_2 = std::mem::take(&mut after_warp_2);
-            let read = match (which, op.id) {
-                (OpcodeList::Two, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
-                    out.push_mosaic(MosaicOp::GainMap(map), &op, name);
-                }),
-                (OpcodeList::Three, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
-                    if map_count == MAX_POST_GAIN_MAPS {
-                        log::warn!(
-                            "DNG {name}: {op} past the {MAX_POST_GAIN_MAPS}th gain map, left"
-                        );
-                    } else {
-                        map_count += 1;
-                        out.post.push(PostOp::GainMap(map));
-                    }
-                }),
-                (OpcodeList::Two, MAP_TABLE | MAP_POLYNOMIAL) => {
-                    parse_remap(op.id, op.params).map(|map| {
-                        out.push_mosaic(MosaicOp::Remap(map), &op, name);
-                    })
-                }
-                (
-                    OpcodeList::One | OpcodeList::Two,
-                    FIX_BAD_PIXELS_CONSTANT | FIX_BAD_PIXELS_LIST,
-                ) => parse_bad_pixels(op.id, op.params).map(|fix| {
-                    out.push_mosaic(MosaicOp::BadPixels(which, fix), &op, name);
-                }),
-                (OpcodeList::Three, WARP_RECTILINEAR | WARP_FISHEYE) if follows_warp_2 => {
-                    log::info!("DNG {name}: {op} left for the WarpRectilinear2 before it");
-                    continue;
-                }
-                (OpcodeList::Three, WARP_RECTILINEAR | WARP_RECTILINEAR_2) => {
-                    parse_warp(op.id, op.params).map(|warp| {
-                        after_warp_2 = op.id == WARP_RECTILINEAR_2 && op.optional();
-                        if warp.is_identity() {
-                            log::debug!("DNG {name}: {op} moves nothing");
-                        } else if warp_count == MAX_WARPS {
-                            log::warn!("DNG {name}: {op} past the {MAX_WARPS}th warp, left");
+            let read =
+                match (which, op.id) {
+                    (OpcodeList::Two, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
+                        out.push_mosaic(MosaicOp::GainMap(map), &op, name);
+                    }),
+                    (OpcodeList::Three, GAIN_MAP) => parse_gain_map(op.params).map(|map| {
+                        if map_count == MAX_POST_GAIN_MAPS {
+                            log::warn!(
+                                "DNG {name}: {op} past the {MAX_POST_GAIN_MAPS}th gain map, left"
+                            );
                         } else {
-                            warp_count += 1;
-                            out.post.push(PostOp::Warp(warp));
+                            map_count += 1;
+                            out.post.push(PostOp::GainMap(map));
                         }
-                    })
-                }
-                _ => {
-                    log_left(&op, name);
-                    continue;
-                }
-            };
+                    }),
+                    (OpcodeList::Three, FIX_VIGNETTE_RADIAL) => parse_vignette_radial(op.params)
+                        .map(|vig| {
+                            if vig.is_identity() {
+                                log::debug!("DNG {name}: {op} scales nothing");
+                            } else if vignette_count == MAX_VIGNETTES {
+                                log::warn!(
+                                    "DNG {name}: {op} past the {MAX_VIGNETTES}th vignette, left"
+                                );
+                            } else {
+                                vignette_count += 1;
+                                out.post.push(PostOp::VignetteRadial(vig));
+                            }
+                        }),
+                    (OpcodeList::Two, MAP_TABLE | MAP_POLYNOMIAL) => parse_remap(op.id, op.params)
+                        .map(|map| {
+                            out.push_mosaic(MosaicOp::Remap(map), &op, name);
+                        }),
+                    (
+                        OpcodeList::One | OpcodeList::Two,
+                        FIX_BAD_PIXELS_CONSTANT | FIX_BAD_PIXELS_LIST,
+                    ) => parse_bad_pixels(op.id, op.params).map(|fix| {
+                        out.push_mosaic(MosaicOp::BadPixels(which, fix), &op, name);
+                    }),
+                    (OpcodeList::Three, WARP_RECTILINEAR | WARP_FISHEYE) if follows_warp_2 => {
+                        log::info!("DNG {name}: {op} left for the WarpRectilinear2 before it");
+                        continue;
+                    }
+                    (OpcodeList::Three, WARP_RECTILINEAR | WARP_RECTILINEAR_2) => {
+                        parse_warp(op.id, op.params).map(|warp| {
+                            after_warp_2 = op.id == WARP_RECTILINEAR_2 && op.optional();
+                            if warp.is_identity() {
+                                log::debug!("DNG {name}: {op} moves nothing");
+                            } else if warp_count == MAX_WARPS {
+                                log::warn!("DNG {name}: {op} past the {MAX_WARPS}th warp, left");
+                            } else {
+                                warp_count += 1;
+                                out.post.push(PostOp::Warp(warp));
+                            }
+                        })
+                    }
+                    _ => {
+                        log_left(&op, name);
+                        continue;
+                    }
+                };
             if read.is_none() {
                 log::warn!("DNG {name}: {op} out of shape, left undone");
             }
@@ -721,6 +801,30 @@ pub fn parse_warp(id: u32, params: &[u8]) -> Option<Warp> {
     };
     let inside = |c: f64| (0.0..=1.0).contains(&c);
     (inside(warp.center_x) && inside(warp.center_y)).then_some(warp)
+}
+
+/// A `FixVignetteRadial` (`id` 3)'s parameters, or `None` when they
+/// are out of shape: a byte count other than 56 (seven `f64`s), any
+/// non-finite coefficient, or an optical center outside `0..=1`.
+pub fn parse_vignette_radial(params: &[u8]) -> Option<VignetteRadial> {
+    if params.len() != 7 * 8 {
+        return None;
+    }
+    let mut r = Reader {
+        bytes: params,
+        at: 0,
+    };
+    let k = [r.f64()?, r.f64()?, r.f64()?, r.f64()?, r.f64()?];
+    let center_x = r.f64()?;
+    let center_y = r.f64()?;
+    let inside = |c: f64| (0.0..=1.0).contains(&c);
+    (k.iter().all(|c| c.is_finite()) && inside(center_x) && inside(center_y)).then_some(
+        VignetteRadial {
+            k,
+            center_x,
+            center_y,
+        },
+    )
 }
 
 /// A `FixBadPixelsConstant` (`id` 4) or `FixBadPixelsList` (`id` 5)'s
@@ -1411,5 +1515,89 @@ mod tests {
         ]);
         let read = corrections(None, None, Some(&warp_then_map));
         assert_eq!(read.post, vec![PostOp::Warp(lens), PostOp::GainMap(map)]);
+    }
+
+    fn vignette_bytes(vig: &VignetteRadial) -> Vec<u8> {
+        let mut out = Vec::with_capacity(7 * 8);
+        for c in vig.k {
+            out.extend(c.to_be_bytes());
+        }
+        out.extend(vig.center_x.to_be_bytes());
+        out.extend(vig.center_y.to_be_bytes());
+        out
+    }
+
+    /// `FixVignetteRadial` parses seven big-endian doubles, drops
+    /// identity and malformed payloads, caps at [`MAX_VIGNETTES`], and
+    /// preserves file order among `OpcodeList3` opcodes.
+    #[test]
+    fn fix_vignette_radial_parses_validates_caps_and_keeps_order() {
+        let vig = VignetteRadial {
+            k: [2.2847, -5.3943, 16.1074, -18.2383, 7.4375],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let bytes = vignette_bytes(&vig);
+        let parsed = parse_vignette_radial(&bytes).expect("valid vignette");
+        assert_eq!(parsed, vig);
+        assert!((parsed.gain(0.0) - 1.0).abs() < 1e-12);
+        assert!((parsed.gain(1.0) - (1.0 + vig.k.iter().sum::<f64>())).abs() < 1e-12);
+
+        // Wrong length, non-finite coefficients, or center outside 0..=1.
+        assert!(parse_vignette_radial(&bytes[..55]).is_none());
+        assert!(parse_vignette_radial(&[0; 64]).is_none());
+        let mut bad = vig.clone();
+        bad.k[2] = f64::NAN;
+        assert!(parse_vignette_radial(&vignette_bytes(&bad)).is_none());
+        let mut inf = vig.clone();
+        inf.k[0] = f64::INFINITY;
+        assert!(parse_vignette_radial(&vignette_bytes(&inf)).is_none());
+        let mut off = vig.clone();
+        off.center_x = 1.1;
+        assert!(parse_vignette_radial(&vignette_bytes(&off)).is_none());
+        let mut neg = vig.clone();
+        neg.center_y = -0.01;
+        assert!(parse_vignette_radial(&vignette_bytes(&neg)).is_none());
+        let mut nan_c = vig.clone();
+        nan_c.center_x = f64::NAN;
+        assert!(parse_vignette_radial(&vignette_bytes(&nan_c)).is_none());
+
+        // Identity (all-zero k) is skipped.
+        let id = VignetteRadial {
+            k: [0.0; 5],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let id_list = list_bytes(&[(FIX_VIGNETTE_RADIAL, 0, vignette_bytes(&id))]);
+        assert!(corrections(None, None, Some(&id_list)).post.is_empty());
+
+        // Capped at MAX_VIGNETTES.
+        let many: Vec<_> = (0..10)
+            .map(|i| {
+                let mut v = vig.clone();
+                v.k[0] = 0.1 * (i + 1) as f64;
+                (FIX_VIGNETTE_RADIAL, 0, vignette_bytes(&v))
+            })
+            .collect();
+        let capped = corrections(None, None, Some(&list_bytes(&many)));
+        assert_eq!(capped.vignettes().count(), MAX_VIGNETTES);
+
+        // Order preserved with GainMap and WarpRectilinear.
+        let map = even_map(8, 6, 2, 2, |_, _| 1.2);
+        let lens = radial_warp(&[(0, 0.99), (2, 0.02)]);
+        let ordered = list_bytes(&[
+            (FIX_VIGNETTE_RADIAL, 0, bytes),
+            (GAIN_MAP, 0, gain_map_bytes(&map)),
+            (WARP_RECTILINEAR, 0, warp_bytes(&lens, false)),
+        ]);
+        let read = corrections(None, None, Some(&ordered));
+        assert_eq!(
+            read.post,
+            vec![
+                PostOp::VignetteRadial(vig),
+                PostOp::GainMap(map),
+                PostOp::Warp(lens),
+            ]
+        );
     }
 }

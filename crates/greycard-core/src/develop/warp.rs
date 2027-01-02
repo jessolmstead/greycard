@@ -1,10 +1,14 @@
-//! A DNG's rectilinear warps on the demosaiced picture: `OpcodeList3`'s
-//! `WarpRectilinear` and `WarpRectilinear2`, a lens's distortion and,
-//! with a set of coefficients a plane, its lateral chromatic aberration.
+//! A DNG's `OpcodeList3` corrections on the demosaiced picture, run in
+//! file order: `GainMap` and `FixVignetteRadial` for lens shading, and
+//! `WarpRectilinear` / `WarpRectilinear2` for distortion and (with a
+//! set of coefficients per plane) lateral chromatic aberration.
 //!
-//! Each output pixel is mapped to where the picture as taken has it and
-//! read there, bilinear between the four samples around it. The mapping
-//! is the specification's `WarpRectilinear` formula, read as: pixels at
+//! `FixVignetteRadial` scales each pixel by its radial polynomial in
+//! the same active-area coordinates, normalized to the farthest corner
+//! and capped at each channel's clip like `GainMap`. For warps, each
+//! output pixel is mapped to where the picture as taken has it and read
+//! there, bilinear between the four samples around it. The mapping is
+//! the specification's `WarpRectilinear` formula, read as: pixels at
 //! their whole coordinates in the image the list runs on (the active
 //! area), the center at its relative position over that image's bounds,
 //! the radius relative to the farthest corner and held at 1, the read
@@ -15,7 +19,7 @@
 use rayon::prelude::*;
 
 use crate::develop::gain_map::{MapPlacement, apply_gain_maps_rgb};
-use crate::opcodes::{GainMap, PostOp, Warp, WarpPlane};
+use crate::opcodes::{GainMap, PostOp, VignetteRadial, Warp, WarpPlane};
 use crate::raw::{RawFrame, Rect, SensorLayout};
 
 /// Where a buffer sits in the image the warps are defined over, in the
@@ -91,18 +95,13 @@ pub fn post_ops_of(frame: &RawFrame) -> std::borrow::Cow<'_, [PostOp]> {
 }
 
 /// `ops` as a develop runs them: whole with `shading`, else without
-/// their gain maps, the file's shading left as shot and its warps kept
-/// ([`crate::develop::DevelopSettings::file_shading`]).
+/// their gain maps and radial vignettes, the file's shading left as
+/// shot and its warps kept ([`crate::develop::DevelopSettings::file_shading`]).
 pub fn shaded(ops: &[PostOp], shading: bool) -> std::borrow::Cow<'_, [PostOp]> {
-    if shading || !ops.iter().any(|op| matches!(op, PostOp::GainMap(_))) {
+    if shading || !ops.iter().any(PostOp::is_shading) {
         return std::borrow::Cow::Borrowed(ops);
     }
-    std::borrow::Cow::Owned(
-        ops.iter()
-            .filter(|op| !matches!(op, PostOp::GainMap(_)))
-            .cloned()
-            .collect(),
-    )
+    std::borrow::Cow::Owned(ops.iter().filter(|op| !op.is_shading()).cloned().collect())
 }
 
 /// `map`'s first plane on all three channels.
@@ -135,10 +134,82 @@ pub fn apply_warps(
     }
 }
 
-/// Apply `OpcodeList3`'s gain maps and warps in file order on
-/// interleaved camera RGB (`rgb` of `width` by `height`), binned by
-/// `bin` from the full-size crop `area` places in the active area.
-/// Consecutive warps are traced together in one resample.
+/// Multiply `OpcodeList3`'s `FixVignetteRadial` polynomial into
+/// demosaiced camera RGB (`rgb`, 3 interleaved channels a pixel,
+/// `width` pixels a row), binned by `bin` from the full-size crop `at`
+/// places in the active area. Each channel is held within
+/// `0..=limit[plane]`, and a sample already at its limit stays there
+/// whatever the radial gain, matching [`apply_gain_maps_rgb`].
+pub fn apply_vignette_radial_rgb(
+    rgb: &mut [f32],
+    width: usize,
+    at: MapPlacement,
+    bin: usize,
+    limit: [f32; 3],
+    vig: &VignetteRadial,
+) {
+    if width == 0
+        || at.image_width == 0
+        || at.image_height == 0
+        || vig.is_identity()
+        || !vig.center_x.is_finite()
+        || !vig.center_y.is_finite()
+    {
+        return;
+    }
+    let bin = bin.max(1);
+    let bin_f = bin as f64;
+    let half_bin = 0.5 * bin_f;
+    let w_img = at.image_width as f64;
+    let h_img = at.image_height as f64;
+    let cx = vig.center_x * w_img;
+    let cy = vig.center_y * h_img;
+    let far_x = cx.max(w_img - cx);
+    let far_y = cy.max(h_img - cy);
+    let inv_m = 1.0 / far_x.hypot(far_y).max(f64::MIN_POSITIVE);
+    let dx2: Vec<f64> = (0..width)
+        .map(|x| {
+            let px = at.x as f64 + x as f64 * bin_f + half_bin;
+            let dx = (px - cx) * inv_m;
+            dx * dx
+        })
+        .collect();
+    let tops: [f32; 3] = std::array::from_fn(|c| {
+        if limit[c].is_finite() {
+            limit[c].max(0.0)
+        } else {
+            f32::MAX
+        }
+    });
+    rgb.par_chunks_mut(width * 3)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let py = at.y as f64 + y as f64 * bin_f + half_bin;
+            let dy = (py - cy) * inv_m;
+            let dy2 = dy * dy;
+            for (x, px) in row.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+                let r2 = (dx2[x] + dy2).min(1.0);
+                let g = vig.gain(r2);
+                let gain = if g.is_nan() {
+                    1.0
+                } else {
+                    g.clamp(0.0, f32::MAX as f64) as f32
+                };
+                for (s, &top) in px.iter_mut().zip(&tops) {
+                    *s = if *s >= top {
+                        top
+                    } else {
+                        (*s * gain).clamp(0.0, top)
+                    };
+                }
+            }
+        });
+}
+
+/// Apply `OpcodeList3`'s gain maps, radial vignettes, and warps in file
+/// order on interleaved camera RGB (`rgb` of `width` by `height`),
+/// binned by `bin` from the full-size crop `area` places in the active
+/// area. Consecutive warps are traced together in one resample.
 pub fn apply_post_ops(
     rgb: &mut Vec<f32>,
     width: usize,
@@ -159,6 +230,13 @@ pub fn apply_post_ops(
                     warps.clear();
                 }
                 apply_gain_maps_rgb(rgb, width, area, bin, limit, std::slice::from_ref(map));
+            }
+            PostOp::VignetteRadial(vig) => {
+                if !warps.is_empty() {
+                    apply_warps(rgb, width, height, at, &warps);
+                    warps.clear();
+                }
+                apply_vignette_radial_rgb(rgb, width, area, bin, limit, vig);
             }
         }
     }
@@ -648,5 +726,179 @@ mod tests {
         for (px, want) in rgb.chunks(3).zip(alone.chunks(3)) {
             assert!(px.iter().all(|v| *v == want[0]), "{px:?} for {}", want[0]);
         }
+    }
+
+    /// `apply_vignette_radial_rgb` evaluates the DNG radial polynomial
+    /// at pixel centers, stays symmetric around `(0.5, 0.5)`, handles
+    /// off-center optical axes, crops, binning, highlight ceilings, and
+    /// negative polynomial dips, and is stripped by `shaded(_, false)`.
+    #[test]
+    fn vignette_radial_scales_by_radius_and_respects_crop_bin_and_limit() {
+        let (w, h) = (16, 12);
+        let vig = VignetteRadial {
+            k: [1.0, 0.5, -0.25, 0.1, 0.05],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let area = MapPlacement {
+            x: 0,
+            y: 0,
+            image_width: w,
+            image_height: h,
+        };
+        let mut rgb = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut rgb, w, area, 1, [2.0; 3], &vig);
+
+        let at = |buf: &[f32], bw: usize, x: usize, y: usize| buf[(y * bw + x) * 3];
+        // Four corners are symmetric and brighter than the center.
+        let tl = at(&rgb, w, 0, 0);
+        let tr = at(&rgb, w, w - 1, 0);
+        let bl = at(&rgb, w, 0, h - 1);
+        let br = at(&rgb, w, w - 1, h - 1);
+        let mid = at(&rgb, w, w / 2, h / 2);
+        assert!((tl - tr).abs() < 1e-6 && (tl - bl).abs() < 1e-6 && (tl - br).abs() < 1e-6);
+        assert!(tl > mid && mid > 0.25, "corner {tl}, mid {mid}");
+
+        // Exact check at corner (0, 0): pixel center (0.5, 0.5), cx=8, cy=6, m=hypot(8, 6)=10.
+        let r2 = ((0.5f64 - 8.0) / 10.0).powi(2) + ((0.5f64 - 6.0) / 10.0).powi(2);
+        let want_tl = (0.25 * vig.gain(r2)) as f32;
+        assert!((tl - want_tl).abs() < 1e-6, "got {tl}, want {want_tl}");
+
+        // A cropped sub-buffer takes the exact gains of its place in the active area.
+        let crop_area = MapPlacement {
+            x: 3,
+            y: 2,
+            image_width: w,
+            image_height: h,
+        };
+        let mut crop = vec![0.25f32; 6 * 5 * 3];
+        apply_vignette_radial_rgb(&mut crop, 6, crop_area, 1, [2.0; 3], &vig);
+        for y in 0..5 {
+            for x in 0..6 {
+                assert!(
+                    (at(&crop, 6, x, y) - at(&rgb, w, x + 3, y + 2)).abs() < 1e-6,
+                    "({x}, {y})"
+                );
+            }
+        }
+
+        // Binned by 2 samples each 2x2 block at its center (e.g. (0, 0) -> (1.0, 1.0)).
+        let mut binned = vec![0.25f32; (w / 2) * (h / 2) * 3];
+        apply_vignette_radial_rgb(&mut binned, w / 2, area, 2, [2.0; 3], &vig);
+        let r2_b = ((1.0f64 - 8.0) / 10.0).powi(2) + ((1.0f64 - 6.0) / 10.0).powi(2);
+        let want_b = (0.25 * vig.gain(r2_b)) as f32;
+        assert!(
+            (at(&binned, w / 2, 0, 0) - want_b).abs() < 1e-6,
+            "got {}, want {want_b}",
+            at(&binned, w / 2, 0, 0)
+        );
+
+        // Off-center optical axis: farther corner gets larger gain than nearer corner.
+        let off_vig = VignetteRadial {
+            k: [1.0, 0.0, 0.0, 0.0, 0.0],
+            center_x: 0.25,
+            center_y: 0.25,
+        };
+        let mut off_rgb = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut off_rgb, w, area, 1, [2.0; 3], &off_vig);
+        assert!(at(&off_rgb, w, w - 1, h - 1) > at(&off_rgb, w, 0, 0));
+
+        // Clipped samples stay at limit even when polynomial dips negative; unclipped clamps to 0.
+        let dip = VignetteRadial {
+            k: [-5.0, 0.0, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let mut mix = [1.0, 0.5, 1.0].repeat(w * h);
+        apply_vignette_radial_rgb(&mut mix, w, area, 1, [1.0, 1.0, 1.0], &dip);
+        assert_eq!(mix[0], 1.0, "clipped R stays clipped");
+        assert_eq!(mix[1], 0.0, "negative gain clamps unclipped G to 0");
+        assert_eq!(mix[2], 1.0, "clipped B stays clipped");
+
+        // `shaded(_, false)` leaves out VignetteRadial while keeping Warp.
+        let lens = warp(vec![radial(&[(0, 0.9), (2, 0.1)])]);
+        let ops = vec![
+            PostOp::VignetteRadial(vig.clone()),
+            PostOp::Warp(lens.clone()),
+        ];
+        assert_eq!(shaded(&ops, true).as_ref(), ops.as_slice());
+        assert_eq!(shaded(&ops, false).as_ref(), &[PostOp::Warp(lens.clone())]);
+
+        // Overflowing f64 polynomial stays continuous (saturates to limit / 0)
+        // and a non-finite center is a no-op.
+        let huge_pos = VignetteRadial {
+            k: [1.7e308, 1.7e308, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let mut sat = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut sat, w, area, 1, [2.0; 3], &huge_pos);
+        assert_eq!(sat[0], 2.0);
+        let huge_neg = VignetteRadial {
+            k: [-1.7e308, -1.7e308, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        };
+        let mut zeroed = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut zeroed, w, area, 1, [2.0; 3], &huge_neg);
+        assert_eq!(zeroed[0], 0.0);
+        let bad_center = VignetteRadial {
+            k: [1.0, 0.0, 0.0, 0.0, 0.0],
+            center_x: f64::NAN,
+            center_y: 0.5,
+        };
+        let mut untouched = vec![0.25f32; w * h * 3];
+        apply_vignette_radial_rgb(&mut untouched, w, area, 1, [2.0; 3], &bad_center);
+        assert!(untouched.iter().all(|&v| v == 0.25));
+
+        // `apply_post_ops` preserves list order between VignetteRadial and Warp.
+        let mut vig_then_warp = vec![0.4f32; w * h * 3];
+        apply_post_ops(
+            &mut vig_then_warp,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[
+                PostOp::VignetteRadial(vig.clone()),
+                PostOp::Warp(lens.clone()),
+            ],
+        );
+        let mut warp_then_vig = vec![0.4f32; w * h * 3];
+        apply_post_ops(
+            &mut warp_then_vig,
+            w,
+            h,
+            area,
+            1,
+            [2.0; 3],
+            &[PostOp::Warp(lens), PostOp::VignetteRadial(vig.clone())],
+        );
+        let max_diff = vig_then_warp
+            .iter()
+            .zip(&warp_then_vig)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff > 0.01, "expected order to matter: {max_diff}");
+
+        // Monochrome frames keep VignetteRadial through `post_ops_of` and stay neutral.
+        let mut mono = crate::develop::tests::flat_frame();
+        mono.layout = SensorLayout::Monochrome;
+        mono.dng.post = vec![PostOp::VignetteRadial(vig)];
+        let mono_ops = post_ops_of(&mono);
+        assert_eq!(mono_ops.len(), 1);
+        let mut mono_rgb = vec![0.25f32; 4 * 4 * 3];
+        apply_post_ops(
+            &mut mono_rgb,
+            4,
+            4,
+            area_of(&mono).unwrap(),
+            1,
+            [2.0; 3],
+            &mono_ops,
+        );
+        assert!(mono_rgb.iter().any(|&v| v > 0.3));
+        assert!(mono_rgb.chunks(3).all(|p| p[0] == p[1] && p[1] == p[2]));
     }
 }

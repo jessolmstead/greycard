@@ -20,7 +20,7 @@ crash.
 | `xmp_meta`           | the rating, flag, label, keywords, text, and GPS of an XMP   |
 | `gpx`                | a GPX track, its segments in time order                      |
 | `filter`             | the filter language, printed back and parsed again           |
-| `dng_opcodes`        | a DNG's opcode list, its gain maps applied to a buffer       |
+| `dng_opcodes`        | a DNG's opcode list: gain maps, radial vignettes, and warps  |
 | `dcp`                | a DCP camera profile, its map and look table on pixels       |
 | `focus_point`        | a raw's head to its focus point, every maker read            |
 | `canon_modes`        | a Canon maker note to its capture modes and own white presets |

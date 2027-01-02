@@ -155,13 +155,13 @@ pub enum InputKind {
         crop: (usize, usize),
         /// The camera's orientation tag.
         tag: Orientation,
-        /// The `OpcodeList3` gain maps and warps a DNG corrects its
-        /// lens with, and where the crop sits in their image; none for
-        /// every other raw.
+        /// The `OpcodeList3` gain maps, radial vignettes, and warps a
+        /// DNG corrects its lens with, and where the crop sits in their
+        /// image; none for every other raw.
         warp: Option<Box<WarpOptions>>,
-        /// The file carries its own shading map (`GainMap` in
-        /// `OpcodeList2` or `OpcodeList3`), so the lens profile's
-        /// vignetting stands down.
+        /// The file carries its own shading opcode (`GainMap` in
+        /// `OpcodeList2` or `OpcodeList3`, or `FixVignetteRadial` in
+        /// `OpcodeList3`), so the lens profile's vignetting stands down.
         shading: bool,
         /// A merge of ours: its noise is no one frame's, so the
         /// denoisers stand down on it.
@@ -257,7 +257,7 @@ impl Facts {
                         area,
                     })
                 }),
-                shading: frame.dng.has_gain_maps(),
+                shading: frame.dng.has_shading(),
                 merged: frame.dng.merged.is_some(),
                 headroom: greycard_edit::baseline::headroom(frame),
                 makers: greycard_edit::baseline::makers(frame),
@@ -575,9 +575,9 @@ fn one_profile(a: &Arc<Profile>, b: &Arc<Profile>) -> bool {
     Arc::ptr_eq(a, b) || **a == **b
 }
 
-/// A DNG's `OpcodeList3` gain maps and rectilinear warps in file order,
-/// and where the develop's crop sits in the image they are defined over,
-/// at the full develop's scale.
+/// A DNG's `OpcodeList3` gain maps, radial vignettes, and rectilinear
+/// warps in file order, and where the develop's crop sits in the image
+/// they are defined over, at the full develop's scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WarpOptions {
     pub ops: Vec<greycard_core::opcodes::PostOp>,
@@ -585,7 +585,7 @@ pub struct WarpOptions {
 }
 
 /// The stage of the file's own `OpcodeList3`, as the edit takes it:
-/// without its gain maps where the edit leaves the file's shading
+/// without its shading opcodes where the edit leaves the file's shading
 /// ([`DevelopSettings::file_shading`]), and none where nothing is left.
 fn file_warp(warp: Option<&WarpOptions>, shading: bool) -> Option<Stage> {
     let warp = warp?;
@@ -1467,8 +1467,8 @@ pub fn stages(
     let mut s = Steps::default();
     let fill = highlight_fill(edit, facts, &mut s);
     let mut settings = edit.settings(&stores());
-    // A file with no gain map has nothing for Vignetting Off to leave:
-    // its prepare is the same under Off and Auto, and shared.
+    // A file with no shading opcode has nothing for Vignetting Off to
+    // leave: its prepare is the same under Off and Auto, and shared.
     settings.file_shading |= !facts.file_corrects().vignetting;
     // A converting Negative's scan develops at As shot white, raw or
     // picture: the panel's white balance acts on the positive
@@ -4124,6 +4124,23 @@ mod tests {
         warp.as_mut().unwrap().ops.truncate(1);
         assert!(warp_of(&auto, &map_alone).is_some());
         assert!(warp_of(&off, &map_alone).is_none());
+
+        // `FixVignetteRadial` follows the same switch and suppresses
+        // the stage when Vignetting is off.
+        let mut vig_alone = shaded.clone();
+        let InputKind::Raw { warp, .. } = &mut vig_alone.input else {
+            unreachable!()
+        };
+        warp.as_mut().unwrap().ops = vec![greycard_core::opcodes::PostOp::VignetteRadial(
+            greycard_core::opcodes::VignetteRadial {
+                k: [1.0, 0.0, 0.0, 0.0, 0.0],
+                center_x: 0.5,
+                center_y: 0.5,
+            },
+        )];
+        assert!(!same_base(&auto, &off, &vig_alone, None));
+        assert!(warp_of(&auto, &vig_alone).is_some());
+        assert!(warp_of(&off, &vig_alone).is_none());
 
         // A merge reads its frames with their maps whatever the
         // reference edit's Vignetting says.

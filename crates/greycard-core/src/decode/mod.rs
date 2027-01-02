@@ -640,7 +640,9 @@ pub fn may_have_lens_tables(path: &Path) -> bool {
 /// edit's Vignetting Off, both lists' gain maps left out, 2026-12-19,
 /// unreleased between the two, so one version.
 /// 4: a file's own hue map and look table applied with its own render,
-/// before the masks' tap, 2026-12-31.
+/// before the masks' tap, 2026-12-31; and `OpcodeList3`'s
+/// `FixVignetteRadial` applied after the demosaic alongside `GainMap`,
+/// unreleased between the two, so one version.
 pub const DNG_DECODE: &str = "dng-decode-4";
 
 /// What [`DNG_DECODE`] was called at each earlier version, 1 first:

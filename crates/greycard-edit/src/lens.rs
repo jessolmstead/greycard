@@ -189,7 +189,8 @@ impl Default for Lens {
 /// What a file's own correction of its lens covers: a DNG's warps
 /// (`OpcodeList3`) correct distortion, and with a set of coefficients
 /// per color its lateral chromatic aberration too; a `GainMap`
-/// (`OpcodeList2` or `OpcodeList3`) corrects its vignetting/shading.
+/// (`OpcodeList2` or `OpcodeList3`) or `FixVignetteRadial`
+/// (`OpcodeList3`) corrects its vignetting/shading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FileCorrects {
     pub distortion: bool,
@@ -207,7 +208,7 @@ impl FileCorrects {
             chromatic_aberration: ops
                 .iter()
                 .any(|op| matches!(op, PostOp::Warp(w) if w.planes.len() > 1)),
-            vignetting: shading || ops.iter().any(|op| matches!(op, PostOp::GainMap(_))),
+            vignetting: shading || ops.iter().any(PostOp::is_shading),
         }
     }
 }
@@ -243,10 +244,10 @@ impl Lens {
     /// The section as it applies over a file that corrects its own lens
     /// as `file` says: the file's lens's profile leaves the distortion,
     /// the lateral aberration when the file corrects each color, and
-    /// the vignetting when the file carries a shading map, to the file,
-    /// which is the authority on its own lens. A lens picked by hand
-    /// keeps all it asks for, and the corrections set by hand are kept
-    /// either way.
+    /// the vignetting when the file carries a shading opcode, to the
+    /// file, which is the authority on its own lens. A lens picked by
+    /// hand keeps all it asks for, and the corrections set by hand are
+    /// kept either way.
     pub fn over_file(&self, file: FileCorrects) -> Lens {
         let mut out = self.clone();
         if self.chosen.is_from_file() {
@@ -827,5 +828,24 @@ mod tests {
         assert_eq!(c.len(), 2);
         assert!(c[0].chromatic_aberration.is_some());
         assert!(c[1].chromatic_aberration.is_none());
+    }
+
+    #[test]
+    fn a_radial_vignette_opcode_marks_file_vignetting() {
+        use greycard_core::opcodes::{PostOp, VignetteRadial};
+        let ops = [PostOp::VignetteRadial(VignetteRadial {
+            k: [1.0, 0.0, 0.0, 0.0, 0.0],
+            center_x: 0.5,
+            center_y: 0.5,
+        })];
+        let fc = FileCorrects::of(&ops, false);
+        assert!(fc.vignetting);
+        assert!(!fc.distortion);
+        assert!(!fc.chromatic_aberration);
+
+        let lens = Lens::default().over_file(fc);
+        assert!(!lens.vignetting);
+        assert!(lens.distortion);
+        assert!(lens.chromatic_aberration);
     }
 }
