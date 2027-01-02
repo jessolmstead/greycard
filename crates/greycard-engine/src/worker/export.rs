@@ -270,6 +270,7 @@ pub(super) fn seeded(edit: &Edit, seed: bool, input: Option<&Input>) -> Edit {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn export_other(
     frame: &crate::queue::Frame,
+    defects: Option<&crate::defect_map::DefectMap>,
     ai: &mut Ai,
     (others, open_beside): (Vec<&mut Ai>, u64),
     cache: Option<&greycard_ai::DenoiseCache>,
@@ -279,7 +280,20 @@ pub(super) fn export_other(
     settings: &greycard_render::export::Settings,
     stop: &greycard_core::stop::Stop,
 ) -> Result<(Edit, Unwritten, Vec<String>), String> {
-    let (input, metadata) = timed_open(&frame.source).map_err(|e| format!("{e:#}"))?;
+    let (mut input, metadata) = timed_open(&frame.source).map_err(|e| format!("{e:#}"))?;
+    if let Some(map) = defects {
+        match &mut input {
+            Input::Raw(raw) => map.apply(
+                &frame.source,
+                Arc::make_mut(raw),
+                metadata.exif.serial_number.as_deref(),
+            ),
+            Input::Picture { .. } => tracing::warn!(
+                "{}: skipping defect map (rendered picture)",
+                frame.source.display()
+            ),
+        }
+    }
     let edit = seeded(&frame.edit, frame.seed_blend, Some(&input));
     ai.forget(Some(frame.source.clone()));
     let lens_words = lens_left_out(&input, &edit, lenses);

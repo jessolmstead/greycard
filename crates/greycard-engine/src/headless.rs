@@ -800,6 +800,15 @@ fn failed_of(unready: Vec<(PathBuf, &str)>) -> Vec<(String, String)> {
 /// A worker still in a job once asked to stop is left in it, so the
 /// caller ends the process by `greycard_ai::runtime::end`.
 pub fn run(plan: Plan, lent: Lent) -> Finished {
+    run_with_defect_map(plan, lent, None)
+}
+
+/// Like [`run`], with a map scoped to this export's worker.
+pub fn run_with_defect_map(
+    plan: Plan,
+    lent: Lent,
+    defects: Option<crate::defect_map::DefectMap>,
+) -> Finished {
     if plan.frames.is_empty() {
         // Every frame was left out before the run.
         let line = match plan.unready.first() {
@@ -835,11 +844,11 @@ pub fn run(plan: Plan, lent: Lent) -> Finished {
             line,
         };
     }
-    run_on(plan, lent)
+    run_on(plan, lent, defects)
 }
 
 /// [`run`], its folder there.
-fn run_on(plan: Plan, lent: Lent) -> Finished {
+fn run_on(plan: Plan, lent: Lent, defects: Option<crate::defect_map::DefectMap>) -> Finished {
     let Plan {
         frames,
         folder,
@@ -877,7 +886,7 @@ fn run_on(plan: Plan, lent: Lent) -> Finished {
         set.settings.describe()
     );
     let (tx, rx) = std::sync::mpsc::channel();
-    let worker = Worker::headless(move |outcome| {
+    let worker = Worker::headless(defects, move |outcome| {
         let _ = tx.send(outcome);
     });
     // The context watches its own device: a loss marks it lost, and
