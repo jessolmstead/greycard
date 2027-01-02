@@ -432,7 +432,7 @@ menu's **Color profile** row.
 
 ### Edit in
 
-The apps the frame menu's **Edit in** opens a frame in, one a row by
+The apps the frame menu's **Edit in** opens frames in, one a row by
 name, in the order you added them. **Add...** picks another; **×** takes
 one off. Each can have a name of its own, **TIFF** or **Raw** for what
 it is handed, and the arguments it starts with. For a **Raw** app, **The

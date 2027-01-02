@@ -2274,7 +2274,14 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 if exporting(&st, &set) {
                     crate::panel::export_reveal::frame_done(&mut st, &set, &done);
                 }
-                crate::panel::edit_in::frame_done(&mut st, app, &set, &done);
+                crate::panel::edit_in::frame_done(
+                    &mut st,
+                    app,
+                    &set,
+                    index,
+                    (&source, version.as_deref()),
+                    &done,
+                );
             }
             match done {
                 queue::Done::Exported {

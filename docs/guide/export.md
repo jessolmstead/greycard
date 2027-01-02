@@ -494,13 +494,22 @@ two or more apps, **Edit in** opens a submenu of them by name. An app
 no longer on the disk is left out of the menu but stays on the list
 until you take it off with **×**.
 
-**Edit in...**, or an app in the submenu, exports the frame
-right-clicked, with its edit (a version as itself), as a 16-bit TIFF
+**Edit in...**, or an app in the submenu, exports the frame,
+with its edit (a version as itself), as a 16-bit TIFF
 at full size in the color space the Export menu holds. The file goes
 beside the raw, named after it with `-edit`, such as
 `IMG_0001-edit.tif`, or `IMG_0001-edit-1.tif` when that is taken.
 greycard then opens it in the app. If the app will not start, the
 status line says so; the TIFF stays, to open in the app yourself.
+
+With several frames selected, the menu says how many, and all of them
+go: they are exported one after another, and the app is started once,
+with every file, when the last is written. That is the way to bring a
+focus stack or several exposures into one editor, which then stacks
+them itself: greycard opens the files together, and does not make one
+layered document of them. A frame that fails to export is left out, and
+stopping the export starts nothing. The TIFFs stay beside the raws until
+you delete them.
 
 When the app saves the file, greycard indexes it and shows it beside
 the raw as a frame of its own, in the raw's stack if it has one or in
@@ -522,10 +531,13 @@ A tool that develops raws itself, such as DxO PureRAW, wants the raw and
 not a TIFF. On its row under **Settings > Export > Edit in**, choose
 **Raw** in place of **TIFF**. **Edit in** then exports nothing: it
 starts the app with the raw's own path, and the frame's **HISTORY** gets
-a line, "Sent to" and the app's name, once the app has started. **The
+a line, "Sent to" and the app's name, once the app has started. With
+several frames selected, every camera raw among them goes to the app
+together, to process as a batch, and any other frame is left out. **The
 app corrects the lens**, on its row, says whether the files it hands
 back have the lens corrected already. A raw app is greyed in the menu
-for a JPEG, a TIFF, or a DNG that is no camera raw.
+when no selected frame is a camera raw: a JPEG, a TIFF, or a DNG that is
+none.
 
 Each row also takes a name, shown in the menu in place of the
 program's own, and arguments to start it with. Arguments are words as

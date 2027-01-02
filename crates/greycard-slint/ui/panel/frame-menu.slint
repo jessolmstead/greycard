@@ -102,10 +102,10 @@ export component FrameMenu inherits Rectangle {
     in property <bool> go-to-folder-offered;
     callback go-to-folder();
     callback export();
-    /// The apps Edit in hands the frame to, by name: one is an item of
+    /// The apps Edit in hands the selection to, by name: one is an item of
     /// its own, more a submenu of them, and none leaves it out.
     in property <[string]> edit-in-apps;
-    /// Whether each is offered for this frame; greyed when not, so the
+    /// Whether each is offered for these frames; greyed when not, so the
     /// menu keeps its shape from frame to frame.
     in property <[bool]> edit-in-enabled;
     /// Whether each is sent the raw, with no export, and whether one
@@ -480,12 +480,13 @@ export component FrameMenu inherits Rectangle {
             activated => { root.export(); }
         }
         if root.edit-in-apps.length == 1: PopItem {
-            text: @tr("Edit in...");
+            text: root.count > 1 ? @tr("Edit {n} frame in..." | "Edit {n} frames in..." % root.count) : @tr("Edit in...");
             enabled: root.edit-in-enabled[0] && (root.edit-in-sends[0] ? root.can-send : root.can-export);
             activated => { root.edit-in(0); }
         }
         if root.edit-in-apps.length > 1: PopSub {
-            text: @tr("Edit in");
+            // Frame menu: over a list of apps
+            text: root.count > 1 ? @tr("Edit {n} frame in" | "Edit {n} frames in" % root.count) : @tr("Edit in");
             // Past what the window holds, the last row is All
             // apps..., which opens the whole list as a sheet.
             for i in root.edit-in-cut ? MenuFit.rows(1) : root.edit-in-apps.length: PopItem {

@@ -110,10 +110,11 @@ fn the_menu_offers_edit_in_once_an_app_is_added() {
             .borrow()
             .work
             .edit_in
-            .frame
+            .exporting
             .as_ref()
             .unwrap()
-            .2
+            .chosen
+            .path
             .clone();
         let tally = queue::Tally::default();
         crate::panel::deliver::deliver(&app, Outcome::SetDone { set, tally });
@@ -235,10 +236,12 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
         out_of(&source, Some("Warm"), &set.settings),
         Path::new("/nowhere/IMG_0001-edit-Warm.tif")
     );
-    assert_eq!(
-        state.borrow().work.edit_in.frame,
-        Some((source.clone(), None, gimp.clone()))
-    );
+    {
+        let st = state.borrow();
+        let exporting = st.work.edit_in.exporting.as_ref().expect("Edit in's");
+        assert!(Arc::ptr_eq(&exporting.set, &set));
+        assert_eq!(exporting.chosen.path, gimp);
+    }
     // A second press while it runs exports nothing more.
     app.invoke_menu_edit_in(0);
     assert!(Arc::ptr_eq(
@@ -271,7 +274,7 @@ fn edit_in_exports_beside_the_raw_and_hands_the_file_over() {
     let launched = LAUNCHED.with(|l| l.borrow().clone());
     assert_eq!(launched, [how::launch(&gimp, &path, Platform::this())]);
     assert_eq!(watches(&state), [(path.clone(), source.clone())]);
-    assert!(state.borrow().work.edit_in.set.is_none());
+    assert!(state.borrow().work.edit_in.exporting.is_none());
     let tally = queue::Tally {
         exported: 1,
         ..queue::Tally::default()
@@ -366,6 +369,167 @@ fn a_tiff_app_that_does_not_start_is_said() {
 
     export();
     assert_eq!(app.get_status(), "");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// Frame `index` of `set`, file `source` of the list, done.
+fn done_at(app: &App, set: &Arc<queue::Set>, index: usize, source: &Path, done: queue::Done) {
+    crate::panel::deliver::deliver(
+        app,
+        Outcome::SetFrameDone {
+            set: set.clone(),
+            index,
+            source: source.to_path_buf(),
+            edit: Edit::default(),
+            version: None,
+            done,
+        },
+    );
+}
+
+fn exported(path: &str) -> queue::Done {
+    queue::Done::Exported {
+        path: path.into(),
+        seconds: 1.0,
+        note: None,
+        left_out: Vec::new(),
+        proof: Default::default(),
+    }
+}
+
+/// The selection goes to a TIFF app as one export and one start of the
+/// app, once the last frame is done, on every file written, in order: a
+/// frame that failed is left out. Each file is watched for its own raw.
+/// Pressed on a frame outside the selection, that frame goes alone.
+#[test]
+fn a_selection_is_one_export_and_one_start_of_the_app() {
+    let dir = crate::testing::scratch_dir("edit-in-set");
+    let app = window(5);
+    let (state, _worker) = state_for(&app, folder(5));
+    let files = state.borrow().files.clone();
+    let gimp = choose_app(&state, &app, &dir, "gimp");
+    app.invoke_edit_in_arguments(0, "--new {file}".into());
+    let select = |menu: usize| {
+        let mut st = state.borrow_mut();
+        st.current = Some(1);
+        st.views.picked = vec![0, 1, 3];
+        st.views.menu_file = Some(menu);
+    };
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    select(3);
+    app.invoke_menu_edit_in(0);
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    assert_eq!(set.total, 3);
+    done_at(
+        &app,
+        &set,
+        0,
+        &files[0],
+        exported("/nowhere/IMG_0000-edit.tif"),
+    );
+    let failed = queue::Done::Failed {
+        message: "no room".into(),
+    };
+    done_at(&app, &set, 1, &files[1], failed);
+    assert!(
+        LAUNCHED.with(|l| l.borrow().is_empty()),
+        "not before the last"
+    );
+    done_at(
+        &app,
+        &set,
+        2,
+        &files[3],
+        exported("/nowhere/IMG_0003-edit.tif"),
+    );
+    let launched = LAUNCHED.with(|l| l.borrow().clone());
+    assert_eq!(launched.len(), 1);
+    assert_eq!(launched[0].program, gimp);
+    let first = PathBuf::from("/nowhere/IMG_0000-edit.tif");
+    let last = PathBuf::from("/nowhere/IMG_0003-edit.tif");
+    let absolute = |p: &PathBuf| std::path::absolute(p).unwrap().into_os_string();
+    assert_eq!(
+        launched[0].args,
+        ["--new".into(), absolute(&first), absolute(&last)]
+    );
+    assert_eq!(
+        watches(&state),
+        [(first, files[0].clone()), (last, files[3].clone())]
+    );
+    assert!(state.borrow().work.edit_in.exporting.is_none());
+    let tally = queue::Tally::default();
+    crate::panel::deliver::deliver(&app, Outcome::SetDone { set, tally });
+
+    select(4);
+    app.invoke_menu_edit_in(0);
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    assert_eq!(set.total, 1, "the frame pressed, outside the selection");
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A set a Stop cut short starts nothing; what was written stays, and is
+/// watched.
+#[test]
+fn a_stopped_set_starts_nothing() {
+    let dir = crate::testing::scratch_dir("edit-in-set-stop");
+    let app = window(3);
+    let (state, _worker) = state_for(&app, folder(3));
+    let files = state.borrow().files.clone();
+    choose_app(&state, &app, &dir, "gimp");
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(0);
+        st.views.picked = vec![0, 1, 2];
+    }
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    app.invoke_menu_edit_in(0);
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    done_at(
+        &app,
+        &set,
+        0,
+        &files[0],
+        exported("/nowhere/IMG_0000-edit.tif"),
+    );
+    done_at(&app, &set, 1, &files[1], queue::Done::Canceled);
+    done_at(&app, &set, 2, &files[2], queue::Done::Canceled);
+    assert!(LAUNCHED.with(|l| l.borrow().is_empty()));
+    assert!(state.borrow().work.edit_in.exporting.is_none());
+    assert_eq!(watches(&state).len(), 1);
+    crate::testing::remove_dir_retry(&dir);
+}
+
+/// A raw app takes the selection's camera raws in one start, offered
+/// even when the frame the menu is over is not one of them.
+#[test]
+fn a_selection_goes_to_a_raw_app_less_what_is_no_raw() {
+    use crate::panel::browser::OpenMosaic;
+    let dir = crate::testing::scratch_dir("edit-in-raw-selection");
+    let app = window(4);
+    let (state, _worker) = state_for(&app, folder(4));
+    let files = state.borrow().files.clone();
+    choose_raw_app(&state, &app, &dir, "pureraw");
+    let bayer = OpenMosaic::Known(greycard_core::raw::Mosaic::Bayer);
+    know_mosaic(&state, &[&files[0], &files[2], &files[3]], bayer);
+    know_mosaic(&state, &[&files[1]], OpenMosaic::NotMosaic);
+    {
+        let mut st = state.borrow_mut();
+        st.current = Some(1);
+        st.views.menu_file = Some(1);
+    }
+    menu_built(&state, &app, 1);
+    assert_eq!(enabled(&app), [false], "alone, it is no camera raw");
+    state.borrow_mut().views.picked = vec![0, 1, 2];
+    menu_built(&state, &app, 1);
+    assert_eq!(enabled(&app), [true]);
+    LAUNCHED.with(|l| l.borrow_mut().clear());
+    app.invoke_menu_edit_in(0);
+    let launched = LAUNCHED.with(|l| l.borrow().clone());
+    assert_eq!(launched.len(), 1);
+    let absolute = |p: &PathBuf| std::path::absolute(p).unwrap().into_os_string();
+    assert_eq!(launched[0].args, [absolute(&files[0]), absolute(&files[2])]);
+    assert_eq!(app.get_status(), "2 raws sent to pureraw");
+    assert!(state.borrow().work.exporting.is_none(), "nothing exported");
     crate::testing::remove_dir_retry(&dir);
 }
 
