@@ -5,22 +5,28 @@
 // way to make one. A right-click on a row offers a new name, capture
 // order for one filled by hand, forgetting the frames of the one open
 // that will not be found again, and deleting it, which deletes its file
-// and touches no frame.
+// and touches no frame. Frames dragged from the grid or the filmstrip
+// onto one filled by hand go into it.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { Section, ScrollPane, EmptyLink } from "../controls.slint";
+import { FrameDrag, Section, ScrollPane, EmptyLink } from "../controls.slint";
 import { CollectionChip } from "../structs.slint";
 
 component CollectionRow inherits Rectangle {
     in property <CollectionChip> chip;
     in property <bool> ctrl-click-menu;
+    /// Lit as where frames dragged now would go.
+    in property <bool> target;
     callback clicked();
     callback menu(length, length);
     pure callback menu-shown() -> bool;
     height: Theme.control-height - 6px;
     border-radius: Theme.radius-sm;
-    background: root.chip.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+    border-width: root.target ? 1px : 0px;
+    border-color: Theme.accent-text;
+    background: root.target ? Theme.accent.with-alpha(0.22)
+        : root.chip.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
     accessible-role: button;
     accessible-label: (root.chip.set == "" ? "" : root.chip.set + "/") + root.chip.name;
     // Spoken by a screen reader: the kind of a row in the collections list
@@ -128,6 +134,22 @@ export component CollectionsSection inherits Section {
     property <bool> menu-capture;
     property <int> menu-forgettable;
 
+    /// The row under frames dragged from the grid or the filmstrip, -1
+    /// for none: one filled by hand, never a smart one, whose filter
+    /// says what it holds.
+    property <int> frame-drop: -1;
+    property <length> pitch: Theme.control-height - 6px + 1px;
+    function frame-drop-on(k: int) {
+        root.frame-drop = k;
+        if (k >= 0 && k < root.collections.length) {
+            FrameDrag.target-collection = root.collections[k].id;
+            FrameDrag.target-name = root.collections[k].name;
+            return;
+        }
+        FrameDrag.target-collection = "";
+        if (FrameDrag.target-row < 0 && FrameDrag.target-root == "") { FrameDrag.target-name = ""; }
+    }
+
     title: @tr("COLLECTIONS");
     collapsed <=> root.collapsed-collections;
     shares: true;
@@ -170,22 +192,58 @@ export component CollectionsSection inherits Section {
         }
         // Three rows at least, and the pane's share past them up to
         // the whole list (app.slint), the rest a scroll away.
-        if root.collections.length > 0: Rectangle {
+        if root.collections.length > 0: box := Rectangle {
             property <length> floor: min(rows.preferred-height, 3 * (Theme.control-height - 6px) + 2px);
             preferred-height: self.floor;
             min-height: self.floor;
             max-height: rows.preferred-height;
             vertical-stretch: 1;
-            ScrollPane {
+            // Frames dragged over the rows in sight, as the folders' pane
+            // follows them, and the row they are over.
+            property <length> held-y: FrameDrag.y - pane.absolute-position.y;
+            property <bool> held: FrameDrag.active && !root.collapsed-collections
+                && pane.width > 0px && pane.visible-height > 0px
+                && FrameDrag.x >= pane.absolute-position.x
+                && FrameDrag.x < pane.absolute-position.x + pane.width
+                && self.held-y >= 0px && self.held-y < pane.visible-height;
+            property <int> live-drop: self.held ? self.row-at(self.held-y) : -1;
+            changed live-drop => { root.frame-drop-on(self.live-drop); }
+            function row-at(y: length) -> int {
+                let k = Math.floor((y - pane.content-y - rows.padding-top) / root.pitch);
+                return k < 0 || k >= root.collections.length || root.collections[k].smart ? -1 : k;
+            }
+            // A drag held near the top or the bottom of the rows in sight
+            // scrolls them, faster the nearer the edge, so a collection
+            // out of sight can be reached: a row and a half deep. -1 is up
+            // at the edge, 1 down.
+            property <length> edge: root.pitch * 1.5;
+            property <length> scroll-room: max(0px, pane.content-height - pane.visible-height);
+            property <float> lean: !self.held ? 0
+                : self.held-y < self.edge ? -(self.edge - self.held-y) / self.edge
+                : self.held-y > pane.visible-height - self.edge
+                    ? (self.held-y - pane.visible-height + self.edge) / self.edge
+                : 0;
+            Timer {
+                interval: 16ms;
+                running: (box.lean < 0 && pane.content-y < 0px)
+                    || (box.lean > 0 && -pane.content-y < box.scroll-room);
+                triggered => {
+                    pane.content-y = -clamp(-pane.content-y + box.lean * 12px, 0px, box.scroll-room);
+                    // The rows moved under a pointer that did not.
+                    root.frame-drop-on(box.row-at(box.held-y));
+                }
+            }
+            pane := ScrollPane {
                 rows := VerticalLayout {
                     spacing: 1px;
                     // Clear of the scroll bar's band, as the folders' rows are.
                     padding-right: Theme.scrollbar-band;
-                    for c in root.collections: collection-row := CollectionRow {
+                    for c[i] in root.collections: collection-row := CollectionRow {
                         // Its key, for automation: the collection's id.
                         accessible-id: c.id;
                         chip: c;
                         ctrl-click-menu: root.ctrl-click-menu;
+                        target: i == root.frame-drop;
                         menu-shown => { return root.menu-shown(); }
                         clicked => { root.picked(c.id); root.focus-keys(); }
                         menu(x, y) => { root.open-menu(c, x, y); }

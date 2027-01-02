@@ -36,6 +36,8 @@ export component Filmstrip inherits Rectangle {
     callback frame-dropped-on-folder(int, int);
     /// A frame (or selection) dropped onto a root row by its path.
     callback frame-dropped-on-root(int, string);
+    /// A frame (or selection) dropped onto a collection's row, by its id.
+    callback frame-dropped-on-collection(int, string);
     /// A frame drag ended (dropped or canceled), so spring-loaded state restores.
     callback frame-drag-ended();
     /// A click on a stack's badge: the stack of that row opened or
@@ -513,6 +515,7 @@ export component Filmstrip inherits Rectangle {
                                 FrameDrag.active = false;
                                 FrameDrag.target-row = -1;
                                 FrameDrag.target-root = "";
+                                FrameDrag.target-collection = "";
                                 FrameDrag.target-name = "";
                                 FrameDrag.source-row = -1;
                                 root.frame-drag-ended();
@@ -533,17 +536,21 @@ export component Filmstrip inherits Rectangle {
                         if (e.kind == PointerEventKind.up && self.dragging) {
                             let target = FrameDrag.target-row;
                             let target-root = FrameDrag.target-root;
+                            let target-collection = FrameDrag.target-collection;
                             self.dragging = false;
                             self.dragged = true;
                             FrameDrag.active = false;
                             FrameDrag.target-row = -1;
                             FrameDrag.target-root = "";
+                            FrameDrag.target-collection = "";
                             FrameDrag.target-name = "";
                             FrameDrag.source-row = -1;
                             if (target >= 0) {
                                 root.frame-dropped-on-folder(i, target);
                             } else if (target-root != "") {
                                 root.frame-dropped-on-root(i, target-root);
+                            } else if (target-collection != "") {
+                                root.frame-dropped-on-collection(i, target-collection);
                             }
                             root.frame-drag-ended();
                             return;

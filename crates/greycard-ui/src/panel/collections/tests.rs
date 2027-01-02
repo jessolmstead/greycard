@@ -386,6 +386,157 @@ fn the_menu_and_the_sidebar_make_fill_and_open_a_collection() {
     teardown(s);
 }
 
+/// A collection with nothing in it, saved: its id.
+fn empty_one(s: &Setup, typed: &str) -> String {
+    let c = Collection::new(typed);
+    let id = c.id.clone();
+    let mut st = s.state.borrow_mut();
+    st.views.collections.list.push(c);
+    st.views.collections.save(&id);
+    id
+}
+
+/// A point on the picture of the cell named `name`, under its name.
+fn on_cell(app: &App, name: &str) -> (f32, f32) {
+    let e = crate::testing::cell_names(app, name)
+        .into_iter()
+        .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+        .unwrap_or_else(|| panic!("no cell {name}"));
+    let (p, size) = (e.absolute_position(), e.size());
+    (p.x + size.width / 2.0, p.y + size.height + 30.0)
+}
+
+/// A frame dragged from the grid onto a collection's row goes into it,
+/// with the selection when it is in it; let go on a smart one, or put
+/// back by Esc, nothing does; and the files stay where they are.
+#[test]
+fn frames_dragged_onto_a_collection_go_into_it() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    let s = setup("drop-into");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let picks = empty_one(&s, "Picks");
+    let smart = {
+        let mut st = state.borrow_mut();
+        let one = Smart::new("Best", crate::filter::Saved::default(), None);
+        let id = one.id.clone();
+        st.views.collections.smart.push(one);
+        id
+    };
+    show(&state.borrow(), app);
+    let drag = || app.global::<crate::FrameDrag>();
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    // y pressed and held over `to`.
+    let hold = |to: (f32, f32)| {
+        let (x, y) = on_cell(app, "y.tif");
+        send(WindowEvent::PointerMoved {
+            position: at((x, y)),
+        });
+        send(WindowEvent::PointerPressed {
+            position: at((x, y)),
+            button: PointerEventButton::Left,
+        });
+        for p in [(x + 12.0, y), to, (to.0 + 1.0, to.1)] {
+            send(WindowEvent::PointerMoved { position: at(p) });
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(20));
+        }
+    };
+    let let_go = |to: (f32, f32)| {
+        send(WindowEvent::PointerReleased {
+            position: at(to),
+            button: PointerEventButton::Left,
+        });
+        land_sent(state, app, worker);
+    };
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    let onto = middle_of(app, &picks);
+    // Put back by Esc over the row: nothing.
+    hold(onto);
+    assert_eq!(drag().get_target_collection(), picks.as_str());
+    assert_eq!(drag().get_target_name(), "Picks");
+    crate::testing::press(app, Key::Escape);
+    assert_eq!(drag().get_target_collection(), "");
+    let_go(onto);
+    // Nor onto a smart one.
+    let best = middle_of(app, &smart);
+    hold(best);
+    assert_eq!(drag().get_target_collection(), "");
+    let_go(best);
+    assert!(hints(&s, &picks).is_empty());
+    // y alone.
+    hold(onto);
+    let_go(onto);
+    assert_eq!(hints(&s, &picks), ["shoot/y.tif"]);
+    assert_eq!(app.get_status(), "1 frame added to Picks");
+    assert_eq!(drag().get_target_collection(), "");
+    // x and z chosen: a drag from z carries both, one from y only y.
+    let cell = |i: usize| state.borrow().files.iter().position(|p| *p == s.files[i]);
+    let (x, z) = (cell(0).unwrap(), cell(2).unwrap());
+    let z_row = row_of(&state.borrow(), &s.files[2]);
+    app.invoke_select(z_row);
+    state.borrow_mut().views.picked = vec![x, z];
+    assert_eq!(app.invoke_frame_add_count(z_row), 2);
+    assert_eq!(app.invoke_frame_add_count(y), 1);
+    // As the filmstrip asks it too.
+    app.invoke_frame_dropped_on_collection(z_row, picks.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        hints(&s, &picks),
+        ["shoot/y.tif", "shoot/x.tif", "shoot/z.tif"]
+    );
+    assert!(s.files.iter().all(|f| f.exists()));
+    // One gone since, or a row that is none: nothing, and no harm.
+    app.invoke_frame_dropped_on_collection(y, "gone".into());
+    app.invoke_frame_dropped_on_collection(-1, picks.as_str().into());
+    assert_eq!(hints(&s, &picks).len(), 3);
+    teardown(s);
+}
+
+/// Frames held at the foot of the collections in sight scroll them, and
+/// let go there they go into the one that came under the pointer.
+#[test]
+fn frames_held_at_the_pane_s_edge_scroll_the_collections() {
+    use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = setup("drop-scroll");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let last = numbered_collections(&s, 60);
+    state.borrow_mut().views.collections.save(&last);
+    let (top, size) = {
+        let mut panes = ElementHandle::find_by_element_id(app, "CollectionsSection::pane");
+        let pane = panes.next().expect("the collections' pane");
+        (pane.absolute_position(), pane.size())
+    };
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let (x, y) = on_cell(app, "y.tif");
+    let foot = (top.x + size.width / 2.0, top.y + size.height - 4.0);
+    send(WindowEvent::PointerMoved {
+        position: at((x, y)),
+    });
+    send(WindowEvent::PointerPressed {
+        position: at((x, y)),
+        button: PointerEventButton::Left,
+    });
+    for p in [(x + 12.0, y), foot] {
+        send(WindowEvent::PointerMoved { position: at(p) });
+    }
+    // Three seconds: 60 rows take under two.
+    for _ in 0..200 {
+        mock_elapsed_time(std::time::Duration::from_millis(16));
+    }
+    let over = app.global::<crate::FrameDrag>().get_target_collection();
+    assert_eq!(over, last.as_str(), "scrolled to the last one");
+    send(WindowEvent::PointerReleased {
+        position: at(foot),
+        button: PointerEventButton::Left,
+    });
+    land_sent(state, app, worker);
+    assert_eq!(hints(&s, &last), ["shoot/y.tif"]);
+    teardown(s);
+}
+
 /// A drag in the grid moves a frame in the collection's own order;
 /// capture order from the row's menu shows it by time and moves
 /// nothing.

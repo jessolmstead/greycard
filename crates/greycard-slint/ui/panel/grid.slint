@@ -210,6 +210,8 @@ export component GridSheet inherits Rectangle {
     callback frame-dropped-on-folder(int, int);
     /// A frame (or selection) dropped onto a root row by its path.
     callback frame-dropped-on-root(int, string);
+    /// A frame (or selection) dropped onto a collection's row, by its id.
+    callback frame-dropped-on-collection(int, string);
     /// A frame drag ended (dropped or canceled), so spring-loaded state restores.
     callback frame-drag-ended();
     /// The slot a drag is over, -1 for none.
@@ -1003,7 +1005,7 @@ export component GridSheet inherits Rectangle {
                                 FrameDrag.x = self.absolute-position.x + self.mouse-x;
                                 FrameDrag.y = self.absolute-position.y + self.mouse-y;
                                 if (root.reorder) {
-                                    root.drop-slot = (FrameDrag.target-row >= 0 || FrameDrag.target-root != "")
+                                    root.drop-slot = (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-collection != "")
                                         ? -1
                                         : root.slot-at(cell.x + self.mouse-x, cell.y + self.mouse-y);
                                 }
@@ -1021,6 +1023,7 @@ export component GridSheet inherits Rectangle {
                                     FrameDrag.active = false;
                                     FrameDrag.target-row = -1;
                                     FrameDrag.target-root = "";
+                                    FrameDrag.target-collection = "";
                                     FrameDrag.target-name = "";
                                     FrameDrag.source-row = -1;
                                     root.frame-drag-ended();
@@ -1041,6 +1044,7 @@ export component GridSheet inherits Rectangle {
                             if (e.kind == PointerEventKind.up && self.dragging) {
                                 let target = FrameDrag.target-row;
                                 let target-root = FrameDrag.target-root;
+                                let target-collection = FrameDrag.target-collection;
                                 let slot = root.drop-slot;
                                 self.dragging = false;
                                 self.dragged = true;
@@ -1048,12 +1052,15 @@ export component GridSheet inherits Rectangle {
                                 FrameDrag.active = false;
                                 FrameDrag.target-row = -1;
                                 FrameDrag.target-root = "";
+                                FrameDrag.target-collection = "";
                                 FrameDrag.target-name = "";
                                 FrameDrag.source-row = -1;
                                 if (target >= 0) {
                                     root.frame-dropped-on-folder(i, target);
                                 } else if (target-root != "") {
                                     root.frame-dropped-on-root(i, target-root);
+                                } else if (target-collection != "") {
+                                    root.frame-dropped-on-collection(i, target-collection);
                                 } else if (root.reorder && slot >= 0) {
                                     root.frame-moved(i, slot);
                                 }

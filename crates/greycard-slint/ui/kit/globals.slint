@@ -152,6 +152,9 @@ export global FrameDrag {
     in-out property <int> count: 0;
     in-out property <int> target-row: -1;
     in-out property <string> target-root: "";
+    // The collection under the drag, by its id, "" for none: the frames
+    // go into it, and nothing moves on disk.
+    in-out property <string> target-collection: "";
     in-out property <string> target-name: "";
     in-out property <int> cancels: 0;
 }

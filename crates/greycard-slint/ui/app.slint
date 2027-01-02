@@ -317,6 +317,10 @@ export component App inherits Window {
     pure callback frame-drag-count(int) -> int;
     callback frame-dropped-on-folder(int, int);
     callback frame-dropped-on-root(int, string);
+    /// Frames let go on a collection's row, by its id, and how many a
+    /// drag of the row would add: each version its own.
+    callback frame-dropped-on-collection(int, string);
+    pure callback frame-add-count(int) -> int;
     callback frame-drag-spring-root(string);
     callback frame-drag-ended();
     /// A drag put back, by Esc or by its cell gone from under it.
@@ -6335,6 +6339,7 @@ export component App inherits Window {
                 FrameDrag.active = false;
                 FrameDrag.target-row = -1;
                 FrameDrag.target-root = "";
+                FrameDrag.target-collection = "";
                 FrameDrag.target-name = "";
                 FrameDrag.source-row = -1;
                 FrameDrag.cancels += 1;
@@ -8994,6 +8999,7 @@ export component App inherits Window {
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
             frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+            frame-dropped-on-collection(src, id) => { root.frame-dropped-on-collection(src, id); }
             frame-drag-ended => { root.frame-drag-ended(); }
             stack-clicked(r) => { root.stack-badge(r, false); }
             cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
@@ -9176,6 +9182,7 @@ export component App inherits Window {
         drag-count(r) => { return root.frame-drag-count(r); }
         frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
         frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+        frame-dropped-on-collection(src, id) => { root.frame-dropped-on-collection(src, id); }
         frame-drag-ended => { root.frame-drag-ended(); }
         focus-keys => { keys.focus(); }
         loading-shown: root.loading-shown;
@@ -11161,10 +11168,10 @@ export component App inherits Window {
     }
 
     // Floating pill following the pointer while dragging frames toward
-    // the folder tree or roots. Hidden during in-grid collection
-    // reordering until the pointer enters a drop target.
-    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || !root.collection-reorder): Rectangle {
-        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "";
+    // the folder tree, the roots, or a collection. Hidden during in-grid
+    // collection reordering until the pointer enters a drop target.
+    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-collection != "" || !root.collection-reorder): Rectangle {
+        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-collection != "";
         x: max(4px, min(FrameDrag.x + 14px, root.width - self.width - 4px));
         y: max(4px, min(FrameDrag.y + 14px, root.height - self.height - 4px));
         width: min(drag-label.preferred-width + 2 * Theme.space-2, root.width - 8px);
@@ -11176,7 +11183,10 @@ export component App inherits Window {
         drag-label := Text {
             x: Theme.space-2;
             width: parent.width - 2 * Theme.space-2;
-            text: has-target
+            text: FrameDrag.target-collection != ""
+                // Beside the pointer, frames dragged over a collection: let go, they go into it
+                ? @tr("Add {n} frame to {}" | "Add {n} frames to {}" % root.frame-add-count(FrameDrag.source-row), FrameDrag.target-name)
+                : has-target
                 ? @tr("Move {n} frame to {}" | "Move {n} frames to {}" % max(1, FrameDrag.count), FrameDrag.target-name)
                 : @tr("Move {n} frame" | "Move {n} frames" % max(1, FrameDrag.count));
             color: has-target ? Theme.text : Theme.text-secondary;

@@ -255,6 +255,7 @@ fn put_back_drag(app: &App, view: View, kept: impl Fn(usize) -> bool) {
     drag.set_active(false);
     drag.set_target_row(-1);
     drag.set_target_root("".into());
+    drag.set_target_collection("".into());
     drag.set_target_name("".into());
     drag.set_source_row(-1);
     drag.set_cancels(drag.get_cancels().wrapping_add(1));

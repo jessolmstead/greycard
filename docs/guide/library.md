@@ -699,6 +699,10 @@ it; the grid, the filmstrip and the lightbox then show its frames.
   collection**, then a collection, or **New collection...** to make
   one with those frames in it. The menu names the collections used
   last; **All collections...** lists the rest, with a field to search.
+- Drag a frame from the grid or the filmstrip onto a collection in
+  **COLLECTIONS**. A selected frame takes the whole selection with it.
+  Hold the drag near the top or the bottom of the list and the list
+  scrolls. No file moves, and **Esc** while dragging puts it back.
 - **B** adds the selected frames to the collection that is open, or
   else to the last one you added to or made this session. When every
   selected frame is in it already, **B** takes them out. With no
