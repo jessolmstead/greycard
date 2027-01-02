@@ -45,6 +45,7 @@ pub mod dcp;
 pub mod decode;
 pub mod develop;
 pub mod dng;
+pub mod embed;
 pub mod error;
 pub mod exif;
 pub mod fs;

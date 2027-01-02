@@ -2124,6 +2124,15 @@ impl Staged {
     /// alone, and the next one) never share a file and rename a torn
     /// one into place.
     pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<Self> {
+        Self::write_with(path, |f| std::io::Write::write_all(f, bytes))
+    }
+
+    /// [`Self::write`] of what `fill` writes into the temporary file, for
+    /// a file too large to hold.
+    pub fn write_with(
+        path: &Path,
+        fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<Self> {
         static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let name = path
@@ -2131,7 +2140,7 @@ impl Staged {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let temp = path.with_file_name(staged_name(&name, std::process::id(), n));
-        write_synced(&temp, bytes).map_err(|(step, e)| {
+        write_synced(&temp, fill).map_err(|(step, e)| {
             log::warn!("{}", failed_words(step, &temp, path, &e));
             e
         })?;
@@ -2314,8 +2323,8 @@ fn failed_words(step: Step, temp: &Path, target: &Path, e: &std::io::Error) -> S
     )
 }
 
-/// Write `bytes` to a new file at `path` and wait until they are on
-/// the disk: the temporary half of a write renamed into place, which
+/// Write what `fill` writes to a new file at `path` and wait until it is
+/// on the disk: the temporary half of a write renamed into place, which
 /// must be whole before it takes the old file's name, or a crash
 /// before the filesystem flushes could keep the rename and lose the
 /// data. The contents are what must land (`sync_data`); the directory
@@ -2325,20 +2334,24 @@ fn failed_words(step: Step, temp: &Path, target: &Path, e: &std::io::Error) -> S
 /// write's, and the file is removed.
 /// The error comes with the step that failed: the file's create, the
 /// write, or the flush.
-fn write_synced(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
-    use std::io::Write;
+fn write_synced(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> std::result::Result<(), (Step, std::io::Error)> {
     #[cfg(feature = "testing")]
     SYNCED.with(|n| n.set(n.get() + 1));
     let mut f = std::fs::File::create(path).map_err(|e| (Step::Create, e))?;
     #[cfg(any(test, feature = "testing"))]
-    let cut = FAIL_NEXT.take().then_some(bytes.len() / 2);
+    let cut = FAIL_NEXT.take();
     #[cfg(not(any(test, feature = "testing")))]
-    let cut: Option<usize> = None;
-    let written = f
-        .write_all(&bytes[..cut.unwrap_or(bytes.len())])
-        .and_then(|()| match cut {
-            Some(_) => Err(std::io::ErrorKind::StorageFull.into()),
-            None => Ok(()),
+    let cut = false;
+    let written = fill(&mut f)
+        .and_then(|()| {
+            if cut {
+                f.set_len(f.metadata()?.len() / 2)?;
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            Ok(())
         })
         .map_err(|e| (Step::Write, e))
         .and_then(|()| greycard_core::fs::sync_file(&f, path, false).map_err(|e| (Step::Flush, e)));
@@ -2652,7 +2665,7 @@ mod tests {
         let dir = scratch("staged-failed");
         let gone = dir.join("gone").join("a.CR3.gcd");
         let temp = gone.with_file_name(staged_name("a.CR3.gcd", 1, 0));
-        let (step, e) = write_synced(&temp, b"{}").unwrap_err();
+        let (step, e) = write_synced(&temp, |f| std::io::Write::write_all(f, b"{}")).unwrap_err();
         assert_eq!(step, Step::Create);
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
         let said = failed_words(step, &temp, &gone, &e);
@@ -2835,11 +2848,11 @@ mod tests {
     fn a_synced_write_is_whole_or_absent() {
         let dir = scratch("synced");
         let path = dir.join("a.json");
-        write_synced(&path, b"{}").unwrap();
+        write_synced(&path, |f| std::io::Write::write_all(f, b"{}")).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"{}");
         // One that cannot begin leaves nothing behind.
         let nowhere = dir.join("no such folder").join("b.json");
-        assert!(write_synced(&nowhere, b"{}").is_err());
+        assert!(write_synced(&nowhere, |f| std::io::Write::write_all(f, b"{}")).is_err());
         assert!(!nowhere.exists());
         greycard_core::testing::remove_dir_retry(&dir);
     }

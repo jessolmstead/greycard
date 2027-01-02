@@ -52,6 +52,9 @@ rayon = "1"
 thiserror = "2"
 toml = "0.8"
 image = { version = "0.25", default-features = false, features = ["tiff", "png", "jpeg"] }
+# A file's extended attributes (a Mac's Finder tags among them), carried
+# to the file a rating is written into. Already in the tree through tar.
+xattr = { version = "1.7", default-features = false }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }

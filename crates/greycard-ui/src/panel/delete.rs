@@ -166,7 +166,7 @@ impl Job {
 #[derive(Default)]
 pub(crate) struct InFlight {
     /// The frames it was handed.
-    planned: HashSet<PathBuf>,
+    pub(crate) planned: HashSet<PathBuf>,
     /// Those of them changed while it ran, as they were then: written
     /// when it lands, if the frame is still there.
     dirty: HashMap<PathBuf, PendingSave>,
@@ -717,6 +717,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     // A batch of sidecars still out lands first: renamed after the
     // delete, a sidecar would be put back beside a frame that is gone.
     crate::panel::saves::finish(st, None);
+    crate::embed::hold(st, &asked.frames);
     // The sheet's companions, but for a JPEG listed as a frame of its
     // own since or changed since and now ours; all asked again if the
     // JPEGs' setting moved.
@@ -746,6 +747,7 @@ pub(crate) fn answered(st: &mut State, app: &App, answer: i32) {
     };
     if !send_off(app, job) {
         st.sheets.deleting = None;
+        crate::embed::resume(st);
         app.set_status(tr!("the delete could not be started; nothing was deleted").into());
     }
 }
@@ -802,7 +804,10 @@ pub(crate) fn land(st: &mut State, app: &App, worker: &Worker, done: Done) {
     let gone = &done.deleted.frames;
     for frame in gone {
         crate::panel::saves::forget_path(st, frame);
+        crate::embed::forget(st, frame);
     }
+    // Those that stayed are owed their ratings still.
+    crate::embed::resume(st);
     if let Some(held) = held {
         write_held(st, held.dirty, gone);
     }

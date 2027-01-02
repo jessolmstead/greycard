@@ -4902,6 +4902,7 @@ pub(crate) fn move_rejects(st: &mut State, app: &App, worker: &Worker) {
         .filter(|&i| to_move_out(st, i))
         .collect();
     let out: Vec<PathBuf> = rejected.iter().map(|&i| st.files[i].clone()).collect();
+    crate::embed::hold(st, &out);
     let marks = crate::delete::marks_of(st.views.index_reader.as_ref(), &out);
     let moved = match cull::move_rejects_known(
         &st.files,
@@ -4913,6 +4914,7 @@ pub(crate) fn move_rejects(st: &mut State, app: &App, worker: &Worker) {
         Ok(m) => m,
         Err(e) => {
             tracing::error!("moving the rejects: {e:#}");
+            crate::embed::resume(st);
             app.set_status(
                 tr!(
                     "the rejects could not be moved: {why}",
@@ -4966,10 +4968,12 @@ fn hand_moves(st: &mut State, moved: &cull::Moved) {
         .collect();
     for (from, to) in &pairs {
         crate::panel::saves::debt_moved(st, from, to);
+        crate::embed::moved(st, from, to);
     }
     if let Some(indexer) = &st.views.index {
         indexer.moved(pairs);
     }
+    crate::embed::resume(st);
 }
 
 /// The folders a move touched, the one each frame left and the one it
@@ -5116,6 +5120,7 @@ pub(crate) fn move_back(st: &mut State, app: &App, worker: &Worker) {
     }
     crate::panel::saves::finish(st, None);
     let back: Vec<PathBuf> = frames.iter().map(|&i| st.files[i].clone()).collect();
+    crate::embed::hold(st, &back);
     let marks = crate::delete::marks_of(st.views.index_reader.as_ref(), &back);
     let moved = cull::move_back_known(&st.files, &frames, st.views.jpegs_apart, marks.as_ref());
     for (i, why) in &moved.skipped {

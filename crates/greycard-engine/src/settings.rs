@@ -38,6 +38,12 @@ pub struct Shared {
     /// shared with another tool and is asked for. Reading an XMP
     /// that is there is not a choice and happens either way.
     pub xmp_sidecars: bool,
+    /// Whether a rating or a label changed on a JPEG or a TIFF is also
+    /// written into the file itself, for a library tool that reads no
+    /// sidecar. Off by default: it rewrites the user's picture files,
+    /// which backup and sync tools then copy again. Read by the window
+    /// alone, which is where a frame is rated.
+    pub embed_ratings: bool,
     /// Whether a frame's `.gcd` is written under a hidden `.greycard`
     /// folder in the frame's folder rather than beside the frame.
     /// Off by default. Reading looks in both places either way, so
@@ -110,6 +116,7 @@ impl Default for Shared {
             export_presets: Vec::new(),
             export_preset: String::new(),
             xmp_sidecars: false,
+            embed_ratings: false,
             sidecars_in_folder: false,
             jpegs_apart: false,
             lens_on_new: true,

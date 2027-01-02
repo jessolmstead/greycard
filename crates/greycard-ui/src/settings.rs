@@ -2156,6 +2156,7 @@ mod tests {
                 ],
                 export_preset: "Web".into(),
                 xmp_sidecars: true,
+                embed_ratings: true,
                 sidecars_in_folder: true,
                 jpegs_apart: true,
                 lens_on_new: false,

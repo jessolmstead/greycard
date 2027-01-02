@@ -273,6 +273,39 @@ Picks and rejects have no standard XMP field. greycard writes them
 in a field of its own, which other programs do not read, and a reject
 with no stars also as a rating of -1.
 
+#### Write ratings into JPEGs and TIFFs
+
+Off by default. Turn it on for photo libraries that read a rating only
+from inside the picture's own file. When you change the stars or the
+color label of a JPEG or a TIFF, greycard then also writes both into
+that file. The picture itself is not touched or compressed again.
+
+- The file is rewritten, so backup and sync programs see it as changed
+  and copy it again.
+- A file with a copy on an [archive](library.md) is left alone, as
+  greycard never writes over a picture there. Its rating stays in its
+  sidecar.
+- Only changes from now on are written. Frames you rated before keep
+  their files as they are until you rate them again.
+- Picks and rejects are not written, and neither is anything into a
+  raw, or into the camera's JPEG that goes with one as one frame.
+- An export rated this way is no longer the file greycard wrote. Under
+  **Overwrite if changed**, the **Export** menu asks before it writes
+  over it. The queue and the command line do not ask: they write a new
+  file beside it (see
+  [When a file is already there](export.md#when-a-file-is-already-there)).
+- The file keeps its permissions and its extended attributes, such as
+  Finder tags on a Mac. It keeps its creation date on a Mac and on
+  Windows; on Linux it gets a new one. Access lists on a Mac and on
+  Windows, and what Windows keeps in a file's alternate data streams,
+  are not carried over.
+- Some cameras put a larger preview after the picture in a JPEG and note
+  where it starts. The first rating written into such a file can move
+  that preview, and programs that look for it by the camera's note may
+  no longer find it. The picture itself is not affected.
+- A frame moved or deleted while its rating waits to be written is moved
+  or deleted at once, and a moved one gets its rating afterward.
+
 ### RAW+JPEG
 
 #### JPEG beside a raw

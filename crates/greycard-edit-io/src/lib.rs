@@ -7,6 +7,7 @@
 //! `greycard-edit`'s; this crate reads files into them.
 
 pub mod disk;
+pub mod embedded;
 pub mod geotag;
 pub mod gpx;
 pub mod kept;
