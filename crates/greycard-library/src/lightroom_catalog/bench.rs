@@ -78,6 +78,7 @@ fn written_under(dir: &Path) -> BTreeMap<String, String> {
         let random = at_random(&p);
         let text = match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(mut v) => {
+                v.sort_all_objects();
                 same_ids(&mut v, &mut ids, !random);
                 v.to_string()
             }

@@ -1323,7 +1323,7 @@ fn defaults_now() -> String {
     // default a state is written against.
     let mut edit = d.edit.clone();
     edit.as_object_mut().unwrap().remove("process");
-    let v = serde_json::json!({
+    let mut v = serde_json::json!({
         "edit": edit,
         "adjustment": d.adjustment,
         "component": d.component,
@@ -1331,6 +1331,7 @@ fn defaults_now() -> String {
         "patch": d.patch,
         "patch_stroke": d.patch_stroke,
     });
+    v.sort_all_objects();
     serde_json::to_string_pretty(&v).unwrap() + "\n"
 }
 

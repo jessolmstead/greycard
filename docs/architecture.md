@@ -19,7 +19,7 @@ Start here, in this order:
 
 ## 1. The crates and the layer rule
 
-Twenty crates under `crates/`, and the fuzz targets in `fuzz/`.
+Twenty-one crates under `crates/`, and the fuzz targets in `fuzz/`.
 "Depends on" is the crate's normal dependencies among our own crates,
 as its `Cargo.toml` has them; test-only dependencies are left out.
 
@@ -32,6 +32,7 @@ as its `Cargo.toml` has them; test-only dependencies are left out.
 | `greycard-gpu` | The device versions of core's ops (CA, demosaic, denoise, lens, defringe, lens blur, local contrast, dehaze, effects, sharpen), each held to its reference, the film's whole print from its own baked tables, and the `Context` a device's owner lends the engine | core, film |
 | `greycard-ai` | ONNX Runtime, the model store and registry, the learned masks, the learned denoiser, and the fill | core |
 | `greycard-match` | The camera match's fit: the maker's look from the JPEG a raw carries | core |
+| `greycard-map` | A map of where frames were taken: their pins and clusters over a base built into the binary, drawn offscreen by mln-rs with no network. No other crate uses it yet | core |
 | `greycard-film` | The film simulation, a port of spektrafilm: its pack of film and paper profiles read and checked, the store entry that pins it, the spectra the model works in, and the per-pixel model with its baked tables; the engine develops with it as its last stage, and greycard-gpu holds its device twin | none |
 | `greycard-tether` | A camera on a cable: PTP, its USB transport and the one through Windows' camera driver, and Canon's, Nikon's, Sony's, and Fujifilm's own operations. A prototype no other crate uses yet | none |
 | `greycard-render` | A developed frame made into a picture or a file: the CPU finish the shader is held to, AgX, the profile tone curve, the output sharpen, the masks' detail bands, geometry, the border, the watermark, and the export (JPEG, PNG, 16-bit TIFF, lossless WebP, and JPEG XL) | core, edit |
@@ -54,7 +55,7 @@ The layers, each crate naming only crates on rows below its own:
 4   greycard-viewport                         greycard-engine
 3                       greycard-library
 2   greycard-render     greycard-edit-io
-1   greycard-edit   greycard-gpu   greycard-ai   greycard-lens   greycard-match
+1   greycard-edit   greycard-gpu   greycard-ai   greycard-lens   greycard-match   greycard-map
 0   greycard-core   (rawler, rawcolor)        greycard-slint (Slint)   greycard-version
     greycard-film     greycard-tether (nusb)
 
@@ -71,8 +72,9 @@ The rules, in prose:
 - **Core knows nothing.** No UI toolkit, no tone-mapping choice, no
   edit schema (CLAUDE.md's rule); and no wgpu, no ONNX Runtime, no
   SQLite. rawler is its decoder and DNG writer, never its developer.
-- **Edit, lens, ai, and match stand on core alone, and gpu on core
-  and film.** None of the five knows of another; a consumer joins them.
+- **Edit, lens, ai, match, and map stand on core alone, and gpu on
+  core and film.** None of the six knows of another; a consumer joins
+  them.
 - **Render sits between the edit and the window**: an edit and a
   developed frame in, a picture or a file out, with no device (§361).
 - **The library stands on core, edit, and edit-io**, and never on a

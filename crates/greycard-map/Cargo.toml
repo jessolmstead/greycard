@@ -1,0 +1,23 @@
+[package]
+name = "greycard-map"
+version.workspace = true
+description = "A map of where frames were taken, drawn with mln-rs, with no network"
+license = "GPL-3.0-or-later"
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+greycard-core = { path = "../greycard-core" }
+# mln-rs ports MapLibre Native's core to Rust and is pinned exactly because
+# its 0.0.x releases break the API. Only the webgpu backend is enabled to
+# match the window's wgpu device, and memory-cache replaces sqlite-cache
+# because sqlite-cache requires an older rusqlite version than the workspace
+# uses.
+mln-rs = { version = "=0.0.26", default-features = false, features = ["webgpu", "memory-cache"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

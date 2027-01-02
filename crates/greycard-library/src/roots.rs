@@ -316,8 +316,7 @@ impl Roots {
             "roots": list,
         });
         // Written only when a root has a name, so a library with none
-        // keeps the file it had. serde_json keeps an object's keys
-        // sorted: the names come out by path, and after the list.
+        // keeps the file it had.
         if !self.names.is_empty() {
             let names: serde_json::Map<String, serde_json::Value> = self
                 .names
@@ -353,7 +352,7 @@ impl Roots {
                 }
             }
             file["backups"] = serde_json::Value::Object(backups);
-            // The object's keys come out sorted, so the order the
+            // The object's keys are sorted below, so the order the
             // pairings were chosen in, which Back up's default reads
             // (§219), goes beside it: pairs of source and destination,
             // oldest first. An older build reads past it.
@@ -364,6 +363,10 @@ impl Roots {
                     .collect(),
             );
         }
+        // Sorted here because `serde_json`'s `preserve_order`, which a
+        // dependency can turn on, keeps the order the keys were added in,
+        // and the names come from a `HashMap`.
+        file.sort_all_objects();
         let text = serde_json::to_string_pretty(&file).map_err(std::io::Error::other)?;
         // The collections' writer: a part file synced to the disk, then
         // renamed over the list, so neither a crash mid-write nor one
@@ -1853,6 +1856,48 @@ mod tests {
             at.duration_since(wrote)
         );
         greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// The file's keys are sorted, whatever order `serde_json`'s map
+    /// keeps, so two saves of one list are the same bytes.
+    #[test]
+    fn the_file_is_written_with_its_keys_sorted() {
+        let dir = greycard_core::testing::Scratch::new("roots-sorted");
+        let file = dir.join(FILE_NAME);
+        let folders: Vec<PathBuf> = (b'a'..=b'h')
+            .rev()
+            .map(|c| PathBuf::from(char::from(c).to_string()))
+            .collect();
+        let roots = Roots {
+            list: folders.clone(),
+            names: folders
+                .iter()
+                .map(|p| (p.clone(), "A name".to_string()))
+                .collect(),
+            backups: folders
+                .iter()
+                .map(|p| Pairing {
+                    source: p.clone(),
+                    dest: PathBuf::from("nas"),
+                })
+                .collect(),
+            ..Roots::default()
+        };
+        roots.save(&file).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut at = 0;
+        for key in ["backup_order", "backups", "names", "roots", "version"] {
+            let found = text.find(&format!("\"{key}\":")).unwrap();
+            assert!(found >= at, "{key} is out of order in {text}");
+            at = found;
+        }
+        for object in ["backups", "names"] {
+            let from = text.find(&format!("\"{object}\":")).unwrap();
+            let keys: Vec<usize> = ('a'..='h')
+                .map(|c| from + text[from..].find(&format!("\"{c}\":")).unwrap())
+                .collect();
+            assert!(keys.is_sorted(), "{object} is out of order in {text}");
+        }
     }
 
     /// The archive mark and the pairings round-trip under keys of their

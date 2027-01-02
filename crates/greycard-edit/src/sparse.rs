@@ -152,9 +152,13 @@ pub(crate) fn written_value(edit: &Edit) -> Value {
     let mut v = full_value(edit);
     #[cfg(test)]
     if WHOLE.get() {
+        v.sort_all_objects();
         return v;
     }
     strip(&mut v, Some(&DEFAULTS.edit), &mut String::new());
+    // Written sidecar states keep keys in byte order, matching [`canonical`],
+    // even when a dependency enables `serde_json`'s `preserve_order` feature.
+    v.sort_all_objects();
     v
 }
 

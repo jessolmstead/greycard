@@ -54,8 +54,17 @@ wildcards = "allow"
 # ureq is on rustls. A native TLS would add a system library the
 # builds do not have: lcms2 is the one, and it builds from its
 # crate's source. CI installs no OpenSSL.
+#
+# mln-rs enables ureq's native-tls-no-default feature on Windows (using
+# SChannel) with no feature flag to disable it. Because cargo-deny merges
+# features across all configured targets, it also resolves the Linux OpenSSL
+# dependency of native-tls, though Linux builds do not compile it (`cargo tree
+# --target x86_64-unknown-linux-gnu -i openssl-sys` is empty). These wrappers
+# allow that path until mln-rs makes native-tls optional. A wrapper applies to
+# every platform and every crate that uses ureq, so CI's deny job also checks
+# that no Linux or macOS build includes native-tls.
 deny = [
-    { crate = "openssl", reason = "ureq uses rustls; no OpenSSL in the tree" },
-    { crate = "openssl-sys", reason = "ureq uses rustls; no OpenSSL in the tree" },
-    { crate = "native-tls", reason = "ureq uses rustls; no platform TLS in the tree" },
+    { crate = "openssl", wrappers = ["native-tls"], reason = "ureq uses rustls; no OpenSSL in the tree" },
+    { crate = "openssl-sys", wrappers = ["native-tls", "openssl"], reason = "ureq uses rustls; no OpenSSL in the tree" },
+    { crate = "native-tls", wrappers = ["ureq"], reason = "ureq uses rustls; no platform TLS in the tree" },
 ]

@@ -525,3 +525,16 @@ jobs:
 
       - name: cargo deny
         run: cargo deny --locked check advisories bans --warn unmaintained
+
+      # deny.toml allows native-tls for mln-rs, which uses it only on Windows,
+      # and deny.toml wrappers cannot be restricted to one platform.
+      - name: No native-tls outside Windows
+        run: |
+          for target in {x86_64,aarch64}-unknown-linux-gnu {aarch64,x86_64}-apple-darwin; do
+            tree=$(cargo tree --locked --workspace --target "$target" -e normal,build -i native-tls)
+            if [ -n "$tree" ]; then
+              echo "native-tls is in the $target build:"
+              echo "$tree"
+              exit 1
+            fi
+          done
