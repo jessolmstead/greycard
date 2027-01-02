@@ -271,7 +271,8 @@ export global Typing {
     // between boxes does not matter. While above zero, the pointer
     // crossing the picture leaves the keys with the box.
     in-out property <int> boxes: 0;
-    // The toggle buttons focused, counted as `boxes` are.
+    // The toggle buttons, a header's action, and the masks list's row
+    // buttons focused, counted as `boxes` are.
     in-out property <int> toggles: 0;
     // The words that find a lens have the focus: a list of lenses that
     // comes meanwhile is held until they let go. Set by that box, and
@@ -288,7 +289,7 @@ export global Typing {
     // click on a control that takes no focus (a tab, a swatch, the
     // curve, a section's header), and for a tab or a mask target
     // changed under the field.
-    // A focused slider, text box, or toggle button lets go of the keys
+    // A focused slider, text box, or counted button lets go of the keys
     // the same way.
     public function close-all() {
         self.lens-filter = false;

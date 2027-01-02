@@ -106,7 +106,8 @@ you want to edit.
     **Paste mask**: see [Masks and other frames](#masks-and-other-frames).
     **Copy masks** copies every mask at once: Paste settings on other
     frames then opens with each mask checked and nothing else, so you
-    can uncheck one before pressing **Paste**.
+    can uncheck one before pressing **Paste**. **Paste shape** adds a
+    shape copied from a shape's menu.
   - **Remove empty masks** removes masks with no shapes, and **Remove
     all masks** removes every mask. Each is one history step.
 
@@ -198,13 +199,21 @@ way the shape joins (**+**, **−**, or **∩**) and its kind, such as
   removes that shape alone. With the mask itself chosen, or on a mask
   with no shape, it removes the mask. With no mask, it does nothing. On
   a Mac, so does the key marked delete.
-- The first shape always adds, including a shape that becomes first
-  when the one above it is removed.
+- Drag a row up or down the list to move the shape. The first shape
+  always adds, including one that becomes first when it is moved to the
+  top or the shape above it is removed.
 - **⋯** on a row, or a right-click on it, opens the shape's menu:
+  - **Convert to subtract** / **Convert to add** changes how it joins
+    (disabled on the first shape, which always adds). On a brush, the
+    strokes that add take away, and the ones that take away add.
   - **Invert** (**Ctrl+I**) inverts that shape alone.
   - **Intersect with** adds an intersecting shape, matching the mask
     menu.
-  - **Hide** switches it off, and **Remove** removes it.
+  - **Duplicate** puts a copy below it, **Hide** switches it off, and
+    **Remove** removes it.
+  - **Copy** and **Paste** copy a shape within a mask or to another
+    mask.
+  - **Move up** and **Move down** move it one row.
 - A small turning ring on a row means a model is still finding that
   shape. Until it is done the shape covers nothing and the mask's
   sliders show nothing for it. While its shapes are folded away or

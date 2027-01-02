@@ -1560,9 +1560,8 @@ fn balanced_samples(
 ) -> Result<BalancedSamples> {
     let normalized = normalize_levels_to(frame, top);
     laps.lap("levels");
-    let crop = frame.effective_crop();
-    let (mut samples, width, height) = crop_samples(&normalized, frame.width, frame.channels, crop);
-    drop(normalized);
+    let (mut samples, crop) = crop_normalized(frame, normalized);
+    let (width, height) = (crop.width, crop.height);
     // Before anything reads a neighbor: one NaN among the samples is
     // spread by every pass that does.
     repair_nans(frame, &mut samples, (width, height), crop);
@@ -1962,6 +1961,20 @@ fn normalize_with_deltas(frame: &RawFrame, deltas: &BlackDeltas) -> Vec<f32> {
             })
         });
     out
+}
+
+/// Keep the levels buffer when the crop takes the whole sensor.
+/// A smaller crop still gets its own allocation, so the prepared
+/// frame does not hold on to the discarded margins.
+fn crop_normalized(frame: &RawFrame, samples: Vec<f32>) -> (Vec<f32>, Rect) {
+    let crop = frame.effective_crop();
+    let samples = if (crop.x, crop.y, crop.width, crop.height) == (0, 0, frame.width, frame.height)
+    {
+        samples
+    } else {
+        crop_samples(&samples, frame.width, frame.channels, crop).0
+    };
+    (samples, crop)
 }
 
 /// Copy `rect` out of an interleaved buffer. Returns the data and its
@@ -3192,6 +3205,51 @@ pub(crate) mod tests {
                 close(px[0], 0.5) && close(px[1], 1.0) && close(px[2], 0.25),
                 "{px:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_full_crop_keeps_the_levels_buffer() {
+        let mut frame = flat_frame();
+        let full = frame.effective_crop();
+        for crop in [None, Some(full)] {
+            frame.crop = crop;
+            let levels = normalize_levels(&frame);
+            let ptr = levels.as_ptr();
+            let expected = crop_samples(&levels, frame.width, frame.channels, full).0;
+            let (samples, rect) = crop_normalized(&frame, levels);
+            assert_eq!(rect, full);
+            assert_eq!(samples.as_ptr(), ptr);
+            assert_eq!(samples, expected);
+        }
+    }
+
+    #[test]
+    fn a_partial_crop_keeps_only_the_selected_samples() {
+        let mut frame = delta_frame();
+        let full = frame.effective_crop();
+        for crop in [
+            Rect {
+                width: full.width - 1,
+                ..full
+            },
+            Rect {
+                height: full.height - 1,
+                ..full
+            },
+            Rect {
+                x: 1,
+                y: 2,
+                width: 3,
+                height: 4,
+            },
+        ] {
+            frame.crop = Some(crop);
+            let levels = normalize_levels(&frame);
+            let expected = crop_samples(&levels, frame.width, frame.channels, crop).0;
+            let (samples, rect) = crop_normalized(&frame, levels);
+            assert_eq!(rect, crop);
+            assert_eq!(samples, expected);
         }
     }
 

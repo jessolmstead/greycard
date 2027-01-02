@@ -35,7 +35,7 @@ import { LightSection, NoiseSection, DetailSection, OutputSharpenSection, Sharpe
 export { DetailWords, NoiseWords } from "panel/edit.slint";
 export { StripMarks } from "stores/marks.slint";
 import { MaskAction, MasksState, ShapeAction } from "stores/masks.slint";
-export { MaskAction, MaskHandles, MaskPin, MasksState, PinIcon, ShapeAction } from "stores/masks.slint";
+export { MaskAction, MaskHandles, MaskPin, MasksState, PinIcon, ShapeAction, ShapeMode } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
 export { MetaFields } from "stores/meta-fields.slint";
@@ -235,6 +235,8 @@ export component App inherits Window {
     /// How many frames the selection holds, the current one among
     /// them: 1 with a frame open and nothing else chosen.
     in property <int> set-count: 1;
+    // Several frames are selected, a raw among them.
+    in property <bool> set-has-raw;
     /// Escape over a set of more than one: back to the current frame.
     callback set-collapsed();
     /// Ctrl+Shift+S, or the presets' Sync button: the sync sheet.
@@ -1641,6 +1643,9 @@ export component App inherits Window {
     /// The grid header's Back up or Bring back: its words, empty for
     /// none, and its choices by name.
     in property <string> archive-header: "";
+    /// Something is not backed up, a frame or an edit, and the words
+    /// above say what: the button's mark.
+    in property <bool> archive-header-behind: false;
     in property <[string]> archive-choices: [];
     /// The header's menu with more than one choice: each in full
     /// ("Back up to nas (3 frames not on nas)..."), in the same order.
@@ -2884,8 +2889,10 @@ export component App inherits Window {
         }
     }
     // The tab shown changed, by a tab or by a frame frozen in the export
-    // queue: Find a lens, if it had the focus, is gone with its section.
+    // queue: whatever had the focus there is gone with its section, Find a
+    // lens among them.
     changed shown-tab => {
+        Typing.close-all();
         root.turn-sliders-gone();
         Typing.lens-filter = false;
         LabelColumn.masks = root.shown-tab == "Masks";
@@ -7875,6 +7882,8 @@ export component App inherits Window {
                                     collapsed-look <=> root.collapsed-look;
                                     // A film's print takes the look's place.
                                     superseded: root.film-acting;
+                                    // LOOK's hover while dimmed; FILM is the section that is on
+                                    superseded-why: @tr("FILM sets the look while it is on");
                                     look-enabled <=> root.look-enabled;
                                     look-name <=> root.look-name;
                                     look-strength <=> root.look-strength;
@@ -8006,10 +8015,15 @@ export component App inherits Window {
                                     display-curve <=> root.display-curve;
                                     show-display-curve: root.target == 0 && root.raw-input;
                                     display-curve-inert: (root.camera-tone-curve && root.camera-profile-has-curve) || root.film-acting;
+                                    // The display curve's hover while dimmed
+                                    display-curve-why: root.film-acting
+                                        ? @tr("FILM sets the display curve while it is on")
+                                        : @tr("Profile tone curve takes its place while it is on");
                                     collapsed-light <=> root.collapsed-light;
                                     opened-alone => { root.alone-with-masks(); }
                                     target-name <=> root.target-name;
                                     raw-input: root.raw-input;
+                                    set-has-raw: root.set-has-raw;
                                     auto-shown: root.target == 0;
                                     light-auto => { root.light-auto(); }
                                     view-changed => { root.view-changed(); }
@@ -8799,6 +8813,8 @@ export component App inherits Window {
                                     superseded: root.film-acting && (round(root.film-grain * 100) > 0
                                         || (root.film-grain-split && !root.film-one-color
                                             && round(root.film-grain-chroma * 100) > 0));
+                                    // GRAIN's hover while dimmed; there means the FILM section
+                                    superseded-why: @tr("FILM's own grain is used instead. Set it to 0% there to use this one.");
                                     grain-enabled <=> root.grain-enabled;
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
@@ -8834,6 +8850,8 @@ export component App inherits Window {
                                     reorder-ended(commit) => { return effects-stack.end(commit); }
                                     // The film's own halation stands in for it.
                                     superseded: root.film-acting && round(root.film-halation * 100) > 0;
+                                    // HALATION's hover while dimmed; there means the FILM section
+                                    superseded-why: @tr("FILM's own halation is used instead. Set it to 0% there to use this one.");
                                     one-of-panel: !root.grid-open;
                                     has-reset: true;
                                     reset-live: root.section-resets.halation;
@@ -9223,6 +9241,7 @@ export component App inherits Window {
         sync-retry => { root.sync-retry(); }
         focus-keys => { keys.focus(); }
         archive-text: root.archive-header;
+        archive-behind: root.archive-header-behind;
         archive-choices: root.archive-header-choices;
         archive-pressed(i) => { root.archive-header-pressed(i); }
         reject-count: root.reject-count;

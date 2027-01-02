@@ -2376,37 +2376,49 @@ mod tests {
         );
     }
 
-    /// The uniform's fields sit where the WGSL `Params` puts them:
-    /// vec2s on 8, the vec4 array on 16, and nothing shifted by a
+    /// The uniform's fields sit where each shader's WGSL `Params` puts
+    /// them: vec2s on 8, the vec4 array on 16, and nothing shifted by a
     /// field added in one place and not the other.
     #[test]
     fn the_params_are_laid_out_as_the_shaders_read_them() {
         use super::Params;
-        use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, tile), 8);
-        assert_eq!(offset_of!(Params, border), 12);
-        assert_eq!(offset_of!(Params, full), 16);
-        assert_eq!(offset_of!(Params, cols), 20);
-        assert_eq!(offset_of!(Params, rows), 24);
-        assert_eq!(offset_of!(Params, c0), 28);
-        assert_eq!(offset_of!(Params, b0), 32);
-        assert_eq!(offset_of!(Params, iterations), 36);
-        assert_eq!(offset_of!(Params, stop_early), 40);
-        assert_eq!(offset_of!(Params, half), 44);
-        assert_eq!(offset_of!(Params, taps), 48);
-        assert_eq!(offset_of!(Params, threshold), 52);
-        assert_eq!(offset_of!(Params, clip_level), 56);
-        assert_eq!(offset_of!(Params, pedestal), 60);
-        assert_eq!(offset_of!(Params, origin), 64);
-        assert_eq!(offset_of!(Params, skip), 72);
-        assert_eq!(offset_of!(Params, tsize), 76);
-        assert_eq!(offset_of!(Params, count), 80);
-        assert_eq!(offset_of!(Params, offset), 88);
-        assert_eq!(offset_of!(Params, floor_pedestal), 92);
-        assert_eq!(offset_of!(Params, level_scale), 96);
-        assert_eq!(offset_of!(Params, kernel), 112);
-        assert_eq!(std::mem::size_of::<Params>(), 224);
+        use std::mem::{offset_of, size_of};
+        let common = [
+            ("size", offset_of!(Params, size)),
+            ("tile", offset_of!(Params, tile)),
+            ("border", offset_of!(Params, border)),
+            ("full", offset_of!(Params, full)),
+            ("cols", offset_of!(Params, cols)),
+            ("rows", offset_of!(Params, rows)),
+            ("c0", offset_of!(Params, c0)),
+            ("b0", offset_of!(Params, b0)),
+            ("iterations", offset_of!(Params, iterations)),
+            ("stop_early", offset_of!(Params, stop_early)),
+            ("half", offset_of!(Params, half)),
+            ("taps", offset_of!(Params, taps)),
+            ("threshold", offset_of!(Params, threshold)),
+            ("clip_level", offset_of!(Params, clip_level)),
+            ("pedestal", offset_of!(Params, pedestal)),
+            ("origin", offset_of!(Params, origin)),
+            ("skip", offset_of!(Params, skip)),
+            ("tsize", offset_of!(Params, tsize)),
+            ("count", offset_of!(Params, count)),
+            ("offset", offset_of!(Params, offset)),
+            ("floor_pedestal", offset_of!(Params, floor_pedestal)),
+            ("level_scale", offset_of!(Params, level_scale)),
+            ("kernel", offset_of!(Params, kernel)),
+        ];
+        let mut with_row0 = common.to_vec();
+        with_row0.push(("row0", offset_of!(Params, row0)));
+        let iterate = super::iterate_source(1, 16);
+        for (source, fields) in [
+            (include_str!("sharpen_planes.wgsl"), with_row0.as_slice()),
+            (include_str!("sharpen_tiles.wgsl"), common.as_slice()),
+            (iterate.as_str(), common.as_slice()),
+            (with_halves!("sharpen_apply.wgsl"), with_row0.as_slice()),
+        ] {
+            crate::wgsl_layout::assert_laid_out(source, "Params", size_of::<Params>(), fields);
+        }
     }
 
     /// The budget is well under the shortest watchdog we know of,

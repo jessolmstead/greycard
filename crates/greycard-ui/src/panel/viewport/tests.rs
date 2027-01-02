@@ -5374,11 +5374,17 @@ fn film_sent(app: &App, state: &Rc<Shared>) -> bool {
 
 /// The Color mask's dropper goes down with what it was picking for, and
 /// the film comes back: the shape undone or deleted, another shape
-/// or the mask itself chosen, a shape added, or the mask deleted or copied.
+/// or the mask itself chosen, a shape added, moved, converted, duplicated,
+/// or pasted, or the mask deleted or copied.
 #[test]
 fn the_color_masks_dropper_goes_with_its_shape() {
+    use crate::ShapeAction;
     type Route = (&'static str, fn(&App));
-    let routes: [Route; 9] = [
+    fn act(app: &App, action: ShapeAction, row: i32) {
+        app.global::<crate::MasksState>()
+            .invoke_part_action(action, row);
+    }
+    let routes: [Route; 15] = [
         ("undone", |app| app.invoke_undo()),
         ("the shape deleted", |app| app.invoke_delete_shape_at(1)),
         ("another shape chosen", |app| {
@@ -5397,6 +5403,25 @@ fn the_color_masks_dropper_goes_with_its_shape() {
         ("the mask duplicated", |app| app.invoke_mask_duplicated(0)),
         ("the mask duplicated and inverted", |app| {
             app.invoke_mask_action(crate::MaskAction::DuplicateInvert, 0)
+        }),
+        ("the shape moved", |app| act(app, ShapeAction::Up, 1)),
+        ("the shape dragged", |app| {
+            app.global::<crate::MasksState>().invoke_part_moved(1, 0)
+        }),
+        ("the shape converted", |app| {
+            act(app, ShapeAction::Convert, 1)
+        }),
+        ("the shape duplicated", |app| {
+            act(app, ShapeAction::Duplicate, 1)
+        }),
+        ("a shape pasted under it", |app| {
+            act(app, ShapeAction::Copy, 1);
+            assert_eq!(app.get_picking(), "Range", "a copy changes nothing");
+            act(app, ShapeAction::Paste, 1);
+        }),
+        ("a shape pasted into its mask", |app| {
+            act(app, ShapeAction::Copy, 1);
+            app.invoke_mask_action(crate::MaskAction::PasteShape, 0)
         }),
     ];
     for (what, go) in routes {
@@ -5419,6 +5444,27 @@ fn the_color_masks_dropper_goes_with_its_shape() {
         rested(&app, &state);
         assert!(state.borrow().develop.generation > asked, "{what}");
     }
+}
+
+/// A shape moved with Film on asks for a develop when it puts the Color
+/// mask's dropper down, which had the film off, and for none with no
+/// dropper out.
+#[test]
+fn a_shape_moved_under_a_film_asks_for_its_develop() {
+    let (app, state, _worker) = a_frame_with_a_mask();
+    app.invoke_add_shape("Luminance".into(), "Add".into());
+    a_color_shape_under_a_film(&app, &state);
+    let asked = Rc::new(std::cell::Cell::new(0));
+    app.on_develop_changed({
+        let asked = asked.clone();
+        move || asked.set(asked.get() + 1)
+    });
+    let masks = app.global::<crate::MasksState>();
+    masks.invoke_part_action(crate::ShapeAction::Up, 1);
+    assert!(film_sent(&app, &state));
+    assert_eq!(asked.get(), 1, "the film's develop asked for");
+    masks.invoke_part_action(crate::ShapeAction::Down, 0);
+    assert_eq!(asked.get(), 1, "no dropper out: no ask");
 }
 
 /// A dropper whose button stays on the panel stays in hand: another mask
@@ -5447,6 +5493,25 @@ fn the_color_masks_dropper_stays_with_its_shape() {
         assert_eq!(app.get_picking(), "Range", "{what}");
         assert!(!film_sent(&app, &state), "{what}");
     }
+}
+
+/// It goes down too for a change of the film it has off, which would
+/// show nothing: a preset's.
+#[test]
+fn the_color_masks_dropper_goes_down_for_a_film() {
+    use greycard_edit::preset::{Entry, Preset, Section};
+    let (app, state, _worker) = a_frame_with_a_mask();
+    a_color_shape_under_a_film(&app, &state);
+    let mut edit = state.borrow().develop.edit.clone();
+    edit.film.exposure = 1.0;
+    state.borrow_mut().develop.presets = vec![Entry {
+        path: std::path::PathBuf::new(),
+        preset: Preset::from_edit("Film", &edit, &[Section::Film]),
+    }];
+    app.invoke_preset_applied(0);
+    assert_eq!(app.get_picking(), "");
+    assert_eq!(state.borrow().develop.edit.film.exposure, 1.0);
+    assert!(film_sent(&app, &state));
 }
 
 /// A Color pick under a film reads the scene's color, not the print's

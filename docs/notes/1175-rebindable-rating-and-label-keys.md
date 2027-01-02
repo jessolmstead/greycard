@@ -1,6 +1,4 @@
-# Rating and label keys that can be changed
-
-*2026-12-29*
+# §1175. Rating and label keys that can be changed (2026-12-29)
 
 Issue 380 again: after pick, reject, and unflag, the ratings (0 to 5)
 and the labels red to blue (6 to 9) are ten actions in the keys table

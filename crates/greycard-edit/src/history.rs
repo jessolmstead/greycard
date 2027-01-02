@@ -1113,10 +1113,13 @@ fn mask(name: &str, x: &Mask, y: &Mask) -> String {
     {
         format!("{name} {s}")
     } else if y.components.len() > x.components.len() {
+        // Find the first shape that differs, because a pasted or duplicated
+        // shape can be inserted above existing shapes.
+        let at = (x.components.iter().zip(&y.components)).position(|(a, b)| a != b);
         format!(
             "{name} {} added",
             y.components
-                .last()
+                .get(at.unwrap_or(x.components.len()))
                 .map(|c| c.shape.name())
                 .unwrap_or("shape")
         )
@@ -1917,6 +1920,23 @@ mod tests {
         });
         assert_eq!(describe(&base, &e, &[]), "Linear 1 added");
         assert_eq!(describe(&e, &base, &[]), "Linear 1 removed");
+        // A shape inserted above another is the one named in history.
+        let mut two = e.clone();
+        let shapes = &mut two.adjustments[0].mask.components;
+        shapes.push(Component {
+            shape: Shape::Subject {},
+            ..Default::default()
+        });
+        assert_eq!(describe(&e, &two, &[]), "Linear 1 Subject added");
+        let mut between = two.clone();
+        between.adjustments[0].mask.components.insert(
+            1,
+            Component {
+                shape: Shape::Background {},
+                ..Default::default()
+            },
+        );
+        assert_eq!(describe(&two, &between, &[]), "Linear 1 Background added");
         let mut f = e.clone();
         f.adjustments[0].look.light.exposure = -0.5;
         assert_eq!(describe(&e, &f, &[]), "Linear 1: Exposure -0.50");

@@ -389,6 +389,25 @@ pub(super) fn walk_for_export(
     kept: &mut crate::walk::Kept,
     gpu: &mut Option<greycard_gpu::Context>,
 ) -> Result<(Arc<WorkingImage>, crate::finish::FinishInput, Vec<String>), String> {
+    let (image, mut finish, mut left_out) =
+        walk_whole(input, edit, turn, models, lenses, Some(settings), kept, gpu)?;
+    fill_edges(&image, edit, &mut finish, models, &mut left_out)?;
+    Ok((image, finish, left_out))
+}
+
+/// [`walk_for_export`] without the corners' fill: with no `settings` for
+/// a picture that is only read, whose learned masks are not made.
+#[allow(clippy::too_many_arguments)]
+fn walk_whole(
+    input: crate::walk::Input,
+    edit: &Edit,
+    turn: u8,
+    models: &mut WorkerModels<'_>,
+    lenses: Option<&greycard_lens::Database>,
+    settings: Option<&greycard_render::export::Settings>,
+    kept: &mut crate::walk::Kept,
+    gpu: &mut Option<greycard_gpu::Context>,
+) -> Result<(Arc<WorkingImage>, crate::finish::FinishInput, Vec<String>), String> {
     use crate::stages::{Keep, LEARNED_DENOISER, Purpose, Skip, Stage, Step, Tap, stages};
     use crate::walk::{Buf, ExportHold, plan, walk};
 
@@ -401,9 +420,13 @@ pub(super) fn walk_for_export(
     // The window's pictures past the retouch, the device's too, may lack
     // fills this walk makes.
     kept.drop_unmade();
-    let purpose = Purpose::Export(Box::new(settings.clone()));
+    let masks = settings.is_some();
+    let purpose = Purpose::Export(Box::new(settings.cloned().unwrap_or_default()));
     let facts = input.facts(turn);
     let mut steps = stages(edit, &purpose, &facts, lenses);
+    if !masks {
+        (steps.steps).retain(|s| !matches!(s, Step::Tap(Tap::Masks(_))));
+    }
     // Nothing is kept for a later walk: each kept point holds a picture
     // the size of the frame, and the stage after it would copy it
     // rather than change it. The patched picture alone stays when a
@@ -472,7 +495,7 @@ pub(super) fn walk_for_export(
         return Err(format!("{why}; not written"));
     }
     let fills = std::mem::take(&mut models.fills);
-    let masks = std::mem::take(&mut models.masks);
+    let masks_left_out = std::mem::take(&mut models.masks);
     let learned = std::mem::replace(&mut models.learned, LearnedReport::Off);
     // The learned denoiser as the worker's develop reports it: what
     // stood in for it, or the mosaic it has no version for.
@@ -491,7 +514,7 @@ pub(super) fn walk_for_export(
     let mut left_out = left_out_words(&learned, walked.meta.gave_way.as_ref(), &fills);
     left_out.extend(super::masks::profile_left_out(edit, facts.is_raw()));
     left_out.extend(super::masks::look_left_out(edit));
-    left_out.extend(masks);
+    left_out.extend(masks_left_out);
     left_out.extend(depth_left_out);
     let mut walked = walked;
     // Neither is read by the finish: the base the masks were made on,
@@ -511,9 +534,10 @@ pub(super) fn walk_for_export(
         .chain(super::develop::fill_parts(&fills))
         .collect();
     tracing::info!(
-        "developed {}x{} for the export: {}; {}",
+        "developed {}x{} for {}: {}; {}",
         image.width,
         image.height,
+        if masks { "the export" } else { "Auto" },
         parts.join(", "),
         super::base::spent(
             &walked.seconds,
@@ -521,8 +545,78 @@ pub(super) fn walk_for_export(
             started.elapsed().as_secs_f64()
         )
     );
-    fill_edges(&image, edit, &mut finish, models, &mut left_out)?;
     Ok((image, finish, left_out))
+}
+
+/// The light the Light section's Auto sets on a frame that isn't open
+/// ([`Job::AutoLight`]): the frame developed whole on the side, as an
+/// export of it is, its fills and its depth made, and read as the button
+/// reads the picture drawn. Its masks and its corners are not made: Auto
+/// reads neither.
+pub(super) fn auto_light_other(
+    job: &AutoLightJob,
+    ai: &mut Ai,
+    (others, open_beside): (Vec<&mut Ai>, u64),
+    cache: Option<&greycard_ai::DenoiseCache>,
+    lenses: Option<&greycard_lens::Database>,
+    gpu: &mut Option<greycard_gpu::Context>,
+    deliver: &Deliver,
+) -> Result<greycard_edit::auto::LightChanges, NoAutoLight> {
+    use greycard_render::finish::Source;
+    let stopped = |why: String| match why {
+        why if why == STOPPED => NoAutoLight::Stopped,
+        why => NoAutoLight::Failed(why),
+    };
+    let (input, _) =
+        timed_open(&job.frame.path).map_err(|e| NoAutoLight::Failed(format!("{e:#}")))?;
+    if matches!(input, Input::Picture { .. }) {
+        return Err(NoAutoLight::NotRaw);
+    }
+    ai.forget(Some(job.frame.path.clone()));
+    let mut models = WorkerModels::new(ai, cache, deliver, 0)
+        .with_stop(job.stop.clone())
+        .with_others(others)
+        .with_open_beside(open_beside);
+    let walked = input.walked();
+    drop(input);
+    let (image, finish, left_out) = walk_whole(
+        walked,
+        &job.edit,
+        job.turn % 4,
+        &mut models,
+        lenses,
+        None,
+        &mut crate::walk::Kept::new(),
+        gpu,
+    )
+    .map_err(stopped)?;
+    if !left_out.is_empty() {
+        tracing::info!("auto light: read without {}", left_out.join("; "));
+    }
+    let none = greycard_render::finish::Guide::NONE;
+    let guide = finish.guide.as_deref().unwrap_or(&none);
+    if finish.kind == Source::Display {
+        return Err(NoAutoLight::NotRaw);
+    }
+    if !crate::auto_light::on_its_film(finish.kind, guide, &job.edit.film) {
+        return Err(NoAutoLight::Failed("its film is not here".into()));
+    }
+    // The points the button reads off the viewport's texture.
+    let points = || Some(points_drawn(&image, finish.kind));
+    crate::auto_light::of_develop(finish.kind, guide, &job.edit, points)
+        .ok_or_else(|| NoAutoLight::Failed("its picture could not be read".into()))
+}
+
+/// `image`'s points for Auto, as coarse as the viewport's texture has
+/// them, in half floats.
+pub(super) fn points_drawn(
+    image: &WorkingImage,
+    kind: greycard_render::finish::Source,
+) -> Vec<[f32; 3]> {
+    use greycard_render::finish::{BeforeFilm, PrintedOn};
+    let half = |v| half::f16::from_f32(greycard_core::image::admit(v)).to_f32();
+    let read = BeforeFilm::of(image, kind, PrintedOn::default());
+    read.grid().0.iter().map(|px| px.map(half)).collect()
 }
 
 /// What `edit`'s crop leaves empty past the edge of the developed

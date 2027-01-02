@@ -8,7 +8,7 @@ import { Theme, LabelColumn } from "../theme.slint";
 import { Tips, TipArea, Section, EditSlider, RangeSlider, Steps, Toggle, PanelButton, Segmented, Typing, ScrollPane, TextField, MaskModels, DragEdge } from "../controls.slint";
 import { Eye, IconButton, ToggleButton } from "../kit/mod.slint";
 import { IntersectSub, PeopleMenuPopup, QuickBrushMenuPopup, ShapePickerMenu } from "../widgets/mask-menus.slint";
-import { MaskAction, MasksState, ShapeAction } from "../stores/masks.slint";
+import { MaskAction, MasksState, ShapeAction, ShapeMode } from "../stores/masks.slint";
 
 // A model at work on a mask or a shape, in its row: a throbber where
 // a row's icons are, a quarter of a ring in the accent turning once a
@@ -224,7 +224,11 @@ export component AdjustmentsList inherits Section {
     // masks, -1 for none: lit over the picture while it is.
     in-out property <int> mask-lit: -1;
     callback lit-changed();
-    changed adjustment-names => { root.mask-lit = -1; root.lit-changed(); }
+    changed adjustment-names => {
+        root.mask-lit = -1;
+        root.lit-changed();
+        root.rows-remade();
+    }
     // The shape whose row is under the pointer, or -1: the view shows
     // it alone in red, whatever Show overlay says.
     in-out property <int> shape-lit: -1;
@@ -233,6 +237,25 @@ export component AdjustmentsList inherits Section {
         root.shape-lit = -1;
         root.shape-lit-changed();
         root.fit-rows();
+        root.rows-remade();
+        // A row made again under a drag never hears the button let go.
+        root.let-go();
+    }
+    // How many of the rows' buttons have the focus, counted as `Typing.boxes`
+    // are.
+    property <int> buttons-focused;
+    function button-focus(on: bool) {
+        root.buttons-focused = on ? root.buttons-focused + 1 : max(0, root.buttons-focused - 1);
+        Typing.toggle-focus(on);
+    }
+    // Rows made again or folded away take a focused button with them,
+    // and the keys would then reach nothing: they go back to the window.
+    function rows-remade() {
+        if (root.buttons-focused > 0) {
+            root.buttons-focused = 0;
+            root.retry-focused = -1;
+            Typing.close-all();
+        }
     }
     in property <bool> ctrl-click-menu;
     // Whether the mask clipboard holds a mask, which the menu then
@@ -284,6 +307,14 @@ export component AdjustmentsList inherits Section {
     // One per shape: its learned mask failed on every try, and a
     // warning in its row asks for it again.
     in property <[bool]> shape-failed;
+    // The row whose warning has the focus, or -1. The warning goes once its
+    // mask is asked for again, and takes the focus with it.
+    property <int> retry-focused: -1;
+    changed shape-failed => {
+        if (root.retry-focused >= 0 && !root.shape-failed[root.retry-focused]) {
+            root.rows-remade();
+        }
+    }
     callback retry-shape(int);
     // One per shape: its learned mask is asked for and not yet made,
     // and a throbber in its row turns until it is.
@@ -334,6 +365,14 @@ export component AdjustmentsList inherits Section {
     // Whether the selected mask's shapes are folded under its row. Resets
     // to false whenever another mask is selected.
     property <bool> shapes-folded;
+    // Shape row index being dragged and its current drop target, or -1 when
+    // idle.
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    function let-go() {
+        root.drag-from = -1;
+        root.drag-to = -1;
+    }
     property <length> shape-pitch: Theme.control-height - 4px + 2px;
     // Index of the shape whose menu is open.
     property <int> menu-shape;
@@ -395,6 +434,7 @@ export component AdjustmentsList inherits Section {
         if (root.shape-count != root.menu-shape-count) { root.rows-moved(); }
     }
     function rows-moved() {
+        root.let-go();
         if (menu.shown || shape-menu.shown) {
             menu.shut-it();
             shape-menu.shut-it();
@@ -452,7 +492,11 @@ export component AdjustmentsList inherits Section {
     }
     changed room => { root.fit-rows(); }
     changed rows-set => { root.fit-rows(); }
-    changed shapes-folded => { root.fit-rows(); }
+    changed shapes-folded => {
+        root.let-go();
+        root.fit-rows();
+        root.rows-remade();
+    }
     // The rows on show when the foot was pressed, and the count set
     // then (0 for the window's).
     property <int> rows-from;
@@ -468,6 +512,7 @@ export component AdjustmentsList inherits Section {
     collapsed <=> root.collapsed-adjustments;
     action: @tr("New mask");
     action-menu: true;
+    action-focusable: true;
     action-clicked => {
         root.menu-opening();
         // Anchor to the section header rather than `new-shape-menu`,
@@ -537,6 +582,8 @@ export component AdjustmentsList inherits Section {
     property <length> rows-height: rows.preferred-height;
     property <length> view-height: list.height;
     changed target => {
+        root.let-go();
+        root.rows-remade();
         root.shapes-folded = false;
         root.naming = false;
         root.reveal-target();
@@ -641,6 +688,15 @@ export component AdjustmentsList inherits Section {
                 text: @tr("Paste mask");
                 activated => { root.paste-mask(); root.menu-done(); }
             }
+            if MasksState.shape-held: PopItem {
+                // Masks list: a mask's menu, the copied shape, as the mask's last
+                text: @tr("Paste shape");
+                activated => {
+                    root.work-in-menu-row();
+                    root.mask-action(MaskAction.paste-shape, root.target - 1);
+                    root.menu-done();
+                }
+            }
             PopLine { }
             PopItem {
                 // Masks list: a mask's menu, for masks with no shape
@@ -661,6 +717,12 @@ export component AdjustmentsList inherits Section {
             width: 0px;
             height: 0px;
             PopItem {
+                // Masks list: a shape's menu, how it joins the shapes above it
+                text: root.menu-shape < MasksState.modes.length && MasksState.modes[root.menu-shape] == ShapeMode.add ? @tr("Convert to subtract") : @tr("Convert to add");
+                enabled: root.menu-shape > 0;
+                activated => { MasksState.part-action(ShapeAction.convert, root.menu-shape); root.menu-done(); }
+            }
+            PopItem {
                 // Masks list: a shape's menu, checked while it is inverted
                 text: @tr("Invert");
                 checked: root.shape-invert[root.menu-shape];
@@ -676,6 +738,11 @@ export component AdjustmentsList inherits Section {
             }
             PopLine { }
             PopItem {
+                // Masks list: a shape's menu
+                text: @tr("Duplicate");
+                activated => { MasksState.part-action(ShapeAction.duplicate, root.menu-shape); root.menu-done(); }
+            }
+            PopItem {
                 // Masks list: a shape's menu, its eye, as words
                 text: root.component-on[root.menu-shape] ? @tr("Hide") : @tr("Show");
                 activated => { MasksState.part-action(ShapeAction.hide, root.menu-shape); root.menu-done(); }
@@ -684,6 +751,31 @@ export component AdjustmentsList inherits Section {
                 // Masks list: a shape's menu
                 text: @tr("Remove");
                 activated => { MasksState.part-action(ShapeAction.delete, root.menu-shape); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                // Masks list: a shape's menu
+                text: @tr("Copy");
+                activated => { MasksState.part-action(ShapeAction.copy, root.menu-shape); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a shape's menu, the copied shape, under this one
+                text: @tr("Paste");
+                enabled: MasksState.shape-held;
+                activated => { MasksState.part-action(ShapeAction.paste, root.menu-shape); root.menu-done(); }
+            }
+            PopLine { }
+            PopItem {
+                // Masks list: a shape's menu
+                text: @tr("Move up");
+                enabled: root.menu-shape > 0;
+                activated => { MasksState.part-action(ShapeAction.up, root.menu-shape); root.menu-done(); }
+            }
+            PopItem {
+                // Masks list: a shape's menu
+                text: @tr("Move down");
+                enabled: root.menu-shape < root.component-names.length - 1;
+                activated => { MasksState.part-action(ShapeAction.down, root.menu-shape); root.menu-done(); }
             }
         }
         list := ScrollPane {
@@ -873,6 +965,11 @@ export component AdjustmentsList inherits Section {
                                     label: @tr("More for {}", name);
                                     // Masks list: More button tooltip
                                     tip: @tr("More");
+                                    // On any other row it is gone once the
+                                    // pointer leaves.
+                                    focusable: on;
+                                    property <bool> keyed: self.focused;
+                                    changed keyed => { root.button-focus(self.keyed); }
                                     clicked => {
                                         if (root.menu-shown()) { return; }
                                         root.open-menu(i, self.absolute-position.x, self.absolute-position.y + self.height, false);
@@ -921,8 +1018,22 @@ export component AdjustmentsList inherits Section {
                             // are in the MASK section.
                             background: s-on ? Theme.selection : (shape-row.has-hover ? Theme.hover : transparent);
                             animate background { duration: Theme.quick; }
+                            opacity: root.drag-from == si ? 0.5 : 1.0;
+                            // Drop indicator for shape reordering: below
+                            // this row when dragging down, above it when
+                            // dragging up.
+                            if root.drag-from >= 0 && root.drag-from != si && root.drag-to == si: Rectangle {
+                                x: 0;
+                                y: root.drag-to > root.drag-from ? parent.height : -2px;
+                                width: parent.width;
+                                height: 2px;
+                                border-radius: 1px;
+                                background: Theme.accent;
+                            }
                             shape-row := TouchArea {
-                                // A press that is no choice: the menu's.
+                                // Suppress `clicked` when the press opened
+                                // a menu, dismissed one, or completed a
+                                // drag.
                                 property <bool> skip;
                                 // To a screen reader a button, named by
                                 // the shape, chosen or not.
@@ -948,6 +1059,30 @@ export component AdjustmentsList inherits Section {
                                             root.open-shape-menu(si, self.absolute-position.x + self.mouse-x,
                                                 self.absolute-position.y + self.mouse-y);
                                         }
+                                        // Cancel an active drag if another
+                                        // mouse button is pressed.
+                                        root.let-go();
+                                    } else if (root.drag-from == si
+                                        && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel)) {
+                                        let to = root.drag-to;
+                                        root.let-go();
+                                        self.skip = true;
+                                        if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left && to != si) {
+                                            MasksState.part-moved(si, to);
+                                        }
+                                    }
+                                }
+                                // Dragging up or down past a small
+                                // threshold starts a shape reorder and
+                                // tracks the row under the pointer.
+                                moved => {
+                                    // A mask's only shape has nowhere to go.
+                                    if (!self.pressed || self.skip || root.component-names.length < 2) { return; }
+                                    let dy = self.mouse-y - self.pressed-y;
+                                    if (root.drag-from != si && abs(dy) > 6px) { root.drag-from = si; }
+                                    if (root.drag-from == si) {
+                                        root.drag-to = clamp(si + round(dy / root.shape-pitch), 0,
+                                            root.component-names.length - 1);
                                     }
                                 }
                                 clicked => {
@@ -1004,6 +1139,15 @@ export component AdjustmentsList inherits Section {
                                         icon-size: 11px;
                                         alert: true;
                                         focusable: true;
+                                        property <bool> keyed: self.focused;
+                                        changed keyed => {
+                                            root.button-focus(self.keyed);
+                                            if (self.keyed) {
+                                                root.retry-focused = si;
+                                            } else if (root.retry-focused == si) {
+                                                root.retry-focused = -1;
+                                            }
+                                        }
                                         label: @tr("This mask could not be made. Click to try again.");
                                         // Return keyboard focus to the window
                                         // because retrying hides this button.
@@ -1020,6 +1164,9 @@ export component AdjustmentsList inherits Section {
                                         // Masks list: shape row context menu button
                                         label: @tr("More for {}", sname);
                                         tip: @tr("More");
+                                        focusable: true;
+                                        property <bool> keyed: self.focused;
+                                        changed keyed => { root.button-focus(self.keyed); }
                                         clicked => {
                                             if (root.menu-shown()) { return; }
                                             root.open-shape-menu(si, self.absolute-position.x, self.absolute-position.y + self.height);

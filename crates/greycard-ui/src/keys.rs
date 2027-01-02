@@ -575,7 +575,7 @@ pub(crate) const TABLE: &[Group] = &[
                 &["V"],
                 marked::tr!("In Develop, black and white on and off"),
             ),
-            act("show-mask", &["O"], marked::tr!("Show the mask")),
+            act("show-mask", &["O"], marked::tr!("Show overlay")),
             // O's other line, as J has two: crop mode is the Crop
             // tab's, where no mask is shown. Lightroom's crop keys.
             act(

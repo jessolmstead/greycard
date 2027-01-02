@@ -1,5 +1,5 @@
-// The chosen mask's shapes, for the masks list and the picture: the pins
-// over the picture, and what the list's menus ask.
+// Shared state and callbacks for mask pins on the viewport and shape
+// actions (join modes, menus, and drag-to-reorder) in the masks list.
 
 /// Which icon a shape's pin shows. Rust picks it from the shape, so the
 /// shape kinds are matched in one place.
@@ -35,6 +35,7 @@ export enum MaskAction {
     menu,
     invert,
     duplicate-invert,
+    paste-shape,
     delete,
     delete-empty,
     delete-all,
@@ -42,9 +43,22 @@ export enum MaskAction {
 
 /// Actions invoked from a shape row's context menu or keyboard shortcut.
 export enum ShapeAction {
+    convert,
     invert,
+    duplicate,
     hide,
     delete,
+    copy,
+    paste,
+    up,
+    down,
+}
+
+/// How a shape combines with the shapes above it in its mask.
+export enum ShapeMode {
+    add,
+    subtract,
+    intersect,
 }
 
 export global MasksState {
@@ -54,6 +68,10 @@ export global MasksState {
     /// Whether the pointer is over the viewport (driven by winit window
     /// events, defaulting to true on headless backends).
     in property <bool> pointer-in: true;
+    /// Join mode for each shape in the selected mask.
+    in property <[ShapeMode]> modes;
+    /// True when a shape is on the clipboard.
+    in property <bool> shape-held;
     /// Localized name of the selected shape's kind.
     in property <string> shape-kind;
     /// Whether the shape tool in hand adds to the selected shape rather
@@ -65,6 +83,8 @@ export global MasksState {
     in property <string> invert-key;
     /// Shape row context menu or shortcut action on component index `int`.
     callback part-action(ShapeAction, int);
+    /// Reorder a shape by dragging it from one row index to another.
+    callback part-moved(int, int);
 }
 
 /// The order of a mask shape's handles, as `greycard_edit::mask::handle`

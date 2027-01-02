@@ -1,4 +1,4 @@
-# Lossless JPEG XL by the encoder's fast entry
+# §1174. Lossless JPEG XL by the encoder's fast entry (2027-01-01)
 
 jixel has two lossless encoders. `EncodeConfig::with_lossless`, which
 §1053 took, chooses a color transform by the picture and holds about 12

@@ -6,13 +6,15 @@ The Masks tab used to split each mask across two places. The list at the top sho
 
 Each mask row shows its name, and reveals More (ellipsis icon) and visibility eye buttons when the mask is selected or hovered. When a mask is hidden, its eye-off icon stays visible without hover or selection. Clicking More or right-clicking a row opens the mask context menu.
 
-Neither button selects its mask. Selecting unfolds the mask's shapes and folds the last one's, which would move the rows under the pointer. More opens the menu on its row's mask as it is. An entry that works on the selected mask or ends with its mask selected (**Rename**, **Intersect with**, **Duplicate mask**, and **Duplicate and invert**) selects it when picked, which also puts down any dropper or tool in use on the other mask. A right-click selects its row first. The row has no remove button, since **Remove mask** is in the menu and **Delete** removes the selected mask.
+Neither button selects its mask. Selecting unfolds the mask's shapes and folds the last one's, which would move the rows under the pointer. More opens the menu on its row's mask as it is. An entry that works on the selected mask or ends with its mask selected (**Rename**, **Intersect with**, **Duplicate mask**, **Duplicate and invert**, and **Paste shape**) selects it when picked, which also puts down any dropper or tool in use on the other mask. A right-click selects its row first. The row has no remove button, since **Remove mask** is in the menu and **Delete** removes the selected mask.
 
 Under the selected mask are its shapes, each with a More menu button and an eye toggle, followed by **Add**, **Subtract**, and **Intersect**. **Show overlay** sits below the list.
 
 A mask can be selected apart from its shapes. Clicking its row selects the mask itself, with no shape selected (`component` is -1). Clicking the row again, or its arrow at any time, folds or unfolds its shapes. **Ctrl+I** inverts and **Delete** removes whichever is selected, the mask or the shape. Each removal is its own step in the history, so one Undo brings back one mask or shape. A half-filled circle marks an inverted shape's row whether or not it is selected. A mask with only one shape still shows that shape's settings and handles while the mask is selected, so the common case takes no extra click.
 
-Both the overlay toggle and the View menu item are renamed from **Show mask** to **Show overlay** to avoid colliding with **Hide mask** / **Show mask** in the mask menu.
+Both the overlay toggle and the View menu item are renamed from **Show mask** to **Show overlay** to avoid colliding with **Hide mask** / **Show mask** in the mask menu. The toggles in SHARPEN and OUTPUT SHARPEN say **Show overlay** too, since they paint the same kind of red overlay.
+
+**New mask** and the More buttons of the selected mask and its shapes take the keyboard focus. Another row's More button does not, because it is gone once the pointer leaves the row. When a focused More button's row is removed or rebuilt, the focus goes back to the window, since otherwise no shortcut would work until the next click.
 
 **New mask** in the list header opens a shape menu and creates the mask with its first shape immediately, so it is named after that shape (e.g. "Subject 3") rather than a placeholder. The menu bar's **New mask** still creates an empty mask and focuses its name field. The Quick Brushes, which had a button beside the old **+ Mask**, are a **Quick Brush** submenu at the foot of this menu and a button in the empty tab's picker.
 
@@ -42,9 +44,15 @@ The separate join-mode row is removed. **Add** adds a shape, **Subtract** subtra
 
 The three buttons share one row. They show their words while all three fit and their icons alone when they do not, with the word at the pointer. The row compares its width to the width the three words take in the language and font in use, so no width is written down and a new translation needs no change.
 
-More strokes or clicks go into an existing shape through the shape itself. Selecting a Brush shape puts the brush in hand. Selecting its mask does not, even when the brush is its only shape, so a drag never paints before a brush is chosen, such as after stepping to another frame. Choosing a Quick Brush already on the frame from its menu selects its brush shape, or starts one when the mask has none. A selected Object or Sky has a **Pick** button in its settings, filled while its clicks are taken. Selecting another shape puts either tool down, so clicks never land in a shape that is no longer selected.
+More strokes or clicks go into an existing shape through the shape itself. Selecting a Brush shape puts the brush in hand. Selecting its mask does not, even when the brush is its only shape, so a drag never paints before a brush is chosen, such as after stepping to another frame. Choosing a Quick Brush already on the frame from its menu selects its brush shape, or starts one when the mask has none. A Quick Brush never turns **Show overlay** on, so its adjustment is seen while painting, and choosing it from the menu turns it off. When an Undo, a Redo, or a click on a step in the History leaves a different shape selected and it is a Brush, the brush is taken up. Other changes to the edit, such as a preset or a paste, do not take it up. A brush put down with **Esc** stays down through an Undo that leaves it selected. A selected Object or Sky has a **Pick** button in its settings, filled while its clicks are taken. Selecting another shape puts either tool down, so clicks never land in a shape that is no longer selected.
 
 Each shape's context menu provides **Invert**, **Intersect with**, **Hide**, and **Remove**.
+
+## Shape actions
+
+Each shape's context menu also provides **Convert to subtract** / **Convert to add** (disabled on the first shape, which always adds), **Duplicate**, **Copy**, **Paste**, **Move up**, and **Move down**. Shape rows can also be reordered by dragging. Whichever shape ends up first is forced to Add. What is kept for each shape by its row (learned rasters, retry counts, and failure flags) follows it, so a move does not run a model again. A duplicate starts with the same raster or failure, so it runs the model only when the first shape is still waiting for its own answer. A shape that moves while its model is running still gets its answer ([a model's answer finds its shape](1070-a-models-answer-finds-its-shape.md)).
+
+The shape clipboard is separate from the mask clipboard. It lasts for the session, so a shape copied on one frame can be pasted into a mask on another with **Paste shape** in the mask menu. A pasted learned shape is found again by its model, since it may be on another picture.
 
 ## Shapes still being made
 

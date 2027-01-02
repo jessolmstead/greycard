@@ -131,4 +131,7 @@ pub(crate) struct Sheets {
     /// to add to the open frame or the selection. Apart from the
     /// settings clipboard, so neither copy takes the other's place.
     pub(crate) mask_clipboard: Option<clipboard::MaskClip>,
+    /// The shape clipboard: one shape, copied by a shape's menu in the
+    /// masks list, to paste into a mask of any frame.
+    pub(crate) shape_clipboard: Option<greycard_edit::mask::Component>,
 }
