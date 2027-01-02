@@ -38,7 +38,7 @@ impl DefectMap {
         // A serde type error can echo the serial supplied by the user.
         let map: FileMap = serde_json::from_slice(bytes).map_err(|e| {
             anyhow::anyhow!(
-                "invalid defect map at line {}, column {}. Expected model and body_serial strings, raw_width, raw_height and pixels as [x, y] pairs",
+                "invalid defect map at line {}, column {}. Expected model and body_serial strings, raw_width, raw_height, and pixels as [x, y] pairs",
                 e.line(), e.column()
             )
         })?;

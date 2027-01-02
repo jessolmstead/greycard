@@ -11,9 +11,10 @@ use greycard_core::{RawFrame, RgbSpace, WorkingImage, decode};
 #[derive(clap::Args)]
 pub(crate) struct DefectMapArgs {
     /// Repair known bad sites for this run, even with automatic repair off.
-    /// JSON with model, body_serial, raw_width, raw_height and pixels as
-    /// zero-based [x, y] pairs from the top left of the full RAW mosaic,
-    /// before cropping or rotation. Skip the map on a mismatch
+    /// JSON with model, body_serial, raw_width, raw_height, and pixels as
+    /// zero-based [x, y] pairs from the top left of the full raw mosaic,
+    /// before cropping or rotation. A frame from another camera, or of
+    /// another size, is developed without the map
     #[arg(long, value_name = "FILE")]
     defect_map: Option<std::path::PathBuf>,
 }
