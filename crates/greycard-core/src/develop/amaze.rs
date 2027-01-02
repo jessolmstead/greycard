@@ -105,10 +105,12 @@ pub fn demosaic_amaze(
             "AMaZE needs a 2x2 Bayer pattern, got {pattern}"
         )));
     }
-    let mut out = demosaic_bilinear(samples, width, height, pattern);
     if width < 2 * MARGIN + 2 || height < 2 * MARGIN + 2 {
-        return Ok(out);
+        return Ok(demosaic_bilinear(samples, width, height, pattern));
     }
+    // Tile interiors cover the frame. Only the border needs bilinear
+    // interpolation, after the last tile has been copied.
+    let mut out = vec![0.0f32; width * height * 3];
     let ceiling = ceiling(samples);
 
     // Tile origins, in image coordinates, stepping by the tile interior.
@@ -397,7 +399,7 @@ impl Scratch {
 
         // Tile origins are even, so the CFA phase in tile coordinates is
         // the image's own.
-        let color = |rr: usize, cc: usize| image.pattern.color_at(rr & 1, cc & 1);
+        let color = |rr: usize, cc: usize| image.pattern.colors[2 * (rr & 1) + (cc & 1)];
         let is_green = |rr: usize, cc: usize| color(rr, cc) == CfaColor::Green;
 
         // Tile initialization from the image with reflected margins.
@@ -1284,6 +1286,32 @@ mod tests {
         assert_eq!(median(3.0, 1.0, 2.0), 2.0);
         assert_eq!(median(1.0, 2.0, 3.0), 2.0);
         assert_eq!(median(2.0, 2.0, 1.0), 2.0);
+    }
+
+    #[test]
+    fn every_amaze_tile_writes_its_last_row_and_column() {
+        let side = TS - 2 * MARGIN;
+        let first = 2 * MARGIN + 2;
+        let want = [0.5, 1.0, 0.25];
+        for (w, h) in [
+            (first, first),
+            (side, side),
+            (side + 1, side - 1),
+            (side - 1, side + 1),
+            (side + 4, side + 4),
+        ] {
+            for name in ["RGGB", "BGGR", "GRBG", "GBRG"] {
+                let p = bayer(name);
+                let mosaic = flat(w, h, &p, want);
+                let rgb = demosaic_amaze(&mosaic, w, h, &p).unwrap();
+                for (i, px) in rgb.as_chunks::<3>().0.iter().enumerate() {
+                    assert!(
+                        px.iter().zip(want).all(|(v, x)| (*v - x).abs() < 1e-4),
+                        "{name} {w}x{h} at {i}: {px:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
