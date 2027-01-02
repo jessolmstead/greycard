@@ -1049,15 +1049,30 @@ mod tests {
     #[test]
     fn the_negative_range_is_keyed_only_where_a_slider_reads_it() {
         use crate::{Negative, NegativeKind, Tone};
-        // The key made by hand, with the range's version or without it,
-        // for an edit that carries the conversion's and no other.
-        let by_hand = |edit: &Edit, range: bool| {
+        // The versions a converting edit's key carries besides the
+        // conversion's, each said by the test and not read from the
+        // edit, so a version the real key leaves out is caught.
+        #[derive(Clone, Copy)]
+        struct Versions {
+            midtones: bool,
+            measure: bool,
+            range: bool,
+        }
+        // The key made by hand, in the order the real one adds them:
+        // the edit as the key writes it (a mask's name cleared, its
+        // white balance as it acts), Midtones' shape, the conversion,
+        // auto points' measure, and the range.
+        let by_hand = |edit: &Edit, v: Versions| {
             let mut hasher = blake3::Hasher::new();
             hasher.update(b"greycard develop key\0");
             hasher.update(&DEVELOP_RECIPE.to_le_bytes());
             let mut stripped = edit.clone();
             stripped.version = 0;
             stripped.frame_pending = false;
+            for a in &mut stripped.adjustments {
+                a.name.clear();
+                a.look.white_balance = a.look.white_balance.acting();
+            }
             let json = stripped.json_but_process().into_bytes();
             let mut take = |tag: &[u8], v: &[u8]| {
                 hasher.update(tag);
@@ -1065,8 +1080,14 @@ mod tests {
                 hasher.update(v);
             };
             take(b"", &json);
+            if v.midtones {
+                take(b"midtones shape\0", MIDTONES_SHAPE.as_bytes());
+            }
             take(b"negative convert\0", NEGATIVE_CONVERT.as_bytes());
-            if range {
+            if v.measure {
+                take(b"negative measure\0", NEGATIVE_MEASURE.as_bytes());
+            }
+            if v.range {
                 take(b"negative range\0", NEGATIVE_RANGE.as_bytes());
             }
             let hash = hasher.finalize();
@@ -1083,23 +1104,50 @@ mod tests {
         edit.light.tone.contrast = 1.2;
         edit.light.exposure = 0.5;
         assert!(!edit.places_tones_on_a_negative());
-        assert_eq!(key(&edit, None), by_hand(&edit, false), "none of them");
+        let none = Versions {
+            midtones: false,
+            measure: false,
+            range: false,
+        };
+        assert_eq!(key(&edit, None), by_hand(&edit, none), "none of them");
+        let mut auto = edit.clone();
+        auto.negative.auto_black_white = true;
+        let measured = Versions {
+            measure: true,
+            ..none
+        };
+        assert_eq!(
+            key(&auto, None),
+            by_hand(&auto, measured),
+            "none of them, auto points"
+        );
         type Set = fn(&mut Tone);
-        let set: [(&str, Set); 3] = [
-            ("Highlights", |t| t.highlights = -0.5),
-            ("Midtones up", |t| t.midtones = 0.5),
-            ("Whites up", |t| t.whites = 0.5),
+        let set: [(&str, Set, bool); 3] = [
+            ("Highlights", |t| t.highlights = -0.5, false),
+            ("Midtones up", |t| t.midtones = 0.5, true),
+            ("Whites up", |t| t.whites = 0.5, false),
         ];
-        for (name, set) in set {
+        for (name, set, midtones) in set {
+            let placed = Versions {
+                midtones,
+                range: true,
+                ..none
+            };
             let mut on = edit.clone();
             set(&mut on.light.tone);
             assert!(on.places_tones_on_a_negative(), "{name}");
-            // Midtones carries its own shape's version besides.
-            if name != "Midtones up" {
-                assert_eq!(key(&on, None), by_hand(&on, true), "{name}");
-            }
+            assert_eq!(key(&on, None), by_hand(&on, placed), "{name}");
             on.negative.auto_black_white = true;
             assert!(on.places_tones_on_a_negative(), "{name}, auto points");
+            let placed_measured = Versions {
+                measure: true,
+                ..placed
+            };
+            assert_eq!(
+                key(&on, None),
+                by_hand(&on, placed_measured),
+                "{name}, auto points"
+            );
             on.negative.enabled = false;
             assert!(!on.places_tones_on_a_negative(), "{name}, the section off");
             on.negative = Negative::on(NegativeKind::Slide);
@@ -1107,8 +1155,24 @@ mod tests {
             let mut masked = edit.clone();
             masked.adjustments.push(crate::Adjustment::default());
             assert!(!masked.places_tones_on_a_negative());
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, none),
+                "{name}, a mask that sets none of them"
+            );
             set(&mut masked.adjustments[0].look.light.tone);
             assert!(masked.places_tones_on_a_negative(), "{name}, a mask's");
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, placed),
+                "{name}, a mask's"
+            );
+            masked.negative.auto_black_white = true;
+            assert_eq!(
+                key(&masked, None),
+                by_hand(&masked, placed_measured),
+                "{name}, a mask's, auto points"
+            );
         }
     }
 
