@@ -40,8 +40,10 @@ export component TipArea inherits TouchArea {
     /// left, another took the pointer).
     callback canceled();
     changed has-hover => { if (!root.has-hover) { root.untip(); } }
-    // Words taken away while up (the control gone quiet): the tip too.
-    changed words => { if (root.words == "") { root.untip(); } }
+    // Words taken away or changed while up (the control gone quiet, or
+    // saying something else now): the tip too, and the new words come
+    // up after a rest of their own.
+    changed words => { root.untip(); }
     pointer-event(e) => {
         if (e.kind == PointerEventKind.down) {
             root.untip();
