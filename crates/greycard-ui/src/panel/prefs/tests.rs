@@ -1667,6 +1667,38 @@ fn the_scroll_bar_rows_set_every_bar() {
     assert_eq!(bars().get_size(), "Thin");
 }
 
+/// The module switch's row: a click puts the place in force at once,
+/// the left strip's rail back, and a name the row does not know goes
+/// back to the top bar's.
+#[test]
+fn the_module_switch_row_moves_the_rail() {
+    let app = crate::testing::window(40);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    use crate::testing::click_segment;
+    // The top bar's is where the run starts: no rail, the strip's
+    // room in the window none.
+    assert!(app.get_switch_in_bar());
+    assert_eq!(app.get_rail(), 0.0);
+    open_interface(&app);
+    click_segment(&app, "SettingsSheet::switch-row", "Left strip");
+    assert_eq!(app.get_switch(), "Left strip");
+    assert!(!app.get_switch_in_bar());
+    assert_eq!(
+        app.get_rail(),
+        app.global::<crate::Theme>().get_sidebar_strip(),
+        "The strip's rail is back"
+    );
+    click_segment(&app, "SettingsSheet::switch-row", "Top bar");
+    assert_eq!(app.get_switch(), "Top bar");
+    assert!(app.get_switch_in_bar());
+    assert_eq!(app.get_rail(), 0.0, "The top bar needs no strip");
+    // A name the settings do not know reads as the first.
+    app.set_switch("Middle".into());
+    app.invoke_switch_changed();
+    assert_eq!(app.get_switch(), "Top bar");
+    assert!(app.get_switch_in_bar());
+}
+
 /// About: the version, and the folders the run keeps its files in,
 /// the home folder short.
 #[test]

@@ -33,26 +33,22 @@ pub(crate) struct Kept {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) top: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) modules: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tools: bool,
 }
 
 impl Kept {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.left && !self.right && !self.top && !self.modules && !self.tools
+        !self.left && !self.right && !self.top && !self.tools
     }
 }
 
-/// Hidden state for the top bar and side strips, and Tab's memory,
+/// Hidden state for the top bar and the tool strip, and Tab's memory,
 /// saved per workspace.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Bars {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) top: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) modules: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) tools: bool,
     #[serde(skip_serializing_if = "Kept::is_empty")]
@@ -61,7 +57,7 @@ pub(crate) struct Bars {
 
 impl Bars {
     pub(crate) fn is_empty(&self) -> bool {
-        !self.top && !self.modules && !self.tools && self.kept.is_empty()
+        !self.top && !self.tools && self.kept.is_empty()
     }
 }
 
@@ -514,6 +510,12 @@ pub struct Settings {
     /// chosen; anything else in the file reads as the first.
     #[serde(deserialize_with = "theme_leniently")]
     pub theme: String,
+    /// Where the module switch lives — the top bar's middle, or the
+    /// left strip — as the Settings sheet's row names it. Nothing in
+    /// the file until that row is used; whatever else it names, or
+    /// no name, reads as the top bar's.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub workspace_switch: String,
     /// Whether the scroll bars fade at rest or stay drawn, one of
     /// [`SCROLL_BARS`]. Written as it is chosen; anything else in the
     /// file reads as the first.
@@ -596,9 +598,21 @@ pub fn theme_named(name: &str) -> &'static str {
         .unwrap_or(THEMES[0])
 }
 
-/// The scroll bars' two ways, by the names the Settings sheet shows;
-/// the first is the default.
 pub const SCROLL_BARS: [&str; 2] = ["Fade", "Stay"];
+
+/// The module switch's two places, by the names the Settings sheet
+/// shows; the first is the default.
+pub const SWITCHES: [&str; 2] = ["Top bar", "Left strip"];
+
+/// A setting's choice as the file reads it: anything else is the
+/// default.
+pub fn switch_named(name: &str) -> &'static str {
+    SWITCHES
+        .iter()
+        .find(|t| **t == name)
+        .copied()
+        .unwrap_or(SWITCHES[0])
+}
 
 /// Where a double-click in Library opens a photo, as the sheet names
 /// it; the first is the default.
@@ -1287,6 +1301,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             shared: Shared::default(),
+            workspace_switch: String::new(),
             export_last_folder: String::new(),
             export_profiles: Vec::new(),
             exported: false,
@@ -2320,6 +2335,7 @@ mod tests {
                 .collect(),
             settings_category: "Keys".into(),
             theme: "Light".into(),
+            workspace_switch: String::new(),
             scroll_bars: "Stay".into(),
             double_click: "Develop".into(),
             library_return: "Grid".into(),

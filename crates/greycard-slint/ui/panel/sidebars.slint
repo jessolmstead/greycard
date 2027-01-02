@@ -1,9 +1,10 @@
 // Left module strip and right tool strip: icon buttons with hover labels
 // and shortcut badges, populated from `sidebars.rs`.
 
-import { Theme } from "../theme.slint";
+import { Motion, Theme } from "../theme.slint";
 import { SidebarEntry } from "../structs.slint";
 import { ButtonKeys, Tips } from "../kit/globals.slint";
+import { TipArea } from "../kit/tip.slint";
 
 // Hover tooltip beside a strip icon: displays the label and shortcut key
 // after a short hover delay, positioned relative to the icon (`anchor-w`
@@ -119,6 +120,9 @@ export component StripIcon inherits Rectangle {
     /// Whether the keys are the button's.
     out property <bool> focused: fs.has-focus;
     callback chosen(string);
+    /// The pointer over the icon: the bar that holds it keeps its
+    /// peek while it is there.
+    callback hold(bool);
     width: Theme.strip-button;
     height: Theme.strip-button;
     border-radius: Theme.radius-md;
@@ -173,7 +177,10 @@ export component StripIcon inherits Rectangle {
             root.dismissed = true;
             root.chosen(root.entry.id);
         }
-        changed has-hover => { if (!self.has-hover) { root.dismissed = false; } }
+        changed has-hover => {
+            root.hold(self.has-hover);
+            if (!self.has-hover) { root.dismissed = false; }
+        }
     }
     property <bool> dismissed: false;
     card := StripCard {
@@ -205,13 +212,58 @@ export component SidebarStrip inherits Rectangle {
     in property <bool> right: false;
     in property <string> label;
     callback chosen(string);
+    /// A click on the strip's own band, hiding it.
+    callback band-chosen();
+    /// The pointer over the strip, for a peek to stay.
+    callback hold(bool);
+    /// Whether the pointer is on the strip with no control under it.
+    out property <bool> ground-hovered: ground.has-hover;
+    // The strip's controls above the ground take the pointer from it,
+    // so the hold the peek keeps by is a level: the ground's own, or
+    // any control's. A button or the band says what it has, and the
+    // keep reads both, whatever the order their calls ran in.
+    in-out property <bool> control-hovered: false;
+    function update-hold() {
+        root.hold(root.ground-hovered || root.control-hovered);
+    }
+    changed control-hovered => { root.update-hold(); }
+    /// The strip is only peeking: its edge's handle must stay free.
+    in property <bool> peeked: false;
     background: Theme.base;
     accessible-role: groupbox;
     accessible-label: root.label;
-    Rectangle {
-        x: root.right ? 0px : parent.width - 1px;
-        width: 1px;
-        background: Theme.border;
+    // The pointer's own, under the buttons and the band.
+    ground := TipArea {
+        x: 0px;
+        width: root.right
+            ? parent.width - (root.peeked ? Theme.edge-handle : 0px)
+            : 0px;
+        height: root.right ? parent.height : 0px;
+        words: "";
+        hovered(h) => { root.update-hold(); }
+    }
+    // The strip's close: its own band along the edge it shares with the
+    // panels, under the buttons so their clicks stay theirs. The 1 px
+    // line brightens on hover, where the tip asks for F9.
+    if root.right: band := Rectangle {
+        x: 0px;
+        width: 6px;
+        height: parent.height;
+        band-touch := TipArea {
+            words: @tr("Hide tools");
+            accessible-role: button;
+            // Tool strip's own band: a click puts it away, as F9 does
+            accessible-label: @tr("Hide tools");
+            hovered(h) => { root.control-hovered = h; }
+            clicked => { root.band-chosen(); }
+        }
+        line := Rectangle {
+            x: 0px;
+            width: 1px;
+            height: parent.height;
+            background: band-touch.has-hover ? Theme.accent-text : Theme.border;
+            animate background { duration: Theme.quick; easing: Motion.glide; }
+        }
     }
     VerticalLayout {
         padding-top: Theme.space-2;
@@ -225,6 +277,7 @@ export component SidebarStrip inherits Rectangle {
                 card-left: root.right;
                 dot: i < root.dots.length && root.dots[i];
                 edge: (root.width - self.width) / 2;
+                hold(h) => { root.control-hovered = h; }
                 chosen(id) => { root.chosen(id); }
             }
         }
@@ -236,6 +289,7 @@ export component SidebarStrip inherits Rectangle {
                 lit: e.id == root.lit;
                 checkable: root.foot-checkable;
                 card-left: root.right;
+                hold(h) => { root.control-hovered = h; }
                 chosen(id) => { root.chosen(id); }
             }
         }

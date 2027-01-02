@@ -176,6 +176,9 @@ export component SettingsSheet inherits Rectangle {
     /// "Studio Light" (`Theme`).
     in-out property <string> theme;
     callback theme-changed();
+    /// The module switch's place, as the row shows it.
+    in-out property <string> switch;
+    callback switch-changed();
     /// The scroll bars: "Fade" or "Stay", and "Thin", "Medium", or
     /// "Wide" (`ScrollBars`).
     in-out property <string> scroll-bars;
@@ -782,6 +785,18 @@ export component SettingsSheet inherits Rectangle {
                                         }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.space-2;
+                                    switch-words := Text { accessible-role: none; text: @tr("Module switch"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                    switch-row := Segmented {
+                                        height: Theme.input-height;
+                                        name: switch-words.text;
+                                        options: ["Top bar", "Left strip"];
+                                        labels: [@tr("Top bar"), @tr("Left strip")];
+                                        current <=> root.switch;
+                                        selected => { root.switch-changed(); }
+                                    }
                                 }
                                 HorizontalLayout {
                                     spacing: Theme.space-2;

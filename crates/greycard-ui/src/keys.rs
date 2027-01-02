@@ -329,7 +329,13 @@ pub(crate) const TABLE: &[Group] = &[
                 "F6, F7, F8",
                 marked::tr!("The filmstrip, the left panel, or the develop panel alone"),
             ),
-            act("side-strips", &["F9"], marked::tr!("Toggle side strips")),
+            // The id keeps the name a saved key map knows it by.
+            act("side-strips", &["F9"], marked::tr!("Toggle the tool strip")),
+            act(
+                "display-mode",
+                &["Ctrl+Shift+F"],
+                marked::tr!("Full screen, then the picture alone, then the window"),
+            ),
             // Not on a Mac (`NOT_MAC`).
             line(&["F11"], marked::tr!("Full screen, and back")),
             // Linux only (`LINUX_ONLY`).
