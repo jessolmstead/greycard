@@ -578,6 +578,8 @@ frame on screen has the brighter outline.
 - ratings, flags, labels and the [ ] turns;
 - a preset click, one history step on each frame;
 - **Sync...**, copy and paste settings;
+- **Auto** in the **LIGHT** header, each raw from its own picture (see
+  [Develop](develop.md));
 - **Export...**, which writes every selected frame (see
   [Export](export.md));
 - the right-click menu.

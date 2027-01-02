@@ -25,9 +25,7 @@ use crate::panel::history::show_history;
 use crate::panel::startup::remember_last_file;
 use crate::panel::viewport::picking_hint;
 use crate::sheet::{self, ExportPreset, Sheet};
-use crate::worker::{
-    Developed, Job, LearnedReport, LensReport, Outcome, SourceKind, WhiteBase, Worker,
-};
+use crate::worker::{Developed, Job, LearnedReport, Outcome, SourceKind, WhiteBase, Worker};
 use crate::{
     App, STATE, Shared, State, WORKER, chooser, export, export_name, finish, grid, queue, settings,
 };
@@ -767,10 +765,7 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 {
                     e.noise.learned_strength = b;
                 }
-                crate::panel::edit::landed_under_panel(&mut st, |e| {
-                    e.noise.learned_strength = b;
-                });
-                app.set_denoise_learned_strength(b);
+                crate::panel::edit::blend_landed(&mut st, app, b);
                 // The develop asked since was sent before the blend was
                 // known: the edit is developed again with it, unless the
                 // Original is on show, whose develop is not the edit's,
@@ -919,16 +914,19 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             // Another frame than the last: the lens filter is
             // cleared and the Maker row follows the edit's lens.
             let another = another_lens_frame(&mut st);
-            let chosen = &st.develop.edit.lens.chosen;
-            show_lens_opened(&lens, &lens_options, chosen, app, another);
+            let of_edit = &st.develop.edit.lens;
+            let report = lens.under(of_edit);
+            show_lens_opened(report, &lens_options, &of_edit.chosen, app, another);
+            let misses_database = report.misses_database();
             st.develop.lens_options = lens_options;
             st.develop.lens_options_held = None;
-            // No database on the machine: the first time a picture
-            // is up, the download is offered without being asked for.
+            // No database on the machine, and the frame wants one: the
+            // first time such a picture is up, the download is offered
+            // without being asked for.
             // Every model at once is offered first, once ever; the
             // lens offer then waits for a later picture.
             crate::panel::models::offer_once(&mut st, app);
-            if matches!(lens, LensReport::NoDatabase) {
+            if misses_database {
                 offer_lenses_once(&mut st, app);
             }
             st.develop.lens = lens;
@@ -1781,6 +1779,19 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
                 app.invoke_view_changed();
             }
         }
+        Outcome::AutoLight { run, frame, found } => {
+            let Some(worker) = WORKER.with(|w| w.borrow().clone()) else {
+                return;
+            };
+            crate::panel::auto_light_all::landed(
+                &mut state.borrow_mut(),
+                app,
+                &worker,
+                run,
+                &frame,
+                found,
+            );
+        }
         // The card short of a learned mask asked for: it runs on the
         // CPU, which takes a while, and the line says so as a part's
         // run there does.
@@ -2148,7 +2159,12 @@ pub(crate) fn deliver(app: &App, outcome: Outcome) {
             }
             st.develop.lens_options = options;
             let d = &st.develop;
-            crate::panel::assets::show_lens(&d.lens, &d.lens_options, &d.edit.lens.chosen, app);
+            crate::panel::assets::show_lens(
+                d.lens.under(&d.edit.lens),
+                &d.lens_options,
+                &d.edit.lens.chosen,
+                app,
+            );
         }
         Outcome::LensesFetched => {
             let mut st = state.borrow_mut();
@@ -3525,7 +3541,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     // A job's row: its Stop is the work's own Stop.
     {
-        let (state, app_weak) = (state.clone(), app.as_weak());
+        let (state, app_weak, worker) = (state.clone(), app.as_weak(), worker.clone());
         app.on_job_stopped(move |id| {
             let Some(app) = app_weak.upgrade() else {
                 return;
@@ -3554,6 +3570,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 }
                 Some(crate::jobs::Kind::Previews) => {
                     crate::panel::local_previews::stop(&mut state.borrow_mut(), &app);
+                }
+                Some(crate::jobs::Kind::AutoLight) => {
+                    crate::panel::auto_light_all::stop(&mut state.borrow_mut(), &app, &worker);
                 }
                 _ => {}
             }

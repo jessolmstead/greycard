@@ -782,6 +782,32 @@ msgstr ""
 "In coda per l'esportazione, mostrata come verrà esportata. Modificala dalla "
 "sua cartella."
 
+#. LOOK's hover while dimmed; FILM is the section that is on
+#: crates/greycard-slint/ui/app.slint
+#, fuzzy
+#| msgid "an export is running; rename the look when it is done"
+msgid "FILM sets the look while it is on"
+msgstr "un'esportazione è in corso; rinomina il look quando è finita"
+
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the display curve while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Profile tone curve takes its place while it is on"
+msgstr ""
+
+#. GRAIN's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM's own grain is used instead. Set it to 0% there to use this one."
+msgstr ""
+
+#. HALATION's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"FILM's own halation is used instead. Set it to 0% there to use this one."
+msgstr ""
+
 # draft
 #: crates/greycard-slint/ui/app.slint
 msgid "DEVELOP"
@@ -1188,6 +1214,11 @@ msgstr "Neutro"
 msgid "WHITE BALANCE"
 msgstr "BILANCIAMENTO DEL BIANCO"
 
+#. WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect: this camera records no color"
+msgstr ""
+
 #. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
@@ -1255,6 +1286,11 @@ msgstr "Saturazione"
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "COLOR MIXER"
 msgstr "MISCELATORE COLORE"
+
+#. COLOR MIXER's hover while dimmed
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect while BLACK & WHITE is on"
+msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Color"
@@ -6236,27 +6272,67 @@ msgstr "Prova a video (nella griglia, una pila: vedi sotto)"
 msgid "Rating and sorting"
 msgstr "Valutazione e ordinamento"
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
-msgstr "1 a 5, 0"
+#, fuzzy
+#| msgid "No stars"
+msgid "1 star"
+msgstr "Nessuna stella"
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
-msgstr "Imposta una valutazione o la azzera"
+#, fuzzy
+#| msgid "No stars"
+msgid "2 stars"
+msgstr "Nessuna stella"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "3 stars"
+msgstr "Nessuna stella"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "4 stars"
+msgstr "Nessuna stella"
+
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "No stars"
+msgid "5 stars"
+msgstr "Nessuna stella"
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr "Scelta, scarto, togli contrassegno"
 
-#. Keys sheet: the key column for the label keys
+# draft
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
-msgstr "6 a 9"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Red label (again to clear)"
+msgstr "Etichetta rossa, gialla, verde o blu (di nuovo per toglierla)"
 
 # draft
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr "Etichetta rossa, gialla, verde o blu (di nuovo per toglierla)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Green label (again to clear)"
+msgstr "Etichetta rossa, gialla, verde o blu (di nuovo per toglierla)"
+
+# draft
+#: crates/greycard-ui/src/keys.rs
+#, fuzzy
+#| msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Blue label (again to clear)"
 msgstr "Etichetta rossa, gialla, verde o blu (di nuovo per toglierla)"
 
 #: crates/greycard-ui/src/keys.rs
@@ -6675,6 +6751,15 @@ msgid ""
 msgstr ""
 "eliminazione degli scarti da {label}: {done} di {total}; mi fermo dopo "
 "questa foto"
+
+#. Library's toolbar, the cloud button's hover: the
+#. open folder was never backed up, and no archive
+#. answers to count its frames
+#: crates/greycard-ui/src/panel/archive.rs
+#, fuzzy
+#| msgid ", {} backed up"
+msgid "Not backed up yet"
+msgstr ", {} con backup"
 
 #: crates/greycard-ui/src/panel/archive.rs
 msgid "Back up..."
@@ -7831,6 +7916,13 @@ msgstr "{lens} (misurato su un sensore più piccolo)"
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{lens} (body unknown)"
 msgstr "{lens} (corpo sconosciuto)"
+
+#. Lens section, after the lens name: corrected by the data the camera wrote in the raw
+#: crates/greycard-ui/src/panel/assets.rs
+#, fuzzy
+#| msgid "Camera"
+msgid "camera"
+msgstr "Fotocamera"
 
 #. Lens section, after the lens name: profile from an Adobe .lcp file
 #: crates/greycard-ui/src/panel/assets.rs
@@ -13440,18 +13532,18 @@ msgctxt "sort order"
 msgid "Focus"
 msgstr "Messa a fuoco"
 
-#: crates/greycard-ui/src/sync.rs
-msgid "{n} edit waiting for {name}"
-msgid_plural "{n} edits waiting for {name}"
-msgstr[0] "{n} modifica in attesa di {name}"
-msgstr[1] "{n} modifiche in attesa di {name}"
-
 # draft
 #: crates/greycard-ui/src/sync.rs
 msgid "; {n} cannot tell which copy is its own"
 msgid_plural "; {n} cannot tell which copy are their own"
 msgstr[0] "; {n} non sa quale copia sia la propria"
 msgstr[1] "; {n} non sanno quale copia sia la propria"
+
+#: crates/greycard-ui/src/sync.rs
+msgid "{n} edit waiting for {name}"
+msgid_plural "{n} edits waiting for {name}"
+msgstr[0] "{n} modifica in attesa di {name}"
+msgstr[1] "{n} modifiche in attesa di {name}"
 
 #: crates/greycard-ui/src/sync.rs
 msgid "its root"
@@ -13717,6 +13809,15 @@ msgstr "Verifica..."
 #: crates/greycard-ui/src/update.rs
 msgid "the release page is open in the browser: {url}"
 msgstr "la pagina della release è aperta nel browser: {url}"
+
+#~ msgid "1 to 5, 0"
+#~ msgstr "1 a 5, 0"
+
+#~ msgid "Set a rating, or clear it"
+#~ msgstr "Imposta una valutazione o la azzera"
+
+#~ msgid "6 to 9"
+#~ msgstr "6 a 9"
 
 #~ msgid "Selection"
 #~ msgstr "Selezione"

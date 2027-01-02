@@ -701,6 +701,30 @@ msgstr ""
 msgid "Queued for export, shown as it will export. Edit it from its folder."
 msgstr ""
 
+#. LOOK's hover while dimmed; FILM is the section that is on
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the look while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM sets the display curve while it is on"
+msgstr ""
+
+#: crates/greycard-slint/ui/app.slint
+msgid "Profile tone curve takes its place while it is on"
+msgstr ""
+
+#. GRAIN's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid "FILM's own grain is used instead. Set it to 0% there to use this one."
+msgstr ""
+
+#. HALATION's hover while dimmed; there means the FILM section
+#: crates/greycard-slint/ui/app.slint
+msgid ""
+"FILM's own halation is used instead. Set it to 0% there to use this one."
+msgstr ""
+
 #: crates/greycard-slint/ui/app.slint
 msgid "DEVELOP"
 msgstr ""
@@ -1079,6 +1103,11 @@ msgstr ""
 msgid "WHITE BALANCE"
 msgstr ""
 
+#. WHITE BALANCE's hover while dimmed, on a monochrome camera's raw
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect: this camera records no color"
+msgstr ""
+
 #. Perspective section: set the perspective from the picture's own lines
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "Auto"
@@ -1145,6 +1174,11 @@ msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
 msgid "COLOR MIXER"
+msgstr ""
+
+#. COLOR MIXER's hover while dimmed
+#: crates/greycard-slint/ui/panel/color.slint
+msgid "Has no effect while BLACK & WHITE is on"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/color.slint
@@ -5665,26 +5699,45 @@ msgstr ""
 msgid "Rating and sorting"
 msgstr ""
 
-#. Keys sheet: the key column for the rating keys
+#. Keys sheet: a rating key, the stars it sets
 #: crates/greycard-ui/src/keys.rs
-msgid "1 to 5, 0"
+msgid "1 star"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Set a rating, or clear it"
+msgid "2 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "3 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "4 stars"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "5 stars"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
 msgid "Pick, reject, unflag"
 msgstr ""
 
-#. Keys sheet: the key column for the label keys
 #: crates/greycard-ui/src/keys.rs
-msgid "6 to 9"
+msgid "Red label (again to clear)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
-msgid "Red, yellow, green, or blue label (again to clear)"
+msgid "Yellow label (again to clear)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Green label (again to clear)"
+msgstr ""
+
+#: crates/greycard-ui/src/keys.rs
+msgid "Blue label (again to clear)"
 msgstr ""
 
 #: crates/greycard-ui/src/keys.rs
@@ -6042,6 +6095,13 @@ msgstr ""
 msgid ""
 "deleting the rejects from {label}: {done} of {total}; stopping after this "
 "frame"
+msgstr ""
+
+#. Library's toolbar, the cloud button's hover: the
+#. open folder was never backed up, and no archive
+#. answers to count its frames
+#: crates/greycard-ui/src/panel/archive.rs
+msgid "Not backed up yet"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/archive.rs
@@ -7066,6 +7126,11 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/assets.rs
 msgid "{lens} (body unknown)"
+msgstr ""
+
+#. Lens section, after the lens name: corrected by the data the camera wrote in the raw
+#: crates/greycard-ui/src/panel/assets.rs
+msgid "camera"
 msgstr ""
 
 #. Lens section, after the lens name: profile from an Adobe .lcp file
@@ -12011,14 +12076,14 @@ msgid "Focus"
 msgstr ""
 
 #: crates/greycard-ui/src/sync.rs
-msgid "{n} edit waiting for {name}"
-msgid_plural "{n} edits waiting for {name}"
+msgid "; {n} cannot tell which copy is its own"
+msgid_plural "; {n} cannot tell which copy are their own"
 msgstr[0] ""
 msgstr[1] ""
 
 #: crates/greycard-ui/src/sync.rs
-msgid "; {n} cannot tell which copy is its own"
-msgid_plural "; {n} cannot tell which copy are their own"
+msgid "{n} edit waiting for {name}"
+msgid_plural "{n} edits waiting for {name}"
 msgstr[0] ""
 msgstr[1] ""
 

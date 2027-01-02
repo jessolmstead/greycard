@@ -311,6 +311,7 @@ pub(crate) fn open_loaded(
             let _ = slint::quit_event_loop();
         }
     }
+    crate::panel::auto_light_all::list_opened(&mut state.borrow_mut(), app, worker);
 }
 
 /// Open browser row `row`, and put the `--also` rows beside it in the
