@@ -584,6 +584,7 @@ where they go.
 | `--no-sidecars` | Reads and writes no `.gcd`: each frame exports as an unedited one, a raw from the [default preset](settings.md#preset) if there is one, and nothing is recorded. |
 | `--sidecar-folder` | Writes the `.gcd` into the hidden `.greycard` folder for this run. |
 | `--xmp-sidecars` | Also writes an XMP beside the raw for this run. |
+| `--defect-map FILE` | Repairs the bad photosites listed in `FILE` for this run, even with automatic repair off. See below. |
 | `--author NAME`, `--copyright TEXT` | The author and copyright notice written into each file for this run, over the frame's own, the settings', and the camera's. `--author ""` leaves the camera's for this run. |
 
 **Author and copyright.** Every export can name you and carry your
@@ -601,6 +602,14 @@ the creator's e-mail, website, phone, and address, and whether the
 picture may be used for data mining go from there into the XMP too.
 Under **Metadata: None** nothing is written, yours included, even
 with the flags; the run says so.
+
+**Defect map.** The file is JSON for one camera body: `model` and
+`body_serial` (the raw's EXIF Model and BodySerialNumber), `raw_width`
+and `raw_height`, and `pixels`, a list of `[x, y]` pairs counted from
+0 at the top left of the full raw, before cropping or rotation. `greycard
+info` shows the raw size on its `sensor` line. A map that does not match
+a frame's camera or size is skipped with a warning; the frame is still
+written, and the run still succeeds.
 
 An export preset with a border writes the border; there is no flag of
 its own for it.
