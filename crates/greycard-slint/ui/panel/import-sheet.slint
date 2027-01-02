@@ -65,6 +65,12 @@ export component ImportSheet inherits Rectangle {
     /// The chosen one's whole path, which its row may name or cut short.
     in property <string> import-to-tip;
     callback import-to-picked(string);
+    /// To's folder is in no root: its offer to become one shows. The
+    /// roots the folder holds, which grey the offer when there are any;
+    /// and whether the import is to add it as it starts.
+    in property <bool> import-root-offered;
+    in property <int> import-root-holds;
+    in-out property <bool> import-root-add;
     in property <string> import-backup;
     in-out property <string> import-subfolder;
     in-out property <string> import-name;
@@ -301,6 +307,35 @@ export component ImportSheet inherits Rectangle {
                                             } else {
                                                 root.import-to-picked(root.import-to-paths[i]);
                                             }
+                                        }
+                                    }
+                                }
+                                if root.import-root-offered: HorizontalLayout {
+                                    padding-left: Rows.label + Theme.space-2;
+                                    // A line of the note's text, so the offer reads
+                                    // as Folder's and not as Folders'.
+                                    padding-bottom: Theme.font-xs;
+                                    VerticalLayout {
+                                        spacing: Theme.space-1;
+                                        root-add := Toggle {
+                                            // Import sheet: under To's folder, a switch: the import adds the folder to the library
+                                            label: @tr("Add as a library root");
+                                            enabled: root.import-root-holds == 0;
+                                            checked <=> root.import-root-add;
+                                        }
+                                        root-note := Text {
+                                            text: root.import-root-holds > 0
+                                                // Import sheet: under Add as a library root, greyed for a folder with roots under it
+                                                ? @tr("This folder holds {n} root, so it cannot be added here." | "This folder holds {n} roots, so it cannot be added here." % root.import-root-holds)
+                                                : root.import-root-add
+                                                // Import sheet: under Add as a library root, on
+                                                ? @tr("Everything in this folder is added, not only this import.")
+                                                // Import sheet: under Add as a library root, off; All roots is the row in Library
+                                                : @tr("This folder is in no root, so All roots will not list its frames.");
+                                            wrap: word-wrap;
+                                            height: self.preferred-height;
+                                            font-size: Theme.font-xs;
+                                            color: Theme.text-secondary;
                                         }
                                     }
                                 }

@@ -42,6 +42,7 @@ or **Add in place**. The menu always opens on **Copy**.
 | **From** | The folder the frames come from. A card's `DCIM` folder fills in by itself; **Choose...** picks any folder of pictures instead. Every folder under it is read. |
 | *(note under From)* | How many frames it found, how many files are left on the card, and any folder that could not be read (its frames are not imported). |
 | **To** | The folder the frames go into. The list has your library's [roots](library.md#roots-your-library), archives left out; **Choose...**, at its end, picks any other folder. The icon tells a root from any other folder. Rest the pointer on the closed list to see the whole path. The folders you choose stay in the list until the menu is closed. The first time, your first root, or your Pictures folder if you have none. |
+| **Add as a library root** | Shown when the **To** folder is in no root, so **All roots** in Library would not list its frames. Off by default. Turn it on to add the folder to your library, with everything in it, when the import starts. See [Adding the To folder to your library](#adding-the-to-folder-to-your-library). |
 | **Folders** | Folders to make inside **To**, as a pattern. Starts as `{date}`. Leave it empty to put everything straight into **To**. |
 | **Name** | The new file name, as a pattern. `{name}` (the default) keeps the camera's name. |
 | *(preview)* | What the first frame will be called and where it will go, for example "IMG_0001.CR3 becomes ~/Pictures/2026-09-24/IMG_0001.CR3". |
@@ -55,6 +56,27 @@ frames, a destination that exists, and patterns that make a name.
 
 The menu remembers **To**, **Folders**, **Name**, **Preset** and
 **Backup** for next time.
+
+### Adding the To folder to your library
+
+You can import into a folder outside your library, for example to copy
+a card to someone else's drive. **All roots** in Library doesn't list
+the frames of such a folder. To have them there, turn on **Add as a
+library root**, under **To**.
+
+- The **To** folder itself becomes the root, with everything already in
+  it, not only the folders this import makes.
+- It is added when the import starts, so if you stop the import, the
+  frames already copied are in your library.
+- If the folder can't be added, the import goes on, and the line at its
+  end says why.
+- The switch is off again each time you open the menu or change **To**.
+
+The switch isn't shown for a root or a folder inside one, as these are
+in your library already. It is greyed when the folder has roots inside
+it: adding it would replace them, and their names and archive marks
+would be lost. If that is what you want, use
+[Add a root...](library.md#roots-your-library) in Library.
 
 ### What gets copied
 

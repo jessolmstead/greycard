@@ -386,20 +386,61 @@ fn add_checked(
             return;
         }
     };
-    tracing::info!("library: added {}", new.display());
-    watch_then_walk(&mut st, app, vec![new.clone()]);
-    if st.views.index.is_some() {
-        crate::jobs::index_root_begun(&mut st, app, &new);
-    }
-    recount(&mut st, app);
-    show(&st, app);
-    let refresh = matches!(st.views.view, View::Roots(None));
+    let refresh = took_in(&mut st, app, &new);
     drop(st);
     if then_open {
         open_view(state, app, worker, View::Roots(Some(new)));
     } else if refresh {
         refresh_view(state, app, worker);
     }
+}
+
+/// A folder just made a root: watched, passed over, counted, and its
+/// row shown. True when the view lists every root, and so is to be read
+/// again.
+fn took_in(st: &mut State, app: &App, new: &Path) -> bool {
+    tracing::info!("library: added {}", new.display());
+    watch_then_walk(st, app, vec![new.to_path_buf()]);
+    if st.views.index.is_some() {
+        crate::jobs::index_root_begun(st, app, new);
+    }
+    recount(st, app);
+    show(st, app);
+    matches!(st.views.view, View::Roots(None))
+}
+
+/// How many roots `dir`, no root itself, has under it, archives
+/// included: those an add of it would take the place of.
+pub(crate) fn roots_in(roots: &Roots, dir: &Path) -> usize {
+    roots.list().iter().filter(|r| r.starts_with(dir)).count()
+}
+
+/// The folder an import goes to added to the roots as the import
+/// starts: `dir` canonical, and found there already, so the disk is
+/// asked nothing. One that a root covers is in the library as it is. One
+/// that holds roots is refused, by the list as it is on disk now: they
+/// would lose their names and archive marks to it. The error is why it
+/// was not added, for the import to say, since the status line is the
+/// import's. True when the view is to be read again.
+pub(crate) fn add_for_import(
+    st: &mut State,
+    app: &App,
+    dir: PathBuf,
+) -> std::result::Result<bool, String> {
+    let added = edit_roots(st, |r| {
+        if r.root_of(&dir).is_none() {
+            let held = roots_in(r, &dir);
+            if held > 0 {
+                // Why the folder an import went to was not added to the library
+                return Err(tr!("it holds {n} root" | "it holds {n} roots" % held));
+            }
+        }
+        r.add_checked(dir).map_err(|e| e.to_string())
+    })??;
+    Ok(match added {
+        Added::New(root) | Added::Absorbed(root, _) => took_in(st, app, &root),
+        Added::Covered(_) => false,
+    })
 }
 
 /// A folder added that `root` covers already (the root itself, or a

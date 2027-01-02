@@ -4081,6 +4081,12 @@ export component App inherits Window {
     /// hover text.
     in property <string> import-to-tip: "";
     callback import-to-picked(string);
+    /// The chosen one is in no root, and the import can add it; the
+    /// roots under it, which it cannot be added over; and whether it is
+    /// to be added, off again when To changes or the sheet opens.
+    in property <bool> import-root-offered: false;
+    in property <int> import-root-holds: 0;
+    in-out property <bool> import-root-add: false;
     in property <string> import-backup: "";
     in-out property <string> import-subfolder: "{date}";
     in-out property <string> import-name: "{name}";
@@ -10726,6 +10732,9 @@ export component App inherits Window {
         import-to-index <=> root.import-to-index;
         import-to-tip: root.import-to-tip;
         import-to-picked(path) => { root.import-to-picked(path); }
+        import-root-offered: root.import-root-offered;
+        import-root-holds: root.import-root-holds;
+        import-root-add <=> root.import-root-add;
         import-backup: root.import-backup;
         import-subfolder <=> root.import-subfolder;
         import-name <=> root.import-name;

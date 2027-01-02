@@ -31,6 +31,14 @@ pub(crate) struct Sheet {
     /// lists them until it opens again, so one left for a root is not
     /// looked for in the chooser twice.
     pub(crate) folders: Vec<PathBuf>,
+    /// The destination last looked at, and its canonical form, as the
+    /// roots are kept, once found: what adds it to them. The switch
+    /// that asks for that is off again when the destination is another.
+    pub(crate) looked_at: Option<PathBuf>,
+    pub(crate) leads: Option<PathBuf>,
+    /// Why the running import's folder, asked to be added to the
+    /// library, was not: said with the import's end.
+    pub(crate) not_added: Option<String>,
     pub(crate) backup: Option<PathBuf>,
     /// What the source holds, and the tokens of the first frame the
     /// choice takes with that frame's file, once read.
@@ -379,6 +387,55 @@ fn pick_destination(st: &mut State, app: &App, path: &str) {
     look_at_folders(st, app);
 }
 
+/// What To offers under its folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// Nothing: no folder, one that is not there, or one in the library
+    /// already, as a root or under one, an archive included.
+    Nothing,
+    /// To add the folder to the library as the import starts.
+    Add,
+    /// The same, greyed: this many roots are under the folder, and it
+    /// would take their place.
+    Holds(usize),
+}
+
+/// What the destination is to the roots now. Until it has been looked
+/// at it goes by its path as it is, so the row does not come and go
+/// under the pointer while it is.
+fn offer(st: &State) -> Offer {
+    let sheet = &st.import;
+    let folder = match sheet.destination_there {
+        Some(true) => sheet.leads.as_ref(),
+        Some(false) => None,
+        None => sheet.leads.as_ref().or(sheet.destination.as_ref()),
+    };
+    let roots = &st.views.library.roots;
+    match folder {
+        Some(folder) if roots.root_of(folder).is_none() => {
+            match crate::roots::roots_in(roots, folder) {
+                0 => Offer::Add,
+                n => Offer::Holds(n),
+            }
+        }
+        _ => Offer::Nothing,
+    }
+}
+
+/// Put To's offer on the sheet. The switch is off where it cannot be
+/// turned.
+fn show_offer(st: &State, app: &App) {
+    let offer = offer(st);
+    app.set_import_root_offered(offer != Offer::Nothing);
+    app.set_import_root_holds(match offer {
+        Offer::Holds(n) => n as i32,
+        _ => 0,
+    });
+    if offer != Offer::Add {
+        app.set_import_root_add(false);
+    }
+}
+
 /// The preset called `old` is called `new` now: the one the sheet
 /// remembers, here and in the settings, when it is that one.
 pub(crate) fn preset_renamed(st: &State, app: &App, old: &str, new: &str) {
@@ -666,6 +723,7 @@ pub(crate) fn show(st: &State, app: &App) {
     let missing = |p: &Option<PathBuf>, there: Option<bool>| p.is_some() && there == Some(false);
     app.set_import_source(path_text(&st.import.source));
     show_destinations(st, app);
+    show_offer(st, app);
     app.set_import_backup(path_text(&st.import.backup));
     let note = if missing(&st.import.destination, st.import.destination_there) {
         tr!("Destination missing; is the drive connected?")
@@ -728,6 +786,12 @@ pub(crate) fn look_at_folders(st: &mut State, app: &App) {
     {
         st.import.folders.push(to.clone());
     }
+    // The backup's changes come by here too, and leave the switch.
+    if st.import.looked_at != st.import.destination {
+        st.import.looked_at = st.import.destination.clone();
+        st.import.leads = None;
+        app.set_import_root_add(false);
+    }
     st.import.folders_generation += 1;
     let generation = st.import.folders_generation;
     st.import.destination_there = None;
@@ -742,19 +806,23 @@ pub(crate) fn look_at_folders(st: &mut State, app: &App) {
         let _ = weak.upgrade_in_event_loop(move |app| {
             if let Some(state) = STATE.with(|s| s.borrow().clone()) {
                 let mut st = state.borrow_mut();
-                on_its_root(&mut st, generation, leads);
+                led_to(&mut st, generation, leads);
                 folders_looked(&mut st, &app, generation, looked);
             }
         });
     });
 }
 
-/// A destination that leads to a root offered, by a link, is that
-/// root: the same folder, so what was looked at stands, and the list
-/// has it once, by the root's name.
-fn on_its_root(st: &mut State, generation: u64, leads: Option<PathBuf>) {
-    if generation == st.import.folders_generation
-        && let Some(leads) = leads
+/// Where the destination leads, its links resolved: kept, as what is
+/// added to the library. One that leads to a root offered is that root:
+/// the same folder, so what was looked at stands, and the list has it
+/// once, by the root's name.
+fn led_to(st: &mut State, generation: u64, leads: Option<PathBuf>) {
+    if generation != st.import.folders_generation {
+        return;
+    }
+    st.import.leads = leads.clone();
+    if let Some(leads) = leads
         && st.views.library.roots.locals().contains(&leads)
     {
         let link = st.import.destination.replace(leads);
@@ -1035,6 +1103,7 @@ pub(crate) fn ask(st: &mut State, app: &App) {
     app.set_import_preset_index(index as i32);
     app.set_import_open(true);
     st.import.folders.clear();
+    app.set_import_root_add(false);
     look_at_folders(st, app);
     match st.import.source.clone() {
         Some(source) => read_source(st, app, source),
@@ -1090,11 +1159,14 @@ pub(crate) fn found(
 }
 
 /// Start the import the sheet describes, on a thread; the sheet goes.
-pub(crate) fn start(st: &mut State, app: &App) {
+/// The folder it goes to is added to the library first when the sheet
+/// asks for that, so the frames of an import stopped partway are in it
+/// too. True when that leaves the view to be read again.
+pub(crate) fn start(st: &mut State, app: &App) -> bool {
     let (Some(opts), Some(scan), Some(card)) =
         (options(st, app), chosen(st, app), st.import.scan.clone())
     else {
-        return;
+        return false;
     };
     let choice = choice(st, app);
     if let Err(e) = import::check(&opts) {
@@ -1102,7 +1174,7 @@ pub(crate) fn start(st: &mut State, app: &App) {
         app.set_import_preview_note("".into());
         app.set_import_renamed(crate::Renamed::default());
         app.set_import_ready(false);
-        return;
+        return false;
     }
     // Kept for next time now, not at the close: a run that ends
     // badly still remembers where its frames went.
@@ -1150,6 +1222,19 @@ pub(crate) fn start(st: &mut State, app: &App) {
         app,
         tr!("importing {n} frame..." | "importing {n} frames..." % scan.items.len()),
     );
+    st.import.not_added = None;
+    let mut read_again = false;
+    if app.get_import_root_add()
+        && let Some(folder) = st.import.leads.clone()
+    {
+        match crate::roots::add_for_import(st, app, folder) {
+            Ok(again) => read_again = again,
+            Err(why) => {
+                tracing::warn!("import: its folder was not added to the library: {why}");
+                st.import.not_added = Some(why);
+            }
+        }
+    }
     let weak = app.as_weak();
     st.import.thread = Some(std::thread::spawn(move || {
         let progress_weak = weak.clone();
@@ -1196,6 +1281,7 @@ pub(crate) fn start(st: &mut State, app: &App) {
             finished(&state, &app, &opts, report, &landed);
         });
     }));
+    read_again
 }
 
 /// The import is done, however it went: the line said, the folder that
@@ -1208,13 +1294,17 @@ pub(crate) fn finished(
     report: Report,
     landed: &[PathBuf],
 ) {
-    let (closing, moved) = {
+    let (closing, moved, not_added) = {
         let mut st = state.borrow_mut();
         st.import.job = None;
         // Its last act was to post this; it ends on its own.
         st.import.thread = None;
         let moved = browsed_folder(&st) != st.import.folder_at_start;
-        (std::mem::take(&mut st.import.closing), moved)
+        (
+            std::mem::take(&mut st.import.closing),
+            moved,
+            st.import.not_added.take(),
+        )
     };
     app.set_import_running(false);
     app.set_import_stopping(false);
@@ -1235,6 +1325,13 @@ pub(crate) fn finished(
         } else if let Some(worker) = WORKER.with(|w| w.borrow().clone()) {
             open_folder(state, app, &worker, &folder);
         }
+    }
+    if let Some(why) = not_added {
+        // After the import's last words: the folder it went to was to be a library root, and is not
+        line.push_str(&tr!(
+            "; the folder was not added to the library: {why}",
+            why = why
+        ));
     }
     pass_landed(&state.borrow(), landed);
     // After the open, whose own words would stand over these.
@@ -1476,7 +1573,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             if app.get_import_mode() == ADD_IN_PLACE {
                 add_in_place(&state, &app, &worker);
             } else {
-                start(&mut state.borrow_mut(), &app);
+                let read_again = start(&mut state.borrow_mut(), &app);
+                if read_again {
+                    crate::roots::refresh_view(&state, &app, &worker);
+                }
             }
         });
     }
@@ -2907,14 +3007,22 @@ mod tests {
                 .map(|e| (e.absolute_position(), e.size()))
                 .expect("the sheet's pane")
         };
-        // Room for all of it: the last line inside the pane.
-        let (y, h) = last().expect("the last line is laid out");
-        let (p, s) = pane();
-        assert!(
-            y + h <= p.y + s.height,
-            "the last line at {y}+{h} past the pane's {}",
-            p.y + s.height
-        );
+        // Room for all of it: the last line inside the pane, for an
+        // import into a root and, in a window taller by its rows, with
+        // the offer to add the folder up.
+        for (offered, height) in [(true, 880.0), (false, 800.0)] {
+            app.set_import_root_offered(offered);
+            app.window()
+                .set_size(slint::LogicalSize::new(1500.0, height));
+            settle();
+            let (y, h) = last().expect("the last line is laid out");
+            let (p, s) = pane();
+            assert!(
+                y + h <= p.y + s.height,
+                "the last line at {y}+{h} past the pane's {}",
+                p.y + s.height
+            );
+        }
         // A window too short for the sheet's fixed rows, whatever the
         // platform's type measures: the pane is cut, and a turn of
         // the wheel over it brings the last line up.
@@ -3417,15 +3525,310 @@ mod tests {
         asked_with(&state, &app, Some(link.clone()));
         let mut st = state.borrow_mut();
         let now = st.import.folders_generation;
-        on_its_root(&mut st, now - 1, Some(inbox.clone()));
+        led_to(&mut st, now - 1, Some(inbox.clone()));
         assert_eq!(st.import.destination, Some(link.clone()));
-        on_its_root(&mut st, now, Some(inbox.join("trip")));
+        led_to(&mut st, now, Some(inbox.join("trip")));
         assert_eq!(st.import.destination, Some(link));
-        on_its_root(&mut st, now, Some(inbox.clone()));
+        led_to(&mut st, now, Some(inbox.clone()));
         folders_looked(&mut st, &app, now, (Some(true), None, false));
         assert_eq!(st.import.destination, Some(inbox));
         assert_eq!(to_names(&app), ["Inbox", "Choose..."]);
         assert_eq!(app.get_import_to_index(), 0);
+    }
+
+    /// The destination looked at, as its thread would post it: there,
+    /// and where it leads, itself when it is not on the disk.
+    fn looked(state: &Rc<Shared>, app: &App) {
+        {
+            let mut st = state.borrow_mut();
+            let now = st.import.folders_generation;
+            let to = st.import.destination.clone();
+            let leads = to.map(|to| dunce::canonicalize(&to).unwrap_or(to));
+            led_to(&mut st, now, leads);
+            folders_looked(&mut st, app, now, (Some(true), None, false));
+        }
+        crate::testing::settle(app);
+    }
+
+    /// What To offers under its folder: whether the switch takes a hand,
+    /// whether it is on, and the line under it; none when it is not up.
+    fn offered(app: &App) -> Option<(bool, bool, String)> {
+        let of = |id| i_slint_backend_testing::ElementHandle::find_by_element_id(app, id).next();
+        let switch = of("ImportSheet::root-add")?;
+        let note = of("ImportSheet::root-note").expect("the line under the switch");
+        Some((
+            switch.accessible_enabled().unwrap(),
+            switch.accessible_checked().unwrap(),
+            note.accessible_label().unwrap().into(),
+        ))
+    }
+
+    const NOT_LISTED: &str = "This folder is in no root, so All roots will not list its frames.";
+    const ALL_ADDED: &str = "Everything in this folder is added, not only this import.";
+
+    /// To offers to add its folder to the library when it is in no
+    /// root: nothing for a root, a folder in one or in an archive, or
+    /// one that is not there; greyed, saying why, for one with roots
+    /// under it, the archives among them.
+    #[test]
+    fn to_offers_to_add_a_folder_in_no_root() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(
+            &state,
+            "import-to-offer",
+            &["two/Library", "two/Archive", "one/Inbox"],
+        );
+        let archive = dir.join("two").join("Archive");
+        state
+            .borrow_mut()
+            .views
+            .library
+            .roots
+            .set_archive(&archive, true);
+        let library = dir.join("two").join("Library");
+        for (to, offer) in [
+            (library.clone(), None),
+            (library.join("2026"), None),
+            (archive.join("2026"), None),
+            (
+                dir.join("elsewhere"),
+                Some((true, false, NOT_LISTED.to_string())),
+            ),
+            (
+                dir.join("two"),
+                Some((
+                    false,
+                    false,
+                    "This folder holds 2 roots, so it cannot be added here.".into(),
+                )),
+            ),
+            (
+                dir.join("one"),
+                Some((
+                    false,
+                    false,
+                    "This folder holds 1 root, so it cannot be added here.".into(),
+                )),
+            ),
+        ] {
+            asked_with(&state, &app, Some(to.clone()));
+            assert_eq!(offered(&app), offer, "{} not yet looked at", to.display());
+            looked(&state, &app);
+            assert_eq!(offered(&app), offer, "{}", to.display());
+        }
+        // Greyed, it is not turned on.
+        crate::testing::click_switch_by_id(&app, "ImportSheet::root-add");
+        assert!(!app.get_import_root_add());
+
+        asked_with(&state, &app, Some(dir.join("elsewhere")));
+        {
+            let mut st = state.borrow_mut();
+            let now = st.import.folders_generation;
+            led_to(&mut st, now, None);
+            folders_looked(&mut st, &app, now, (Some(false), None, false));
+        }
+        crate::testing::settle(&app);
+        assert_eq!(offered(&app), None, "it is not there");
+
+        // A link into a root is in the library, once that is known.
+        asked_with(&state, &app, Some(dir.join("link")));
+        assert!(offered(&app).is_some());
+        {
+            let mut st = state.borrow_mut();
+            let now = st.import.folders_generation;
+            led_to(&mut st, now, Some(library.join("2026")));
+            folders_looked(&mut st, &app, now, (Some(true), None, false));
+        }
+        crate::testing::settle(&app);
+        assert_eq!(offered(&app), None);
+    }
+
+    /// The switch says what it adds once on, stays on when the backup
+    /// changes, and is off again when To does and when the sheet opens.
+    #[test]
+    fn the_offer_to_add_is_off_again_when_to_changes() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-offer-off", &["Library"]);
+        let (one, two) = (dir.join("one"), dir.join("two"));
+        let turn_on = || {
+            crate::testing::click_switch_by_id(&app, "ImportSheet::root-add");
+            crate::testing::settle(&app);
+            assert_eq!(offered(&app), Some((true, true, ALL_ADDED.into())));
+        };
+        let off = Some((true, false, NOT_LISTED.to_string()));
+        asked_with(&state, &app, Some(one.clone()));
+        looked(&state, &app);
+        turn_on();
+
+        // As the chooser's answer is taken.
+        state.borrow_mut().import.backup = Some(dir.join("backup"));
+        look_at_folders(&mut state.borrow_mut(), &app);
+        looked(&state, &app);
+        app.invoke_import_backup_cleared();
+        looked(&state, &app);
+        assert_eq!(offered(&app), Some((true, true, ALL_ADDED.into())));
+
+        state.borrow_mut().import.destination = Some(two.clone());
+        look_at_folders(&mut state.borrow_mut(), &app);
+        looked(&state, &app);
+        assert_eq!(offered(&app), off, "another folder in no root");
+        turn_on();
+        app.invoke_import_to_picked(row_path(&dir.join("Library")).into());
+        looked(&state, &app);
+        assert_eq!(offered(&app), None);
+        app.invoke_import_to_picked(row_path(&two).into());
+        looked(&state, &app);
+        assert_eq!(offered(&app), off, "back from a root");
+        turn_on();
+        app.set_import_open(false);
+        ask(&mut state.borrow_mut(), &app);
+        looked(&state, &app);
+        assert_eq!(offered(&app), off, "opened again");
+    }
+
+    /// The sheet with a card of one frame, going to `to` under a folder
+    /// by date, and Import pressed with the switch on or off; `before`
+    /// runs behind the open sheet. The import's thread is waited for.
+    fn imported_to(
+        state: &Rc<Shared>,
+        app: &App,
+        dir: &Path,
+        to: &Path,
+        add: bool,
+        before: impl FnOnce(),
+    ) -> bool {
+        let card = dir.join("card");
+        std::fs::create_dir_all(&card).unwrap();
+        std::fs::create_dir_all(to).unwrap();
+        std::fs::write(card.join("a.CR3"), b"raw").unwrap();
+        asked_with(state, app, Some(to.to_path_buf()));
+        looked(state, app);
+        let scan = import::scan(&card).unwrap();
+        {
+            let mut st = state.borrow_mut();
+            st.import.source = Some(card.clone());
+            let generation = st.import.generation;
+            let first = (card.join("a.CR3"), fields());
+            scanned(&mut st, app, generation, Ok((scan, Some(first))), 0.01);
+        }
+        app.set_import_subfolder("{date}".into());
+        if add {
+            crate::testing::click_switch_by_id(app, "ImportSheet::root-add");
+        }
+        assert_eq!(app.get_import_root_add(), add);
+        assert!(app.get_import_ready());
+        before();
+        let read_again = start(&mut state.borrow_mut(), app);
+        let thread = state.borrow_mut().import.thread.take();
+        thread.expect("the import runs").join().unwrap();
+        read_again
+    }
+
+    /// The end of the import into `to`, as its thread would post it.
+    fn ended(state: &Rc<Shared>, app: &App, to: &Path) -> String {
+        let opts = flags(Path::new("/nowhere/card"), to, None);
+        finished(state, app, &opts, Report::default(), &[]);
+        app.get_import_status().into()
+    }
+
+    /// Import with the switch on makes To's folder a root, not the
+    /// folder its pattern makes in it; with it off the roots stay as
+    /// they were. The view of every root is read again for the one.
+    #[test]
+    fn an_import_adds_its_folder_as_a_root_when_asked() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-adds", &["Library"]);
+        let (library, to) = (dir.join("Library"), dir.join("Temp-1"));
+        state.borrow_mut().views.view = crate::roots::View::Roots(None);
+        let roots = || state.borrow().views.library.roots.list().to_vec();
+
+        assert!(!imported_to(&state, &app, &dir, &to, false, || {}));
+        assert_eq!(roots(), std::slice::from_ref(&library));
+        let plain = ended(&state, &app, &to);
+
+        assert!(imported_to(&state, &app, &dir, &to, true, || {}));
+        assert_eq!(roots(), [library, to.clone()]);
+        assert_eq!(ended(&state, &app, &to), plain, "nothing more to say");
+    }
+
+    /// A folder chosen by a link to it is added by its own path, as the
+    /// roots are kept, so the frames under it are found to be in it.
+    #[cfg(unix)]
+    #[test]
+    fn an_import_adds_the_folder_a_link_leads_to() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-adds-link", &[]);
+        let (real, link) = (dir.join("Temp-1"), dir.join("link"));
+        std::fs::create_dir_all(&real).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        imported_to(&state, &app, &dir, &link, true, || {});
+        let st = state.borrow();
+        assert_eq!(st.views.library.roots.list(), std::slice::from_ref(&real));
+    }
+
+    /// The roots are checked as the roots file has them when the import
+    /// starts: one another window added under the folder is kept, by its
+    /// name, though this window had not heard of it.
+    #[test]
+    fn an_import_keeps_a_root_another_window_added_under_its_folder() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-other-window", &[]);
+        let (to, file) = (dir.join("Pictures"), dir.join("roots.json"));
+        let trip = to.join("Trip");
+        state.borrow_mut().views.library.file = Some(file.clone());
+        imported_to(&state, &app, &dir, &to, true, || {
+            std::fs::create_dir_all(&trip).unwrap();
+            greycard_library::Roots::edit(&file, |roots| {
+                roots.add(&trip).unwrap();
+                assert!(roots.set_name(&trip, "The trip"));
+            })
+            .unwrap();
+            assert!(state.borrow().views.library.roots.is_empty());
+        });
+        let kept = greycard_library::Roots::load(&file).unwrap();
+        assert_eq!(kept.list(), std::slice::from_ref(&trip));
+        assert_eq!(kept.name(&trip), Some("The trip"));
+        assert!(ended(&state, &app, &to).contains("not added to the library"));
+    }
+
+    /// A folder that cannot be added after all, a root having been added
+    /// under it behind the open sheet, is imported into all the same,
+    /// and the import's end says it was not added. The root under it
+    /// keeps its name.
+    #[test]
+    fn an_import_goes_on_when_its_folder_cannot_be_added() {
+        let app = crate::testing::window(0);
+        let (state, _worker) = crate::testing::state_for(&app, Vec::new());
+        let dir = rooted(&state, "import-to-not-added", &[]);
+        let to = dir.join("Pictures");
+        let trip = to.join("Trip");
+        let read_again = imported_to(&state, &app, &dir, &to, true, || {
+            std::fs::create_dir_all(&trip).unwrap();
+            let roots = &mut state.borrow_mut().views.library.roots;
+            roots.add(&trip).unwrap();
+            assert!(roots.set_name(&trip, "The trip"));
+        });
+        assert!(!read_again);
+        let copied = import::scan(&to).unwrap().items.len();
+        assert_eq!(copied, 1, "the frame is there");
+        {
+            let st = state.borrow();
+            let roots = &st.views.library.roots;
+            assert_eq!(roots.list(), std::slice::from_ref(&trip));
+            assert_eq!(roots.name(&trip), Some("The trip"));
+        }
+        let end = ended(&state, &app, &to);
+        assert!(
+            end.ends_with("; the folder was not added to the library: it holds 1 root"),
+            "{end}"
+        );
+        // Said once: the next import's end has nothing of it.
+        assert!(!ended(&state, &app, &to).contains("not added"));
     }
 
     /// In French the Preset picker says no preset in French while its

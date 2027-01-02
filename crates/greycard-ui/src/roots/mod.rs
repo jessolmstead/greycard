@@ -90,7 +90,10 @@ pub(crate) use self::{
     checks::{answer_of, answers, answers_of},
     counts::recount,
     kept_up::{ask_owed, background_done, changed_among, folders_passed, placed},
-    pane::{add_and_open, edit_roots, one_root_named, root_name, said, show, taken_from_file},
+    pane::{
+        add_and_open, add_for_import, edit_roots, one_root_named, root_name, roots_in, said, show,
+        taken_from_file,
+    },
     view::{
         On, loading_done, loading_words, open_listing, open_nothing, open_view, open_view_on,
         read_view_now, refresh_view,

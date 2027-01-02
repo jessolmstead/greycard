@@ -295,7 +295,9 @@ root...**, and choose a folder. When the open folder is in no root, the
 menu also has **Add this folder**, which adds it in one click. While the
 library has no roots, **Add a root...** is also a link under the header.
 The Import menu's **Add in place** does the same and opens the folder
-(see [Adding a folder in place](import.md#adding-a-folder-in-place)).
+(see [Adding a folder in place](import.md#adding-a-folder-in-place)),
+and its **Copy** can add the folder it copies into (see
+[Adding the To folder to your library](import.md#adding-the-to-folder-to-your-library)).
 
 Right-click a root's row (Control+click on a Mac) for its menu. The
 first line is the root's full path.
