@@ -2,7 +2,7 @@
 
 Made by [c-s-1](https://github.com/c-s-1), who dedicated them to the
 public domain under CC0 1.0 (`LICENSE`, beside this file). They come
-from commit f8fd21c of c-s-1's repository, greycard-presets. Its line
+from commit 3228de4 of c-s-1's repository, greycard-presets. Its line
 on what each does is in `docs/guide/presets-and-history.md`.
 
 A folder is a group. Which files ship is the list in

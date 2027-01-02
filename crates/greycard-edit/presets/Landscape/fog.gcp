@@ -131,7 +131,7 @@
     "adjustments": [
       {
         "id": 1,
-        "name": "Fog",
+        "name": "Fog middle",
         "enabled": true,
         "mask": {
           "refine": 1.0,
@@ -139,9 +139,9 @@
             {
               "shape": {
                 "kind": "depth",
-                "near": 0.95,
+                "near": 0.64,
                 "far": 1.0,
-                "near_feather": 0.85,
+                "near_feather": 0.5,
                 "far_feather": 0.0
               },
               "mode": "add",
@@ -157,11 +157,11 @@
             "rgb": [
               [
                 0,
-                0.5
+                0.31
               ],
               [
                 1,
-                0.86
+                0.6
               ]
             ]
           },
@@ -191,7 +191,71 @@
             "balance": 0.0
           }
         },
-        "opacity": 0.95
+        "opacity": 0.5
+      },
+      {
+        "id": 2,
+        "name": "Fog far",
+        "enabled": true,
+        "mask": {
+          "refine": 1.0,
+          "components": [
+            {
+              "shape": {
+                "kind": "depth",
+                "near": 0.93,
+                "far": 1.0,
+                "near_feather": 0.5,
+                "far_feather": 0.0
+              },
+              "mode": "add",
+              "invert": false,
+              "enabled": true
+            }
+          ],
+          "invert": false
+        },
+        "look": {
+          "curves": {
+            "enabled": true,
+            "rgb": [
+              [
+                0,
+                0.31
+              ],
+              [
+                1,
+                0.6
+              ]
+            ]
+          },
+          "color": {
+            "enabled": true,
+            "saturation": -0.6,
+            "vibrance": 0.0
+          },
+          "detail": {
+            "clarity": -0.3,
+            "dehaze": -0.4
+          },
+          "grading": {
+            "enabled": true,
+            "shadows": {
+              "hue": 240,
+              "saturation": 0.03
+            },
+            "midtones": {
+              "hue": 240,
+              "saturation": 0.03
+            },
+            "highlights": {
+              "hue": 240,
+              "saturation": 0.03
+            },
+            "balance": 0.0
+          }
+        },
+        "opacity": 0.45
       }
     ]
   },

@@ -152,7 +152,7 @@
                 "near": 0.0,
                 "far": 0.12,
                 "near_feather": 0.0,
-                "far_feather": 0.55
+                "far_feather": 0.5
               },
               "mode": "add",
               "invert": false,

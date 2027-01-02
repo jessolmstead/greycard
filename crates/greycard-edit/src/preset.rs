@@ -2614,6 +2614,47 @@ mod tests {
         }
     }
 
+    /// A shipped preset's effect radii and depth fades are ones the
+    /// panel's sliders can set: a radius past them renders as the
+    /// slider's end, and the panel cuts a longer fade back.
+    #[test]
+    fn a_shipped_presets_radii_and_depth_fades_are_within_the_sliders() {
+        use crate::effects::{NARROW, WIDE};
+        // The Near fade and Far fade sliders' end (`mask.slint`).
+        const FADE_MOST: f32 = 0.5;
+        for s in SHIPPED {
+            let p = Preset::from_json(s.text).unwrap();
+            let fx = &p.edit.effects;
+            for (what, radius, (low, high)) in [
+                ("Bloom", fx.bloom.radius, NARROW),
+                ("Halation", fx.halation.radius, NARROW),
+                ("Diffusion", fx.diffusion.radius, WIDE),
+            ] {
+                assert!(
+                    (low..=high).contains(&radius),
+                    "{}: {what} radius {radius}",
+                    p.name
+                );
+            }
+            for c in p.edit.adjustments.iter().flat_map(|a| &a.mask.components) {
+                if let crate::mask::Shape::Depth {
+                    near_feather,
+                    far_feather,
+                    ..
+                } = c.shape
+                {
+                    for fade in [near_feather, far_feather] {
+                        assert!(
+                            (0.0..=FADE_MOST).contains(&fade),
+                            "{}: depth fade {fade}",
+                            p.name
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// The presets whose masks a model makes, by name: what the guide
     /// says of them follows this list.
     #[test]

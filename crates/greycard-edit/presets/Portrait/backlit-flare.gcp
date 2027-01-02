@@ -132,7 +132,7 @@
     "effects": {
       "bloom": {
         "amount": 0.55,
-        "radius": 0.06,
+        "radius": 0.02,
         "threshold": -0.5,
         "enabled": true
       },

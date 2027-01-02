@@ -150,7 +150,7 @@
       },
       "diffusion": {
         "amount": 0.18,
-        "radius": 0.004,
+        "radius": 0.005,
         "enabled": true
       }
     }

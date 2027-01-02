@@ -7208,7 +7208,7 @@ fn drawn_weights(app: &App, state: &Rc<Shared>) -> Vec<f32> {
 #[test]
 fn a_preset_with_masks_offers_their_model_and_changes_nothing_without_it() {
     for (stem, masks, model) in [
-        ("fog", 1, &greycard_ai::DEPTH),
+        ("fog", 2, &greycard_ai::DEPTH),
         ("instant-flash", 1, &greycard_ai::DEPTH),
         ("blue-and-yellow-polarizer-blue", 3, &greycard_ai::SKY),
     ] {
