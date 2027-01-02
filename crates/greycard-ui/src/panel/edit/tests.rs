@@ -3407,22 +3407,25 @@ fn film_setup() -> (App, Rc<Shared>, Rc<crate::worker::Worker>, impl Fn()) {
 }
 
 const EXPOSURE: &str = "LightSection::exposure";
+const HIGHLIGHTS: &str = "LightSection::highlights-slider";
 
-/// Under a film the Exposure, which it spends, and a Bloom are drawn
-/// reduced while held at fit, and in full at 1:1 and on a view too large
-/// for it; the Highlights, which the finish draws over the print, ask for
-/// no develop.
+/// Under a film the Exposure and the tone sliders, which act before it,
+/// and a Bloom are drawn reduced while held at fit, and in full at 1:1
+/// and on a view too large for it; the Paper white, which the finish
+/// draws over the print, asks for no develop.
 #[test]
 fn under_a_film_a_held_exposure_is_developed_reduced_at_fit() {
-    for (zoom, fit, by) in [
-        (0.378, true, Some(2)),
-        (0.256, true, Some(3)),
-        (0.6, true, None),
-        (0.378, false, None),
-        (1.0, false, None),
+    for (slider, zoom, fit, by) in [
+        (EXPOSURE, 0.378, true, Some(2)),
+        (EXPOSURE, 0.256, true, Some(3)),
+        (EXPOSURE, 0.6, true, None),
+        (EXPOSURE, 0.378, false, None),
+        (EXPOSURE, 1.0, false, None),
+        (HIGHLIGHTS, 0.378, true, Some(2)),
+        (HIGHLIGHTS, 1.0, false, None),
     ] {
         let (app, state, _worker, _) = film_setup();
-        let drag = Held::press(app, &state, EXPOSURE);
+        let drag = Held::press(app, &state, slider);
         drag.press_answered();
         showing(&state, zoom, fit);
         let before = drag.generation();
@@ -3439,13 +3442,21 @@ fn under_a_film_a_held_exposure_is_developed_reduced_at_fit() {
             assert!(!full_owed(&state.borrow()));
             let st = state.borrow();
             assert_eq!(st.develop.edit.light.exposure, drag.app.get_exposure());
+            let highlights = st.develop.edit.light.tone.highlights;
+            assert_eq!(highlights, drag.app.get_highlights());
         }
     }
     let (app, state, _worker, _) = film_setup();
-    let drag = Held::press(app, &state, "LightSection::highlights-slider");
+    app.set_raw_input(true);
+    app.set_film_available(true);
+    app.set_collapsed_film(false);
+    app.set_panel_tab("Film".into());
+    crate::testing::settle(&app);
+    let drag = Held::press(app, &state, "FilmSection::film-paper-white-slider");
     showing(&state, 0.378, true);
     let before = drag.generation();
     drag.to(40.0);
+    assert!(drag.app.get_film_paper_white() > 0.0);
     assert_eq!(drag.generation(), before, "the finish's");
 }
 
@@ -3629,12 +3640,18 @@ fn what_a_film_prints_by_is_developed_reduced() {
         assert_ne!(was, st.develop.edit, "moved");
         held_by(&mut st, &was)
     };
-    let print: [fn(&mut Edit); 7] = [
+    let print: [fn(&mut Edit); 13] = [
         |e| e.light.exposure += 0.2,
         |e| {
             e.effects.bloom.enabled = true;
             e.effects.bloom.amount = 0.3;
         },
+        |e| e.light.tone.contrast += 0.1,
+        |e| e.light.tone.highlights -= 0.2,
+        |e| e.light.tone.midtones += 0.2,
+        |e| e.light.tone.shadows += 0.2,
+        |e| e.light.tone.whites -= 0.2,
+        |e| e.light.tone.blacks += 0.01,
         |e| e.film.exposure += 0.2,
         |e| e.film.grain_amount += 0.2,
         |e| e.film.grain_color_amount = Some(0.2),
@@ -3648,7 +3665,7 @@ fn what_a_film_prints_by_is_developed_reduced() {
     assert_eq!(by(true, |e| e.detail.clarity = 0.2), Some(2), "a Detail's");
     assert_eq!(by(true, |e| e.film.enabled = false), None, "switched off");
     assert_eq!(by(true, |e| e.sharpen.radius += 0.1), None, "Sharpen");
-    assert_eq!(by(true, |e| e.light.tone.contrast += 0.1), None);
+    assert_eq!(by(true, |e| e.color.saturation += 0.1), None, "Color");
     let beside = by(true, |e| {
         e.light.exposure += 0.2;
         e.noise.strength += 0.1;
@@ -3759,9 +3776,9 @@ fn a_masks_light_under_a_film_prints_it_again() {
     assert_eq!(generation(), before + 1);
     assert_eq!(state.borrow().develop.edit.adjustments, panel.adjustments);
     due(&panel);
-    panel.adjustments[0].look.light.tone.shadows = 1.0;
+    panel.adjustments[0].look.color.saturation = 0.5;
     due(&panel);
-    assert_eq!(generation(), before + 1, "sent once, and not for Shadows");
+    assert_eq!(generation(), before + 1, "sent once, and not for a color");
 
     // Moved twice with that one in flight: the newest follows it, in
     // full, whatever another slider's drag before was reduced by.
@@ -3795,6 +3812,113 @@ fn a_masks_light_under_a_film_prints_it_again() {
     state.borrow_mut().develop.live = None;
     due(&panel);
     assert_eq!(generation(), before + 3);
+}
+
+/// A mask's tone slider dragged under a film prints as its Exposure
+/// does: reduced at fit, the newest move after the one in flight, and in
+/// full once it is let go.
+#[test]
+fn a_masks_tone_slider_dragged_under_a_film_prints_reduced_then_in_full() {
+    let (app, state, worker, _) = held_setup(1);
+    showing(&state, 0.378, true);
+    let mut panel = state.borrow().develop.edit.clone();
+    panel.film.enabled = true;
+    panel.film.negative = "n".into();
+    panel.film.paper = "p".into();
+    panel.tone_before_film = true;
+    panel.adjustments.push(greycard_edit::Adjustment {
+        id: 1,
+        mask: greycard_edit::Mask {
+            components: vec![greycard_edit::mask::Component::default()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    {
+        let mut st = state.borrow_mut();
+        st.develop.drawn_kind = crate::finish::Source::Film(Default::default());
+        st.develop.live = None;
+    }
+    let before = state.borrow().develop.generation;
+    let generation = || state.borrow().develop.generation;
+    let mut to = |highlights: f32| {
+        panel.adjustments[0].look.light.tone.highlights = highlights;
+        film_light_when_due(&mut state.borrow_mut(), &app, &worker, &panel);
+    };
+    let hold = app.global::<crate::SliderHold>();
+    hold.set_held(true);
+    to(-0.1);
+    assert_eq!(generation(), before + 1);
+    assert_eq!(reduced_by(&state), Some(2));
+    to(-0.2);
+    to(-0.3);
+    to(-0.3);
+    assert_eq!(generation(), before + 1, "one in flight");
+    assert_eq!(state.borrow().develop.held_reduced.by, Some(2));
+    develop_answered(&mut state.borrow_mut(), &app);
+    assert_eq!(generation(), before + 2, "the newest after it");
+    assert!(full_owed(&state.borrow()));
+    let sent = state.borrow().develop.edit.adjustments[0].look.light.tone;
+    assert_eq!(sent.highlights, -0.3);
+    hold.set_held(false);
+    slider_released(&mut state.borrow_mut(), &app, &worker);
+    assert_eq!(generation(), before + 2, "its print lands first");
+    develop_answered(&mut state.borrow_mut(), &app);
+    assert_eq!(generation(), before + 3);
+    assert!(!full_owed(&state.borrow()), "in full at the end");
+    state.borrow_mut().develop.live = None;
+    to(-0.3);
+    assert_eq!(generation(), before + 3, "and once");
+}
+
+/// The picture's own tone slider held under a film asks for its develop
+/// as it moves. The frame drawn next finds the light not sent yet and
+/// leaves it to the develop that waits: still reduced, still owed at the
+/// pause, and no second one beside a rest.
+#[test]
+fn a_frame_drawn_leaves_a_waiting_tone_move_as_it_is() {
+    let (app, state, worker, _) = film_setup();
+    let drag = Held::press(app, &state, HIGHLIGHTS);
+    drag.press_answered();
+    showing(&state, 0.378, true);
+    state.borrow_mut().develop.drawn_kind = crate::finish::Source::Film(Default::default());
+    let drawn = || {
+        let panel = {
+            let st = state.borrow();
+            read_edit(&drag.app, &st.develop.edit, None)
+        };
+        film_light_when_due(&mut state.borrow_mut(), &drag.app, &worker, &panel);
+    };
+    drag.to(10.0);
+    let first = drag.generation();
+    drag.to(20.0);
+    assert_eq!(drag.generation(), first);
+    state.borrow_mut().develop.held_reduced.paused = true;
+    drawn();
+    assert_eq!(drag.generation(), first, "it waits");
+    {
+        let mut st = state.borrow_mut();
+        assert_eq!(st.develop.held_reduced.by, Some(2));
+        assert!(std::mem::take(&mut st.develop.held_reduced.paused));
+    }
+    develop_answered(&mut state.borrow_mut(), &drag.app);
+    assert_eq!(reduced_by(&state), Some(2));
+    drawn();
+    assert_eq!(drag.generation(), first + 1);
+
+    // With none held, the rest sends it, once.
+    drag.app.global::<crate::SliderHold>().set_held(false);
+    state.borrow_mut().develop.live = None;
+    state.borrow_mut().develop.held_reduced.owed = None;
+    drag.app.set_highlights(-1.0);
+    drag.app.invoke_view_changed();
+    assert!(state.borrow().develop.debounce.running());
+    drawn();
+    assert_eq!(drag.generation(), first + 1);
+    wait(DEBOUNCE_MS + 50);
+    assert_eq!(drag.generation(), first + 2);
+    drawn();
+    assert_eq!(drag.generation(), first + 2);
 }
 
 /// A mask's light moved by a held slider under a film is sent as any

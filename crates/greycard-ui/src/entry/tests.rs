@@ -1020,14 +1020,17 @@ fn the_keys_walk_the_film_tab() {
     press(&app, Key::UpArrow);
     assert!(app.get_film_exposure() > before, "the arrow moved it");
     press(&app, Key::DownArrow);
+    let white = "FilmSection::film-paper-white-slider";
     let halation = "FilmSection::film-halation-slider";
     let grain = "FilmSection::film-grain-slider";
     for (key, want) in [
         (",", exposure),
+        (".", white),
         (".", halation),
         (".", grain),
         (".", grain),
         (",", halation),
+        (",", white),
         (",", exposure),
     ] {
         press(&app, key);

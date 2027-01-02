@@ -348,9 +348,8 @@ Shadows, Whites, and Blacks from the picture's own histogram, as one
 step in the history. It leaves Contrast and Midtones as they are. It
 never clips more than the default develop does, and it keeps a night
 frame's lights under white. Press it again and nothing changes.
-With **Film** on, Auto reads the picture before the film and sets the
-sliders for the film's print. It leaves Blacks at zero there, since the
-paper has a black of its own.
+With **Film** on, Auto sets what it sets with it off, since these sliders
+act on the picture before the film.
 
 With several frames selected, **Auto** sets each raw among them from
 its own picture, one step in each frame's history. The open frame
@@ -1062,10 +1061,20 @@ Raw only. Develops the picture as a film would record it: a color or
 black and white negative printed on a paper, or a slide scanned as it
 is. The print takes the place of the display curve and the look.
 
-Exposure, a mask's Exposure, white balance, and Detail, and a vignette
-in the scene act on the light before the film records it, so a mask
-that darkens a pale sky or clears its haze brings its color back. A
-mask's **Output sharpen** acts on the print.
+The LIGHT sliders, a mask's LIGHT, white balance, and Detail, and a
+vignette in the scene act on the light before the film records it, so
+**Highlights** or a mask that darkens a pale sky brings its color back,
+and **Shadows** brings back the texture in dark cloth. Whatever they do,
+the print keeps the paper's own white and black: to take its white
+further, use **Paper white** below. A mask's **Output sharpen** acts on
+the print.
+
+A picture edited with **Film** on before greycard 0.16.0 keeps its
+look: its Contrast, Highlights, Midtones, Shadows, Whites, and Blacks
+still act on the print. Once any of the six changes, in LIGHT or in a
+mask, by hand or by **Auto**, a preset, or a paste, all of them act
+before the film, and the picture can change more than that slider alone
+would change it. Undo brings the old look back.
 
 It is made for an ordinary photograph. Only middle grey is matched to
 the picture without it; contrast, blacks, and color are the stock's and
@@ -1099,6 +1108,10 @@ Turn on the switch at the title, then choose:
   a picture over 10000 pixels on its long side, such as a panorama, Film
   starts at a larger one by itself; you can change it.
 - **Exposure**, −3 to +3 EV: a brighter or a darker print.
+- **Paper white** (0 to 100%, default 0%): a print's white is a little
+  under the screen's. This brightens the tones over middle grey until, at
+  100%, the print's white is the screen's. Middle grey and everything
+  darker stay as they are.
 - **Halation** (0 to 200%, default 100%): the red glow around bright
   light, and the slight softness of light scattered in the film. Some
   films are made to glow very little, and stay subtle even at 200%.

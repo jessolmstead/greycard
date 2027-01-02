@@ -30,7 +30,7 @@ mod depth_tests;
 mod develop;
 #[cfg(test)]
 mod drag_tests;
-mod edges;
+pub(crate) mod edges;
 #[cfg(test)]
 mod edges_tests;
 mod engine;
@@ -1409,8 +1409,9 @@ pub struct Worker {
     /// Which frames show their edit, and the pictures made from it, in
     /// the same cache (`edited`).
     edited: Arc<crate::edited_pictures::Edited>,
-    /// The masks' and the vignette's light the last develop sent of the
-    /// open frame prints its film with ([`Worker::film_light_sent`]).
+    /// The tone sliders and the masks' and the vignette's light the last
+    /// develop sent of the open frame prints its film with
+    /// ([`Worker::film_light_sent`]).
     film_light: Mutex<Option<greycard_edit::FilmLight>>,
 }
 

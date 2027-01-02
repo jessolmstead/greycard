@@ -1,8 +1,8 @@
 //! The picture on screen while Texture, Clarity, Structure, or Dehaze is
 //! held at fit, or, under a film, what the print is made by (the
-//! Exposure, the Effects, the film's own sliders): a develop for the
-//! screen alone, of the open frame reduced to about the size the window
-//! shows it.
+//! Exposure, the tone sliders, a mask's light, the Effects, the film's own
+//! sliders): a develop for the screen alone, of the open frame reduced to
+//! about the size the window shows it.
 //!
 //! The list is the viewport's up to the picture the Detail section
 //! starts from, that picture reduced, and the rest as the reduced

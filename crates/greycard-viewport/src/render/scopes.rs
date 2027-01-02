@@ -63,6 +63,7 @@ pub(super) struct EditKey {
     /// white is: a scope taken under the last ones reads the wrong
     /// tones.
     source: Source,
+    paper_white: f32,
     display_curve: greycard_edit::DisplayCurve,
     profile_tone: Option<greycard_render::profile_tone::ProfileTone>,
 }
@@ -91,6 +92,7 @@ impl EditKey {
             output_sharpen: v.output_sharpen,
             source_turn: v.source_turn,
             source: v.source,
+            paper_white: v.paper_white,
             display_curve: v.display_curve,
             profile_tone: v.profile_tone.clone(),
         }

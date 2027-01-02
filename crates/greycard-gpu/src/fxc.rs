@@ -879,6 +879,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
             crate::xtrans_blend::source(),
         ));
         out.push((vec!["amaze.wgsl"], crate::amaze::source()));
+        out.push((vec!["tone.wgsl", "tone_scene.wgsl"], crate::tone::source()));
         out.push((
             vec!["film.wgsl", "half.wgsl", "film_frame.wgsl"],
             crate::film_frame::source(),

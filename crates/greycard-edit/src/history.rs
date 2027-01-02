@@ -287,6 +287,11 @@ fn changes(b: &Edit, a: &Edit) -> Vec<String> {
     if b.retouch != a.retouch {
         out.push(retouch(b, a));
     }
+    // The sliders came back to where they were, or were laid on again as
+    // they were, and went before the film on the way.
+    if out.is_empty() && b.tone_before_film != a.tone_before_film {
+        out.push("Light".to_string());
+    }
     out
 }
 
@@ -382,6 +387,10 @@ fn film(x: &crate::Film, y: &crate::Film) -> String {
                     (Some(_), Some(c)) => format!("Film chroma grain {:.0}%", c * 100.0),
                     (_, to) => switched("Film split grain", to.is_some()),
                 },
+            ),
+            (
+                x.paper_white_held() != y.paper_white_held(),
+                format!("Film paper white {:.0}%", y.paper_white_held() * 100.0),
             ),
             (
                 x.filter != y.filter,

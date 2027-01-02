@@ -50,6 +50,7 @@ use serde_json::Value;
 use super::{SHAPE, canonical, full_value};
 use crate::brush::Stroke;
 use crate::geometry::{Aspect, Crop};
+use crate::levels::TONE_BEFORE_FILM_LEVEL;
 use crate::mask::{Component, LandscapeGroup, Mask, Person, Pick, Route, Shape, Signature};
 use crate::negative::{BaseSource, Negative, NegativeKind};
 use crate::retouch::{self, Patch, Retouch};
@@ -147,6 +148,7 @@ pub(crate) const LATER: &[(&str, u32, &str)] = &[
     ("enum LensMode::Auto", 29, "variant"),
     ("enum LensMode::Manual", 29, "variant"),
     ("own_tone_curve", 30, "false"),
+    ("tone_before_film", TONE_BEFORE_FILM_LEVEL, "false"),
     (
         "adjustments[].mask.components[].shape{linear}.curvature",
         CURVATURE_LEVEL,
@@ -579,6 +581,7 @@ pub(crate) fn tree(edit: &Edit) -> Value {
         lift,
         own_render,
         own_tone_curve,
+        tone_before_film,
         placed_under,
     } never { unturned })
 }
@@ -936,6 +939,7 @@ fn film_tree(f: &crate::Film) -> Value {
             halation_amount,
             grain_amount,
             grain_color_amount,
+            paper_white,
             filter => en_of(lens_filter_enum),
             format => en_of(film_format_enum),
         }
@@ -1316,6 +1320,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         halation_amount: 0.5,
         grain_amount: 1.5,
         grain_color_amount: Some(0.25),
+        paper_white: 0.5,
         filter: crate::LensFilter::Red,
         format: crate::FilmFormat::SixSeven,
     };
@@ -1329,6 +1334,7 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
     e.lift = Some(2.0);
     e.own_render = Some(false);
     e.own_tone_curve = true;
+    e.tone_before_film = true;
     e.geometry.stretch = 12.0;
     e.geometry.shear = -3.0;
     e.geometry.strength = 70.0;
@@ -1917,6 +1923,7 @@ fn preset_reference_names_every_edit_field_it_can_carry() {
         "lift",
         "own_render",
         "own_tone_curve",
+        "tone_before_film",
         "lens.camera_tables",
         "light.baseline",
         "adjustments[].look.light.baseline",
@@ -2332,6 +2339,7 @@ fn an_edit_without_a_lift_keeps_its_floor_and_writes_none() {
         e.geometry.desqueeze = 1.0;
         e.own_render = None;
         e.own_tone_curve = false;
+        e.tone_before_film = false;
         e.grading.harmony = None;
         for a in &mut e.adjustments {
             a.look.grading.harmony = None;

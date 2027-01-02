@@ -85,6 +85,14 @@ pub const DESQUEEZE_LEVEL: u32 = 47;
 /// a named number, settled at landing.
 pub const GRAIN_COLOR_LEVEL: u32 = 49;
 
+/// The level of a film print's Paper white: a named number, settled at
+/// landing.
+pub const PAPER_WHITE_LEVEL: u32 = 51;
+
+/// The level of the tone sliders before a film: a named number, settled
+/// at landing.
+pub const TONE_BEFORE_FILM_LEVEL: u32 = 52;
+
 /// The file level of a frame's creator and rights ([`FILE_LEVELS`]): a
 /// named number, settled at landing.
 pub const CREDIT_LEVEL: u32 = 42;
@@ -408,6 +416,23 @@ pub const LEVELS: &[Level] = &[
         level: CAMERA_TABLES_LEVEL,
         name: "lens.camera_tables",
         holds: |e| e.lens.camera_tables,
+    },
+    // 2027-01-01: a film print's Paper white, the film on or off. An
+    // earlier build shows the print at the film's own white and would
+    // drop it. None is what it reads, and holds nothing.
+    Level {
+        level: PAPER_WHITE_LEVEL,
+        name: "film.paper_white",
+        holds: |e| e.film.paper_white != 0.0,
+    },
+    // 2027-01-02: the tone sliders before a film, the film and the
+    // sliders on or off. An earlier build puts them on the print and
+    // would drop the marker. An edit made by one holds nothing, and is
+    // rendered as that build did.
+    Level {
+        level: TONE_BEFORE_FILM_LEVEL,
+        name: "tone_before_film",
+        holds: |e| e.tone_before_film,
     },
 ];
 

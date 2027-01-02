@@ -3327,6 +3327,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         vignette,
         grain,
         film_grain,
+        paper_white,
         output_sharpen,
         ..
     } = View::with_look(edit);
@@ -3347,6 +3348,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         vignette,
         grain,
         film_grain,
+        paper_white,
         output_sharpen,
         matrix: edit.geometry.matrix(sw, sh),
         persp: edit.geometry.perspective(sw, sh),

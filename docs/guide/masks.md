@@ -543,7 +543,9 @@ Under the mask, **LIGHT**, **COLOR**, **CURVES**, **COLOR MIXER**,
 **COLOR GRADING**, **TINT**, **DETAIL**, and **GRAIN** work as they
 do on the Edit tab, but only where the mask reaches. **BLACK & WHITE** and
 the **Display curve** switch are global only. A mask's tone sliders
-act even when the global **LIGHT** section is switched off. Each of
+act even when the global **LIGHT** section is switched off. With
+**Film** on they act before the film, as the global ones do
+([FILM](develop.md#film) says how an older edit keeps its look). Each of
 the mask's sections has its own switch, **TINT** included, so you can
 compare the mask with and without it, and its own reset arrow
 ([Sections](develop.md#sections)).

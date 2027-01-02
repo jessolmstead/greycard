@@ -86,7 +86,8 @@ impl Setting {
 
 /// The settings that differ between `a` and `b`, each once, in path
 /// order; none when they are the same as states are (the process, the
-/// schema's version, and where the state was placed are no settings).
+/// schema's version, and where the state was placed are no settings, nor
+/// is the tone sliders' order under a film, which follows the sliders).
 ///
 /// Compared section by section first, so a slider's move costs the
 /// one section's JSON and no more: this runs at every move of a
@@ -129,6 +130,7 @@ pub fn moved(a: &Edit, b: &Edit) -> Vec<Setting> {
         lift,
         own_render,
         own_tone_curve,
+        tone_before_film: _,
         placed_under: _,
         unturned: _,
     } = a;
@@ -267,9 +269,10 @@ pub fn outermost(settings: impl IntoIterator<Item = Setting>) -> Vec<Setting> {
 
 /// `edit` with `settings` as `base` has them: each path's value taken
 /// from `base`'s, or left out where `base` has none. Everything else is
-/// `edit`'s, the process and the schema's version with it. None when a
-/// path does not reach into `edit`, or the result does not read as an
-/// edit; neither happens to settings [`moved`] found between two
+/// `edit`'s, the process and the schema's version with it, and the tone
+/// sliders' order under a film, which is the caller's to settle. None
+/// when a path does not reach into `edit`, or the result does not read
+/// as an edit; neither happens to settings [`moved`] found between two
 /// states with the same masks and patches.
 pub fn put_back(edit: &Edit, settings: &[Setting], base: &Edit) -> Option<Edit> {
     if settings.is_empty() {
@@ -286,6 +289,7 @@ pub fn put_back(edit: &Edit, settings: &[Setting], base: &Edit) -> Option<Edit> 
     let mut put: Edit = serde_json::from_value(out).ok()?;
     // Not written, so not in the JSON: the edit's own.
     put.unturned = edit.unturned;
+    put.tidy_tone_order();
     Some(put)
 }
 

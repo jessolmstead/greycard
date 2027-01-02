@@ -459,32 +459,19 @@ fn a_held_print_is_the_reduced_picture_s() {
         assert_eq!((guide.width, guide.height), (scene.width, scene.height));
         assert_eq!(guide.scale, scene.scale);
         assert_eq!(guide.data, scene.data, "the scene's regions");
-        assert_ne!(guide.cells, scene.cells, "the print's cells");
-        let placed = scene.over_reduced(&want, factor as usize, facts.full());
-        for (got, want) in [(&guide.cells, &placed.cells), (&guide.hold, &placed.hold)] {
-            assert_eq!(got.len(), want.len());
-            let off = (got.iter().zip(want))
-                .map(|(a, b)| f64::from((a - b).abs()))
-                .sum::<f64>()
-                / got.len() as f64;
-            assert!(off < 5e-3, "by {factor}: cells {off} stops off");
-        }
+        assert_eq!(guide.cells, scene.cells);
     }
 }
 
-/// The guide's cells the device measures over a print it keeps are the
-/// ones the CPU measures over that print read back, blocks that straddle
-/// two cells or the picture's edge too; and the viewport's texture is, to
-/// the bit, the halves of that print.
+/// The viewport's texture of a print kept on the device is, to the bit, the
+/// halves of that print read back.
 #[test]
 fn a_print_kept_on_the_device_is_the_one_read_back() {
-    use greycard_render::finish::{GuideCells, guide_plane};
     let what = "a held print kept on the device";
     let Ok(ctx) = greycard_gpu::Context::own() else {
         return skipped(what);
     };
     let edit = printed(0.4);
-    // Cells of one pixel and of three, by factors that split them.
     for (w, h, factor) in [(641usize, 479usize, 2u32), (2600, 95, 2), (2600, 95, 5)] {
         let frame = Input::Raw(Arc::new(aberrated_frame(w, h)));
         let facts = frame.walked().facts(0);
@@ -503,8 +490,7 @@ fn a_print_kept_on_the_device_is_the_one_read_back() {
         let size = (small.width, small.height);
         let made = crate::film::Made::of(&ctx, &stage, size, None).unwrap();
         let scene = ctx.upload(&small).unwrap();
-        let drawn =
-            crate::film::draw_on_device(&ctx, &scene, (w, h), &made, &|| false, &mut |_, _| false);
+        let drawn = crate::film::draw_on_device(&ctx, &scene, &made, &|| false, &mut |_, _| false);
         let drawn = drawn.unwrap().expect("nothing newer");
         let crate::film::Applied::Printed(back, read) =
             crate::film::apply_on_device(&ctx, &small, &stage, &|| false, &mut |_, _| false)
@@ -519,20 +505,6 @@ fn a_print_kept_on_the_device_is_the_one_read_back() {
             .map(|b| half::f16::from_le_bytes(*b))
             .collect();
         assert_eq!(bits(&texels), bits(&Halves::from_image(&back, None).pixels));
-        let guide = guide_plane(&full);
-        let want = guide.over_reduced(&back, factor as usize, (w, h));
-        assert_eq!(drawn.cells.picture, (w, h));
-        assert_eq!(
-            GuideCells::grid(w, h),
-            (guide.scale, (guide.width, guide.height))
-        );
-        let got = guide.over_cells(drawn.cells);
-        for (got, want) in [(&got.cells, &want.cells), (&got.hold, &want.hold)] {
-            assert_eq!(got.len(), want.len());
-            let worst = (got.iter().zip(want)).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
-            println!("{w}x{h} by {factor}: {worst:.2e} stops");
-            assert!(worst < 1e-3, "{w}x{h} by {factor}: {worst} stops");
-        }
     }
 }
 
@@ -683,10 +655,24 @@ fn a_session_under_a_film_shows_what_a_fresh_open_does() {
     };
     type Change = fn(&mut Edit);
     // Whether the scene the film prints is another one.
-    let changes: [(&str, bool, Change); 30] = [
+    let changes: [(&str, bool, Change); 32] = [
         ("Exposure", false, |e| e.light.exposure = 0.7),
-        ("Contrast", false, |e| e.light.tone.contrast = 0.4),
-        ("Highlights", false, |e| e.light.tone.highlights = -0.6),
+        ("Contrast", false, |e| {
+            e.light.tone.contrast = 0.4;
+            e.tone_before_film = true;
+        }),
+        ("Highlights", false, |e| {
+            e.light.tone.highlights = -0.6;
+            e.tone_before_film = true;
+        }),
+        ("an old edit's Contrast", false, |e| {
+            e.light.tone.contrast = 0.4
+        }),
+        ("an old edit's mask's Shadows", false, |e| {
+            let mut a = range_mask();
+            a.look.light.tone.shadows = 0.8;
+            e.adjustments.push(a);
+        }),
         ("the film's Exposure", false, |e| e.film.exposure = 0.5),
         ("the film's filter", false, |e| {
             e.film.filter = greycard_edit::LensFilter::Red
@@ -1051,6 +1037,81 @@ fn a_held_print_keeps_the_scene_before_the_masks_light() {
         guide.before_film.clone().expect("the scene printed")
     };
     assert!(read(&masked) == read(&bare));
+}
+
+/// A held print takes the tone sliders as the whole print does, by the same
+/// regions: as far from the whole print reduced as a print with none of
+/// them is, and a mask's over the whole picture is the picture's own.
+#[test]
+fn a_held_print_takes_the_tone_on_the_scene() {
+    let Some(mut open) = Open::new("a held print under the tone sliders") else {
+        return;
+    };
+    let tone = greycard_edit::Tone {
+        contrast: 1.2,
+        highlights: -1.2,
+        midtones: 0.3,
+        shadows: 1.0,
+        whites: -0.8,
+        blacks: 0.05,
+    };
+    let bare = |exposure: f32| {
+        let mut edit = printed(exposure);
+        edit.film.grain = false;
+        edit.film.halation = false;
+        edit.tone_before_film = true;
+        edit
+    };
+    let own = |exposure: f32| {
+        let mut edit = bare(exposure);
+        edit.light.tone = tone;
+        edit
+    };
+    let masked = |exposure: f32| {
+        let mut edit = bare(exposure);
+        let mut a = range_mask();
+        a.mask.components[0].shape = greycard_edit::mask::Shape::Linear {
+            from: [0.0, 8.0],
+            to: [0.0, 9.0],
+            curvature: 0.0,
+        };
+        a.look = Default::default();
+        a.look.light.tone = greycard_edit::Tone {
+            contrast: 1.0,
+            ..tone
+        };
+        edit.adjustments = vec![a];
+        edit.light.tone.contrast = tone.contrast;
+        edit
+    };
+    let mean = |a: &WorkingImage, b: &WorkingImage| {
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        let far = a.data.iter().zip(&b.data).map(|(a, b)| (a - b).abs());
+        far.sum::<f32>() / a.data.len() as f32
+    };
+    for factor in [2usize, 3] {
+        let whole = |open: &mut Open, edit: &Edit| {
+            let full = open.full(edit);
+            greycard_render::reduce::reduce_to_cover(&full, factor)
+        };
+        let plain = whole(&mut open, &bare(0.5));
+        open.full(&bare(0.2));
+        let (plain_held, _) = open.held(&bare(0.5), factor as u32);
+        let toned = whole(&mut open, &own(0.5));
+        open.full(&own(0.2));
+        let (toned_held, _) = open.held(&own(0.5), factor as u32);
+        open.full(&masked(0.2));
+        let (masked_held, _) = open.held(&masked(0.5), factor as u32);
+        let (acts, usual) = (mean(&plain, &toned), mean(&plain, &plain_held));
+        let off = mean(&toned, &toned_held);
+        assert!(acts > 0.01, "the tone acts: {acts}");
+        assert!(
+            off < 1.5 * usual + 1e-3,
+            "by {factor}: {off}, usually {usual}"
+        );
+        let d = mean(&toned_held, &masked_held);
+        assert!(d < 1e-3, "a mask's is the picture's: {d}");
+    }
 }
 
 /// A picture of a frame `full` as the viewport draws it at `zoom`, its

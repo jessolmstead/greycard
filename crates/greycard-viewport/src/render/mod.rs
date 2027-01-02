@@ -214,6 +214,9 @@ pub struct View {
     /// ([`Source::Film`]) it stands in for [`View::grain`]
     /// ([`View::picture_grain`]).
     pub film_grain: greycard_edit::GrainLaid,
+    /// How far a film's print is shown with its white toward the
+    /// display's (`Film::paper_white_held`); nothing on any other source.
+    pub paper_white: f32,
     /// The unsharp mask on the finished picture, its radius in the
     /// window's pixels under 1:1 and the full-size picture's past it
     /// (`osharp`).
@@ -315,6 +318,7 @@ impl View {
             vignette: Vignette::default(),
             grain: Grain::default(),
             film_grain: Default::default(),
+            paper_white: 0.0,
             output_sharpen: OutputSharpen::default(),
             warn: Warn::default(),
             clipping: None,
@@ -344,6 +348,7 @@ impl View {
             vignette: edit.vignette,
             grain: edit.grain,
             film_grain: edit.film.grain_laid(),
+            paper_white: edit.film.paper_white_held(),
             output_sharpen: edit.output_sharpen,
             ..View::blank()
         }
@@ -356,27 +361,55 @@ impl View {
     }
 
     /// This view as its pixels depend on it: over a film's print, whose
-    /// film spent the Exposure ([`Source::baseline`] cancels it), at no
-    /// Exposure, so a move of it is the same view until the print it
-    /// asks for lands. As it is where a mask's shape reads the picture
-    /// (a range window, over lightness or color): the shader reads it at
-    /// the Exposure (`Params::range`), whatever the source. A refined
-    /// mask's raster is made at the Exposure too, and is in
-    /// [`View::locals`].
+    /// film took the scene with the Exposure and the tone sliders on it,
+    /// the picture's own and the masks' ([`greycard_edit::FilmLight`]),
+    /// with none of them, so a move of one is the same view until the
+    /// print it asks for lands. Where the tone sliders are on the print
+    /// ([`Source::tone_on_print`]) they stay, and so does a mask's
+    /// Exposure, which they read the regions at; and the picture's Exposure
+    /// where a mask's shape reads the picture (a range window, over
+    /// lightness or color): the shader reads it at the Exposure
+    /// (`Params::range`), whatever the source. A refined mask's raster is
+    /// made at the Exposure too, and is in [`View::locals`].
     fn as_drawn(&self) -> std::borrow::Cow<'_, View> {
-        if self.source.is_film() && self.light.exposure != 0.0 && range_reads(&self.locals) == 0.0 {
-            let light = Light {
-                exposure: 0.0,
-                ..self.light
-            };
-            return std::borrow::Cow::Owned(View {
+        if !self.source.is_film() {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let on_print = self.source.tone_on_print();
+        let spent = |light: &Light, exposure: f32| Light {
+            exposure,
+            tone: if on_print {
+                light.tone
+            } else {
+                Default::default()
+            },
+            ..*light
+        };
+        let read = range_reads(&self.locals) != 0.0;
+        let light = spent(&self.light, if read { self.light.exposure } else { 0.0 });
+        let own = |l: &Light| spent(l, if on_print { l.exposure } else { 0.0 });
+        let lit = |l: &Local| l.baked.light != own(&l.baked.light);
+        if light != self.light || self.locals.iter().any(lit) {
+            let mut view = View {
                 light,
                 ..self.clone()
-            });
+            };
+            for local in &mut view.locals {
+                local.baked.light = own(&local.baked.light);
+            }
+            return std::borrow::Cow::Owned(view);
         }
         std::borrow::Cow::Borrowed(self)
     }
 }
+
+/// The shader as it is built: `viewport.wgsl`, and the tone sliders'
+/// shape it shares with the pass before a film (`greycard_gpu`'s `tone`).
+pub(crate) const WGSL: &str = concat!(
+    include_str!("../viewport.wgsl"),
+    "\n",
+    include_str!("../../../greycard-gpu/src/tone.wgsl")
+);
 
 pub struct Renderer {
     device: gpu::Device,
@@ -562,7 +595,7 @@ impl Renderer {
     /// A renderer drawing through the full shader alone until
     /// [`Self::set_variant_build`] says when to build its variants.
     pub fn new(device: &gpu::Device, queue: &gpu::Queue) -> Self {
-        Self::with_shader(device, queue, include_str!("../viewport.wgsl"))
+        Self::with_shader(device, queue, WGSL)
     }
 
     /// When the shader's variants for the kind of edit are built

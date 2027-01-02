@@ -1065,6 +1065,7 @@ pub(crate) fn auto_light(st: &mut State, app: &App, worker: &Worker) -> bool {
     };
     let mut auto = edit.clone();
     auto.light = set.applied(&edit.light);
+    auto.settle_tone_order(&edit);
     if auto != edit {
         record_auto_light(st, c, edit, auto);
         crate::panel::history::take_current(st, app, worker);
@@ -2218,6 +2219,7 @@ fn pick_through(
         &edit.tint,
         &edit.curves.bake_with(&edit.grading),
         drawn_kind(st).lifted(edit),
+        drawn_kind(st).paper_lift(edit.film.paper_white_held()),
         edit.display_curve,
         crate::panel::startup::profile_tone(st, edit).as_ref(),
         st.develop.drawn_guide.frame_range(),
@@ -2723,26 +2725,35 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 leave_cull(&mut st, &app, &worker, with);
                 return;
             }
+            // Paper white with a dropper in hand that has the film off:
+            // the develop's way puts it down, and the film comes back.
+            let mut whiter = st.develop.edit.clone();
+            let held = whiter.film.paper_white_held();
+            let white = crate::panel::edit::read_at(app.get_film_paper_white(), held, 100.0);
+            whiter.film.paper_white = white;
+            if white != held && dropper_hides(&app.get_picking(), &st.develop.edit, &whiter) {
+                drop(st);
+                app.invoke_develop_changed();
+                return;
+            }
             // The Exposure where the develop reads it (the film spends
             // it on the negative, and the finish puts none on the
-            // print; a Bloom's threshold): a develop control then, as
+            // print; a Bloom's threshold), and the tone sliders under a
+            // film, which they come before: a develop control then, as
             // the film's own Exposure is, Light's switch with it. The
-            // Exposure alone is asked about: a mask's Detail asks for
-            // its planes below. Asked before the Original is put away,
-            // which would develop the edit before the move. A mask's
-            // Exposure and white balance under a film are asked of on
-            // the frame drawn next (`edit::film_light_when_due`), as
+            // Light section alone is asked about: a mask's Detail asks
+            // for its planes below. Asked before the Original is put
+            // away, which would develop the edit before the move. A
+            // mask's Light and white balance under a film are asked of
+            // on the frame drawn next (`edit::film_light_when_due`), as
             // its shape and the vignette are.
-            let light = greycard_edit::Light {
-                enabled: app.get_light_enabled(),
-                exposure: app.get_exposure(),
-                ..st.develop.edit.light
-            };
-            if st.develop.target.is_none()
-                && light.effective().exposure != st.develop.edit.light.effective().exposure
-            {
+            let panel = (st.develop.target.is_none())
+                .then(|| read_edit(&app, &st.develop.edit, None))
+                .filter(|e| e.light.effective() != st.develop.edit.light.effective());
+            if let Some(panel) = panel {
                 let mut moved = st.develop.edit.clone();
-                moved.light = light;
+                moved.light = panel.light;
+                moved.tone_before_film = panel.tone_before_film;
                 if !crate::panel::history::same_develop(&moved, &st.develop.edit)
                     && !crate::panel::beside::develops_alike(&st, &app, &moved, &st.develop.edit)
                 {
@@ -2774,6 +2785,18 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                     app.as_weak(),
                 );
                 return;
+            }
+            // With the film, the Light section, or the mask off nothing is
+            // developed for a tone slider, and the next one is told from
+            // where this one is, not from the last develop's: an old
+            // edit's go before the film at the first.
+            if st.develop.edit.film.chosen() {
+                let panel = read_edit(&app, &st.develop.edit, st.develop.target);
+                let mut moved = st.develop.edit.clone();
+                moved.take_tones(&panel);
+                if moved.film_light() == st.develop.edit.film_light() {
+                    st.develop.edit = moved;
+                }
             }
             // A geometry change that shows a Fill otherwise, its crop
             // over the Fill's window moved: the develop's geometry is

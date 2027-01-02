@@ -37,7 +37,7 @@ use greycard_film::{
     COUPLERS, EXTRA_PROFILES, Film, Image, LensFilter, Model, ModelCache, Params, Path,
     SPEKTRAFILM, SpatialParams, Store,
 };
-use greycard_render::finish::{FilmPrint, GuideCells, PrintedOn};
+use greycard_render::finish::{FilmPrint, PrintedOn, SceneTone};
 
 /// Mid grey, linear.
 const MID_GREY: f64 = 0.18;
@@ -738,6 +738,12 @@ pub struct FilmStage {
     /// passes are the whole frame's, seen as small ([`film_for`]). One
     /// for the frame's own.
     pub reduced_by: u32,
+    /// The finish puts the tone sliders on the print
+    /// ([`Edit::tone_on_print`]), so it is told where the print has each
+    /// grey ([`FilmPrint::toned`]).
+    ///
+    /// [`Edit::tone_on_print`]: greycard_edit::Edit::tone_on_print
+    pub tone_on_print: bool,
 }
 
 impl FilmStage {
@@ -835,6 +841,7 @@ pub fn stage_with(
         one_color,
         size: None,
         reduced_by: 1,
+        tone_on_print: false,
     })
 }
 
@@ -849,20 +856,30 @@ fn printed_on(stage: &FilmStage) -> String {
     }
 }
 
+/// How far over mid grey, in stops at the film's exposure, a grey is
+/// printed for the print's white: past the shoulder of any stock.
+const WHITE_AT: f64 = 12.0;
+
 /// What the finish reads of `stage`'s film ([`FilmPrint`]): the stops it
-/// was exposed at, and where its print has each neutral grey, on the
-/// `model` it is printed by, its spatial passes, which leave a flat
-/// field as it is, left out.
+/// was exposed at, and its print's white, a grey far over the scene's on
+/// the `model` it is printed by, its spatial passes, which leave a flat
+/// field as it is, left out. Every grey of [`FilmPrint::GREYS`] with it
+/// where the tone sliders go on the print.
 fn read_print(model: &Model, stage: &FilmStage) -> FilmPrint {
     let luma = stage_params(stage).output.to_xyz()[1];
-    let greys = FilmPrint::GREYS.map(|stops| {
+    let printed = |stops: f64| {
         // As the scene has it before the film's exposure.
-        let grey = MID_GREY * 2f64.powf(f64::from(stops - stage.scene_stops));
+        let grey = MID_GREY * (stops - f64::from(stage.scene_stops)).exp2();
         let o = model.render([grey; 3], PATH);
         let y = luma[0] * o[0] + luma[1] * o[1] + luma[2] * o[2];
         (y.max(1e-6) / MID_GREY).log2() as f32
-    });
-    FilmPrint::of(stage.scene_stops, greys).in_one_color(stage.one_color)
+    };
+    let print = FilmPrint::of(stage.scene_stops, printed(WHITE_AT)).in_one_color(stage.one_color);
+    if stage.tone_on_print {
+        print.toned(FilmPrint::GREYS.map(|stops| printed(stops.into())))
+    } else {
+        print
+    }
 }
 
 /// The film with its passes for a frame `w` by `h` under `stage`.
@@ -1172,21 +1189,65 @@ pub fn apply_on_device(
     give_way: &dyn Fn() -> bool,
     let_go: &mut dyn FnMut(u64, u64) -> bool,
 ) -> greycard_gpu::Result<Applied> {
-    print_on_device(ctx, image, stage, false, give_way, let_go).map(|(applied, _)| applied)
+    let made = print_on_device(ctx, (image, None), stage, false, give_way, let_go)?;
+    Ok(match made {
+        OnDevice::Read(print, read) => Applied::Printed(print, read),
+        OnDevice::GaveWay => Applied::GaveWay,
+        OnDevice::Shown(..) => unreachable!("not asked to leave it there"),
+    })
 }
 
-/// [`apply_on_device`], and where `shown` the print as the viewport draws
-/// it, written on the device from the same planes, so it is not made half
-/// floats in memory and sent up. A quick print, which is laid up on the
-/// frame in memory, has none.
+/// `tone` as the device puts it on a picture `reduced` from the one it is
+/// placed on, each way ([`greycard_gpu::Context::tone_scene`]).
+pub(crate) fn scene_shape<'a>(
+    tone: &SceneTone<'a>,
+    reduced: (f32, f32),
+) -> greycard_gpu::SceneShape<'a> {
+    let (t, guide) = (&tone.tone, tone.guide);
+    greycard_gpu::SceneShape {
+        contrast: t.contrast,
+        highlights: t.highlights,
+        midtones: t.midtones,
+        shadows: t.shadows,
+        whites: t.whites,
+        blacks: t.blacks,
+        exposure: tone.exposure,
+        headroom: tone.headroom,
+        white: tone.white_stops(),
+        range: guide.frame_range(),
+        regions: Some(greycard_gpu::Regions {
+            width: guide.width,
+            height: guide.height,
+            scale: guide.scale,
+            data: &guide.data,
+            cells: &guide.cells,
+            hold: &guide.hold,
+        }),
+        factor: [tone.factor * reduced.0, tone.factor * reduced.1],
+    }
+}
+
+/// What [`print_on_device`] came to.
+pub(crate) enum OnDevice {
+    /// The print as the viewport draws it, left on the device.
+    Shown(greycard_gpu::wgpu::Texture, FilmPrint),
+    /// The print read back.
+    Read(WorkingImage, FilmPrint),
+    GaveWay,
+}
+
+/// [`apply_on_device`] of the scene with the picture's own tone sliders put
+/// on it there where there are some. Where `shown`, the print is left on the
+/// device as the viewport draws it, but for a quick print, which is laid up
+/// on the frame in memory.
 pub(crate) fn print_on_device(
     ctx: &greycard_gpu::Context,
-    image: &WorkingImage,
+    (image, tone): (&WorkingImage, Option<&SceneTone>),
     stage: &FilmStage,
     shown: bool,
     give_way: &dyn Fn() -> bool,
     let_go: &mut dyn FnMut(u64, u64) -> bool,
-) -> greycard_gpu::Result<(Applied, Option<greycard_gpu::wgpu::Texture>)> {
+) -> greycard_gpu::Result<OnDevice> {
     use greycard_gpu::Error;
     let (w, h) = (image.width, image.height);
     // The film's own shortage, at the frame's size, which is the size
@@ -1202,7 +1263,7 @@ pub(crate) fn print_on_device(
     let film = film_for(&pack, stage, pw, ph).map_err(Error::Unsupported)?;
     laps.lap("the model");
     if give_way() {
-        return Ok((Applied::GaveWay, None));
+        return Ok(OnDevice::GaveWay);
     }
     // Its working set asked of the card first, as the denoise's is:
     // short with the idle models' sessions gone too, the CPU's print
@@ -1217,30 +1278,34 @@ pub(crate) fn print_on_device(
     laps.lap("reduced");
     let passes = ctx.film_passes(&film)?;
     laps.lap("tables sent");
-    let uploaded = ctx.upload(small.as_ref().unwrap_or(image))?;
+    let mut uploaded = ctx.upload(small.as_ref().unwrap_or(image))?;
+    if let Some(tone) = tone {
+        let reduced = (w as f32 / pw as f32, h as f32 / ph as f32);
+        uploaded = ctx.tone_scene(&uploaded, &scene_shape(tone, reduced))?;
+    }
     laps.lap("picture sent");
+    let read = read_print(film.model(), stage);
     let ran = if shown && at.is_none() {
         ctx.film_print_shown(uploaded, &passes, give_way)
-            .map(|(print, texture)| (print, Some(texture)))
+            .map(|texture| OnDevice::Shown(texture, read))
     } else {
         ctx.film_print_until(uploaded, &passes, give_way)
-            .map(|print| (print, None))
+            .and_then(|print| ctx.download(&print))
+            .map(|print| OnDevice::Read(print, read))
     };
-    let (printed, texture) = match ran {
-        Ok(p) => p,
+    let made = match ran {
+        Ok(made) => made,
         Err(Error::GaveWay) => {
             tracing::debug!(
                 "film: gave way on the GPU after {:.0} ms",
                 started.elapsed().as_secs_f64() * 1e3
             );
-            return Ok((Applied::GaveWay, None));
+            return Ok(OnDevice::GaveWay);
         }
         Err(e) => return Err(e),
     };
-    laps.lap("printed");
-    let print = ctx.download(&printed)?;
-    laps.lap("waited for and read back");
-    // The whole frame's rate, through the download, the drags' to go
+    laps.lap("printed, and read back where it is");
+    // The whole frame's rate, through the wait for it, the drags' to go
     // by ([`prints_on_device`]): the latest stands, so a card that has
     // slowed (a larger frame, another load) is seen to. Never a quick
     // print's, whose size says nothing of the whole frame's time, and
@@ -1252,10 +1317,11 @@ pub(crate) fn print_on_device(
     #[cfg(test)]
     tests::note_print(tests::Print::OnDevice, (pw, ph));
     room_cleared(ctx.film_room_said(), pw * ph);
-    let out = if at.is_some() {
-        enlarge(&print, (w, h))
-    } else {
-        print
+    let made = match made {
+        OnDevice::Read(print, read) if at.is_some() => {
+            OnDevice::Read(enlarge(&print, (w, h)), read)
+        }
+        made => made,
     };
     laps.lap("laid up");
     laps.say();
@@ -1270,8 +1336,7 @@ pub(crate) fn print_on_device(
         },
         started.elapsed().as_secs_f64()
     );
-    let read = read_print(film.model(), stage);
-    Ok((Applied::Printed(out, read), texture))
+    Ok(made)
 }
 
 /// A stage's film and what the device prints it by, kept from one move of
@@ -1320,19 +1385,15 @@ impl Made {
 pub(crate) struct Drawn {
     /// The print as the viewport draws it.
     pub texture: greycard_gpu::wgpu::Texture,
-    /// The guide's cells over it, those of the whole picture.
-    pub cells: GuideCells,
     pub print: FilmPrint,
 }
 
 /// [`apply_on_device`] for a held slider's picture, `scene`, which is on
-/// the device already and stays there, a `full` picture reduced: the same
-/// print, written straight to a viewport's texture, with the guide's
-/// cells the only thing read back. None where it gave way.
+/// the device already and stays there: the same print, written straight to
+/// a viewport's texture, nothing read back. None where it gave way.
 pub(crate) fn draw_on_device(
     ctx: &greycard_gpu::Context,
     scene: &greycard_gpu::Image,
-    full: (usize, usize),
     made: &Made,
     give_way: &dyn Fn() -> bool,
     let_go: &mut dyn FnMut(u64, u64) -> bool,
@@ -1348,40 +1409,25 @@ pub(crate) fn draw_on_device(
     }
     let mut laps = Laps::start();
     let texture = ctx.viewport_texture(w as u32, h as u32)?;
-    let (scale, cells) = GuideCells::grid(full.0, full.1);
-    let (luma, mid, floor) = GuideCells::READ_BY;
-    let grid = greycard_gpu::GuideGrid {
-        factor: made.stage.reduced_by,
-        full: (full.0 as u32, full.1 as u32),
-        scale: scale as u32,
-        cells: (cells.0 as u32, cells.1 as u32),
-        luma,
-        mid,
-        floor,
-    };
-    let read = match ctx.film_print_to_viewport(scene, &made.passes, &texture, &grid, give_way) {
-        Ok(read) => read,
+    match ctx.film_print_to_viewport(scene, &made.passes, &texture, give_way) {
+        Ok(()) => {}
         Err(Error::GaveWay) => return Ok(None),
         Err(e) => return Err(e),
     };
     #[cfg(test)]
     tests::note_print(tests::Print::OnDevice, (w, h));
     room_cleared(ctx.film_room_said(), w * h);
-    let (mean, spread) = (read.data.as_chunks::<3>().0.iter())
-        .map(|c| (c[0], c[1]))
-        .unzip();
-    laps.lap("printed, its cells read back");
+    laps.lap("printed");
     laps.say();
     Ok(Some(Drawn {
         texture,
-        cells: GuideCells::measured(full, mean, spread),
         print: made.print,
     }))
 }
 
 /// Where a print's time on the device goes, for the log at debug: what is
 /// the CPU's own (the model, the tables, the pictures' copies) beside the
-/// card's, which is mostly in the read back that waits for it.
+/// card's, which is in the lap that waits for it.
 struct Laps {
     last: Instant,
     parts: Vec<(&'static str, f64)>,

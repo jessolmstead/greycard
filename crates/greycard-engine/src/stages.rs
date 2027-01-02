@@ -999,9 +999,10 @@ pub enum Fit {
 }
 
 /// The light a film takes besides the scene's own exposure: a mask's
-/// Exposure, white balance, and Detail, and a vignette in the scene. The finish
-/// puts them on before a display curve and leaves them out over a
-/// film's print (`greycard_render::film_light`). On the CPU alone.
+/// Exposure, white balance, and Detail, a vignette in the scene, and the
+/// tone sliders, the picture's own and the masks'. The finish puts them on
+/// before a display curve and leaves them out over a film's print
+/// (`greycard_render::film_light`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FilmLightStage {
     pub light: greycard_edit::FilmLight,
@@ -1015,6 +1016,11 @@ pub struct FilmLightStage {
     /// As [`crate::film::FilmStage::reduced_by`]: a held slider's
     /// picture, on which a mask lies where it does on the whole one.
     pub reduced_by: u32,
+    /// A merge's headroom and the raw's own zero without it, both among
+    /// `scene_stops`, which the tone sliders are placed by
+    /// (`greycard_render::finish::SceneTone`).
+    pub headroom: f32,
+    pub baseline: f32,
 }
 
 /// How the learned masks' rasters are had at the tap.
@@ -1855,6 +1861,8 @@ pub fn stages(
                 scene_stops: stage.scene_stops,
                 camera: facts.camera(),
                 reduced_by: stage.reduced_by,
+                headroom: greycard_edit::baseline::shown(facts.headroom()),
+                baseline: edit.look_baseline(&facts.identity.make, &facts.identity.model, 0.0),
             })
         }));
         s.op(Stage::Film(stage));
@@ -1923,7 +1931,10 @@ fn film(edit: &Edit, facts: &Facts, s: &mut Steps) -> Option<crate::film::FilmSt
         return None;
     }
     match crate::film::stage(&edit.film, effects_stops(edit, facts))? {
-        Ok(stage) => Some(stage),
+        Ok(stage) => Some(crate::film::FilmStage {
+            tone_on_print: edit.tone_on_print(),
+            ..stage
+        }),
         Err(why) => {
             tracing::info!("film: {why}");
             s.skip(
@@ -3521,8 +3532,17 @@ mod tests {
         }
         let same = |e: &Edit| same_develop(&lit, e, &raw(0), None);
         let mut moved = lit.clone();
-        moved.adjustments[0].look.light.tone.shadows = 1.0;
+        moved.adjustments[0].look.color.saturation = 0.5;
+        moved.film.paper_white = 0.5;
         assert!(same(&moved), "the finish's");
+        for toned in [
+            |e: &mut Edit| e.adjustments[0].look.light.tone.shadows = 1.0,
+            |e: &mut Edit| e.light.tone.shadows = 1.0,
+        ] {
+            let mut e = moved.clone();
+            toned(&mut e);
+            assert!(!same(&e), "the film's");
+        }
         moved.adjustments[0].look.light.exposure = -0.5;
         assert!(!same(&moved), "the film's");
         moved.film.enabled = false;

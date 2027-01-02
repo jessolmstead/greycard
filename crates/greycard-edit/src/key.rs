@@ -355,6 +355,15 @@ pub const FILM: &str = "film-4";
 /// Luminance, Color, or refined mask reads the scene, where it read the
 /// print.
 pub const FILM_LIGHT: &str = "film-light-1";
+/// The tone sliders under a film, the picture's own and a mask's: raised
+/// for any change to how a film takes them that moves a pixel. Taken in
+/// beside [`FILM`] only by an edit that sets one and has them before the
+/// film, so no other film's key moves, nor that of an edit whose sliders
+/// are still on the print ([`Edit::tone_on_print`]).
+///
+/// 1: all six shape the scene before the film, where they shaped its
+/// print.
+pub const FILM_TONE: &str = "film-tone-1";
 /// What an acting lens blur's key takes in, in order.
 pub const LENS_BLUR_STAGES: &[&str] = &[LENS_BLUR, DEPTH_VERSION];
 
@@ -676,6 +685,11 @@ impl Edit {
             hasher.update(b"film light\0");
             hasher.update(&(FILM_LIGHT.len() as u64).to_le_bytes());
             hasher.update(FILM_LIGHT.as_bytes());
+        }
+        if self.film_takes_tone() {
+            hasher.update(b"film tone\0");
+            hasher.update(&(FILM_TONE.len() as u64).to_le_bytes());
+            hasher.update(FILM_TONE.as_bytes());
         }
         for Read { name, contents } in read {
             hasher.update(&(name.len() as u64).to_le_bytes());

@@ -609,6 +609,7 @@ pub(crate) fn landed(
 fn put(st: &mut State, app: &App, worker: &Worker, c: usize, edit: Edit, set: &LightChanges) {
     let mut auto = edit.clone();
     auto.light = set.applied(&edit.light);
+    auto.settle_tone_order(&edit);
     if auto == edit {
         return;
     }

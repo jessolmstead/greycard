@@ -1284,7 +1284,13 @@ impl Preset {
     /// and one the picture has already (the same in all but its id)
     /// is not laid twice, so a second paste adds nothing; none past
     /// [`crate::MAX_MASKS`], which would be listed and never drawn.
+    ///
+    /// The tone sliders it carries go before a film, whatever the picture
+    /// had and whichever build made the preset; one that carries none
+    /// leaves their order as it is ([`Edit::settle_tone_order`]).
     pub fn apply(&self, onto: &mut Edit) {
+        let order = crate::tone_order::ToneOrder::of(onto);
+        let mut toned = self.sets_tone();
         for s in &self.sections {
             if *s == Section::Adjustments && self.joins_masks() {
                 for a in &self.edit.adjustments {
@@ -1304,6 +1310,7 @@ impl Preset {
                         {
                             copy.quick_brush = None;
                         }
+                        toned |= copy.look.light.tone != crate::Tone::default();
                         onto.adjustments.push(copy);
                     }
                 }
@@ -1318,6 +1325,33 @@ impl Preset {
         for p in &self.parts {
             p.copy(&self.edit, onto);
         }
+        order.settle(onto, toned);
+    }
+
+    /// Whether it lays a tone slider on any picture: the Light section,
+    /// one of the six alone, or a mask with one set in place of the
+    /// picture's own. One that joins them may be there already.
+    fn sets_tone(&self) -> bool {
+        use Part::*;
+        self.sections.contains(&Section::Light)
+            || self.parts.iter().any(|p| {
+                matches!(
+                    p,
+                    LightContrast
+                        | LightHighlights
+                        | LightMidtones
+                        | LightShadows
+                        | LightWhites
+                        | LightBlacks
+                )
+            })
+            || (self.sections.contains(&Section::Adjustments)
+                && !self.joins_masks()
+                && self
+                    .edit
+                    .adjustments
+                    .iter()
+                    .any(|a| a.look.light.tone != crate::Tone::default()))
     }
 
     /// This preset with its camera's tone curve switch kept only where
@@ -3635,6 +3669,7 @@ mod tests {
         from.film.set_halation(0.4);
         from.film.set_grain(1.75);
         from.film.set_grain_color(Some(0.5));
+        from.film.paper_white = 0.6;
         let amounts = Preset::from_edit("Gold", &from, &[Section::Film]);
         let back = Preset::from_json(&amounts.to_json()).unwrap();
         assert_eq!(back, amounts);
@@ -3644,11 +3679,16 @@ mod tests {
         assert!(!back.is_applied(&laid), "the split is the preset's");
         laid.film.set_grain_color(Some(0.5));
         assert!(back.is_applied(&laid));
+        laid.film.paper_white = 0.2;
+        assert!(!back.is_applied(&laid), "the paper white is the preset's");
+        laid.film.paper_white = 0.6;
+        assert!(back.is_applied(&laid));
         laid.film.set_grain(1.5);
         assert!(!back.is_applied(&laid));
         let json = whole.to_json();
         assert!(!json.contains("halation_amount") && !json.contains("grain_amount"));
         assert!(!json.contains("grain_color_amount"));
+        assert!(!json.contains("paper_white"));
         let old = whole.applied(&laid).film;
         assert_eq!((old.halation_held(), old.grain_held()), (1.0, 0.0));
         assert_eq!(old.grain_color_held(), None);

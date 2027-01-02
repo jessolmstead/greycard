@@ -179,6 +179,16 @@ pub struct Edit {
     /// (`levels.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub own_tone_curve: bool,
+    /// The tone sliders under a film, the picture's own and the masks',
+    /// shape the scene before it. Off, they shape its print, as they did
+    /// when the edit was made ([`Edit::tone_on_print`]). Set by what
+    /// moves one of them ([`Edit::settle_tone_order`]) and never by hand;
+    /// outside every section, so a preset or a paste brings no order of
+    /// its own. Left out of a sidecar when off, so every sidecar and key
+    /// written before it is unchanged, and held by its level
+    /// (`levels.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tone_before_film: bool,
     /// The frame's turn ([`crate::Sidecar::turn`]) this edit's
     /// positions were placed under: the crop, the keystone, a held
     /// aspect, the masks and the repair patches are in the frame that
@@ -808,6 +818,7 @@ impl Default for Edit {
             lift: None,
             own_render: None,
             own_tone_curve: false,
+            tone_before_film: false,
             placed_under: 0,
             unturned: false,
         }
@@ -928,7 +939,9 @@ impl Edit {
 /// `onto` with every leaf that differs between `before` and
 /// `touched` taking `touched`'s value: the one slider moved, and
 /// nothing else of `touched`. Arrays are leaves. Through the edit's
-/// JSON, which is the one flat view of every field there is.
+/// JSON, which is the one flat view of every field there is. The tone
+/// sliders' order under a film is settled for `onto`, not taken from
+/// `touched` ([`Edit::settle_tone_order`]).
 pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edit> {
     use serde_json::Value;
     fn overlay(before: &Value, touched: &Value, onto: &mut Value) {
@@ -994,7 +1007,9 @@ pub fn overlay_changes(before: &Edit, touched: &Edit, onto: &Edit) -> Result<Edi
     let touched = json(touched)?;
     let mut result = json(onto)?;
     overlay(&before, &touched, &mut result);
-    Edit::from_json(&serde_json::to_string(&result)?)
+    let mut out = Edit::from_json(&serde_json::to_string(&result)?)?;
+    out.settle_tone_order(onto);
+    Ok(out)
 }
 
 #[cfg(test)]

@@ -97,7 +97,7 @@ fn the_wide_mean_is_the_cpus_and_a_filtered_tap_is_not() {
             .fold(0.0, f32::max)
     };
     let loads = most(Renderer::new(&device, &queue));
-    let shader = include_str!("../viewport.wgsl");
+    let shader = WGSL;
     let tap = "let raw = wide_pair(center + vec2<i32>(dx, dy), lo, hi);";
     assert!(shader.contains(tap));
     let rounded = tap
@@ -119,7 +119,7 @@ fn the_wide_mean_is_the_cpus_and_a_filtered_tap_is_not() {
 /// filter is exact at a corner, so only a card would show one.
 #[test]
 fn nothing_the_wide_mean_is_made_by_samples() {
-    let shader = include_str!("../viewport.wgsl");
+    let shader = WGSL;
     for name in [
         "fs_wide",
         "wide_lab",

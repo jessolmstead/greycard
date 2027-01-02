@@ -896,14 +896,12 @@ fn a_print_shown_is_the_halves_of_the_print() {
         let mut work = WorkingImage::new(w, h);
         work.data.copy_from_slice(&img.data);
         let up = ctx.upload(&work).unwrap();
-        let (print, shown) = ctx.film_print_shown(up, &passes, &|| false).unwrap();
+        let shown = ctx.film_print_shown(up, &passes, &|| false).unwrap();
         let held = ctx.film_print_held();
         assert!(held <= 38 * (w * h) as u64, "{w}x{h}: {held} held");
-        let print = ctx.download(&print).unwrap();
-        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&print.data), bits(&print_on_gpu(&ctx, &f, &img)));
+        let print = print_on_gpu(&ctx, &f, &img);
         let bytes = ctx.read_viewport_rows(&shown, 0, h as u32).unwrap();
-        let want: Vec<u8> = (print.data.as_chunks::<3>().0.iter())
+        let want: Vec<u8> = (print.as_chunks::<3>().0.iter())
             .flat_map(|p| [p[0], p[1], p[2], 0.0])
             .flat_map(|v| half::f16::from_f32(greycard_core::image::admit(v)).to_le_bytes())
             .collect();

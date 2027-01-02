@@ -1,5 +1,6 @@
-//! A move of the Exposure over a film's print, which the film spent: the
-//! view is drawn again only where its pixels depend on the move.
+//! A move of the Exposure or a tone slider over a film's print, which the
+//! film took with the scene: the view is drawn again only where its pixels
+//! depend on the move.
 
 use super::tests::{field, local_of};
 use super::*;
@@ -14,7 +15,7 @@ const W: u32 = 360;
 const H: u32 = 240;
 
 fn film() -> Source {
-    Source::Film(FilmPrint::of(1.3, FilmPrint::GREYS.map(|g| 0.8 * g + 0.55)))
+    Source::Film(FilmPrint::of(1.3, 2.2))
 }
 
 /// `edit`'s view over `source` at `exposure`, with `locals`.
@@ -54,11 +55,13 @@ fn gradient() -> Shape {
     }
 }
 
-/// A mask of `shapes` whose own Light moves the picture under it.
+/// A mask of `shapes` whose own Light and color move the picture under
+/// it, the color over a print too.
 fn lifted(shapes: Vec<(Shape, Mode)>) -> Local {
     let mut local = local_of(shapes);
     local.baked.light.exposure = 0.8;
     local.baked.light.tone.contrast = 1.2;
+    local.baked.color.saturation = -0.8;
     local
 }
 
@@ -81,10 +84,10 @@ fn renderer(what: &str) -> Option<Renderer> {
     Some(r)
 }
 
-/// An Exposure the film spent is not drawn for, under any look that does
-/// not read it, and the picture left up is the one a draw at the new
-/// Exposure makes, to the bit. Over a raw's scene it is drawn as ever,
-/// and over the print every other move is.
+/// An Exposure or a tone slider the film spent is not drawn for, under
+/// any look that does not read it, and the picture left up is the one a
+/// draw at the new one makes, to the bit. Over a raw's scene it is drawn
+/// as ever, and over the print every other move is.
 #[test]
 fn an_exposure_the_film_spent_draws_nothing_again() {
     let Some(mut r) = renderer("a film's spent Exposure") else {
@@ -136,11 +139,34 @@ fn an_exposure_the_film_spent_draws_nothing_again() {
         assert!(r.render(W, H, &at(1.7)).1, "{what}: a new print");
         let mut other = at(1.7);
         other.light.tone.contrast += 0.1;
-        assert!(r.render(W, H, &other).1, "{what}: the Contrast");
+        other.light.tone.shadows += 0.5;
+        for l in &mut other.locals {
+            l.baked.light.tone.blacks -= 0.1;
+            l.baked.light.exposure += 0.4;
+        }
+        let (target, drew) = r.render(W, H, &other);
+        assert!(!drew, "{what}: the tone");
+        assert!(read(&r, &target) == up, "{what}: the tone's picture");
+        assert!(drawn_bare(&r, &other) == up, "{what}: the tone's draw");
+        other.paper_white = 0.5;
+        assert!(r.render(W, H, &other).1, "{what}: the Paper white");
+
+        // On a print the tone sliders are still on, the Exposure alone
+        // is spent.
+        let toned = Source::Film(FilmPrint::of(1.3, 2.2).toned(FilmPrint::GREYS));
+        let on = |e: f32| view(edit, toned, e, locals.clone());
+        r.render(W, H, &on(0.0));
+        assert!(!r.render(W, H, &on(0.5)).1, "{what}: an old print's");
+        let mut moved = on(0.5);
+        moved.light.tone.contrast += 0.1;
+        assert!(r.render(W, H, &moved).1, "{what}: its Contrast");
 
         let scene = |e: f32| view(edit, Source::SCENE, e, locals.clone());
         r.render(W, H, &scene(0.0));
         assert!(r.render(W, H, &scene(0.5)).1, "{what}: a scene's");
+        let mut toned = scene(0.5);
+        toned.light.tone.shadows += 0.5;
+        assert!(r.render(W, H, &toned).1, "{what}: a scene's Shadows");
     }
 }
 
@@ -246,10 +272,9 @@ fn the_scopes_of_a_print_are_not_taken_for_a_spent_exposure() {
 }
 
 /// Over a film's print neither side puts on what the film took: not a
-/// mask's Exposure, its white balance, or its Detail, handed its planes
-/// or not, nor a vignette in the scene.
-/// The regions its Shadows and Highlights read still move by them, the
-/// same on both sides.
+/// mask's Exposure, its tone sliders, its white balance, or its Detail,
+/// handed its planes or not, nor the picture's tone sliders, nor a
+/// vignette in the scene.
 #[test]
 fn the_light_a_film_took_is_not_put_on_its_print() {
     let Some(mut r) = renderer("the light a film took") else {
@@ -272,9 +297,10 @@ fn the_light_a_film_took_is_not_put_on_its_print() {
     let planes = Arc::new(super::tests::parity_planes(image.width, image.height));
     let bands = planes.to_image();
     r.set_detail(Some(&planes));
-    // A mask over the top, at `exposure` and `white`, its Shadows and a
-    // mixer that reads the mean raised where asked.
-    let edit = |light: bool, tone: bool| {
+    // A mask over the top, at `exposure` and `white`, the
+    // tone sliders on it and on the picture, and its color moved by a
+    // mixer that reads the mean, each where asked.
+    let edit = |light: bool, tone: bool, color: bool| {
         let mut e = Edit::default();
         let mut look = Look::default();
         if light {
@@ -295,6 +321,11 @@ fn the_light_a_film_took_is_not_put_on_its_print() {
         if tone {
             look.light.tone.shadows = 1.5;
             look.light.tone.highlights = -1.0;
+            e.light.tone.contrast = 1.3;
+            e.light.tone.whites = -1.0;
+            e.light.tone.blacks = 0.1;
+        }
+        if color {
             look.mixer.enabled = true;
             look.mixer.saturation[5] = 0.5;
         }
@@ -357,9 +388,16 @@ fn the_light_a_film_took_is_not_put_on_its_print() {
         assert!(worst < 2.5 / 255.0, "GPU against CPU: {worst}");
         (cpu, gpu)
     };
-    let bare = both(&edit(false, false));
-    assert!(both(&edit(true, false)) == bare, "light put on the print");
-    let toned = both(&edit(false, true));
-    let read = both(&edit(true, true));
-    assert!(toned.1 != bare.1 && read.1 != toned.1, "the regions moved");
+    let bare = both(&edit(false, false, false));
+    assert!(
+        both(&edit(true, false, false)) == bare,
+        "light put on the print"
+    );
+    assert!(
+        both(&edit(false, true, false)) == bare,
+        "tone put on the print"
+    );
+    let colored = both(&edit(false, false, true));
+    assert!(colored.1 != bare.1, "the mask's color");
+    assert!(both(&edit(true, true, true)) == colored, "under its color");
 }

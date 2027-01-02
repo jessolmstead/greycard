@@ -312,43 +312,6 @@ fn admitted(v: f32) -> f32 {
     return clamp(v, -65504.0, 65504.0);
 }
 
-// A guide cell's mean log luminance and its variance about it, over the
-// pixels of a picture `ints.xy` large, of which the planes are the
-// reduced one by `offs.x` (greycard-render's `GuideCells::of_reduced`):
-// `offs.y` pixels to a cell each way, the luminance's weights in `f`,
-// mid grey in `f.w`, and the floor in `g.x`.
-@compute @workgroup_size(16, 16)
-fn guide_cells(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let at = place(gid);
-    if at.x < 0 {
-        return;
-    }
-    let k = i32(q.offs.x);
-    let s = i32(q.offs.y);
-    let first = at * s;
-    let end = min(first + vec2<i32>(s, s), q.ints.xy);
-    let last = vec2<i32>(q.size.zw) - vec2<i32>(1, 1);
-    var sum = 0.0;
-    var squares = 0.0;
-    for (var y = first.y / k; y <= (end.y - 1) / k; y += 1) {
-        let wy = min((y + 1) * k, end.y) - max(y * k, first.y);
-        for (var x = first.x / k; x <= (end.x - 1) / k; x += 1) {
-            let wx = min((x + 1) * k, end.x) - max(x * k, first.x);
-            let p = min(vec2<i32>(x, y), last);
-            let rgb = vec3<f32>(ld(a0, p.x, p.y), ld(a1, p.x, p.y), ld(a2, p.x, p.y));
-            let v = max(log2(max(dot(q.f.xyz, rgb), 1e-6) / q.f.w), q.g.x);
-            let w = f32(wx * wy);
-            sum += w * v;
-            squares += w * v * v;
-        }
-    }
-    let n = f32((end.x - first.x) * (end.y - first.y));
-    let mean = sum / n;
-    textureStore(out, at, 0, vec4<f32>(mean, 0.0, 0.0, 0.0));
-    textureStore(out, at, 1, vec4<f32>(max(squares / n - mean * mean, 0.0), 0.0, 0.0, 0.0));
-    textureStore(out, at, 2, vec4<f32>(0.0, 0.0, 0.0, 0.0));
-}
-
 // Every pixel `f.x`: a mixture whose every weight is zero.
 @compute @workgroup_size(16, 16)
 fn fill(@builtin(global_invocation_id) gid: vec3<u32>) {

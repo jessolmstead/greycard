@@ -3189,6 +3189,35 @@ fn duplicate_mask_lands_below_as_one_step() {
     assert_eq!(names(&state), ["Subject 1", "Mask 2"]);
 }
 
+/// A mask with a tone slider duplicated under a film moves no slider: an
+/// edit made while they were on the print keeps its look.
+#[test]
+fn a_mask_duplicated_in_an_old_edit_keeps_its_look() {
+    let app = window(1);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    let mut old = Edit::default();
+    old.film.enabled = true;
+    old.film.negative = "n".into();
+    old.film.paper = "p".into();
+    old.adjustments.push(Adjustment {
+        id: 1,
+        mask: greycard_edit::Mask {
+            components: vec![Component::default()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    old.adjustments[0].look.light.tone.shadows = 0.5;
+    state.borrow_mut().sidecars[0].record(old);
+    app.invoke_select(0);
+    app.set_panel_tab("Masks".into());
+    app.invoke_mask_duplicated(0);
+    let st = state.borrow();
+    let now = st.sidecars[0].current();
+    assert_eq!(now.adjustments.len(), 2);
+    assert!(now.tone_on_print());
+}
+
 /// New mask puts the sections back at their top: the new mask's
 /// settings are in the first section, and New mask is in reach from
 /// any scroll since the list is pinned.

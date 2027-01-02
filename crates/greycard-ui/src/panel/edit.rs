@@ -400,12 +400,15 @@ pub(crate) fn full_when_due(st: &mut State, app: &App, worker: &Worker) {
 
 /// The film printed again where the light it takes is no longer the
 /// one its last develop was sent with ([`greycard_edit::FilmLight`]): a
-/// mask's Exposure or white balance, its shape or Opacity, the vignette,
-/// or the frame it is cut by moved, by whatever control or tool; or a
-/// mask the print went without was made since. One print at a time, as a
-/// held slider's develops are. `panel` is the edit as the panel shows
-/// it, and only it is asked of: not a row's under the pointer, nor the
-/// Original. Asked on every frame.
+/// tone slider, a mask's or the picture's own, a mask's Exposure or white
+/// balance, its shape or Opacity, the vignette, or the frame it is cut by
+/// moved, by whatever control or tool; or a mask the print went without
+/// was made since. One print at a time, as a held slider's develops are,
+/// and reduced at fit along its drag as they are. `panel` is the edit as
+/// the panel shows it, and only it is asked of: not a row's under the
+/// pointer, nor the Original. Asked on every frame, so light whose
+/// develop already waits, as the picture's own tone sliders' does by the
+/// time of it, is left to that.
 pub(crate) fn film_light_when_due(st: &mut State, app: &App, worker: &Worker, panel: &Edit) {
     if !st.develop.drawn_kind.is_film()
         || st.culling.cull.is_some()
@@ -423,7 +426,25 @@ pub(crate) fn film_light_when_due(st: &mut State, app: &App, worker: &Worker, pa
     if !moved && (!st.develop.film_mask_landed || in_flight(st)) {
         return;
     }
+    let waits = move_waits(st) || st.develop.debounce.running();
+    if moved && waits && edit_to_develop(app, &st.develop.edit).film_light() == light {
+        return;
+    }
     st.develop.edit = panel.clone();
+    if app.global::<crate::SliderHold>().get_held() {
+        let by = held_at_fit(st);
+        moving(worker, Shown::After(st.develop.generation));
+        send_held(st, app, worker, by);
+        if !move_waits(st) {
+            st.develop.film_mask_landed = false;
+        }
+        let here = STATE.with(|s| s.borrow().clone());
+        let sends = WORKER.with(|w| w.borrow().clone());
+        if let (Some(state), Some(worker)) = (here, sends) {
+            print_at_a_pause(st, state, worker, app.as_weak());
+        }
+        return;
+    }
     // In full: a reduction still said is another slider's, let go, and
     // so is its pause.
     st.develop.held_reduced.by = None;
@@ -433,14 +454,7 @@ pub(crate) fn film_light_when_due(st: &mut State, app: &App, worker: &Worker, pa
         st.develop.live = Some((st.develop.generation, true));
     } else {
         st.develop.film_mask_landed = false;
-        // Along a slider's drag in short submissions, as any held
-        // slider's develop.
-        let how = if app.global::<crate::SliderHold>().get_held() {
-            Sending::Held(None)
-        } else {
-            Sending::Whole
-        };
-        send_develop_as(st, app, worker, how);
+        send_develop(st, app, worker);
     }
 }
 
@@ -1214,12 +1228,14 @@ fn only_the_detail(was: &Edit, now: &Edit) -> bool {
     was.detail != now.detail && moved == *now
 }
 
-/// Whether `now` is `was`, a film's print, with another Exposure, which
-/// the film spends, or another of the Effects or of the film's own
-/// values.
+/// Whether `now` is `was`, a film's print, with another Exposure or tone
+/// slider, which act before the film, or another of the Effects or of the
+/// film's own values.
 fn only_the_print(was: &Edit, now: &Edit) -> bool {
     let mut moved = was.clone();
     moved.light.exposure = now.light.exposure;
+    moved.light.tone = now.light.tone;
+    moved.tone_before_film = now.tone_before_film;
     moved.effects = now.effects;
     moved.film = now.film.clone();
     was.film.acts() && now.film.acts() && was != now && moved == *now
@@ -1237,6 +1253,12 @@ fn held_by(st: &mut State, was: &Edit) -> Option<u32> {
     if !only_the_detail(was, now) && !only_the_print(was, now) {
         return None;
     }
+    held_at_fit(st)
+}
+
+/// The factor a held slider's develop of the edit is reduced by on the
+/// view as it is ([`held_by`]).
+fn held_at_fit(st: &mut State) -> Option<u32> {
     let seen = st.develop.seen_told.filter(|_| st.develop.zoom == 0.0);
     let by = match greycard_engine::stages::held_purpose(
         &st.develop.edit,
@@ -1278,6 +1300,13 @@ fn develop_held(st: &mut State, app: &App, worker: &Worker, was: &Edit) -> bool 
         return false;
     }
     let by = held_by(st, was);
+    send_held(st, app, worker, by);
+    true
+}
+
+/// A held slider's move sent, reduced `by` or in full, or left to wait
+/// for the develop in flight ([`develop_held`]).
+fn send_held(st: &mut State, app: &App, worker: &Worker, by: Option<u32>) {
     st.develop.held_reduced.by = by;
     st.develop.held_reduced.paused = false;
     let whole_print = by.is_some() && st.develop.edit.film.acts() && !full_owed(st);
@@ -1288,7 +1317,6 @@ fn develop_held(st: &mut State, app: &App, worker: &Worker, was: &Edit) -> bool 
     } else {
         send_develop_as(st, app, worker, Sending::Held(by));
     }
-    true
 }
 
 /// The whole print, once a slider held under a film has been still for
@@ -1800,6 +1828,7 @@ pub(crate) fn read_edit(app: &App, base: &Edit, target: Option<usize>) -> Edit {
     edit.look_lut.lut = greycard_edit::look::LutChoice::from_name(app.get_look_name().as_str());
     edit.look_lut.strength = app.get_look_strength().clamp(0.0, 1.0);
     edit.retouch.enabled = app.get_retouch_enabled();
+    edit.settle_tone_order(base);
     edit
 }
 

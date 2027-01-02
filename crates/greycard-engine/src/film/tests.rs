@@ -152,12 +152,12 @@ pub(crate) fn print_with(pack: &Arc<Pack>, stage: &FilmStage) -> FilmPrint {
     )
 }
 
-/// What the finish reads of a print's greys is where the stage prints a
-/// flat field of each, for a negative, one with an Exposure of its own,
-/// one behind a filter, and a slide; and [`apply_with`] hands it over
-/// with the print.
+/// What the finish reads of a print's white is where the stage prints a
+/// flat field far over the scene's, and no darker one prints over it, for
+/// a negative, one with an Exposure of its own, one behind a filter, and a
+/// slide; and [`apply_with`] hands it over with the print.
 #[test]
-fn the_greys_read_are_the_greys_printed() {
+fn the_white_read_is_the_white_printed() {
     let pack = Arc::new(greycard_film::testing::synthetic_pack_bw_plausible());
     let mut plain = film(&pack);
     plain.negative = "test_film".into();
@@ -169,7 +169,6 @@ fn the_greys_read_are_the_greys_printed() {
         change(&mut f);
         f
     };
-    let mut seen = Vec::new();
     for (what, f) in [
         ("a negative", plain.clone()),
         ("an exposure", with(&|f| f.exposure = 0.75)),
@@ -191,7 +190,7 @@ fn the_greys_read_are_the_greys_printed() {
     ] {
         let stage = stage_with(&pack, &f, 1.25).unwrap();
         assert_eq!(stage.scan, what.starts_with("a slide"));
-        let greys = FilmPrint::GREYS.map(|stops| {
+        let printed = |stops: f32| {
             let mut flat = WorkingImage::new(16, 16);
             flat.data.fill(0.18 * (stops - 1.25).exp2());
             let Applied::Printed(out, read) = apply_with(&pack, flat, &stage, &|| false).unwrap()
@@ -202,15 +201,23 @@ fn the_greys_read_are_the_greys_printed() {
             let px = &out.data[(8 * 16 + 8) * 3..][..3];
             let y = 0.2627 * px[0] + 0.6780 * px[1] + 0.0593 * px[2];
             (y / 0.18).log2()
-        });
-        let read = print_with(&pack, &stage);
-        let printed = FilmPrint::of(1.25, greys);
-        assert!(
-            read.near(&printed, 0.01),
-            "{what}: {read:?} against {printed:?}"
-        );
-        assert!(!seen.contains(&read), "{what} reads as another");
-        seen.push(read);
+        };
+        let white = print_with(&pack, &stage).white();
+        let at = printed(12.0);
+        assert!((white - at).abs() < 0.01, "{what}: {white} against {at}");
+        // And every grey, where the tone sliders go on the print.
+        let toned = FilmStage {
+            tone_on_print: true,
+            ..stage.clone()
+        };
+        let read = print_with(&pack, &toned);
+        let want = FilmPrint::of(1.25, white).toned(FilmPrint::GREYS.map(printed));
+        assert!(read.near(&want, 0.01), "{what}: {read:?} against {want:?}");
+        // No light prints over it, to what the table's ends leave.
+        for stops in [-4.0f32, 0.0, 2.0, 4.0, 6.0, 8.0] {
+            let under = printed(stops);
+            assert!(under < white + 0.02, "{what} at {stops}: {under} {white}");
+        }
     }
 }
 
@@ -2000,14 +2007,13 @@ fn ids_of(g: &[Stock]) -> Vec<String> {
     g.iter().map(|s| s.id.clone()).collect()
 }
 
-/// Midtones over a film's print moves the regions it moves without the
-/// film: its bell and the region readings are both the scene's, so the
-/// baseline and the Exposure the film has spent are missing from the
-/// two alike. A region as bright as the face in this dark room is past
-/// the bell's reach with the film and without.
+/// Midtones under a film moves the regions of the print it moves without
+/// the film: the film prints the scene with it on. A region as bright as
+/// the face in this dark room is past the bell's reach with the film and
+/// without.
 #[test]
 fn midtones_moves_a_print_where_it_moves_the_scene() {
-    use greycard_render::finish::{Baked, FRAME_TYPICAL, Source, finish_pixel_with, guide_plane};
+    use greycard_render::finish::{FRAME_TYPICAL, Source, guide_plane};
     let pack = test_pack();
     // Stops over mid grey before any exposure, and each band's width:
     // dark walls, a lit one, a face, and a lamp.
@@ -2032,56 +2038,61 @@ fn midtones_moves_a_print_where_it_moves_the_scene() {
     assert!(guide.range[0] < FRAME_TYPICAL[0], "a low-key frame");
     let mut f = film(&pack);
     f.grain = false;
-    let linear = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    f.halation = false;
     for exposure in [0.0f32, 1.0] {
-        let mut edit = greycard_edit::Edit::default();
-        edit.light.exposure = exposure;
-        let stops = Source::SCENE.baseline(&edit.light) + exposure;
-        let stage = stage_with(&pack, &f, stops).unwrap();
-        let Applied::Printed(print, _) =
-            apply_with(&pack, scene.clone(), &stage, &|| false).unwrap()
-        else {
-            panic!("gave way unasked")
+        let baseline = Source::SCENE.baseline(&Default::default());
+        let stage = stage_with(&pack, &f, baseline + exposure).unwrap();
+        let shown = |midtones: f32| {
+            let tone = SceneTone {
+                tone: greycard_edit::Tone {
+                    midtones,
+                    ..Default::default()
+                },
+                guide: &guide,
+                factor: 1.0,
+                exposure: baseline + exposure,
+                headroom: 0.0,
+                baseline,
+            };
+            let size = (w as f32, h as f32);
+            let toned = greycard_render::film_light::expose(
+                &scene,
+                &[],
+                0.0,
+                None,
+                1.0,
+                size,
+                None,
+                Some(&tone),
+                |_, _| 0.0,
+            );
+            let Applied::Printed(print, _) =
+                apply_with(&pack, toned.clone(), &stage, &|| false).unwrap()
+            else {
+                panic!("gave way unasked")
+            };
+            (toned, print)
         };
-        let read = print_with(&pack, &stage);
+        let (bare, down) = (shown(0.0), shown(-2.0));
+        assert!(bare.0.data == scene.data);
         let mut x = 0;
         let moved: Vec<bool> = bands
             .iter()
             .map(|&(_, n)| {
                 let at = x + n / 2;
                 x += n;
-                let k = (h / 2 * w + at) * 3;
-                let g = guide.between(at as f32 + 0.5, h as f32 / 2.0 + 0.5);
-                let moves = |picture: &WorkingImage, source: Source| {
-                    let px = [0, 1, 2].map(|c| picture.data[k + c]);
-                    let shown = |midtones: f32| {
-                        let mut e = edit.clone();
-                        e.light.tone.midtones = midtones;
-                        finish_pixel_with(
-                            px,
-                            &Baked::global(&e, source),
-                            &[],
-                            0.0,
-                            None,
-                            None,
-                            Some((g, guide.range)),
-                            None,
-                            None,
-                            &linear,
-                        )[1]
-                    };
-                    1.0 - shown(-2.0) / shown(0.0)
+                let by = |a: &WorkingImage, b: &WorkingImage| {
+                    1.0 - b.pixel(at, h / 2)[1] / a.pixel(at, h / 2)[1]
                 };
-                let (off, on) = (
-                    moves(&scene, Source::SCENE),
-                    moves(&print, Source::Film(read)),
-                );
+                let (scene, print) = (by(&bare.0, &down.0), by(&bare.1, &down.1));
+                // The made film lays the whole frame within a quarter of
+                // a stop, so a region moves its print by less.
                 assert_eq!(
-                    off > 0.01,
-                    on > 0.01,
-                    "at {at}, exposure {exposure}: {off} {on}"
+                    scene > 0.01,
+                    print > 1e-4,
+                    "at {at}, exposure {exposure}: {scene} {print}"
                 );
-                on > 0.01
+                scene > 0.01
             })
             .collect();
         assert_eq!(
@@ -2092,86 +2103,161 @@ fn midtones_moves_a_print_where_it_moves_the_scene() {
     }
 }
 
-/// Shadows and Whites over the made film's print move the regions of a
-/// dark room they move with no film: Shadows leaves the lit wall alone
-/// at an Exposure that takes it out of the shadows, and Whites leaves
-/// the darkest wall alone, under the frame's median. Whites is held
-/// only there: the made film prints all the frame within a quarter of a
-/// stop, where the white point hardly eases in over its pivot.
+/// The tone sliders on the scene, put on by the device, are the CPU's: each
+/// alone both ways and all at once, at two exposures, on a merge with a
+/// kept range, on a picture reduced from the one its regions are read on,
+/// and on a picture with no regions to read.
 #[test]
-fn shadows_and_whites_keep_to_the_scenes_regions_on_a_print() {
-    use greycard_render::finish::{Baked, FilmPrint, Source, finish_pixel_with};
+fn the_tone_on_the_scene_on_the_device_is_the_cpus() {
+    use greycard_edit::Tone;
+    use greycard_render::finish::{Guide, guide_plane};
+    let Some(ctx) = gpu() else {
+        return;
+    };
+    // A ramp over sixteen stops with fine texture and an edge, its colors
+    // running through grey, and some of it under zero.
+    let (w, h) = (416usize, 288usize);
+    let mut whole = WorkingImage::new(w, h);
+    for (i, px) in whole.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let (x, y) = (i % w, i / w);
+        let across = x as f32 / w as f32;
+        let stops = -10.0 + 16.0 * across - if y > h / 2 { 2.5 } else { 0.0 };
+        let v = 0.18 * (stops + 0.3 * ((x * 7 + y * 3) % 5) as f32).exp2();
+        let t = y as f32 / h as f32;
+        *px = [v * (0.6 + 0.8 * t), v, v * (1.4 - 0.8 * t)];
+        if (x * 13 + y) % 97 == 0 {
+            px[2] = -0.05 * v;
+        }
+    }
+    let regions = guide_plane(&whole);
+    let small = greycard_render::reduce::reduce_to_cover(&whole, 3);
+    let of = |change: &dyn Fn(&mut Tone)| {
+        let mut t = Tone::default();
+        change(&mut t);
+        t
+    };
+    let mut tones = Vec::new();
+    for s in [-1.0f32, 1.0] {
+        tones.push(of(&|t| t.contrast = 1.0 + 0.4 * s));
+        tones.push(of(&|t| t.highlights = 2.0 * s));
+        tones.push(of(&|t| t.midtones = 1.5 * s));
+        tones.push(of(&|t| t.shadows = 2.0 * s));
+        tones.push(of(&|t| t.whites = 2.0 * s));
+        tones.push(of(&|t| t.blacks = 0.25 * s));
+        tones.push(Tone {
+            contrast: 1.0 + 0.2 * s,
+            highlights: -1.2 * s,
+            midtones: 0.5 * s,
+            shadows: 1.1 * s,
+            whites: -0.7 * s,
+            blacks: 0.1 * s,
+        });
+    }
+    for (what, image, guide, factor) in [
+        ("whole", &whole, &regions, 1.0f32),
+        ("reduced", &small, &regions, 3.0),
+        ("with no regions", &whole, &Guide::NONE, 1.0),
+    ] {
+        let uploaded = ctx.upload(image).unwrap();
+        for (exposure, headroom) in [(0.8f32, 0.0f32), (2.1, 0.0), (3.3, 2.5)] {
+            for tone in &tones {
+                let on = SceneTone {
+                    tone: *tone,
+                    guide,
+                    factor,
+                    exposure,
+                    headroom,
+                    baseline: 0.8,
+                };
+                let toned = ctx
+                    .tone_scene(&uploaded, &scene_shape(&on, (1.0, 1.0)))
+                    .unwrap();
+                let device = ctx.download(&toned).unwrap();
+                let size = (image.width as f32, image.height as f32);
+                let cpu = greycard_render::film_light::expose(
+                    image,
+                    &[],
+                    0.0,
+                    None,
+                    1.0,
+                    size,
+                    None,
+                    Some(&on),
+                    |_, _| 0.0,
+                );
+                assert!(cpu.data != image.data, "{what}: {tone:?} acts");
+                for (i, (c, g)) in cpu.data.iter().zip(&device.data).enumerate() {
+                    // A power and a log a pixel, in f32 on both: a part
+                    // in some thousand, and black itself to a hair.
+                    let off = (c - g).abs();
+                    assert!(
+                        off <= 2e-3 * c.abs() + 1e-6,
+                        "{what} at {i}, {exposure} {headroom} {tone:?}: {c} against {g}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A quick print, which the device makes of the picture reduced, takes the
+/// tone sliders where the whole picture has them: as near the CPU's, toned
+/// whole and then reduced, as a print with none of them is.
+#[test]
+fn a_quick_print_takes_the_tone_where_the_whole_one_does() {
+    let Some(ctx) = gpu() else { return };
     let pack = test_pack();
-    let (range, linear) = (
-        [-3.18, 0.7],
-        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-    );
     let mut f = film(&pack);
     f.grain = false;
     f.halation = false;
-    for exposure in [0.0f32, 1.0] {
-        let mut edit = greycard_edit::Edit::default();
-        edit.light.exposure = exposure;
-        let stops = Source::SCENE.baseline(&edit.light) + exposure;
-        let stage = stage_with(&pack, &f, stops).unwrap();
-        let read = print_with(&pack, &stage);
-        for region in [-5.0f32, -3.6, -2.0, -0.9, -0.3, 1.1] {
-            let mut flat = WorkingImage::new(16, 16);
-            flat.data.fill(0.18 * region.exp2());
-            let Applied::Printed(print, _) =
-                apply_with(&pack, flat.clone(), &stage, &|| false).unwrap()
-            else {
-                panic!("gave way unasked")
-            };
-            let moves = |picture: &WorkingImage, source: Source, slider: usize| {
-                let k = (8 * 16 + 8) * 3;
-                let px = [0, 1, 2].map(|c| picture.data[k + c]);
-                let shown = |v: f32| {
-                    let mut e = edit.clone();
-                    let t = &mut e.light.tone;
-                    *[&mut t.shadows, &mut t.whites, &mut t.highlights][slider] = v;
-                    let guide = Some((region, range));
-                    let global = Baked::global(&e, source);
-                    finish_pixel_with(
-                        px,
-                        &global,
-                        &[],
-                        0.0,
-                        None,
-                        None,
-                        guide,
-                        None,
-                        None,
-                        &linear,
-                    )[1]
-                };
-                (shown(2.0) - shown(0.0)) * 255.0
-            };
-            let row = [0, 1, 2].map(|s| {
-                [
-                    moves(&flat, Source::SCENE, s),
-                    moves(&print, Source::Film(FilmPrint::default()), s),
-                    moves(&print, Source::Film(read), s),
-                ]
-            });
-            let [shadows, whites, highlights] = row;
-            if region <= -3.6 || region == -2.0 {
-                assert_eq!(
-                    shadows[0] > 2.0,
-                    shadows[2] > 2.0,
-                    "at {region}: {shadows:?}"
-                );
-            }
-            if region == -5.0 {
-                assert!(whites[0].abs() < 1.0 && whites[2].abs() < 1.0, "{whites:?}");
-            }
-            // The highlights' span and its regions move together.
-            assert!(
-                (highlights[1] - highlights[2]).abs() < 0.1,
-                "at {region}: {highlights:?}"
-            );
-        }
+    let mut stage = stage_with(&pack, &f, 0.5).unwrap();
+    // Apart each way, so the one is not taken for the other.
+    stage.size = Some((80, 40));
+    // Dark to the left and light to the right.
+    let (w, h) = (160usize, 120usize);
+    let mut img = WorkingImage::new(w, h);
+    for (i, px) in img.data.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+        let v = 0.18 * (-5.0 + 7.0 * (i % w) as f32 / w as f32 + (i / w) as f32 / h as f32).exp2();
+        *px = [v, 0.9 * v, 1.1 * v];
     }
+    let guide = greycard_render::finish::guide_plane(&img);
+    let tone = SceneTone {
+        tone: greycard_edit::Tone {
+            shadows: 2.0,
+            highlights: -2.0,
+            ..Default::default()
+        },
+        guide: &guide,
+        factor: 1.0,
+        exposure: stage.scene_stops,
+        headroom: 0.0,
+        baseline: 0.5,
+    };
+    let size = (w as f32, h as f32);
+    let on = Some(&tone);
+    let none = |_: f32, _: f32| 0.0;
+    let toned =
+        greycard_render::film_light::expose(&img, &[], 0.0, None, 1.0, size, None, on, none);
+    let cpu = |img: &WorkingImage| {
+        let Applied::Printed(print, _) = apply_with(&pack, img.clone(), &stage, &|| false).unwrap()
+        else {
+            panic!("gave way unasked")
+        };
+        print
+    };
+    let device = |tone: Option<&SceneTone>| {
+        let image = (&img, tone);
+        match print_on_device(&ctx, image, &stage, true, &|| false, &mut |_, _| false).unwrap() {
+            OnDevice::Read(print, _) => print,
+            _ => panic!("a quick print is read back"),
+        }
+    };
+    let (acts, _, _) = apart(&cpu(&img), &cpu(&toned));
+    let (bare, _, _) = apart(&device(None), &cpu(&img));
+    let (off, _, _) = apart(&device(on), &cpu(&toned));
+    println!("the tone moves {acts:.4}; off by {off:.5}, {bare:.5} without");
+    assert!(acts > 0.01, "the tone acts: {acts}");
+    assert!(off < 0.05 * acts, "{off} of {acts}");
 }
 
 /// `input` walked as the window's develop under `edit`, on the CPU: the
@@ -2342,25 +2428,22 @@ fn auto_on_named_raws_and_films() {
                 };
                 let before = BeforeFilm::of(&scene, source, stage.stock());
                 (
-                    guide.over(&print).with_before_film(before),
+                    guide.clone().with_before_film(before),
                     print,
                     Source::Film(read),
                 )
             };
-            let auto = |guide: &Guide, kind: Source, edit: &greycard_edit::Edit| {
-                let Source::Film(print) = kind else {
-                    unreachable!("a print's")
-                };
+            let auto = |guide: &Guide, edit: &greycard_edit::Edit| {
                 let before = guide.before_film.as_ref().unwrap();
-                before.auto_light(print, edit).expect("a raw's scene")
+                before.auto_light(guide, edit).expect("a raw's scene")
             };
             let (over, picture, kind) = print(&edit);
-            let set = auto(&over, kind, &edit);
+            let set = auto(&over, &edit);
             println!("  {id}: {set:?}");
             shows("default", &edit, &picture, (kind, &over));
             edit.light = set.applied(&edit.light);
             let (over, picture, kind) = print(&edit);
-            assert_eq!(auto(&over, kind, &edit), set, "a second press");
+            assert_eq!(auto(&over, &edit), set, "a second press");
             shows("auto", &edit, &picture, (kind, &over));
         }
     }

@@ -19,6 +19,9 @@ pub const EXPOSURE: (f32, f32) = (-3.0, 3.0);
 /// The ends of the Halation and Grain sliders, a share of the film's
 /// own.
 pub const AMOUNT: (f32, f32) = (0.0, 2.0);
+/// The ends of the Paper white slider: none, and the print's white on the
+/// display's.
+pub const PAPER_WHITE: (f32, f32) = (0.0, 1.0);
 /// The amount the film's own halation and grain are at: the sliders'
 /// default, and what a file with no amount has.
 pub const FULL: f32 = 1.0;
@@ -65,6 +68,13 @@ pub struct Film {
     /// before it is unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grain_color_amount: Option<f32>,
+    /// How far the print's white is shown toward the display's, 0 as the
+    /// film prints it, 1 on it: on the print, after the film, so the
+    /// light tones over mid grey spread over more of the display. Read
+    /// with [`Film::paper_white_held`]. Left out at none, so a file from
+    /// before it is unchanged.
+    #[serde(skip_serializing_if = "at_none")]
+    pub paper_white: f32,
     /// A colored filter in front of the lens, none by default.
     #[serde(deserialize_with = "crate::meta::newer_loose")]
     pub filter: LensFilter,
@@ -75,6 +85,10 @@ pub struct Film {
         deserialize_with = "crate::meta::newer_loose"
     )]
     pub format: FilmFormat,
+}
+
+fn at_none(amount: &f32) -> bool {
+    *amount == 0.0
 }
 
 fn at_full(amount: &f32) -> bool {
@@ -245,6 +259,7 @@ impl Default for Film {
             halation_amount: FULL,
             grain_amount: FULL,
             grain_color_amount: None,
+            paper_white: 0.0,
             filter: LensFilter::None,
             format: FilmFormat::Mm35,
         }
@@ -297,6 +312,15 @@ impl Film {
     /// from the brightness's. It has no switch: 0 is none of it.
     pub fn grain_color_held(&self) -> Option<f32> {
         self.grain_color_amount.map(|a| held(true, a))
+    }
+
+    /// The Paper white as it acts, 0 to 1; none for one not a number.
+    pub fn paper_white_held(&self) -> f32 {
+        if self.paper_white.is_finite() {
+            self.paper_white.clamp(PAPER_WHITE.0, PAPER_WHITE.1)
+        } else {
+            0.0
+        }
     }
 
     /// What the film lays of its grain.
@@ -470,6 +494,31 @@ mod tests {
         f.set_halation(f32::NAN);
         f.set_grain(7.0);
         assert_eq!((f.halation_held(), f.grain_held()), (1.0, 2.0));
+    }
+
+    /// The Paper white is a number left out at none, held to its slider's
+    /// ends as it acts.
+    #[test]
+    fn the_paper_white_is_left_out_at_none() {
+        let old = r#"{"enabled":true,"negative":"a","paper":"b","base":null,"exposure":0.0,"halation":true,"grain":true,"filter":"none"}"#;
+        let f: Film = serde_json::from_str(old).unwrap();
+        assert_eq!(f.paper_white_held(), 0.0);
+        assert_eq!(serde_json::to_string(&f).unwrap(), old);
+        for (amount, want) in [(0.5, 0.5), (1.0, 1.0), (9.0, 1.0), (-1.0, 0.0)] {
+            let set = Film {
+                paper_white: amount,
+                ..f.clone()
+            };
+            assert_eq!(set.paper_white_held(), want, "{amount}");
+            let json = serde_json::to_value(&set).unwrap();
+            assert_eq!(json["paper_white"], amount);
+            assert_eq!(serde_json::from_value::<Film>(json).unwrap(), set);
+        }
+        let odd = Film {
+            paper_white: f32::NAN,
+            ..f
+        };
+        assert_eq!(odd.paper_white_held(), 0.0);
     }
 
     /// A stock this build has never heard of reads and writes back as

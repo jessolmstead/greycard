@@ -2316,6 +2316,8 @@ export component App inherits Window {
     in-out property <bool> film-grain-split: false;
     in-out property <float> film-grain-chroma: 1;
     in property <bool> film-one-color: false;
+    // The finish's, on the print: no develop follows it.
+    in-out property <float> film-paper-white: 0;
     in-out property <string> film-filter: "none";
     in-out property <string> film-format: "35mm";
     in-out property <bool> output-sharpen-enabled: true;
@@ -8745,9 +8747,11 @@ export component App inherits Window {
                                     film-grain-split <=> root.film-grain-split;
                                     film-grain-chroma <=> root.film-grain-chroma;
                                     film-one-color: root.film-one-color;
+                                    film-paper-white <=> root.film-paper-white;
                                     film-filter <=> root.film-filter;
                                     film-format <=> root.film-format;
                                     develop-changed => { root.develop-changed(); }
+                                    view-changed => { root.view-changed(); }
                                     available: root.film-available;
                                     data-line: root.film-data-line;
                                     data-purpose: root.film-data-panel-purpose;

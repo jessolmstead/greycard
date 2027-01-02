@@ -4973,7 +4973,7 @@ impl AutoOver {
         let stops = Source::SCENE.baseline(&Default::default()) + exposure;
         // The print, were it read: bright, so the Exposure would go down.
         AUTO_WHITE_GRID.with(|g| *g.borrow_mut() = Some((vec![[0.9; 3]; 4000], 80)));
-        let print = FilmPrint::of(stops, FilmPrint::GREYS.map(|g| g.min(2.2)));
+        let print = FilmPrint::of(stops, 0.9);
         let before = BeforeFilm::of(&scene, Source::SCENE, stock);
         st.develop.drawn_kind = Source::Film(print);
         st.develop.drawn_guide = Arc::new(Guide::NONE.with_before_film(before));
@@ -5163,7 +5163,7 @@ fn auto_white_balance_reads_the_scene_under_a_film() {
         AUTO_WHITE_GRID.with(|g| g.borrow_mut().take());
         (app.get_as_shot(), app.get_temperature(), app.get_tint())
     };
-    let film = Source::Film(FilmPrint::of(0.8, FilmPrint::GREYS.map(|g| g.min(2.2))));
+    let film = Source::Film(FilmPrint::of(0.8, 0.9));
     // Whatever it was printed on: the scene's white is its own.
     let stock = PrintedOn::default;
     let under = || Guide::NONE.with_before_film(BeforeFilm::of(&scene, Source::SCENE, stock()));
@@ -8896,6 +8896,32 @@ fn lights_exposure_develops_under_the_film_or_a_bloom() {
         assert!(exposure_develops(bloom, raw), "a Bloom, raw {raw}");
         assert!(!exposure_develops(|_| {}, raw), "neither, raw {raw}");
     }
+}
+
+/// A tone slider comes before the film: a move asks for a develop under
+/// it, and nowhere else. The Paper white, on the print, asks for none.
+#[test]
+fn a_tone_slider_develops_under_the_film() {
+    let film = |e: &mut Edit| {
+        e.film.enabled = true;
+        e.film.negative = "kodak_portra_400".into();
+        e.film.paper = "kodak_portra_endura".into();
+    };
+    let moves: [fn(&App); 6] = [
+        |app| app.set_contrast(1.3),
+        |app| app.set_highlights(-1.0),
+        |app| app.set_midtones(0.5),
+        |app| app.set_shadows(1.0),
+        |app| app.set_whites(-1.0),
+        |app| app.set_blacks(0.05),
+    ];
+    for (i, act) in moves.into_iter().enumerate() {
+        assert!(moving_develops(film, false, act), "{i} under the film");
+        assert!(!moving_develops(|_| {}, false, act), "{i} without it");
+    }
+    assert!(!moving_develops(film, false, |app| {
+        app.set_film_paper_white(0.5)
+    }));
 }
 
 /// Light's switch off takes the Exposure off the negative too: under

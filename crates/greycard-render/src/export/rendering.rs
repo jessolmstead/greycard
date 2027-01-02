@@ -411,7 +411,9 @@ pub(super) fn finish_framed<T: Copy + Default + Send, const N: usize>(
     // fallback is the right answer for it.
     let guide = guide
         .filter(|g| !g.data.is_empty())
-        .filter(|_| reads_guide(edit))
+        .filter(|_| {
+            reads_guide(edit) && (!global.source.is_film() || global.source.tone_on_print())
+        })
         .map(|g| (g, sw));
     let detail = detail.map(|(d, meta)| (detail_fitted.as_ref().unwrap_or(d), meta));
     // Where a crop past the picture's edge leaves the frame empty. The
