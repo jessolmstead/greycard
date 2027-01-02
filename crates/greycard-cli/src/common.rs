@@ -8,6 +8,26 @@ use greycard_core::color::{CAT, WORKING_SPACE};
 use greycard_core::output::OnExists;
 use greycard_core::{RawFrame, RgbSpace, WorkingImage, decode};
 
+#[derive(clap::Args)]
+pub(crate) struct DefectMapArgs {
+    /// Repair known bad sites for this run, even with automatic repair off.
+    /// JSON with model, body_serial, raw_width, raw_height, and pixels as
+    /// zero-based [x, y] pairs from the top left of the full raw mosaic,
+    /// before cropping or rotation. A frame from another camera, or of
+    /// another size, is developed without the map
+    #[arg(long, value_name = "FILE")]
+    defect_map: Option<std::path::PathBuf>,
+}
+
+impl DefectMapArgs {
+    pub(crate) fn read(&self) -> Result<Option<greycard_engine::defect_map::DefectMap>> {
+        self.defect_map
+            .as_deref()
+            .map(greycard_engine::defect_map::DefectMap::read)
+            .transpose()
+    }
+}
+
 /// A policy named on the command line for commands without export
 /// records (`develop`, `stack`, `merge`): refuses `OverwriteIfChanged`.
 pub(crate) fn on_exists_named(name: &str) -> Result<OnExists, String> {

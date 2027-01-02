@@ -8,7 +8,7 @@ impl Worker {
     /// tests', which read them off a channel.
     #[cfg(any(test, feature = "testing"))]
     pub fn new(deliver: impl Fn(Outcome) + Send + Sync + 'static) -> Self {
-        Self::build(Arc::new(deliver), false, true)
+        Self::build(Arc::new(deliver), false, true, None)
     }
 
     /// A worker whose thumbnails come to `deliver` in batches, as
@@ -16,14 +16,17 @@ impl Worker {
     /// of the event loop and a warm folder of thousands would take
     /// every one before drawing.
     pub fn batched(deliver: impl Fn(Outcome) + Send + Sync + 'static) -> Self {
-        Self::build(Arc::new(deliver), true, true)
+        Self::build(Arc::new(deliver), true, true, None)
     }
 
     /// A worker with no background side, no thumbnail pool and no
     /// reduced develops: headless export's, which asks for neither and
     /// should start no thread it would leave idle.
-    pub fn headless(deliver: impl Fn(Outcome) + Send + Sync + 'static) -> Self {
-        Self::build(Arc::new(deliver), false, false)
+    pub fn headless(
+        defects: Option<crate::defect_map::DefectMap>,
+        deliver: impl Fn(Outcome) + Send + Sync + 'static,
+    ) -> Self {
+        Self::build(Arc::new(deliver), false, false, defects)
     }
 
     /// The worker's queue, held weakly: gone once every thread that
@@ -35,7 +38,12 @@ impl Worker {
         Arc::downgrade(&queue)
     }
 
-    fn build(deliver: Deliver, batched: bool, background: bool) -> Self {
+    fn build(
+        deliver: Deliver,
+        batched: bool,
+        background: bool,
+        defects: Option<crate::defect_map::DefectMap>,
+    ) -> Self {
         let queue = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let thumbs: ThumbCache = Arc::new(Mutex::new(None));
         let edited = Arc::new(crate::edited_pictures::Edited::new(thumbs.clone()));
@@ -161,7 +169,7 @@ impl Worker {
         );
         let thread = std::thread::Builder::new()
             .name("greycard worker".into())
-            .spawn(move || run(q, d, e, b))
+            .spawn(move || run(q, d, e, b, defects))
             .expect("spawning the worker");
         Self {
             queue,

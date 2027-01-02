@@ -148,6 +148,7 @@ pub(super) fn run(
     deliver: Deliver,
     edited: Arc<crate::edited_pictures::Edited>,
     background: Option<Arc<Background>>,
+    defects: Option<crate::defect_map::DefectMap>,
 ) {
     use crate::walk::Hold;
     let wake = || {
@@ -1627,7 +1628,12 @@ pub(super) fn run(
             let finished = set.is_last(index);
             // Taken before the walk reads anything it names: a file
             // that changes after is then a fingerprint that differs.
-            let print = crate::fingerprint::of(&set, &frame, lens_name.as_deref());
+            let print = crate::fingerprint::of(
+                &set,
+                &frame,
+                lens_name.as_deref(),
+                defects.as_ref().map(|map| map.digest),
+            );
             // The shelf lent to the frame's fills, which may need the
             // memory of its bases, and that of a learned pair resting
             // beside the open frame before any of them.
@@ -1757,6 +1763,7 @@ pub(super) fn run(
                             ai.lend_parts(other);
                             let written = export_other(
                                 &frame,
+                                defects.as_ref(),
                                 other,
                                 (
                                     std::iter::once(&mut ai)

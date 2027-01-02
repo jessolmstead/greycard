@@ -53,7 +53,7 @@ pub fn set_build(key: &str) {
 /// the lens database `lenses` names
 /// ([`crate::edited_pictures::lens_database`]), in hex. The database is
 /// the frame's, not the set's: a fetch may load another between frames.
-pub fn of(set: &Set, frame: &Frame, lenses: Option<&str>) -> String {
+pub fn of(set: &Set, frame: &Frame, lenses: Option<&str>, defects: Option<blake3::Hash>) -> String {
     let mut h = Fields::new();
     let build = BUILD
         .get()
@@ -62,6 +62,11 @@ pub fn of(set: &Set, frame: &Frame, lenses: Option<&str>) -> String {
         "set",
         set.print.get_or_init(|| of_set(&set.settings, build)),
     );
+    // Overwrite if changed decides before decode can match the body.
+    // A mismatched map may cost a render, but a changed map cannot be missed.
+    if let Some(digest) = defects {
+        h.bytes("defect map", digest.as_bytes());
+    }
     h.text("lenses", lenses.unwrap_or_default());
     h.text("edit", &frame.edit.without_quick_brushes().to_json());
     h.flag("seed", frame.seed_blend);
@@ -358,7 +363,16 @@ mod tests {
 
     /// The fingerprint by a worker with no lens database.
     fn of(set: &Set, frame: &Frame) -> String {
-        super::of(set, frame, None)
+        super::of(set, frame, None, None)
+    }
+
+    #[test]
+    fn a_defect_map_changes_the_fingerprint() {
+        let s = set(Settings::default());
+        let f = frame(Path::new("test.nef"), &Meta::default());
+        let mapped = |bytes| super::of(&s, &f, None, Some(blake3::hash(bytes)));
+        assert_ne!(of(&s, &f), mapped(b"first"));
+        assert_ne!(mapped(b"first"), mapped(b"second"));
     }
 
     /// The label and the stars are written into the file's XMP, so each
@@ -707,7 +721,7 @@ mod tests {
         let source = dir.join("IMG_0001.CR3");
         std::fs::write(&source, b"raw").unwrap();
         let (s, f) = (set(d.clone()), frame(&source, &Meta::default()));
-        let held = |name| super::of(&s, &f, name);
+        let held = |name| super::of(&s, &f, name, None);
         assert_ne!(held(Some("lenses fetched Monday")), held(None));
         assert_ne!(
             held(Some("lenses fetched Monday")),

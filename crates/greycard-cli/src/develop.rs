@@ -41,6 +41,8 @@ use crate::common::{
 // `Command::Develop` in main.rs, so this struct carries none of its own.
 #[derive(clap::Args)]
 pub(crate) struct DevelopArgs {
+    #[command(flatten)]
+    defects: crate::common::DefectMapArgs,
     file: PathBuf,
     /// Linear DNG: demosaiced camera-space samples with the camera's
     /// color tags and EXIF, for any RAW editor to finish
@@ -95,7 +97,7 @@ pub(crate) struct DevelopArgs {
     /// Leave lateral chromatic aberration uncorrected
     #[arg(long)]
     no_ca: bool,
-    /// Leave hot and dead photosites as shot. The repair is on by
+    /// Turn off automatic hot and dead photosite repair. The repair is on by
     /// default: it takes a photosite far out from its own color's
     /// neighbors only when the other colors round it sit at their
     /// background, which a glint, a star or a catchlight never does
@@ -273,6 +275,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
         combine,
         candidating,
         no_ca,
+        defects,
         no_hot_pixels,
         hot_pixels,
         hot_sigmas,
@@ -466,6 +469,7 @@ pub(crate) fn run(args: DevelopArgs) -> Result<()> {
     }
     run_develop(
         &file,
+        defects.read()?.as_ref(),
         &outputs,
         &settings,
         after,
@@ -1594,6 +1598,7 @@ struct After {
 #[allow(clippy::too_many_arguments)]
 fn run_develop(
     file: &std::path::Path,
+    defects: Option<&greycard_engine::defect_map::DefectMap>,
     outputs: &Outputs<'_>,
     settings: &DevelopSettings,
     after: After,
@@ -1604,6 +1609,9 @@ fn run_develop(
     detail: Option<LocalContrastOptions>,
 ) -> Result<()> {
     if greycard_core::picture::is_picture_path(file) {
+        if defects.is_some() {
+            tracing::warn!("{}: skipping defect map (rendered picture)", file.display());
+        }
         if ai_denoise.is_some() {
             tracing::warn!(
                 "--ai-denoise needs a mosaic; {} is a picture already rendered, so it is ignored",
@@ -1626,9 +1634,12 @@ fn run_develop(
     if targets.nothing() {
         return Ok(());
     }
-    let (frame, mut metadata) = RawlerDecoder
+    let (mut frame, mut metadata) = RawlerDecoder
         .decode_path_with_metadata(file)
         .with_context(|| format!("decoding {}", file.display()))?;
+    if let Some(map) = defects {
+        map.apply(file, &mut frame, metadata.exif.serial_number.as_deref());
+    }
     let db = lens_database(lens, &frame.shot)?;
     // The outputs name the body as the camera wrote it, and the lens
     // where the file names none.

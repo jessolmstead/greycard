@@ -9,11 +9,13 @@ use anyhow::Result;
 use clap::Args;
 use greycard_core::output::OnExists;
 use greycard_edit::{DisplayCurve, preset};
-use greycard_engine::headless::{Overrides, Request, plan, run};
+use greycard_engine::headless::{Overrides, Request, plan, run_with_defect_map};
 use greycard_engine::settings::Shared;
 
 #[derive(Args)]
 pub(crate) struct ExportArgs {
+    #[command(flatten)]
+    defects: crate::common::DefectMapArgs,
     /// The frames, then where they go. The frames: a raw, JPEG, PNG or
     /// TIFF, several, or a folder of them; a folder alone exports the
     /// frame last open in it (else its first), with --also the rows
@@ -135,13 +137,14 @@ impl ExportArgs {
 pub(crate) fn export(args: ExportArgs) -> Result<u8> {
     let presets = preset::Store::user();
     let cpu = args.cpu;
+    let defects = args.defects.read()?;
     let plan = plan(
         &args.request()?,
         &Shared::load(),
         presets.as_ref(),
         greycard_library::Library::user_path(),
     )?;
-    let finished = run(plan, lent(cpu));
+    let finished = run_with_defect_map(plan, lent(cpu), defects);
     // The line a script wants, whichever way it went.
     eprintln!("{}", finished.line);
     greycard_ai::runtime::end(finished.code())
