@@ -1870,6 +1870,7 @@ mod film_raster_tests {
                 own_curve: None,
                 stepped_down: false,
                 depth: None,
+                picture_cells: None,
             };
             let got = models.film_rasters(Masks::OnAsk, &light, &base, None, &meta);
             (got.get(&key).cloned(), models.fills.film_waits.clone())

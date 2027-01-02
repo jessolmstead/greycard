@@ -226,8 +226,6 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A DNG's DefaultScale read, so a frame desqueezed by another app
       starts with its desqueeze (§1130; a tester's three S5 II X files
       by email, 2026-12-30; being built)
-- [ ] A regular pattern in blue areas of an X-Trans raw under Black &
-      White's Red filter, with every demosaic but mimizan (issue 1258)
 - [ ] Hasselblad CFV 50c: our rawler pin has no entry for it; upstream,
       with a 3FR and an FFF from an owner (issue 1300, 2027-01-01)
 
@@ -886,6 +884,18 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] Import counts a frame as already there only under To or the
       library's current roots, not in a removed root or a folder only
       opened (issue 1291, discussion 827, 2027-01-01)
+- [ ] Lightroom's masks brought across by its import: gradients,
+      brushes, and luminance ranges as our own shapes, then its AI
+      masks' stored bitmaps as a shape of their own, each kept once in
+      the sidecar, with a button that puts our own in its place (issue
+      1303, 2027-01-01)
+- [ ] Quick Develop in the Library: buttons that move Exposure by a
+      small or a large step on every selected frame, each from its own
+      value, one history step a frame; then perhaps the other sliders
+      (issue 1305, 2027-01-01)
+- [ ] New version, and New version from the original, on every selected
+      frame: one name asked for all, and the new versions left selected
+      so a preset goes onto them in one click (issue 1307, 2027-01-01)
 
 ### Merge: HDR, panorama, and focus stacks
 
@@ -908,6 +918,10 @@ Requests nobody has agreed to yet. A line here is not a promise.
 - [ ] A finished merge makes the filmstrip jump in Develop and is not
       selected: hold the strip still, and select the new file when its
       frames are still the selection (issue 1297, 2027-01-01)
+- [ ] A focus stack's selectivity that adapts: sharper frames favored
+      more where there is real detail, the even average kept in smooth
+      areas; compared on real stacks with Stackrr's depth map and local
+      energy methods first (discussion 1302, 2027-01-01)
 
 ### Export and interop with other apps
 
@@ -1661,6 +1675,13 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       is fitted on settled ones, so the borrowed look's stated error can
       read too high; Canon, Nikon, and Sony sets not yet run through
       --match-compare
+- [ ] Black & White's wide mean (§1177, reviewed 2027-01-01): each band
+      of the held mean loads and stores the whole texture, which a
+      tile-based GPU (Apple) may pay for on every band at 45 MP, so time
+      it in the Mac checks; while white balance is dragged the mean is
+      worked out live at 426 loads a pixel and may stutter on an
+      integrated GPU; a scratch texture of the 2x2 means would cut the
+      held pass to about 130 loads
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -2479,6 +2500,28 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       takes the old pair as its first two with only "Now the next line"
       as a cue; a line's handle can cover a crop handle under it;
       untested together with Auto vertical (PR 1275)
+- [ ] Light's Auto over a selection (PR 1256, our commits reviewed
+      2027-01-01): while the ISOs are read presets, pastes, and a
+      frame whose sidecar is still unread wait, with no Stop and no
+      give-up, so a dead mount holds them; Swap with the original during
+      the read is not seen as a change; a raw offline at
+      the press and back before the reads land, or whose ISO read
+      failed, is developed at the default denoise strength, which is
+      then seeded for good; the hover also shows over the export queue's
+      view, where the press does nothing; no test for a folded stack or
+      a large selection
+- [ ] A negative's tone range key (negative-range-1, reviewed
+      2027-01-01): `FILM_LIGHT` is missing from `keys_made_under` in
+      greycard-edit-io and from its test's list, so a later raise of it
+      alone leaves old keys in the index; Midtones, auto points, and a
+      mask's slider are tested through the predicate only, not the key;
+      the render gate has no case with a Negative, so it cannot see a
+      change like PR 1207 move pixels
+- [ ] Sample film base stays in hand when FILM or NEGATIVE is switched
+      or a stock or paper is chosen, and the picture is shown with both
+      off meanwhile, so nothing seems to change; put the dropper down
+      then (issue 1310, read from code, not yet confirmed by the
+      reporter)
 
 ### Library, sidecars, culling, and search
 
@@ -3489,6 +3532,11 @@ What a landing or a review left behind, too fine to plan from alone. Read a them
       contrast at 0.61 of the released picture at zoom 0.95; it also
       reaches tight crops and small raws; the grain bounds ran on Metal
       only
+- [ ] Sync still reads each target's ISO on the window's thread
+      (lay_shifted_over_targets in panel/sync.rs); Auto over a selection
+      reads them through rows::after_mosaics since our commits on PR
+      1256, and Sync could use the same read; while those ISOs are read
+      there is no job row and no Stop, only the reading line
 
 ### Platforms, packaging, and code health
 
