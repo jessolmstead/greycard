@@ -527,7 +527,8 @@ export struct SortMenu {
     /// The entry checked.
     checked: int,
     /// The two ways up of the order chosen, "Oldest first" and "Newest
-    /// first"; none for a collection's hand order, which has no way up.
+    /// first"; none for a collection's hand order or a shuffle, which
+    /// have no way up.
     ways: [string],
     descending: bool,
 }

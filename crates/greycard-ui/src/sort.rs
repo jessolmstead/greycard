@@ -245,8 +245,9 @@ pub fn button_words(choice: Choice) -> String {
 }
 
 /// The words for each way up of an order: the oldest first, A to Z.
-pub fn way_words(by: SortBy) -> [&'static str; 2] {
-    match by {
+/// None for a shuffle, which has no way up.
+pub fn way_words(by: SortBy) -> Option<[&'static str; 2]> {
+    Some(match by {
         SortBy::Taken | SortBy::Edited => {
             // Sort menu: the two ways up for capture time and date edited
             [marked::tr!("Oldest first"), marked::tr!("Newest first")]
@@ -257,12 +258,13 @@ pub fn way_words(by: SortBy) -> [&'static str; 2] {
             // Sort menu: the two ways up for rating and focus
             [marked::tr!("Lowest first"), marked::tr!("Highest first")]
         }
-    }
+        SortBy::Shuffle(_) => return None,
+    })
 }
 
 /// The order's words as a sentence says them, in lower case, their
 /// own entries in the catalog.
-const _LOWER_WORDS: [&str; 10] = [
+const _LOWER_WORDS: [&str; 11] = [
     // The sort in the grid header's 'by {}', lower case
     crate::marked::tr!("hand order"),
     crate::marked::tr!("capture time"),
@@ -270,6 +272,7 @@ const _LOWER_WORDS: [&str; 10] = [
     crate::marked::tr!("rating"),
     crate::marked::tr!("date edited"),
     crate::marked::tr!("focus"),
+    crate::marked::tr!("shuffle"),
     crate::marked::tr!("oldest first"),
     crate::marked::tr!("newest first"),
     crate::marked::tr!("lowest first"),
@@ -287,6 +290,8 @@ pub fn by_shown(by: SortBy) -> String {
         SortBy::Edited => tr!("Date edited"),
         // Sort menu: by how sharp the frames are
         SortBy::Focus => tr!("sort order" => "Focus"),
+        // Sort menu: a random order, another each time it is picked
+        SortBy::Shuffle(_) => tr!("Shuffle"),
     }
 }
 
@@ -301,12 +306,14 @@ pub fn button_shown(choice: Choice) -> String {
 /// The choice after the menu's entry `entry` is picked over `now`: an
 /// order keeps the way up it had, so a pick of the same order again
 /// changes nothing; "Hand order" lays the order aside. Focus comes in
-/// the sharpest first, which is what it is picked for.
+/// the sharpest first, which is what it is picked for. Shuffle is
+/// another shuffle each time it is picked, over itself too.
 pub fn picked(view: &View, now: Choice, entry: usize) -> Option<Choice> {
     let by = *entries(view).get(entry)?;
     let was = now.order();
     Some(match by {
         None => Choice::Hand,
+        Some(SortBy::Shuffle(_)) => Choice::By(Order::shuffled()),
         Some(SortBy::Focus) if was.is_none_or(|o| o.by != SortBy::Focus) => {
             Choice::By(Order::new(SortBy::Focus, true))
         }
@@ -338,7 +345,7 @@ mod tests {
         let mut said: Vec<String> = vec![button_words(Choice::Hand).to_lowercase()];
         for by in SortBy::ALL {
             said.push(by.words().to_lowercase());
-            for way in way_words(by) {
+            for way in way_words(by).into_iter().flatten() {
                 if way.chars().nth(1) != Some(' ') {
                     said.push(way.to_lowercase());
                 }
@@ -398,8 +405,8 @@ mod tests {
 
     #[test]
     fn the_menu_offers_hand_order_first_in_a_collection_and_keeps_the_way_up() {
-        assert_eq!(entries(&View::Folder).len(), 5);
-        assert_eq!(entries(&collection("c")).len(), 6);
+        assert_eq!(entries(&View::Folder).len(), 6);
+        assert_eq!(entries(&collection("c")).len(), 7);
         assert_eq!(entries(&collection("c"))[0], None);
         let newest = Choice::By(Order::new(SortBy::Taken, true));
         // Name picked over capture time, newest first: Z to A.
@@ -439,6 +446,25 @@ mod tests {
             Choice::from_key(&sharpest.key()),
             Some(sharpest),
             "kept as focus-desc"
+        );
+    }
+
+    #[test]
+    fn shuffle_picked_again_is_another_shuffle_and_is_kept() {
+        let at = entries(&View::Folder)
+            .iter()
+            .position(|e| matches!(e, Some(SortBy::Shuffle(_))))
+            .unwrap();
+        let first = picked(&View::Folder, Choice::By(Order::NAME), at).unwrap();
+        let again = picked(&View::Folder, first, at).unwrap();
+        assert_ne!(first, again);
+        let mut kept = Kept::default();
+        kept.set(&View::Folder, again);
+        assert_eq!(kept.choice(&View::Folder), again);
+        // Any other order picked over it is that order alone.
+        assert_eq!(
+            picked(&View::Folder, again, 1),
+            Some(Choice::By(Order::NAME))
         );
     }
 }

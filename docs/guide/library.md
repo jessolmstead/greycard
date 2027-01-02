@@ -640,8 +640,10 @@ as "Sort: Capture time, oldest first". The menu offers:
 - **Focus**, how sharp the sharpest part of the frame's embedded
   preview is, from 0 to 1, the sharpest first; the index scores each
   frame just after it lists it, and a frame not scored yet goes last;
+- **Shuffle**, a random order. Selecting **Shuffle** again reshuffles
+  the frames;
 
-and under them which way up: **Oldest first** or **Newest first**
+and under them the direction: **Oldest first** or **Newest first**
 (**A to Z** or **Z to A** for a name, **Lowest first** or **Highest
 first** for a rating or focus).
 

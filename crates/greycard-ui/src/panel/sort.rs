@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use greycard_library::SortBy;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::roots::View;
@@ -16,10 +17,10 @@ use crate::{App, Shared, SortMenu, State, i18n, tr};
 pub(crate) fn menu_of(st: &State) -> SortMenu {
     let choice = st.views.sort.choice(&st.views.view);
     let listed = entries(&st.views.view);
-    let checked = listed
-        .iter()
-        .position(|e| *e == choice.order().map(|o| o.by))
-        .unwrap_or(0);
+    // By the kind alone: a menu's shuffle has no seed of its own.
+    let kind = |by: Option<SortBy>| by.map(|by| std::mem::discriminant(&by));
+    let by = kind(choice.order().map(|o| o.by));
+    let checked = listed.iter().position(|e| kind(*e) == by).unwrap_or(0);
     let words: Vec<SharedString> = listed
         .iter()
         .map(|e| match e {
@@ -32,6 +33,7 @@ pub(crate) fn menu_of(st: &State) -> SortMenu {
         Choice::By(o) => (
             way_words(o.by)
                 .into_iter()
+                .flatten()
                 .map(|w| SharedString::from(i18n::text(w)))
                 .collect(),
             o.descending,
@@ -41,7 +43,8 @@ pub(crate) fn menu_of(st: &State) -> SortMenu {
         choice,
         choice
             .order()
-            .map(|o| way_words(o.by)[usize::from(descending)]),
+            .and_then(|o| way_words(o.by))
+            .map(|ways| ways[usize::from(descending)]),
     ) {
         // "oldest first" in the middle of the line, "A to Z" as it is.
         (Choice::By(_), Some(way)) => {

@@ -104,7 +104,14 @@ fn every_root_reads_by_capture_time_and_a_sort_keeps_the_frame_on_screen() {
     assert!(!menu.descending);
     assert_eq!(
         menu.entries.iter().collect::<Vec<_>>(),
-        ["Capture time", "Name", "Rating", "Date edited", "Focus"]
+        [
+            "Capture time",
+            "Name",
+            "Rating",
+            "Date edited",
+            "Focus",
+            "Shuffle"
+        ]
     );
 
     // IMG_0001 chosen, then Name from the menu: the list read again in
@@ -222,6 +229,61 @@ fn focus_from_the_menu_lists_the_sharpest_first() {
     land_all(&state, &app, &worker);
     assert_eq!(listed(&state.borrow()), ["a.tif", "c.tif", "b.tif"]);
     assert_eq!(state.borrow().views.sort.roots.as_deref(), Some("focus"));
+    teardown(&dir, state, writer);
+}
+
+/// Shuffle from the menu lists every frame once, in the order its kept
+/// seed makes, the frame on screen still chosen; a refresh leaves
+/// the list as it is, and Shuffle picked again is another shuffle.
+#[test]
+fn shuffle_from_the_menu_holds_until_it_is_picked_again() {
+    let (dir, root, writer) = two_bodies("shuffle");
+    let (app, state, worker) = window_on(&dir, &root);
+    open_view(&state, &app, &worker, View::Roots(None));
+    land_all(&state, &app, &worker);
+    app.invoke_select(1);
+    let chosen = on_screen(&state.borrow());
+    let shuffle = crate::sort::entries(&View::Roots(None))
+        .iter()
+        .position(|e| matches!(e, Some(SortBy::Shuffle(_))))
+        .unwrap() as i32;
+    app.invoke_sort_picked(shuffle);
+    land_all(&state, &app, &worker);
+    let menu = app.get_sort_menu();
+    assert_eq!(menu.checked, shuffle);
+    assert_eq!(menu.tip, "Sort: Shuffle");
+    assert_eq!(menu.ways.row_count(), 0, "a shuffle has no way up");
+    assert_eq!(on_screen(&state.borrow()), chosen);
+    let kept = state.borrow().views.sort.roots.clone();
+    let list = listed(&state.borrow());
+    assert_eq!(rows_shown(&app), list);
+    let mut sorted = list.clone();
+    sorted.sort();
+    assert_eq!(
+        sorted,
+        [
+            "IMG_0001.tif",
+            "IMG_0002.tif",
+            "_DSC0001.tif",
+            "_DSC0002.tif"
+        ]
+    );
+
+    assert!(crate::roots::refresh_view(&state, &app, &worker));
+    land_all(&state, &app, &worker);
+    assert_eq!(listed(&state.borrow()), list, "a refresh moves nothing");
+    assert_eq!(state.borrow().views.sort.roots, kept);
+
+    // The kept key, not the list: four frames can fall the same way
+    // twice.
+    app.invoke_sort_picked(shuffle);
+    assert!(
+        state.borrow().views.sort_reveal,
+        "a read is out for the new shuffle"
+    );
+    land_all(&state, &app, &worker);
+    assert_ne!(state.borrow().views.sort.roots, kept);
+    assert_eq!(on_screen(&state.borrow()), chosen);
     teardown(&dir, state, writer);
 }
 

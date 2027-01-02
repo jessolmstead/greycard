@@ -2448,6 +2448,17 @@ impl Library {
                 })
             },
         )?;
+        conn.create_scalar_function(
+            "shufflekey",
+            2,
+            rusqlite::functions::FunctionFlags::SQLITE_UTF8
+                | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,
+            |ctx| {
+                // A shuffle's seed and a file's path to its place in it
+                // (`order::shuffle_key`).
+                Ok(order::shuffle_key(ctx.get(0)?, ctx.get_raw(1).as_blob()?))
+            },
+        )?;
         Ok(())
     }
 

@@ -1,6 +1,6 @@
 //! The order a list of frames is read in: by when each was taken, by
-//! name, by rating, by when its develop was last saved, or by its
-//! focus score, either way up. One rule, in two spellings that agree:
+//! name, by rating, by when its develop was last saved, by its focus
+//! score, either way up, or shuffled. One rule, in two spellings that agree:
 //! the `ORDER BY` a query of the index is listed by ([`Order::sql`]),
 //! and the comparison a list made elsewhere (a folder read from the
 //! disk, a collection's references found one by one) is sorted by
@@ -20,6 +20,7 @@
 //! nor the newest.
 
 use std::cmp::Ordering;
+use std::hash::BuildHasher;
 use std::path::Path;
 
 /// What a list is sorted by.
@@ -39,30 +40,40 @@ pub enum SortBy {
     /// The focus score of its preview ([`crate::FOCUS_SQL`]); none for
     /// a frame not scored yet or with no preview.
     Focus,
+    /// Shuffled: by [`shuffle_key`], the seed saying which shuffle.
+    Shuffle(u32),
 }
 
 impl SortBy {
-    pub const ALL: [SortBy; 5] = [
+    /// Each once, for a menu; its shuffle's seed stands for any.
+    pub const ALL: [SortBy; 6] = [
         SortBy::Taken,
         SortBy::Name,
         SortBy::Rating,
         SortBy::Edited,
         SortBy::Focus,
+        SortBy::Shuffle(0),
     ];
 
     /// The name a settings file, a command line and the editor's menu
-    /// share.
-    pub fn key(self) -> &'static str {
-        match self {
+    /// share. A shuffle's has its seed, `shuffle-0badcafe`.
+    pub fn key(self) -> String {
+        let key = match self {
             SortBy::Taken => "capture",
             SortBy::Name => "name",
             SortBy::Rating => "rating",
             SortBy::Edited => "edited",
             SortBy::Focus => "focus",
-        }
+            SortBy::Shuffle(seed) => return format!("shuffle-{seed:08x}"),
+        };
+        key.to_string()
     }
 
+    /// [`SortBy::key`] read back.
     pub fn from_key(key: &str) -> Option<SortBy> {
+        if let Some(seed) = key.strip_prefix("shuffle-") {
+            return u32::from_str_radix(seed, 16).ok().map(SortBy::Shuffle);
+        }
         SortBy::ALL.into_iter().find(|s| s.key() == key)
     }
 
@@ -74,6 +85,7 @@ impl SortBy {
             SortBy::Rating => "Rating",
             SortBy::Edited => "Date edited",
             SortBy::Focus => "Focus",
+            SortBy::Shuffle(_) => "Shuffle",
         }
     }
 }
@@ -132,9 +144,27 @@ pub const CAPTURE_TIME_SQL: &str = "files.taken_at";
 /// [`SortBy::Edited`]'s value in SQL, over a `files` row.
 pub const EDITED_AT_SQL: &str = "CASE WHEN files.edited <> 0 THEN files.sidecar_mtime END";
 
+/// A frame's place in the shuffle `seed` makes: a hash of its path, so
+/// refreshing the list keeps its order, and adding or removing a frame
+/// leaves the others in theirs. By blake3, whose answer no
+/// toolchain changes: the seed is kept in the settings.
+pub(crate) fn shuffle_key(seed: u32, path: &[u8]) -> i64 {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&seed.to_le_bytes()).update(path);
+    let mut first = [0; 8];
+    first.copy_from_slice(&hasher.finalize().as_bytes()[..8]);
+    i64::from_le_bytes(first)
+}
+
 impl Order {
     pub const fn new(by: SortBy, descending: bool) -> Order {
         Order { by, descending }
+    }
+
+    /// A shuffle of its own, another each call.
+    pub fn shuffled() -> Order {
+        let seed = std::hash::RandomState::new().hash_one(()) as u32;
+        Order::new(SortBy::Shuffle(seed), false)
     }
 
     /// By name, A to Z: within one folder, the camera's numbering.
@@ -159,6 +189,9 @@ impl Order {
             SortBy::Rating => format!("files.rating {dir}, {name}, files.path"),
             SortBy::Edited => format!("{EDITED_AT_SQL} {dir} NULLS LAST, {name}, files.path"),
             SortBy::Focus => format!("{} {dir} NULLS LAST, {name}, files.path", crate::FOCUS_SQL),
+            SortBy::Shuffle(seed) => {
+                format!("shufflekey({seed}, files.path) {dir}, {name}, files.path")
+            }
         }
     }
 
@@ -178,6 +211,10 @@ impl Order {
             SortBy::Edited => nulls_last(a.edited_at, b.edited_at, self.descending),
             // As SQLite orders the column's reals; a score is never NaN.
             SortBy::Focus => nulls_last_by(a.focus, b.focus, self.descending, f32::total_cmp),
+            SortBy::Shuffle(seed) => {
+                let key = |k: &SortKey<'_>| shuffle_key(seed, &crate::path_bytes(k.path));
+                way(key(a).cmp(&key(b)), self.descending)
+            }
         };
         first
             .then_with(|| compare_names(&name_of(a.path), &name_of(b.path)))
@@ -187,11 +224,11 @@ impl Order {
     /// The name a settings file and a command line know it by:
     /// `capture`, or `capture-desc` the other way up.
     pub fn key(self) -> String {
+        let mut key = self.by.key();
         if self.descending {
-            format!("{}-desc", self.by.key())
-        } else {
-            self.by.key().to_string()
+            key += "-desc";
         }
+        key
     }
 
     /// [`Order::key`] read back.
@@ -313,6 +350,42 @@ mod tests {
         );
         assert_eq!(Order::from_key("size"), None);
         assert_eq!(Order::from_key("-desc"), None);
+        let shuffled = Order::new(SortBy::Shuffle(0x0bad_cafe), false);
+        assert_eq!(shuffled.key(), "shuffle-0badcafe");
+        assert_eq!(Order::from_key("shuffle-0badcafe"), Some(shuffled));
+        assert_eq!(Order::from_key("shuffle"), None);
+        assert_eq!(Order::from_key("shuffle-"), None);
+        assert_eq!(Order::from_key("shuffle-soup"), None);
+    }
+
+    /// A seed lists every frame once, in the same order every time, and the
+    /// comparison agrees with the query; another seed lists them
+    /// another way.
+    #[test]
+    fn a_shuffle_holds_for_its_seed_and_differs_for_another() {
+        let lib = fixture();
+        let roots = [std::path::PathBuf::from(sep("/p"))];
+        let order = |seed| Order::new(SortBy::Shuffle(seed), false);
+        let read = |seed| {
+            let rows = lib.rows_under_canonical(&roots, order(seed)).unwrap();
+            let mut sorted = rows.clone();
+            sorted.reverse();
+            sorted.sort_by(|a, b| order(seed).compare(&a.1.sort_key(&a.0), &b.1.sort_key(&b.0)));
+            assert_eq!(names(&rows), names(&sorted), "seed {seed}");
+            names(&rows)
+        };
+        // The largest seed too: SQL reads it as a whole number.
+        let (one, other) = (read(1), read(u32::MAX));
+        assert_eq!(one, read(1));
+        assert_ne!(one, other);
+        let by_name = names(&lib.rows_under_canonical(&roots, Order::NAME).unwrap());
+        for mut list in [one, other] {
+            assert_ne!(list, by_name);
+            list.sort();
+            let mut all = by_name.clone();
+            all.sort();
+            assert_eq!(list, all);
+        }
     }
 
     #[test]
@@ -829,8 +902,8 @@ mod tests {
                 sorted.sort_by(|a, b| order.compare(&a.1.sort_key(&a.0), &b.1.sort_key(&b.0)));
                 assert_eq!(names(&listed), names(&sorted), "{order:?}");
                 // Every frame ties on all but its name here, and only
-                // the name's own order runs Z to A.
-                if order != Order::new(SortBy::Name, true) {
+                // the name's own order runs Z to A. A shuffle has no ties.
+                if order != Order::new(SortBy::Name, true) && !matches!(by, SortBy::Shuffle(_)) {
                     assert_eq!(names(&listed), in_order, "{order:?}");
                 }
             }

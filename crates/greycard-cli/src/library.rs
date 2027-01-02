@@ -59,9 +59,9 @@ pub(crate) enum LibraryAction {
         /// `capture` time, `name`, `rating`, date `edited`, or `focus`
         /// score, and `-desc` after it for the other way up
         /// (`capture-desc` is the newest first, `focus-desc` the
-        /// sharpest). Ties go by name, then path; a frame with no
-        /// capture time, no develop for `edited`, or no score for
-        /// `focus` comes last
+        /// sharpest); or `shuffle`, another order each run. Ties go by
+        /// name, then path; a frame with no capture time, no develop for
+        /// `edited`, or no score for `focus` comes last
         #[arg(long, value_name = "ORDER", default_value = "capture",
               value_parser = clap::builder::PossibleValuesParser::new(SORT_KEYS))]
         sort: String,
@@ -262,8 +262,11 @@ pub(crate) fn library(db: Option<PathBuf>, action: LibraryAction) -> Result<()> 
             sort,
         } => {
             let filter = Filter::from_terms(&filter)?;
-            let order = greycard_library::Order::from_key(&sort)
-                .with_context(|| format!("--sort {sort}: not an order"))?;
+            let order = match sort.as_str() {
+                "shuffle" => greycard_library::Order::shuffled(),
+                key => greycard_library::Order::from_key(key)
+                    .with_context(|| format!("--sort {key}: not an order"))?,
+            };
             let stacked = stacks_over(&lib, &path, stacks == "expanded");
             if count && stacked.hidden.is_empty() {
                 println!("{}", lib.count(&filter)?);
@@ -489,8 +492,8 @@ fn prune_away(
 }
 
 /// The orders `library list --sort` takes: each of the grid's, and
-/// each the other way up.
-const SORT_KEYS: [&str; 10] = [
+/// each the other way up, but a shuffle, which has none.
+const SORT_KEYS: [&str; 11] = [
     "capture",
     "capture-desc",
     "name",
@@ -501,6 +504,7 @@ const SORT_KEYS: [&str; 10] = [
     "edited-desc",
     "focus",
     "focus-desc",
+    "shuffle",
 ];
 
 /// The files that pass `filter`, in `order`, as the editor's grid lists
@@ -708,12 +712,17 @@ mod tests {
         use greycard_library::stacks::{Stack, dir_in};
         use greycard_library::{Order, SortBy};
         for by in SortBy::ALL {
+            // A shuffle's own key has its seed, which `--sort` draws.
+            if matches!(by, SortBy::Shuffle(_)) {
+                assert!(super::SORT_KEYS.contains(&"shuffle"));
+                continue;
+            }
             for descending in [false, true] {
                 let o = Order::new(by, descending);
                 assert!(super::SORT_KEYS.contains(&o.key().as_str()), "{o:?}");
             }
         }
-        for key in super::SORT_KEYS {
+        for key in super::SORT_KEYS.into_iter().filter(|k| *k != "shuffle") {
             assert!(Order::from_key(key).is_some(), "{key}");
         }
         let sort_of = |args: &[&str]| -> String {
