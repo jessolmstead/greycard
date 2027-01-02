@@ -263,11 +263,11 @@ fn the_words_go_down_when_the_section_acts_again() {
         assert_ne!(app.get_tip_text(), "", "up on the {part}");
         app.set_film_enabled(false);
         wait(800);
-        // The reason is gone; a header may say the way to Favorites.
-        let after = app.get_tip_text();
-        assert!(
-            after.is_empty() || (part == "header" && after == FAVORITE),
-            "down on the {part}: {after}"
-        );
+        // The reason is gone, and after a rest of its own the header
+        // says the way to Favorites.
+        assert_ne!(app.get_tip_text(), crate::tr!("FILM sets the look while it is on"));
+        wait(800);
+        let after = if part == "header" { FAVORITE } else { "" };
+        assert_eq!(app.get_tip_text(), after, "down on the {part}");
     }
 }

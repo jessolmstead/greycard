@@ -136,6 +136,12 @@ export component Section inherits VerticalLayout {
     // none.
     in property <string> superseded-why;
     property <string> why: root.superseded ? root.superseded-why : "";
+    // What the header says at a rest and to a screen reader: the
+    // reason while dimmed, else the way to Favorites.
+    property <string> says: root.why != "" ? root.why
+        : !root.favoritable ? ""
+        : root.favorite ? @tr("Right-click to remove from Favorites")
+        : @tr("Right-click to add to Favorites");
     in-out property <bool> collapsed: false;
     // A header that moves its section by a drag, in a SectionStack: the
     // stack works out where it lands and says at the release whether
@@ -356,17 +362,13 @@ export component Section inherits VerticalLayout {
         row := TipArea {
             // A dimmed section's reason first, then the Favorites hint;
             // nothing while the section is dragged or its menu is up.
-            words: root.reorder-dragging || self.pressed || favorite-menu.shown ? ""
-                : root.why != "" ? root.why
-                : !root.favoritable ? ""
-                : root.favorite ? @tr("Right-click to remove from Favorites")
-                : @tr("Right-click to add to Favorites");
+            words: root.reorder-dragging || self.pressed || favorite-menu.shown ? "" : root.says;
             // To a screen reader the fold: a button named by the
             // section's title, open or folded, whose press folds it as
             // a click does.
             accessible-role: button;
             accessible-label: root.title;
-            accessible-description: self.words;
+            accessible-description: root.says;
             accessible-expandable: true;
             accessible-expanded: !root.collapsed;
             accessible-action-default => { root.fold-clicked(); }
