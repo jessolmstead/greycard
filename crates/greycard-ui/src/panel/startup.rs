@@ -581,6 +581,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     show_presets_picker(&app, &remembered.shared.export_presets, preset.as_deref());
     show_folds(&app, &remembered.collapsed, &remembered.unfolded);
     crate::panel::order::show(&app, &remembered.section_orders);
+    crate::panel::order::show_favorites(&app, &remembered.favorite_sections);
     crate::panel::shares::show(&app, &remembered.shares);
     crate::panel::sizes::show(&app, &remembered);
     app.set_scope(opening_scope(&cli, &remembered).name().into());
@@ -3020,6 +3021,7 @@ fn merged(
         collapsed: _,
         unfolded: _,
         section_orders: _,
+        favorite_sections,
         shares: _,
         grid_cell: _,
         lightbox_across: _,
@@ -3074,6 +3076,9 @@ fn merged(
     settings.lenses_declined = lenses_declined;
     settings.models_asked = models_asked;
     settings.rawtherapee_answered = rawtherapee_answered;
+    // Changes to Favorites are saved immediately. A second window closing
+    // later must not put its old list back over the new one.
+    settings.favorite_sections = favorite_sections;
     settings.preset_favorites = preset_favorites;
     settings.preset_folds = preset_folds;
     settings.thumb_cache_mb = thumb_cache_mb;
@@ -3471,6 +3476,7 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         collapsed: read_folds(app),
         unfolded: read_unfolded(app),
         section_orders: crate::panel::order::read(app),
+        favorite_sections: crate::panel::order::favorites(app),
         shares: crate::panel::shares::read(app),
         // Written as the switch is flipped; the caller keeps the file's.
         one_section: false,
@@ -4185,6 +4191,22 @@ fn held_in_full_said(info: &greycard_gpu::wgpu::AdapterInfo) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stale_window_cannot_overwrite_favorites_on_close() {
+        use crate::settings::Settings;
+        for latest in [vec!["grain".into(), "light".into()], Vec::new()] {
+            let stale = Settings {
+                favorite_sections: vec!["film".into()],
+                ..Default::default()
+            };
+            let disk = Settings {
+                favorite_sections: latest.clone(),
+                ..Default::default()
+            };
+            assert_eq!(super::merged(stale, disk, false).favorite_sections, latest);
+        }
+    }
+
     /// `GREYCARD_HELD_REDUCE` has the last word both ways; unset, or a
     /// value it does not know, leaves it to the adapter.
     #[test]

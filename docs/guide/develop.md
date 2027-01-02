@@ -144,6 +144,28 @@ panel". The word goes when you click, press a key, or scroll.
 - A section marked "raw only" does nothing on a JPEG, PNG, TIFF,
   or JPEG XL.
 
+### Favorites
+
+Right-click a section heading on **Edit**, **Effects**, or **Film** and
+choose **Add to favorites**. To open **Favorites**, click the star in
+the right tool strip, press `*`, or choose **View → Tools → Favorites**.
+For example,
+add **LIGHT**, **FILM**, and **GRAIN** to work on all three without
+changing tabs. Drag the headings into any order. The other tabs keep
+their own order. With **WHITE BALANCE** in Favorites, **W** picks a neutral
+without leaving Favorites. Otherwise it opens Edit first.
+
+These are the same controls, including their folds and resets. Right-click
+the heading on either tab and choose **Remove from favorites**.
+The edits stay on the frame.
+The tab disappears when you remove the last section.
+
+**NEGATIVE** is available on every frame, including JPEG and TIFF
+scans. **FILM** stays in your list but appears only on a raw where
+the film data is installed or offered. If it is your only favorite,
+the tab and menu item disappear when **FILM** is unavailable, and
+`*` does nothing.
+
 ## Look
 
 **LOOK** is the first section, since a look is usually the first

@@ -265,7 +265,7 @@ fn the_window_draws_a_reset_on_every_section_that_has_one() {
         v.sort_unstable();
         v
     };
-    let develop = names(&|c| c.contains("\"Develop\"") || !c.contains("shown-tab"));
+    let develop = names(&|c| !c.contains("\"Masks\"") || c.contains("\"Develop\""));
     assert_eq!(develop, sorted(SECTIONS), "Develop's and the Crop tab's");
     let masks = names(&|c| c.contains("\"Masks\""));
     assert_eq!(masks, sorted(MASK_SECTIONS), "a mask's");
@@ -368,6 +368,122 @@ fn resets_through_the_window(
     assert_eq!(current(state), before, "{title}: undone");
     assert_eq!(panel(app, state), before);
     assert!(live(app, name), "{title}: lit again");
+}
+
+#[test]
+fn long_titles_fit_at_the_narrowest_panel() {
+    use crate::testing::{section_bounds, settle};
+    crate::testing::drawing_backend();
+    let (app, _state) = open_with(Edit::default());
+    app.set_raw_input(true);
+    app.set_demosaic_hint("reading the raw".into());
+    for (language, section) in [
+        ("", "OutputSharpenSection"),
+        ("", "BlackWhiteSection"),
+        ("", "WhiteBalanceSection"),
+        ("", "DemosaicSection"),
+        ("fr", "OutputSharpenSection"),
+        ("fr", "DemosaicSection"),
+    ] {
+        slint::select_bundled_translation(language).unwrap();
+        let title = || section_bounds(&app, section, "Section::title-words");
+        app.set_right_size(450.0);
+        settle(&app);
+        let full = title().1.width;
+        app.set_right_size(280.0);
+        settle(&app);
+        let (at, size) = title();
+        assert_eq!(size.width, full, "{language} {section} title cut");
+        assert!(
+            at.x + full <= section_bounds(&app, section, "Section::reset-slot").0.x,
+            "{section} title under reset"
+        );
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(at.x + 1.0, at.y + 1.0),
+        });
+        slint::platform::update_timers_and_animations();
+        let hovered = crate::testing::section_part(&app, section, "Section::title-words").unwrap();
+        assert_eq!(hovered.size().width, full, "{section} title cut on hover");
+    }
+    slint::select_bundled_translation("").unwrap();
+}
+
+#[test]
+fn a_heading_hints_at_favorites_but_only_the_menu_changes_them() {
+    use crate::testing::{click_with, press, section_bounds, settle};
+    use slint::platform::{Key, PointerEventButton};
+    let (app, _state) = open_with(Edit::default());
+    settle(&app);
+    let (at, size) = section_bounds(&app, "LightSection", "Section::title-words");
+    let (x, y) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(x, y),
+    });
+    slint::platform::update_timers_and_animations();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        app.get_tip_text(),
+        crate::tr!("Right-click to add to Favorites")
+    );
+    let folded = app.get_collapsed_light();
+    click_with(&app, PointerEventButton::Right, x, y);
+    settle(&app);
+    assert_eq!(app.get_tip_text(), "");
+    press(&app, Key::Escape);
+    settle(&app);
+    assert_eq!(app.get_collapsed_light(), folded);
+    click(&app, x, y);
+    assert_ne!(app.get_collapsed_light(), folded);
+    assert!(crate::panel::order::favorites(&app).is_empty());
+}
+
+/// Favorites change the panel, not the edit. The reset on Favorites still
+/// acts on the original edit and participates in the same undo history.
+#[test]
+fn favorites_share_edits_and_history_but_membership_is_not_an_edit() {
+    use crate::testing::{click_panel_tab, section_bounds, settle};
+    let mut edit = Edit::default();
+    edit.light.exposure = 0.5;
+    edit.grain.amount = 0.25;
+    let (app, state) = open_with(edit.clone());
+    let choose = |section, command: &str| {
+        use crate::testing::{click_with, downs_to, press};
+        use slint::platform::{Key, PointerEventButton};
+        settle(&app);
+        let (at, size) = section_bounds(&app, section, "Section::title-words");
+        let before = crate::panel::order::favorites(&app);
+        click_with(
+            &app,
+            PointerEventButton::Right,
+            at.x + size.width / 2.0,
+            at.y + size.height / 2.0,
+        );
+        settle(&app);
+        assert_eq!(crate::panel::order::favorites(&app), before);
+        for _ in 0..downs_to(&app, &crate::i18n::text(command), section) {
+            press(&app, Key::DownArrow);
+        }
+        press(&app, Key::Return);
+        settle(&app);
+    };
+    let before = steps(&state);
+    let folded = app.get_collapsed_light();
+    choose("LightSection", "Add to favorites");
+    assert_eq!(app.get_collapsed_light(), folded);
+    click_panel_tab(&app, "Effects");
+    choose("GrainSection", "Add to favorites");
+    click_panel_tab(&app, "Favorites");
+    assert_eq!(crate::panel::order::favorites(&app), ["light", "grain"]);
+    assert_eq!(steps(&state), before);
+    let mut reset = edit.clone();
+    reset.light = Default::default();
+    resets_through_the_window(&app, &state, "LightSection", "light", &reset);
+    choose("LightSection", "Remove from favorites");
+    choose("GrainSection", "Remove from favorites");
+    assert_eq!(app.get_panel_tab(), "Develop");
+    assert!(crate::panel::order::favorites(&app).is_empty());
+    assert_eq!(current(&state), edit);
 }
 
 /// LOOK's switch takes the look off the picture and keeps the table and
@@ -1459,20 +1575,20 @@ fn the_tool_strips_dots_follow_the_panel() {
     let mut edit = Edit::default();
     edit.geometry.angle = 3.0;
     let (app, _state) = open_with(edit);
-    assert_eq!(dots(&app), [false, true, false, false, false, false]);
+    assert_eq!(dots(&app), [false, true, false, false, false, false, false]);
     app.set_exposure(0.5);
     app.invoke_view_changed();
-    assert_eq!(dots(&app), [true, true, false, false, false, false]);
+    assert_eq!(dots(&app), [true, true, false, false, false, false, false]);
     // A move on the Effects tab lights its dot alone.
     app.set_halation_amount(0.3);
     app.invoke_develop_changed();
-    assert_eq!(dots(&app), [true, true, false, false, true, false]);
+    assert_eq!(dots(&app), [true, true, false, false, true, false, false]);
     // The film switched on lights the Film tab's.
     app.set_film_enabled(true);
     app.invoke_develop_changed();
-    assert_eq!(dots(&app), [true, true, false, false, true, true]);
+    assert_eq!(dots(&app), [true, true, false, false, true, true, false]);
     app.invoke_select(1);
-    assert_eq!(dots(&app), [false; 6]);
+    assert_eq!(dots(&app), [false; 7]);
 }
 
 /// An edit with a mask and a retouch patch, and nothing else.
@@ -1513,7 +1629,7 @@ fn the_tool_strips_dots_are_the_frames_after_a_visit_to_cull() {
     use slint::Model;
     let dots = |app: &App| app.get_develop_tool_dots().iter().collect::<Vec<_>>();
     let (app, state) = open_with(masked_and_retouched());
-    let lit = [false, false, true, true, false, false];
+    let lit = [false, false, true, true, false, false, false];
     assert_eq!(dots(&app), lit);
     press(&app, "g");
     assert!(app.get_grid_open());
@@ -1540,10 +1656,10 @@ fn the_tool_strips_dots_follow_an_undo_and_a_redo() {
     let (state, _worker) = state_for(&app, folder(2));
     state.borrow_mut().sidecars[0].record(masked_and_retouched());
     app.invoke_select(0);
-    let lit = [false, false, true, true, false, false];
+    let lit = [false, false, true, true, false, false, false];
     assert_eq!(dots(&app), lit);
     app.invoke_undo();
-    assert_eq!(dots(&app), [false; 6]);
+    assert_eq!(dots(&app), [false; 7]);
     app.invoke_redo();
     assert_eq!(dots(&app), lit);
 }
@@ -1848,5 +1964,23 @@ fn a_drag_on_the_histogram_moves_the_tone_it_starts_on() {
         let before = read();
         crate::testing::drag(&app, &[(x, y), (x + 40.0, y)]);
         assert_eq!(read(), before, "target {target}, LIGHT {light}");
+    }
+}
+
+/// On Favorites the RGB histogram drags only while LIGHT is one of them.
+#[test]
+fn the_histogram_drags_on_favorites_only_with_light_there() {
+    let (app, _state) = open_with(Edit::default());
+    app.set_scope("RGB".into());
+    for (favorites, drags) in [(["light", "grain"], true), (["color", "grain"], false)] {
+        crate::panel::order::show_favorites(&app, &favorites.map(String::from));
+        app.set_panel_tab("Favorites".into());
+        crate::testing::settle(&app);
+        assert_eq!(app.get_shown_tab(), "Favorites");
+        let (at, size) = crate::testing::by_id(&app, "PanelHead::scope-box");
+        let (x, y) = (at.x + size.width * 0.5, at.y + size.height / 2.0);
+        let before = app.get_exposure();
+        crate::testing::drag(&app, &[(x, y), (x + 40.0, y)]);
+        assert_eq!(app.get_exposure() > before, drags, "{favorites:?}");
     }
 }

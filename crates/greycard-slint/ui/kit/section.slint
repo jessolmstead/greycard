@@ -99,6 +99,11 @@ export component Section inherits VerticalLayout {
     in property <bool> action-enabled: true;
     // The button's words at the pointer after a rest; empty for none.
     in property <string> action-tip;
+    in property <bool> favoritable;
+    in property <bool> favorite;
+    in property <bool> ctrl-click-favorite;
+    callback favorite-clicked();
+
     // A reset at the header's right, left of the switch or of its
     // room: a click puts the whole section back to what a new edit
     // has, as one step, and leaves the fold and the section's place as
@@ -131,6 +136,12 @@ export component Section inherits VerticalLayout {
     // none.
     in property <string> superseded-why;
     property <string> why: root.superseded ? root.superseded-why : "";
+    // What the header says at a rest and to a screen reader: the
+    // reason while dimmed, else the way to Favorites.
+    property <string> says: root.why != "" ? root.why
+        : !root.favoritable ? ""
+        : root.favorite ? @tr("Right-click to remove from Favorites")
+        : @tr("Right-click to add to Favorites");
     in-out property <bool> collapsed: false;
     // A header that moves its section by a drag, in a SectionStack: the
     // stack works out where it lands and says at the release whether
@@ -349,14 +360,15 @@ export component Section inherits VerticalLayout {
             animate background { duration: Theme.quick; }
         }
         row := TipArea {
-            // Not while the section is dragged, over the drag.
-            words: root.reorder-dragging ? "" : root.why;
+            // A dimmed section's reason first, then the Favorites hint;
+            // nothing while the section is dragged or its menu is up.
+            words: root.reorder-dragging || self.pressed || favorite-menu.shown ? "" : root.says;
             // To a screen reader the fold: a button named by the
             // section's title, open or folded, whose press folds it as
             // a click does.
             accessible-role: button;
             accessible-label: root.title;
-            accessible-description: root.why;
+            accessible-description: root.says;
             accessible-expandable: true;
             accessible-expanded: !root.collapsed;
             accessible-action-default => { root.fold-clicked(); }
@@ -364,9 +376,24 @@ export component Section inherits VerticalLayout {
             mouse-cursor: root.reorder-dragging ? MouseCursor.grabbing : MouseCursor.pointer;
             // The area's own callbacks, not `pointer-event`, which is
             // what takes its words down.
-            down(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            down(e) => {
+                let asks = e.button == PointerEventButton.right
+                    || (root.ctrl-click-favorite && e.button == PointerEventButton.left && e.modifiers.meta);
+                if (root.favoritable && asks && !root.reorder-armed && !root.reorder-dragging) {
+                    root.reorder-swallow = true;
+                    favorite-menu.open(self.mouse-x, self.mouse-y);
+                } else {
+                    root.reorder-press(e, self.absolute-position.y + self.mouse-y);
+                }
+            }
             up(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
             canceled => { root.reorder-cancel(); }
+            favorite-menu := PopMenu {
+                PopItem {
+                    text: root.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                    activated => { root.favorite-clicked(); }
+                }
+            }
             moved => { root.reorder-motion(self.absolute-position.x + self.mouse-x,
                 self.absolute-position.y + self.mouse-y); }
             clicked => { root.header-clicked(); }
@@ -408,6 +435,7 @@ export component Section inherits VerticalLayout {
                         font-weight: Theme.weight-semibold;
                         letter-spacing: 0.8px;
                         vertical-alignment: center;
+                        horizontal-stretch: 0;
                         // A long title is cut, not the panel widened;
                         // after an owner, the owner is cut instead.
                         overflow: elide;
@@ -446,6 +474,7 @@ export component Section inherits VerticalLayout {
                     // Cut first, so a long one (a version's name) never
                     // pushes the header's action off the panel.
                     if root.hint != "": Text {
+                        horizontal-stretch: 1;
                         text: root.hint;
                         color: Theme.text-muted;
                         font-size: Theme.font-xs;

@@ -257,6 +257,25 @@ mod tests {
         );
     }
 
+    #[test]
+    fn tools_lists_favorites_only_with_a_section_to_show() {
+        let (app, _state, _worker) = drawn_bar();
+        let tools = || {
+            open_menu(&app, &crate::tr!("menu" => "View"));
+            click_text(&app, &crate::tr!("Tools"));
+        };
+        let favorites = crate::tr!("Favorites");
+        tools();
+        assert!(drawn(&app, &favorites).is_empty());
+        click_text(&app, &crate::tr!("Effects"));
+        crate::panel::order::show_favorites(&app, &["light".into()]);
+        tools();
+        click_text(&app, &favorites);
+        assert_eq!(app.get_tool_lit(), "favorites");
+        tools();
+        assert!(checked_in_menu(&app, &favorites));
+    }
+
     /// View > Grid options sets what the grid's cells show, persists each
     /// pick, and stays in sync with a change made elsewhere.
     #[test]

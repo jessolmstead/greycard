@@ -22,6 +22,10 @@ fn wait(ms: u64) {
     slint::platform::update_timers_and_animations();
 }
 
+/// What a header that is not dimmed says at a rest: the way to
+/// Favorites.
+const FAVORITE: &str = "Right-click to add to Favorites";
+
 /// The hover text after a rest 24 px into `b`, past a header's chevron
 /// and short of its switch, and gone again once the pointer leaves.
 fn hover(app: &App, b: Bounds) -> String {
@@ -50,8 +54,14 @@ fn says(app: &App, section: &str, why: &str, when: &str) {
         let told = section_part(app, section, part)
             .and_then(|e| e.accessible_description())
             .unwrap_or_default();
-        assert_eq!(told, why, "{section}'s {part} spoken, {when}");
-        assert_eq!(hover(app, at), why, "{section}'s {part}, {when}");
+        // A header not dimmed says how to make it a favorite instead.
+        let want = if why.is_empty() && *part == "Section::row" {
+            FAVORITE
+        } else {
+            why
+        };
+        assert_eq!(told, want, "{section}'s {part} spoken, {when}");
+        assert_eq!(hover(app, at), want, "{section}'s {part}, {when}");
     }
 }
 
@@ -253,6 +263,11 @@ fn the_words_go_down_when_the_section_acts_again() {
         assert_ne!(app.get_tip_text(), "", "up on the {part}");
         app.set_film_enabled(false);
         wait(800);
-        assert_eq!(app.get_tip_text(), "", "down on the {part}");
+        // The reason is gone, and after a rest of its own the header
+        // says the way to Favorites.
+        assert_ne!(app.get_tip_text(), crate::tr!("FILM sets the look while it is on"));
+        wait(800);
+        let after = if part == "header" { FAVORITE } else { "" };
+        assert_eq!(app.get_tip_text(), after, "down on the {part}");
     }
 }
