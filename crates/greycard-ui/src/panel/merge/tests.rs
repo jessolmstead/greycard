@@ -5,6 +5,22 @@ use greycard_core::merge::Noise;
 use greycard_core::merge::testing::{mosaic, write_dng};
 use slint::Model;
 
+fn merged(frames: usize, name: &str) -> String {
+    tr!(
+        "merged {n} frame into {name}" | "merged {n} frames into {name}" % frames,
+        name = name
+    )
+}
+
+/// The name and count in the status line agree with the file and its recipe.
+#[track_caller]
+fn check_merge(app: &App, out: &Path, frames: usize) {
+    assert!(out.is_file(), "{}", out.display());
+    assert_eq!(recipe_frames(out).len(), frames);
+    let name = out.file_name().unwrap().to_str().unwrap();
+    assert_eq!(app.get_status(), merged(frames, name));
+}
+
 /// A finished merge whose frames went without the learned tier
 /// asked says why after its line, the card's; one with
 /// nothing skipped says its line alone.
@@ -32,11 +48,13 @@ fn a_merge_that_went_without_the_tier_says_why() {
         );
         app.get_status().to_string()
     };
+    let line = merged(3, "IMG_0-HDR.dng");
+    let why = tr!("no learned denoise on this graphics card");
     assert_eq!(
         landed(Some(merge::LearnedSkipped::OffCard)),
-        "merged 3 frames into IMG_0-HDR.dng; no learned denoise on this graphics card"
+        tr!("{line}; {why}", line = line, why = why)
     );
-    assert_eq!(landed(None), "merged 3 frames into IMG_0-HDR.dng");
+    assert_eq!(landed(None), line);
 }
 
 /// A frame the window has not read takes the setting for new edits
@@ -140,7 +158,9 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     app.invoke_select(row(cell(0)));
     state.borrow_mut().views.picked = vec![cell(0)];
     app.invoke_merge_hdr();
-    assert_eq!(app.get_status(), "select two frames or more to merge");
+    assert_eq!(app.get_status(), too_few());
+    assert!(!app.get_merge_running());
+    assert_eq!(app.get_jobs().row_count(), 0);
 
     // All three, on a card the learned denoiser lost: an HDR asks
     // for no tier, so its line says nothing of it.
@@ -150,23 +170,21 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     app.invoke_merge_hdr();
     crate::ai::set_test_off_card(None);
     let out = shoot.join("IMG_0-HDR.dng");
-    assert_eq!(app.get_status(), "merged 3 frames into IMG_0-HDR.dng");
-    assert!(out.is_file());
+    check_merge(&app, &out, 3);
     assert!(!with_queue(|q| q.running));
     // Its row on the jobs list, ended with the same line.
-    let rows: Vec<(String, String, String)> = app
-        .get_jobs()
-        .iter()
-        .map(|r| (r.name.to_string(), r.phase.to_string(), r.line.to_string()))
-        .collect();
+    let rows = app.get_jobs();
+    assert_eq!(rows.row_count(), 1);
+    let row = rows.row_data(0).unwrap();
     assert_eq!(
-        rows,
-        [(
-            "Merge 3 frames to HDR".to_string(),
-            "done".to_string(),
-            "Merged 3 frames into IMG_0-HDR.dng".to_string()
-        )]
+        row.name,
+        tr!("Merge {n} frame to HDR" | "Merge {n} frames to HDR" % 3)
     );
+    assert_eq!(row.phase, "done");
+    let status = app.get_status();
+    let mut chars = status.chars();
+    let first = chars.next().unwrap().to_uppercase();
+    assert_eq!(row.line, format!("{first}{}", chars.as_str()));
 
     // Its edit: the reference's, less the exposure.
     let sidecar = Sidecar::load_as_file(&out)
@@ -210,8 +228,7 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     }
     state.borrow_mut().views.picked = vec![cell(0), cell(1), cell(2)];
     app.invoke_merge_hdr();
-    assert_eq!(app.get_status(), "merged 3 frames into IMG_0-HDR-1.dng");
-    assert!(shoot.join("IMG_0-HDR-1.dng").is_file());
+    check_merge(&app, &shoot.join("IMG_0-HDR-1.dng"), 3);
     let stacks = state.borrow().views.stacks.list.clone();
     assert_eq!(stacks.len(), 1);
     assert!(stacks[0].refs[0].hint.ends_with("IMG_0-HDR-1.dng"));
@@ -228,6 +245,7 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     assert_eq!(app.get_status(), queued());
     with_queue(|q| {
         assert_eq!(q.waiting.len(), 1);
+        assert_eq!(q.waiting[0].job.frames(), 2);
         q.waiting.clear();
         q.running = false;
     });
@@ -253,7 +271,7 @@ fn a_bracket_is_merged_named_stacked_and_given_its_reference_edit() {
     }
     app.invoke_merge_hdr();
     let third = shoot.join("IMG_0-HDR-2.dng");
-    assert_eq!(app.get_status(), "merged 3 frames into IMG_0-HDR-2.dng");
+    check_merge(&app, &third, 3);
     assert!(Sidecar::load_as_file(&third).unwrap().is_none());
     assert!(state.borrow().work.merge_edits.contains_key(&third));
     writer.index_tree(&root, &mut |_| {}).unwrap();
@@ -358,7 +376,9 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     app.invoke_select(row(cell(0)));
     state.borrow_mut().views.picked = vec![cell(0)];
     app.invoke_merge_focus();
-    assert_eq!(app.get_status(), "select two frames or more to merge");
+    assert_eq!(app.get_status(), too_few());
+    assert!(!app.get_merge_running());
+    assert_eq!(app.get_jobs().row_count(), 0);
     let out = shoot.join("IMG_0-stack.dng");
     assert!(!out.exists());
 
@@ -373,16 +393,15 @@ fn a_focus_stack_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0), cell(1)];
     app.invoke_merge_focus();
     HEARD.with(|h| *h.borrow_mut() = None);
-    assert_eq!(app.get_status(), "merged 2 frames into IMG_0-stack.dng");
-    assert!(out.is_file());
+    check_merge(&app, &out, 2);
     assert_eq!(
         heard.borrow()[..2],
-        ["merging frame 1 of 2", "merging frame 2 of 2"]
+        [
+            step_line(Step::Frame { index: 1, of: 2 }),
+            step_line(Step::Frame { index: 2, of: 2 })
+        ]
     );
-    assert_eq!(
-        heard.borrow().last().map(String::as_str),
-        Some("merging: writing the file")
-    );
+    assert_eq!(heard.borrow().last(), Some(&step_line(Step::Writing)));
 
     // Its edit: the reference's, its exposure kept, no learned
     // denoiser.
@@ -471,8 +490,7 @@ fn a_panorama_is_merged_named_stacked_and_given_its_reference_edit() {
     state.borrow_mut().views.picked = vec![cell(0), cell(1)];
     app.invoke_merge_pano();
     let out = shoot.join("IMG_0-pano.dng");
-    assert_eq!(app.get_status(), "merged 2 frames into IMG_0-pano.dng");
-    assert!(out.is_file());
+    check_merge(&app, &out, 2);
     let sidecar = Sidecar::load_as_file(&out)
         .unwrap()
         .expect("a sidecar beside it");
@@ -652,10 +670,11 @@ fn listening(shoot: &Path, heard: &Heard) -> Box<dyn FnMut(&str)> {
 }
 
 fn writes(heard: &Heard) -> usize {
+    let writing = step_line(Step::Writing);
     heard
         .borrow()
         .iter()
-        .filter(|(line, _, _)| line == "merging: writing the file")
+        .filter(|(line, _, _)| line == &writing)
         .count()
 }
 
@@ -688,9 +707,8 @@ fn a_panorama_whose_edits_walk_alike_is_written_once() {
     let t = turned_merged("merge-pano-alike", &[(2, reference_edit(false))], |shoot| {
         listening(shoot, &heard)
     });
-    assert_eq!(t.app.get_status(), "merged 4 frames into IMG_0-pano.dng");
+    check_merge(&t.app, &t.out, 4);
     assert_eq!(writes(&heard), 1);
-    assert!(t.out.is_file());
     assert!(!t.folder.exists());
     let (look, stacked) = t.landed();
     assert_eq!(look.light.tone.contrast, 20.0);
@@ -708,22 +726,22 @@ fn a_panorama_whose_edits_walk_apart_is_written_under_its_folder() {
     let t = turned_merged("merge-pano-apart", &[(2, reference_edit(true))], |shoot| {
         listening(shoot, &heard)
     });
-    assert_eq!(t.app.get_status(), "merged 4 frames into IMG_0-pano.dng");
+    check_merge(&t.app, &t.out, 4);
     assert_eq!(writes(&heard), 2);
     // The second run's first line: the first file under the folder,
     // the name still free.
     let heard = heard.borrow();
+    let writing = step_line(Step::Writing);
     let second = heard
         .iter()
-        .position(|(line, _, _)| line == "merging: writing the file")
+        .position(|(line, _, _)| line == &writing)
         .map(|k| k + 1)
         .unwrap();
     let (line, held, at_name) = &heard[second];
-    assert_eq!(line, "merging frame 1 of 4");
+    assert_eq!(line, &step_line(Step::Frame { index: 1, of: 4 }));
     assert!(held.iter().any(|n| n == FIRST), "{held:?}");
     assert!(!at_name);
     assert!(heard.iter().all(|(_, _, at_name)| !at_name));
-    assert!(t.out.is_file());
     assert!(!t.folder.exists());
     let tag = greycard_core::decode::merge_tag_path(&t.out)
         .unwrap()
@@ -751,9 +769,8 @@ fn a_panorama_whose_second_run_fails_keeps_its_first() {
             let _ = std::fs::create_dir(folder.join(SECOND));
         })
     });
-    assert_eq!(t.app.get_status(), "merged 4 frames into IMG_0-pano.dng");
+    check_merge(&t.app, &t.out, 4);
     assert_eq!(writes(&heard), 2);
-    assert!(t.out.is_file());
     assert!(!t.folder.exists());
     let (look, stacked) = t.landed();
     assert_eq!(
@@ -871,7 +888,7 @@ fn rig_of(name: &str, kind: Kind) -> Rig {
     };
     app.set_grid_open(false);
     let out = shoot.join(name);
-    assert_eq!(app.get_status(), format!("merged 3 frames into {name}"));
+    check_merge(&app, &out, 3);
     writer.index_tree(&root, &mut |_| {}).unwrap();
     open_view(&state, &app, &worker, View::Roots(None));
     land_sent(&state, &app, &worker);
@@ -1176,7 +1193,7 @@ fn the_row_makes_the_merge_again_and_the_picture_reloads() {
 
     r.app.set_merge_again_tier("balanced".into());
     r.app.invoke_merge_again();
-    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0-HDR.dng");
+    check_merge(&r.app, &r.out, 3);
     assert!(!r.app.get_merge_running());
     let made = greycard_core::decode::merge_tag_path(&r.out)
         .unwrap()
@@ -1210,7 +1227,7 @@ fn the_row_makes_the_merge_again_and_the_picture_reloads() {
     assert!(r.app.get_merge_again_shown());
     // The merge's words, put back by the develop that landed, and
     // no word of a denoise the recipe left off.
-    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0-HDR.dng");
+    check_merge(&r.app, &r.out, 3);
     assert_eq!(r.app.get_merge_again_tier(), "balanced", "the recipe's");
     assert_eq!(
         Sidecar::load_as_file(&r.out)
@@ -1237,14 +1254,11 @@ fn the_row_makes_the_merge_again_and_the_picture_reloads() {
     let aside = r.shoot.join("aside.dng");
     greycard_core::testing::rename_retry(&r.files[0], &aside);
     r.app.invoke_merge_again();
-    assert_eq!(
-        r.app.get_status(),
-        format!(
-            "not merged: IMG_0.dng is not beside {}: a merge is made again from its \
-             frames, in its folder",
-            r.out.display()
-        )
+    let why = format!(
+        "IMG_0.dng is not beside {}: a merge is made again from its frames, in its folder",
+        r.out.display()
     );
+    assert_eq!(r.app.get_status(), tr!("not merged: {why}", why = why));
     assert!(!r.app.get_merge_running());
     assert_eq!(std::fs::read(&r.out).unwrap(), before);
     greycard_core::testing::rename_retry(&aside, &r.files[0]);
@@ -1267,7 +1281,7 @@ fn the_row_makes_a_focus_stack_again() {
     assert_eq!(r.app.get_merge_again_tier(), "off", "the recipe ran none");
     r.app.set_merge_again_tier("balanced".into());
     r.app.invoke_merge_again();
-    assert_eq!(r.app.get_status(), "merged 3 frames into IMG_0-stack.dng");
+    check_merge(&r.app, &r.out, 3);
     assert!(!r.app.get_merge_running());
     let made = greycard_core::decode::merge_tag_path(&r.out)
         .unwrap()
@@ -1299,13 +1313,24 @@ fn a_merge_from_a_frame_whose_masks_wait_says_why_it_was_not_merged() {
     let mut s = crate::testing::waiting_sidecar();
     s.save(&raw).unwrap();
     let e = edit_on_disk(&raw, true, &Fresh::default()).unwrap_err();
-    assert_eq!(
-        tr!("not merged: {why}", why = format!("{e:#}")),
-        format!(
-            "not merged: {}: its masks cannot be placed until its raw is reachable",
-            raw.display()
-        )
+    let app = window(0);
+    let (state, worker) = state_for(&app, Vec::new());
+    land(
+        &state,
+        &app,
+        &worker,
+        Done {
+            frames: 2,
+            made: Err(e),
+            lands: Lands::Beside { stack: None },
+            of: None,
+        },
     );
+    let why = format!(
+        "{}: its masks cannot be placed until its raw is reachable",
+        raw.display()
+    );
+    assert_eq!(app.get_status(), tr!("not merged: {why}", why = why));
     crate::testing::remove_dir_retry(&dir);
 }
 
