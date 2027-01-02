@@ -696,12 +696,30 @@ mod tests {
     fn the_params_are_laid_out_as_the_shader_reads_them() {
         use super::Params;
         use std::mem::offset_of;
-        assert_eq!(offset_of!(Params, size), 0);
-        assert_eq!(offset_of!(Params, tiles_across), 8);
-        assert_eq!(offset_of!(Params, first_tile), 12);
-        assert_eq!(offset_of!(Params, count), 16);
-        assert_eq!(offset_of!(Params, band_y0), 20);
-        assert_eq!(offset_of!(Params, ceiling), 24);
-        assert_eq!(offset_of!(Params, colors), 32);
+        let module = naga::front::wgsl::parse_str(&super::source()).unwrap();
+        let (_, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Params"))
+            .expect("amaze.wgsl has Params");
+        let naga::TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Params is not a struct");
+        };
+        assert_eq!(*span as usize, std::mem::size_of::<Params>());
+        for (field, offset) in [
+            ("size", offset_of!(Params, size)),
+            ("tiles_across", offset_of!(Params, tiles_across)),
+            ("first_tile", offset_of!(Params, first_tile)),
+            ("count", offset_of!(Params, count)),
+            ("band_y0", offset_of!(Params, band_y0)),
+            ("ceiling", offset_of!(Params, ceiling)),
+            ("colors", offset_of!(Params, colors)),
+        ] {
+            let member = members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(field))
+                .unwrap_or_else(|| panic!("Params.{field}"));
+            assert_eq!(member.offset as usize, offset, "Params.{field}");
+        }
     }
 }
