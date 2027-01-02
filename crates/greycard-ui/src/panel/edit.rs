@@ -120,9 +120,7 @@ pub(crate) fn current_turn(st: &State) -> u8 {
     if let Some(f) = st.views.queued_open {
         return f.turn;
     }
-    st.current
-        .and_then(|c| st.sidecar_at(c))
-        .map_or(0, |s| s.turn)
+    st.current.map_or(0, |c| st.turn_at(c))
 }
 
 /// How long the controls must rest before a develop starts, but for a

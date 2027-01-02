@@ -689,6 +689,168 @@ fn a_turn_here_and_a_rating_there_join_the_meta() {
     greycard_core::testing::remove_dir_retry(&dir);
 }
 
+/// A mark on a line another writer deleted or swapped cannot be
+/// taken by slot. The other writer's copy is kept beside this one.
+#[test]
+fn a_concurrent_mark_on_a_moved_or_deleted_version_is_kept() {
+    for swap in [false, true] {
+        for moved_here in [false, true] {
+            let (dir, raw, mut s) = saved("checked-moved-version");
+            let id = s.new_version(None, None).unwrap();
+            s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
+                .unwrap();
+            let change = |s: &mut Sidecar, moved: bool| {
+                if !moved {
+                    s.version_mut(&id).unwrap().meta.rating = 5;
+                } else if swap {
+                    assert!(s.swap_with_original(&id));
+                } else {
+                    assert!(s.delete_version(&id).is_some());
+                }
+            };
+            let other = other_saves(&raw, Placement::Beside, 150, |o| change(o, !moved_here));
+            change(&mut s, moved_here);
+            let saved = s
+                .save_checked_said(&raw, Placement::Beside, &stamp(200))
+                .unwrap();
+            assert_eq!(saved.checked, Checked::Kept);
+            let aside = Sidecar::read_as_file(&saved.asides.kept[0]).unwrap();
+            assert_eq!(aside, other);
+            greycard_core::testing::remove_dir_retry(&dir);
+        }
+    }
+}
+
+/// A concurrent save changes one field on the original and a different
+/// field on the version. Both the archive join and the checked save
+/// must preserve all four changes, including a cleared rating.
+#[test]
+fn two_writers_keep_each_versions_own_marks() {
+    let dir = scratch("checked-version-marks");
+    let raw = dir.join("IMG_0001.CR3");
+    let mut s = Sidecar::default();
+    s.meta.rating = 4;
+    let id = s.new_version(None, None).unwrap();
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
+        .unwrap();
+    let mut here = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    let there = other_saves(&raw, Placement::Beside, 150, |o| {
+        o.meta.rating = 3;
+        o.version_mut(&id).unwrap().meta.add_keyword("theirs");
+    });
+    here.meta.add_keyword("ours");
+    here.version_mut(&id).unwrap().meta.rating = 0;
+    here.turn_by_for(Some(&id), 1, None).unwrap();
+    let mut copy = here.clone();
+    copy.advance(&stamp(200));
+    assert_eq!(
+        here.save_checked(&raw, Placement::Beside, &stamp(200))
+            .unwrap(),
+        Checked::Joined
+    );
+    for s in [
+        sync::join(&copy, &there),
+        sync::join(&there, &copy),
+        Sidecar::load_as_file(&raw).unwrap().unwrap(),
+    ] {
+        assert_eq!(s.meta.rating, 3);
+        assert_eq!(s.meta.keywords, ["ours"]);
+        assert_eq!(s.turn, 0);
+        let v = s.version(&id).unwrap();
+        assert_eq!(v.meta.rating, 0);
+        assert_eq!(v.meta.keywords, ["theirs"]);
+        assert_eq!(v.turn, 1);
+    }
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
+/// Two windows on a file from before versions had marks of their own, one
+/// rating the frame and one developing it: the first save to say every
+/// version's marks changes no line, so the second joins it, whichever
+/// comes first, and nothing is kept beside. With a state in the file and
+/// with none, where that first save also raises the floors and writes the
+/// stop.
+#[test]
+fn two_writers_of_an_older_file_with_versions_join() {
+    for (recorded, rated_first) in [(true, true), (true, false), (false, true), (false, false)] {
+        let what = format!("recorded {recorded}, rated first {rated_first}");
+        let dir = scratch(&format!("checked-older-{recorded}-{rated_first}"));
+        let raw = dir.join("IMG_0001.CR3");
+        let path = Sidecar::path_for(&raw);
+        let mut s = Sidecar::default();
+        if recorded {
+            s.record(exposed(0.25));
+        }
+        s.meta.rating = 4;
+        let id = s.new_version_from_original(Edit::default(), None).unwrap();
+        s.advance(&stamp(100));
+        // As that build wrote it: the version's marks the original's.
+        let times = s.meta_at.clone();
+        s.version_mut(&id).unwrap().meta_at = times;
+        s.inherited_versions = Inherited::AsRead;
+        s.write_to(&path).unwrap();
+        let file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        for key in ["meta", "meta_at", "turn"] {
+            assert!(file["versions"][0].get(key).is_none(), "{what}: {key}");
+        }
+        assert_eq!(file["floors"]["write"], VERSION, "{what}");
+
+        let rate = |s: &mut Sidecar| s.meta.rating = 2;
+        let develop = |s: &mut Sidecar| assert!(s.record(exposed(0.5)));
+        // Each as a window reads it, the XMP looked at.
+        let mut here = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        here.adopting(|_| ());
+        other_saves(&raw, Placement::Beside, 150, |o| {
+            o.adopting(|_| ());
+            if rated_first { rate(o) } else { develop(o) }
+        });
+        if rated_first {
+            develop(&mut here);
+        } else {
+            rate(&mut here);
+        }
+        let checked = here.save_checked(&raw, Placement::Beside, &stamp(200));
+        assert_eq!(checked.unwrap(), Checked::Joined, "{what}");
+        assert!(kept_beside(&path).is_empty(), "{what}");
+        let file = Sidecar::load_as_file(&raw).unwrap().unwrap();
+        assert_eq!(file.current.light.exposure, 0.5, "{what}");
+        assert_eq!(file.meta.rating, 2, "{what}");
+        assert_eq!(file.version(&id).unwrap().meta.rating, 4, "{what}");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+}
+
+/// A version turned there while the frame was developed here: the turn
+/// is no longer in the lines' print, and is told all the same.
+#[test]
+fn a_version_turned_there_is_not_taken_for_a_mark() {
+    let dir = scratch("checked-version-turned");
+    let raw = dir.join("IMG_0001.CR3");
+    let mut s = Sidecar::default();
+    s.record(exposed(0.25));
+    let id = s.new_version(None, None).unwrap();
+    s.save_unchecked_stamped(&raw, Placement::Beside, &stamp(100))
+        .unwrap();
+    let mut here = Sidecar::load_as_file(&raw).unwrap().unwrap();
+    let mut idle = here.clone();
+    other_saves(&raw, Placement::Beside, 150, |o| {
+        assert!(o.turn_by_for(Some(&id), 1, None).is_some());
+    });
+    // Nothing done here: their file, the turn with it.
+    let checked = idle.save_checked(&raw, Placement::Beside, &stamp(200));
+    assert_eq!(checked.unwrap(), Checked::Took);
+    assert_eq!(idle.version(&id).unwrap().turn, 1);
+    // Developed here: apart, theirs kept beside.
+    here.record(exposed(0.5));
+    let checked = here.save_checked(&raw, Placement::Beside, &stamp(250));
+    assert_eq!(checked.unwrap(), Checked::Kept);
+    let kept = kept_read(&raw);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].version(&id).unwrap().turn, 1);
+    greycard_core::testing::remove_dir_retry(&dir);
+}
+
 /// A value set in place here (no new state, the ids as they were) and
 /// a rating there: told by content, the lines here changed and the
 /// file's did not, so ours is kept with their rating. Against a slider
@@ -846,8 +1008,9 @@ fn two_windows_saving_in_turn_settle() {
 }
 
 /// The lines' print: the same for two files that differ in the meta,
-/// the turn, the saves, the lineage, and the marks of files kept aside
-/// only; another for any change to
+/// the turn, the saves, the lineage, the marks of files kept aside, a
+/// version's marks and turn, the floors, and the stop only; another for
+/// any change to
 /// a state, a label (quotes and braces in it too), a snapshot, or a
 /// version; none for bytes that are not one object.
 #[test]
@@ -869,6 +1032,25 @@ fn the_lines_print_reads_the_lines_alone() {
     meta.set_aside
         .push("00112233445566778899aabbccddeeff".into());
     assert_eq!(print(&meta), base);
+    // A version's marks, their times, and its turn.
+    let mut marked = s.clone();
+    marked.versions[0].meta.rating = 4;
+    marked.versions[0].turn = 1;
+    marked.advance(&stamp(300));
+    assert_ne!(marked.to_json(), s.to_json());
+    assert_eq!(print(&marked), base, "a version's marks and turn");
+    // The floors, and the stop of a file with no state; not a history
+    // that holds one.
+    let of = |json: String| lines_print(json.as_bytes()).unwrap();
+    let bare = of(r#"{"meta": {}}"#.into());
+    assert_eq!(of(r#"{"floors": {"write": 44}, "meta": {}}"#.into()), bare);
+    let stop = |more: &str| {
+        of(format!(
+            r#"{{"history": [{{"version": {FLOORS_SINCE}{more}}}], "meta": {{}}}}"#
+        ))
+    };
+    assert_eq!(stop(""), bare, "the stop");
+    assert_ne!(stop(r#", "id": "a""#), bare, "a state");
     // Export records, on the current state, on one in the history, and
     // on a version's: no state changes for them.
     let mut export = s.clone();

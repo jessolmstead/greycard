@@ -1490,7 +1490,8 @@ impl Reducer {
         // have come between. The frame is settled on the sidecar's, and
         // that is what is made.
         let iso = edited.iso_of(frame);
-        let key = edited.key_of(path, line.current());
+        let turn = sidecar.turn_for(frame.version());
+        let key = edited.key_at(path, line.current(), turn);
         let edited_line = crate::edited_pictures::is_edited(path, line.current(), start, iso);
         if key != held && !edited_line && tile.is_some() {
             // A tile with no edit, its default's key moved since it was
@@ -1516,7 +1517,6 @@ impl Reducer {
             return Ok(true);
         }
         let edit = line.current();
-        let turn = sidecar.turn;
         // What would keep the picture from being kept, asked before the
         // decode: the look, and the learned masks' rasters or models.
         look_ready(edit)?;

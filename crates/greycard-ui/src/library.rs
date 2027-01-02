@@ -3865,20 +3865,40 @@ pub(crate) fn index_pass(st: &State) -> Vec<bool> {
 /// index's as the list was last made. The keyword's are from the
 /// sidecars, case folded, the chip showing the first spelling met in
 /// file order; the kind's are from the paths.
-fn counts_in_hand(
+fn counts_in_hand(st: &State, typed: &filter::Typed, facet: Facet) -> Vec<FacetCount> {
+    // The cells already leave out the frames behind a closed stack's top.
+    let cells = st.cells.iter().enumerate();
+    let marks = cells.filter_map(|(c, cell)| Some((cell.file, st.marks_at(c)?)));
+    counts_among(st, typed, facet, marks)
+}
+
+/// The marks of every line of every file in hand, by the file: the
+/// original's and each version's, behind a closed stack's top or not.
+fn every_marks(st: &State) -> impl Iterator<Item = (usize, &greycard_edit::Meta)> {
+    st.sidecars.iter().enumerate().flat_map(|(i, s)| {
+        let versions = s.versions.iter().map(|v| &v.meta);
+        std::iter::once(&s.meta)
+            .chain(versions)
+            .map(move |m| (i, m))
+    })
+}
+
+/// [`counts_in_hand`] of the lines `among` gives, each its file and its
+/// marks.
+fn counts_among<'a>(
     st: &State,
     typed: &filter::Typed,
     facet: Facet,
-    behind: Option<&[bool]>,
+    among: impl Iterator<Item = (usize, &'a greycard_edit::Meta)>,
 ) -> Vec<FacetCount> {
     let mut by: BTreeMap<String, (String, usize)> = BTreeMap::new();
-    for (i, (path, s)) in st.files.iter().zip(&st.sidecars).enumerate() {
-        if behind.is_some_and(|b| b.get(i).copied().unwrap_or(false)) {
+    for (i, meta) in among {
+        let Some(path) = st.files.get(i) else {
             continue;
-        }
+        };
         let frame = filter::Frame {
             path,
-            meta: &s.meta,
+            meta,
             index: st.views.index_passed.get(i).copied().unwrap_or(true),
         };
         if !frame.index || !st.views.filter.shows_meta(typed, frame, Some(facet)) {
@@ -3893,7 +3913,7 @@ fn counts_in_hand(
             continue;
         }
         let mut seen = HashSet::new();
-        for word in &s.meta.keywords {
+        for word in &meta.keywords {
             let folded = word.to_lowercase();
             if seen.insert(folded.clone()) {
                 by.entry(folded).or_insert_with(|| (word.clone(), 0)).1 += 1;
@@ -4062,21 +4082,18 @@ fn narrowed_key(st: &State) -> Option<NarrowedKey> {
         return None;
     }
     let typed = st.views.filter.typed();
-    let behind = crate::stacks::behind(st);
     let within: Vec<i64> = st
-        .files
+        .cells
         .iter()
-        .zip(&st.sidecars)
-        .zip(&st.views.index_ids)
         .enumerate()
-        .filter(|(i, _)| !behind.as_ref().is_some_and(|b| b[*i]))
-        .filter_map(|(_, ((path, s), id))| {
+        .filter_map(|(c, cell)| {
             let frame = filter::Frame {
-                path,
-                meta: &s.meta,
+                path: st.path_at(c)?,
+                meta: st.marks_at(c)?,
                 index: true,
             };
-            id.filter(|_| st.views.filter.shows_meta(&typed, frame, None))
+            st.views.index_ids[cell.file]
+                .filter(|_| st.views.filter.shows_meta(&typed, frame, None))
         })
         .collect();
     let asked = NARROWED
@@ -4363,12 +4380,10 @@ pub(crate) fn narrowed_sent() -> usize {
 /// without an index.
 pub(crate) fn facet_counts(st: &State) -> Vec<(Facet, Vec<FacetCount>)> {
     let typed = st.views.filter.typed();
-    // A closed stack is its top: the frames behind it are not counted.
-    let behind = crate::stacks::behind(st);
     let mut rows: Vec<(Facet, Vec<FacetCount>)> = Facet::ALL
         .into_iter()
         .filter(|f| filter::in_hand(*f))
-        .map(|f| (f, counts_in_hand(st, &typed, f, behind.as_deref())))
+        .map(|f| (f, counts_in_hand(st, &typed, f)))
         .collect();
     rows.extend(index_counts(st));
     // Back in the bar's order.
@@ -4523,9 +4538,8 @@ fn chip_rows(st: &State, counts: Vec<(Facet, Vec<FacetCount>)>) -> Vec<FacetRow>
     // A keyword on that no frame the others leave holds is named as
     // some sidecar in the folder spells it, not folded.
     let label_of = |value: &str| -> String {
-        st.sidecars
-            .iter()
-            .flat_map(|s| s.meta.keywords.iter())
+        every_marks(st)
+            .flat_map(|(_, meta)| &meta.keywords)
             .find(|k| k.to_lowercase() == value)
             .cloned()
             .unwrap_or_else(|| value.to_string())
@@ -4624,7 +4638,9 @@ pub(crate) fn choose_wanted(st: &mut State) -> bool {
     let mut chose = false;
     for want in wanted {
         let counts = if filter::in_hand(want.facet) {
-            counts_in_hand(st, &filter::Typed::default(), want.facet, None)
+            // A frame behind a closed stack's top holds it too: the filter
+            // is set, and finds it once the stack is open.
+            counts_among(st, &filter::Typed::default(), want.facet, every_marks(st))
         } else {
             let Some(lib) = &st.views.index_reader else {
                 continue;

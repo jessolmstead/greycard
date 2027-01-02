@@ -5179,6 +5179,9 @@ pub(crate) struct Summary {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct VersionSummary {
     pub(crate) id: String,
+    pub(crate) meta: Meta,
+    pub(crate) turn: u8,
+    pub(crate) turns: u8,
     pub(crate) name: String,
     pub(crate) made: u64,
     pub(crate) edited: bool,
@@ -5228,6 +5231,8 @@ struct Parsed {
 /// One version of a sidecar as [`parsed`] reads it.
 struct ParsedVersion {
     id: String,
+    meta: Option<Meta>,
+    turn: Option<u8>,
     name: String,
     made: u64,
     current: Option<greycard_edit::Edit>,
@@ -5283,6 +5288,15 @@ fn parsed_versions(value: &serde_json::Value, sidecar: &Path, edits: bool) -> Ve
         };
         out.push(ParsedVersion {
             id: id.to_string(),
+            // On a loose read, keep a version's marks even if its edit is too new.
+            meta: item
+                .get("meta")
+                .filter(|_| edits)
+                .map(|m| serde_json::from_value(m.clone()).unwrap_or_default()),
+            turn: item
+                .get("turn")
+                .and_then(|t| t.as_u64())
+                .map(|t| (t % 4) as u8),
             name: item
                 .get("name")
                 .and_then(|n| n.as_str())
@@ -5598,26 +5612,38 @@ fn summary_of(
     // Keyed with the headroom's version where the raw may decode with
     // one, the DNG decode's for a DNG, the Sony decode's for an ARW, and
     // the picture decode's for a picture file, as the engine keys what
-    // it keeps (`decode_key`). A state whose masks wait on the frame's
-    // shape is no picture to key.
+    // it keeps (`decode_key`), and with the line's turn where the edit
+    // is placed by the frame's sides (`turned_key`). A state whose masks
+    // wait on the frame's shape is no picture to key.
+    let lenses = crate::lens_database();
+    let key = |edit: &greycard_edit::Edit, turn: u8| {
+        let own = greycard_edit_io::key::develop_key(edit, lenses.as_deref());
+        greycard_edit::key::decode_key(greycard_edit::key::turned_key(own, edit, turn), raw)
+    };
     let develop_key = if p.current.is_some()
         && let Some(current) = sidecar.ready()
     {
-        Some(greycard_edit::key::decode_key(
-            greycard_edit_io::key::develop_key(current, crate::lens_database().as_deref()),
-            raw,
-        ))
+        Some(key(current, sidecar.turn))
     } else if edited {
         Some(0)
     } else {
         None
     };
-    // Each version by the rules version 0 is read by.
-    let lenses = crate::lens_database();
+    // What a version says that has no marks of its own in a file whose
+    // edits would not all read (a file from before versions had any): the
+    // original's, the XMP's word taken, as a whole read gives it. Without
+    // the keywords where a file holds so many versions and words that
+    // each version's copy would fill the memory.
+    let mut inherited = Meta::default().with_marks(&sidecar.meta);
+    let words: usize = inherited.keywords.iter().map(|k| k.len() + 24).sum();
+    if words.saturating_mul(p.versions.len()) > 64 << 20 {
+        inherited.keywords.clear();
+    }
     // A `.gcd` whose exports this build may not all see: one that would
     // not parse, a newer build's, or one with an edit it could not read.
     let sidecar_unsure =
         now.path.is_some() && (p.unsure || p.unreadable || p.versions.iter().any(|v| v.unreadable));
+    // Each version by the rules version 0 is read by.
     let versions = p
         .versions
         .into_iter()
@@ -5627,19 +5653,19 @@ fn summary_of(
             // key, and something is in it.
             // Derive edit marks before `line.ready()` drops edits whose masks still wait on
             // frame geometry, matching version 0 and `frame_edit_marks`.
+            let version = sidecar.version(&v.id);
             let marks = if v.current.is_some() {
-                sidecar
-                    .line(Some(&v.id))
-                    .map(|line| crate::EditMarks::of(line.current()))
+                version
+                    .map(|v| crate::EditMarks::of(v.line.current()))
                     .or_else(|| v.current.as_ref().map(crate::EditMarks::of))
                     .unwrap_or_default()
             } else {
                 crate::EditMarks::default()
             };
             if v.current.is_some()
-                && let Some(line) = sidecar.line(Some(&v.id))
+                && let Some(version) = version
             {
-                v.current = line.ready().cloned();
+                v.current = version.line.ready().cloned();
                 v.unreadable |= v.current.is_none();
             }
             let edited = v.stepped
@@ -5647,12 +5673,23 @@ fn summary_of(
                 || v.current.as_ref().is_some_and(|c| {
                     !crate::is_untouched(c, sidecar.noted_start(Some(&v.id)), raw, None)
                 });
+            let turn = version.map_or(v.turn.unwrap_or(sidecar.turn), |v| v.turn);
+            let shown = version
+                .map(|v| v.line.current())
+                .or(v.current.as_ref())
+                .map_or_else(
+                    || greycard_edit::Geometry::default().shown_turns(turn),
+                    |e| e.geometry.shown_turns(turn),
+                );
             VersionSummary {
+                meta: version
+                    .map(|v| v.meta.clone())
+                    .or(v.meta)
+                    .unwrap_or_else(|| inherited.clone()),
+                turn,
+                turns: crate::pack_turns(shown),
                 develop_key: match &v.current {
-                    Some(c) => Some(greycard_edit::key::decode_key(
-                        greycard_edit_io::key::develop_key(c, lenses.as_deref()),
-                        raw,
-                    )),
+                    Some(c) => Some(key(c, turn)),
                     None => edited.then_some(0),
                 },
                 blend: v.current.as_ref().map(|c| c.noise.learned_strength),
@@ -5838,7 +5875,8 @@ fn write_versions(
         .execute(params![id])?;
     let mut insert = tx.prepare_cached(
         "INSERT OR IGNORE INTO versions (file, version, name, made, position, edited, \
-         exported, develop_key, edit_marks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         exported, develop_key, edit_marks, meta, turn, turns) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )?;
     for (position, v) in versions.iter().enumerate() {
         let edited = v.edited || v.blend.is_some_and(|b| !crate::blend_is_default(b, iso));
@@ -5853,6 +5891,9 @@ fn write_versions(
             v.develop_key
                 .map(|k| framed(k, v.uncropped, v.by_ratio, camera) as i64),
             v.marks.pack(),
+            serde_json::to_string(&v.meta).unwrap_or_else(|_| "{}".into()),
+            v.turn,
+            v.turns,
         ])?;
     }
     Ok(())
@@ -15678,17 +15719,46 @@ pub(crate) mod tests {
         let json = s.to_json();
         let raw = Path::new("frame.cr3");
         let summary = summary_from_json(json.as_bytes(), Path::new("frame.cr3.gcd"), Some(raw));
+        // Cropped, so keyed with its turn as the engine keys it.
         let key = |e: &Edit| {
-            greycard_edit::key::decode_key(
-                greycard_edit_io::key::develop_key(e, crate::lens_database().as_deref()),
-                raw,
-            )
+            let own = greycard_edit_io::key::develop_key(e, crate::lens_database().as_deref());
+            greycard_edit::key::decode_key(greycard_edit::key::turned_key(own, e, 1), raw)
         };
         let editor = Sidecar::from_json(&json, &greycard_edit::Edit::default()).unwrap();
         assert_eq!(summary.develop_key, Some(key(editor.current())));
         let mut placed = editor.current_written().into_owned();
         placed.placed_under = 0;
         assert_ne!(summary.develop_key, Some(key(&placed)));
+    }
+
+    /// Two versions with one crop's numbers under two turns are two
+    /// pictures of the frame: the rows give them two keys, each its own
+    /// line's.
+    #[test]
+    fn versions_apart_only_in_their_turn_are_keyed_apart() {
+        use greycard_edit::Edit;
+        let _held = lens_name_held();
+        let mut e = Edit::default();
+        e.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.2, 0.3, 0.4]));
+        let mut s = Sidecar::default();
+        s.record(e.clone());
+        let a = s.new_version(None, None).unwrap();
+        let b = s.new_version(None, None).unwrap();
+        assert!(s.turn_by_for(Some(&b), 1, Some(1.5)).is_some());
+        assert!(s.line_mut(Some(&b)).unwrap().record(e));
+        let placed = |id: &str| s.version(id).unwrap().line.current().geometry.clone();
+        assert_eq!(placed(&a), placed(&b), "one edit's numbers");
+        let summary = summary_from_json(
+            s.to_json().as_bytes(),
+            Path::new("frame.cr3.gcd"),
+            Some(Path::new("frame.cr3")),
+        );
+        let key = |id: &str| {
+            let v = summary.versions.iter().find(|v| v.id == id).unwrap();
+            v.develop_key.unwrap()
+        };
+        assert_eq!(Some(key(&a)), summary.develop_key);
+        assert_ne!(key(&a), key(&b));
     }
 
     /// A row says whether its sidecar holds a develop, and which way
@@ -16126,6 +16196,52 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    #[test]
+    fn a_versions_own_marks_and_turn_reach_its_cell_after_migration() {
+        let dir = scratch("version-meta");
+        let (file, other, _) = shoot(&dir);
+        let (mut s, warm, _, _) = with_versions(&file);
+        let version = s.version_mut(&warm).unwrap();
+        version.meta.rating = 5;
+        version.meta.flag = Flag::Reject;
+        version.meta.label = Label::Blue;
+        version.meta.set_keywords(vec!["Coast".into()]);
+        version.turn = 1;
+        let expected = version.meta.clone();
+        s.save(&file).unwrap();
+        let db = dir.join("library.sqlite");
+        {
+            let mut lib = Library::open(&db).unwrap();
+            lib.index_folder(&dir, &mut quiet()).unwrap();
+            lib.conn
+                .execute_batch(&format!(
+                    "ALTER TABLE versions DROP COLUMN meta;
+                     ALTER TABLE versions DROP COLUMN turn;
+                     ALTER TABLE versions DROP COLUMN turns;
+                     PRAGMA user_version = {};",
+                    crate::VERSION_META_FROM
+                ))
+                .unwrap();
+        }
+        let mut lib = Library::open(&db).unwrap();
+        assert!(row_of(&lib, &other).sidecar_hash.is_some());
+        let old = row_of(&lib, &file);
+        assert!(old.sidecar_hash.is_none());
+        assert_eq!(old.versions[0].meta, old.meta);
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let held = crate::held::from_row(&file, &row_of(&lib, &file), true, &Default::default());
+        let version = held.sidecar.version(&warm).unwrap();
+        assert_eq!(version.meta, expected);
+        assert!(lib.keyword_counts().unwrap().contains(&("Coast".into(), 1)));
+        assert_eq!(version.turn, 1);
+        assert_eq!(held.from_row.shown_turns(Some(&warm)), (3, false));
+        assert_eq!(held.from_row.shown_turns(None), (0, false));
+        assert_eq!(held.sidecar.meta.rating, 3);
+        assert_eq!(held.sidecar.meta.flag, Flag::None);
+        drop(lib);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// Index rows store crop and learned-denoise flags for both the file and its versions.
     #[test]
     fn edit_marks_are_stored_on_file_and_version_rows() {
@@ -16509,6 +16625,46 @@ pub(crate) mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A version's key goes with the files', and is made anew by the next
+    /// pass though the original beside it has no edit, and so no key.
+    #[test]
+    fn a_versions_develop_key_goes_with_the_files() {
+        use greycard_edit::Edit;
+        let _held = lens_name_held();
+        let dir = scratch("made-under-version");
+        let (file, _, _) = shoot(&dir);
+        let mut s = Sidecar::default();
+        let id = s
+            .new_version_from_original(Edit::for_picture(), None)
+            .unwrap();
+        let mut brightened = Edit::for_picture();
+        brightened.light.exposure = 0.7;
+        assert!(s.line_mut(Some(&id)).unwrap().record(brightened));
+        s.save(&file).unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.settle_develop_keys_under("first").unwrap();
+        lib.index_folder(&dir, &mut quiet()).unwrap();
+        let keys = |lib: &Library| {
+            let own = row_of(lib, &file).develop_key;
+            (own, version_rows(lib, &dir, &file)[0].develop_key)
+        };
+        let made = keys(&lib);
+        assert!(made.0.is_none() && made.1.is_some(), "{made:?}");
+        for settled in [true, false] {
+            let cleared = if settled {
+                lib.settle_develop_keys_under("second").unwrap().unwrap()
+            } else {
+                lib.clear_develop_keys().unwrap()
+            };
+            assert_eq!(cleared, 1, "settled {settled}");
+            assert_eq!(keys(&lib), (None, None), "settled {settled}");
+            let report = lib.index_folder(&dir, &mut quiet()).unwrap();
+            assert_eq!(report.meta_refreshed, 1, "{report:?}");
+            assert_eq!(keys(&lib), made, "settled {settled}: made anew");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A schema 7 library comes up with the exports its sidecars
     /// record and without the develop a history-only reset made.
     #[test]
@@ -16676,6 +16832,18 @@ pub(crate) mod tests {
         assert!(s.edited);
         assert_eq!(crate::unpack_turns(s.turns), (1, false));
         assert!(s.sidecar_unsure, "its exports not this build's to say");
+        // Its versions, of a file from before they had marks of their own,
+        // show the original's marks and turn; one with its own, its own.
+        let json = br#"{"version": 99, "current": {"light": "nonsense"},
+            "meta": {"rating": 4, "keywords": ["dusk"]}, "turn": 3,
+            "versions": [{"id": "a", "line": {}},
+                {"id": "b", "meta": {"rating": 1}, "turn": 0, "line": {}}]}"#;
+        let s = summary_from_json(json, Path::new("x.gcd"), Some(Path::new("x.cr3")));
+        let (a, b) = (&s.versions[0], &s.versions[1]);
+        assert_eq!((a.meta.rating, a.turn), (4, 3));
+        assert_eq!(a.meta.keywords, ["dusk"]);
+        assert_eq!((b.meta.rating, b.turn), (1, 0));
+        assert!(b.meta.keywords.is_empty());
         // Nothing but meta: no develop, and a raw's default is the
         // raw's.
         let s = summary_from_json(br#"{"meta": {"rating": 1}}"#, Path::new("x.gcd"), None);

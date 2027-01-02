@@ -101,7 +101,7 @@ pub(crate) fn stood_of(st: &State, path: &Path, turn: u8) -> Stood {
 
 /// [`stood_of`] cell `c`'s frame.
 fn stood_at(st: &State, c: usize) -> Stood {
-    let turn = st.sidecar_at(c).map_or(0, |s| s.turn);
+    let turn = st.turn_at(c);
     st.path_at(c)
         .map(|p| stood_of(st, p, turn))
         .unwrap_or_default()
@@ -2006,7 +2006,7 @@ fn copy_of(st: &mut State, app: &App, cell: usize, masks_only: bool) {
     };
     let mut clip = Clipboard::copy(edit, from, frame_name(st, cell));
     clip.masks_only = masks_only;
-    clip.turn = st.sidecar_at(cell).map_or(0, |s| s.turn);
+    clip.turn = st.turn_at(cell);
     let name = clip.name();
     if masks_only {
         tracing::info!(

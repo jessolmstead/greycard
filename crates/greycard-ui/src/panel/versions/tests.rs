@@ -454,8 +454,7 @@ fn shoot(dir: &Path) -> (PathBuf, PathBuf, String) {
 /// A folder opened from the disk reads each sidecar's versions as
 /// it reads the meta: a cell each after its file's. An edit on the
 /// version's cell is written into the version's line of the one
-/// sidecar, the file's own line as it was; a rating on it is the
-/// file's, written once.
+/// sidecar, together with its own rating.
 #[test]
 fn a_folder_from_the_disk_lists_versions_and_a_save_keeps_them() {
     let dir = crate::testing::scratch_dir("versions-disk");
@@ -483,7 +482,8 @@ fn a_folder_from_the_disk_lists_versions_and_a_save_keeps_them() {
     );
     assert_eq!(on_disk.current().light.exposure, 0.0, "the file's own line");
     assert!(on_disk.history.is_empty());
-    assert_eq!(on_disk.meta.rating, 4);
+    assert_eq!(on_disk.meta.rating, 2);
+    assert_eq!(on_disk.version(&id).unwrap().meta.rating, 4);
     assert_eq!(on_disk.saved, saved + 1, "the key wrote the file once");
     assert_eq!(rows(&app).len(), 3);
     crate::testing::remove_scratch(state, &dir);
@@ -1022,28 +1022,30 @@ fn an_export_of_a_version_marks_its_cell_alone() {
     assert!(thumbs.row_data(1).unwrap().exported);
 }
 
-/// A culling key on a version's cell is the file's: the meta is
-/// shared, so the file's own cell and every version's wear it, and
-/// a key over the file and its version chosen together writes the
-/// file once, one revision.
+/// The selection acts on cells, but each sidecar is written once.
 #[test]
-fn a_culling_key_on_a_version_marks_the_file_and_writes_it_once() {
+fn a_culling_key_marks_only_the_selected_versions_and_writes_once() {
     let app = window(2);
     let (dir, files) = disk_folder("versions-key", 2);
     let (state, worker) = state_for(&app, files.clone());
     state.borrow_mut().window.write_sidecars = true;
-    version_of(&state, &app, &worker, 0, "Warm");
+    let id = version_of(&state, &app, &worker, 0, "Warm");
     crate::sidecars::write_file(&mut state.borrow_mut(), 0);
     app.invoke_select(1);
     assert!(app.invoke_meta_key("3".into()));
     assert!(app.invoke_meta_key("p".into()));
     {
         let st = state.borrow();
-        assert_eq!(st.sidecars[0].meta.rating, 3);
-        assert_eq!(st.sidecars[0].meta.flag, greycard_edit::meta::Flag::Pick);
+        assert_eq!(st.sidecars[0].meta.rating, 0);
+        assert_eq!(st.sidecars[0].meta.flag, greycard_edit::meta::Flag::None);
+        let copy = &st.sidecars[0].version(&id).unwrap().meta;
+        assert_eq!(
+            (copy.rating, copy.flag),
+            (3, greycard_edit::meta::Flag::Pick)
+        );
         assert_eq!(st.sidecars[1].meta.rating, 0, "the other file is its own");
         let thumbs = app.get_thumbs();
-        assert_eq!(thumbs.row_data(0).unwrap().rating, 3);
+        assert_eq!(thumbs.row_data(0).unwrap().rating, 0);
         assert_eq!(thumbs.row_data(1).unwrap().rating, 3);
         assert_eq!(thumbs.row_data(2).unwrap().rating, 0);
     }
@@ -1056,9 +1058,48 @@ fn a_culling_key_on_a_version_marks_the_file_and_writes_it_once() {
     assert_eq!(st.sidecars[0].saved, saved + 1, "written once");
     let disk = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
     assert_eq!(disk.meta.rating, 5);
+    assert_eq!(disk.version(&id).unwrap().meta.rating, 5);
     assert_eq!(disk.saved, saved + 1);
     drop(st);
     crate::testing::remove_scratch(state, &dir);
+}
+
+#[test]
+fn a_version_filters_turns_and_undoes_its_own_marks() {
+    use greycard_edit::meta::{Flag, Label};
+    let app = window(1);
+    let (state, worker) = state_for(&app, folder(1));
+    let id = version_of(&state, &app, &worker, 0, "Print");
+    app.invoke_select(1);
+    assert!(app.invoke_meta_key("x".into()));
+    assert!(app.invoke_meta_key("7".into()));
+    app.invoke_frame_turned(1);
+    app.invoke_keyword_added("Alps".into());
+    app.invoke_undo();
+    assert!(state.borrow().marks_at(1).unwrap().keywords.is_empty());
+    app.invoke_redo();
+    let mut st = state.borrow_mut();
+    let s = &st.sidecars[0];
+    assert!(s.meta.is_empty());
+    assert_eq!(s.turn, 0);
+    let v = s.version(&id).unwrap();
+    assert_eq!(
+        (v.meta.flag, v.meta.label, v.turn),
+        (Flag::Reject, Label::Yellow, 1)
+    );
+    assert_eq!(v.meta.keywords, ["Alps"]);
+    assert_eq!(crate::panel::browser::reject_count(&st), 0);
+    st.views.filter.text = "Alps".into();
+    crate::panel::browser::rebuild_browser(&mut st, &app);
+    assert_eq!(st.views.shown, [1]);
+    st.sidecars[0].meta.set_title("Shared");
+    swap(&mut st, &app, &worker, false);
+    assert_eq!(st.views.shown, [0]);
+    assert_eq!(app.get_reject_count(), 1);
+    drop(st);
+    app.invoke_undo();
+    assert!(state.borrow().sidecars[0].meta.keywords.is_empty());
+    assert_eq!(state.borrow().sidecars[0].meta.title, "Shared");
 }
 
 /// Settings copied from a file's own frame paste onto its version,
@@ -1195,6 +1236,9 @@ fn a_row_with_other_versions_moves_the_cells() {
         sidecar_hash: None,
         develop_key: None,
         versions: vec![greycard_library::VersionRow {
+            meta: Default::default(),
+            turn: 0,
+            turns: 0,
             id: "0123456789abcdef".into(),
             name: "Warm".into(),
             made: 7,
@@ -1407,12 +1451,9 @@ fn the_seed_lands_on_the_open_line_alone() {
     assert!(!crate::rows::wants_seed(&st, 0) && !crate::rows::wants_seed(&st, 1));
 }
 
-/// The meta and the turn are the file's: a culling key or a turn on
-/// a version cell whose line a read has just found gone still rates
-/// and turns the file, where a paste onto it would say the frame is
-/// gone.
+/// A delayed key or turn must never fall through to the original.
 #[test]
-fn a_culling_key_on_a_vanished_version_cell_rates_the_file() {
+fn a_vanished_version_leaves_the_file_alone() {
     let app = window(2);
     let (dir, files) = disk_folder("versions-vanished-key", 2);
     let (state, worker) = state_for(&app, files.clone());
@@ -1428,8 +1469,8 @@ fn a_culling_key_on_a_vanished_version_cell_rates_the_file() {
     assert!(app.invoke_meta_key("4".into()));
     {
         let st = state.borrow();
-        assert_eq!(st.sidecars[0].meta.rating, 4, "the file's rating");
-        assert!(!app.get_status().contains("gone"), "{}", app.get_status());
+        assert_eq!(st.sidecars[0].meta.rating, 0);
+        assert!(app.get_status().contains("gone"), "{}", app.get_status());
     }
     // The panel's edit, and the develop's generation, before a turn
     // from the vanished cell: neither moves, since there is no line
@@ -1442,13 +1483,13 @@ fn a_culling_key_on_a_vanished_version_cell_rates_the_file() {
     app.invoke_frame_turned(1);
     {
         let st = state.borrow();
-        assert_eq!(st.sidecars[0].turn, 1, "the file's turn");
+        assert_eq!(st.sidecars[0].turn, 0);
         assert_eq!(st.develop.edit, panel, "the panel's edit as it was");
         assert_eq!(st.develop.generation, generation, "no develop asked");
     }
     let disk = Sidecar::load_as_file(&files[0]).unwrap().unwrap();
-    assert_eq!((disk.meta.rating, disk.turn), (4, 1));
-    assert!(disk.versions.is_empty(), "nothing of the version written");
+    assert_eq!((disk.meta.rating, disk.turn), (0, 0));
+    assert!(disk.version(&id).is_some(), "no write to disk");
     crate::testing::remove_scratch(state, &dir);
 }
 

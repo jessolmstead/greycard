@@ -2623,7 +2623,7 @@ pub(crate) fn set_frames_of(st: &mut State, app: &App, frames: &[usize]) -> SetF
             Some((
                 st.files[file].clone(),
                 edit,
-                st.sidecars[file].turn,
+                st.turn_at(c),
                 seed,
                 frame_version(st, c),
             ))
@@ -3027,19 +3027,15 @@ fn start_set_answered(
                 // Read once: a frame the window never read is read
                 // from disk here.
                 let sidecar = frame_sidecar(st, &source);
-                let (ours, ours_beside) = queue::claims(
-                    &sidecar,
-                    version.as_ref().map(|v| v.id.as_str()),
-                    &out,
-                    moved_from.as_deref(),
-                    on_exists,
-                );
+                let id = version.as_ref().map(|v| v.id.as_str());
+                let (ours, ours_beside) =
+                    queue::claims(&sidecar, id, &out, moved_from.as_deref(), on_exists);
                 queue::Frame {
                     time_shift: match st.file_by_path(&source) {
                         Some(f) => st.sidecars[f].meta.time_shift,
                         None => sidecar.meta.time_shift,
                     },
-                    said: Box::new(greycard_render::export::said_of(&sidecar.meta)),
+                    said: Box::new(greycard_render::export::said_of(&sidecar.meta_for(id))),
                     read_position: reads_position(st, &source),
                     source,
                     edit,
@@ -3970,7 +3966,7 @@ pub(crate) fn pressed_frames_as(
             frames = vec![(
                 st.files[file].clone(),
                 edit.clone(),
-                st.sidecars[file].turn,
+                st.turn_at(p),
                 crate::rows::wants_seed(&st, p),
                 frame_version(&st, p),
             )];

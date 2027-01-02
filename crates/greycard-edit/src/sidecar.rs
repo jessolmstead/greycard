@@ -25,8 +25,8 @@ use crate::{
 ///
 /// The edit and its history are a [`Line`]: the file's own, version 0,
 /// is the `line` field, and each further version in [`Self::versions`]
-/// holds one of its own. The meta, the turn, the XMP mark, the save
-/// count and the revisions are the file's and shared by every version.
+/// holds one of its own. Each line has its own marks and turn. The words,
+/// time, position, XMP mark, save count, and revisions belong to the file.
 // Read only through the readers below, each given the start (§724):
 // `remote = "Self"` makes the derive an inherent function rather than
 // `Deserialize`, so no other reader can make one without a start.
@@ -76,6 +76,15 @@ pub struct Sidecar {
     /// should set it.
     #[serde(skip)]
     pub baseline: Option<meta::Facts>,
+    /// The same baseline for the additional versions, by version id.
+    #[serde(skip)]
+    pub version_baseline: std::collections::HashMap<String, meta::Facts>,
+    /// Whether the versions' marks and turns are the original's, taken
+    /// at the read of a file from before versions had their own
+    /// ([`Inherited`]). Not written, not part of equality, public as
+    /// [`Self::baseline`] is.
+    #[serde(skip)]
+    pub inherited_versions: Inherited,
     /// The meta and the turn as they were when the XMP beside the frame was last looked
     /// at ([`Self::xmp_met`]), or as the sidecar was read where nobody
     /// has looked, whatever has been saved here since: what a
@@ -337,6 +346,8 @@ impl PartialEq for Sidecar {
             meta,
             meta_at,
             baseline: _,
+            version_baseline: _,
+            inherited_versions: _,
             xmp_read: _,
             modified: _,
             on_disk: _,
@@ -504,6 +515,26 @@ fn lost_at_nine(value: &serde_json::Value) -> bool {
         })
 }
 
+/// Where the versions' marks and turns came from
+/// ([`Sidecar::inherited_versions`]). A build from before versions had
+/// their own showed the original's on each, what an XMP beside the frame
+/// or a packet in it gave the original included, and that is in no
+/// `.gcd` until a save writes it: so while the versions inherit, what is
+/// adopted for the original is theirs too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Inherited {
+    /// The versions' own: the file says them, or a save here does.
+    #[default]
+    Not,
+    /// The original's, as the file was read. A save by a writer that
+    /// never looked at the XMP keeps the file's spelling, so a reader
+    /// that does look still finds them inherited.
+    AsRead,
+    /// The original's, with what the XMP said on both. The next save
+    /// makes them the versions' own.
+    XmpMet,
+}
+
 /// What stops a build before floors from writing a file: one state at
 /// the first schema with floors, as the file's history. That build
 /// refuses a file with any state past its schema; this one, and every
@@ -555,8 +586,8 @@ struct SidecarOut<'a> {
     absorbed: &'a Vec<String>,
     #[serde(skip_serializing_if = "skip::empty")]
     set_aside: &'a Vec<String>,
-    #[serde(skip_serializing_if = "skip::empty")]
-    versions: &'a Vec<Version>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    versions: Vec<versions::VersionOut<'a>>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     removed: &'a std::collections::BTreeMap<String, u64>,
     #[serde(skip_serializing_if = "skip::zero")]
@@ -576,6 +607,7 @@ impl Serialize for Sidecar {
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
+        let own = self.writes_version_marks();
         let mut out = SidecarOut {
             floors: self.floors(),
             line: &self.line,
@@ -592,7 +624,7 @@ impl Serialize for Sidecar {
             revisions: &self.revisions,
             absorbed: &self.absorbed,
             set_aside: &self.set_aside,
-            versions: &self.versions,
+            versions: self.versions.iter().map(|v| v.out(own)).collect(),
             removed: &self.removed,
             original_at: self.original_at,
         };
@@ -947,7 +979,7 @@ impl Sidecar {
         sidecar.modified = modified;
         sidecar.fill_ids();
         sidecar.pin_times();
-        sidecar.baseline = Some(sidecar.facts());
+        sidecar.remember_facts();
         sidecar.xmp_met();
         let stat = meta.map(|m| FileStat::from_meta(path, &m));
         sidecar.remember_bytes(stat, Some(Bytes::of(json.as_bytes())), false);
@@ -960,7 +992,7 @@ impl Sidecar {
     ///
     /// [`Error::Newer`]: crate::Error::Newer
     ///
-    /// Every state is shown under the file's turn, from the turn it
+    /// Every state is shown under its version's turn, from the turn it
     /// was placed under ([`Line::show`]), by the shape the file writes
     /// beside its turn when it needs one ([`Self::shape`]). A state the
     /// file has no shape for (one from before version 4, or from a join
@@ -992,6 +1024,7 @@ impl Sidecar {
             return Err(crate::Error::Newer(floors.read));
         }
         let newer = (floors.write > Floors::KNOWN).then_some(floors.write);
+        let mut inherit = std::collections::HashMap::new();
         if let Some(obj) = value.as_object_mut() {
             // The turn as the struct reads it, loosely: every state a
             // build before version 10 wrote was turned to it in place.
@@ -1010,13 +1043,21 @@ impl Sidecar {
                     // `migrate`). An entry with no id, an entry that is
                     // not an object among them, is left out by
                     // `versions::loose` and is passed over here too.
-                    let has_id = version
+                    let Some(id) = version
                         .get("id")
                         .and_then(|i| i.as_str())
-                        .is_some_and(|i| !i.trim().is_empty());
-                    if !has_id {
+                        .filter(|i| !i.trim().is_empty())
+                    else {
                         continue;
-                    }
+                    };
+                    // Before independent marks every version shared both.
+                    // Remember the first entry, as versions::loose does.
+                    inherit
+                        .entry(id.to_owned())
+                        .or_insert((version.get("meta").is_none(), version.get("turn").is_none()));
+                    let turn = version
+                        .get("turn")
+                        .map_or(turn, |t| meta::loose_turn(t).unwrap_or(0));
                     match version.get_mut("line") {
                         Some(serde_json::Value::Object(line)) => {
                             migrate_line(line, turn, budget, newer_ok)?
@@ -1028,6 +1069,44 @@ impl Sidecar {
             }
         }
         let mut sidecar = meta::reading_newer(newer.is_some(), || Self::deserialize(value))?;
+        // Materialize inherited values once, each with the time the
+        // original's was set at: with none it would lose to an older
+        // copy's, and a mark cleared since would come back. Limit the
+        // expansion of one large keyword list over a file holding many
+        // tiny versions.
+        let mut available = crate::sparse::BUDGET;
+        let size = sidecar
+            .meta
+            .keywords
+            .iter()
+            .map(|k| k.len() + size_of::<String>())
+            .sum::<usize>();
+        for v in &mut sidecar.versions {
+            if let Some(&(marks, turn)) = inherit.get(&v.id) {
+                if marks {
+                    available = available
+                        .checked_sub(size)
+                        .ok_or_else(|| refused("a version's keywords exceed the sidecar budget"))?;
+                    v.meta = Meta::default().with_marks(&sidecar.meta);
+                }
+                if turn {
+                    v.turn = sidecar.turn;
+                }
+                for field in meta::Field::VERSION {
+                    let inherited = if field == meta::Field::Turn {
+                        turn
+                    } else {
+                        marks
+                    };
+                    if inherited {
+                        v.meta_at.inherit(field, &sidecar.meta_at);
+                    }
+                }
+            }
+        }
+        if !inherit.is_empty() && inherit.values().all(|v| *v == (true, true)) {
+            sidecar.inherited_versions = Inherited::AsRead;
+        }
         sidecar.newer = newer;
         sidecar.shape = sidecar.shape.and_then(|m| Measured::new(m.turn, m.aspect));
         sidecar.show();
@@ -1039,7 +1118,7 @@ impl Sidecar {
     }
 }
 
-/// What holds for the whole file, every version's line at once: a turn,
+/// What holds for the whole file, every version's line at once:
 /// a look renamed, the frame's shape, the repair sources. A method here
 /// that a [`Line`] also has (`take_sources`, `rename_look`, `fill_ids`)
 /// is the line's applied to every line, and is what a call on a
@@ -1319,7 +1398,16 @@ impl Sidecar {
     /// shown copies (§724). The states as written keep what they hold.
     /// An aspect that is not a positive number says nothing.
     pub fn frame_known(&mut self, aspect: f32) {
-        let Some(shape) = Measured::new(self.turn, aspect) else {
+        self.frame_known_for(None, aspect);
+    }
+
+    /// [`Self::frame_known`] with the measurement under the selected
+    /// version's turn. All lines share one source image's dimensions.
+    pub fn frame_known_for(&mut self, v: Option<&str>, aspect: f32) {
+        if self.line(v).is_none() {
+            return;
+        }
+        let Some(shape) = Measured::new(self.turn_for(v), aspect) else {
             return;
         };
         self.shape = Some(shape);
@@ -1348,14 +1436,14 @@ impl Sidecar {
         }
     }
 
-    /// Every state of every line shown under [`Self::turn`], made again
+    /// Every state shown under its own version's turn, made again
     /// from the state as written ([`Line::show`]), by the shape as it
     /// stands. One that waits on a shape nothing has said waits until
     /// the reader that holds the frame says it ([`Self::settle_shape`]).
     pub(crate) fn show(&mut self) {
-        let (turn, shape) = (self.turn % 4, self.shape);
-        for line in self.each_line_mut() {
-            line.show(turn, shape);
+        self.line.show(self.turn % 4, self.shape);
+        for v in &mut self.versions {
+            v.line.show(v.turn % 4, self.shape);
         }
     }
 
@@ -1364,8 +1452,9 @@ impl Sidecar {
     /// the last show. Called before anything acts on a line, so a state
     /// is never recorded, undone, or redone in a frame it is not in.
     pub(crate) fn show_if_stale(&mut self) {
-        let turn = self.turn;
-        if self.lines().any(|l| l.shown_elsewhere(turn)) {
+        if self.line.shown_elsewhere(self.turn)
+            || self.versions.iter().any(|v| v.line.shown_elsewhere(v.turn))
+        {
             self.show();
         }
     }
@@ -1402,7 +1491,7 @@ impl Sidecar {
     /// sidecar (a Fill's strokes waiting to be recorded), when the shape
     /// was known.
     ///
-    /// Every state, of every version, is then shown under the new turn
+    /// Every state of the original is then shown under the new turn
     /// from the turn it was placed under: the crop, the keystone and a
     /// held aspect, and the masks and the repair patches by the
     /// frame's shape (see [`Edit::turn`]). A turn is not a step in
@@ -1419,27 +1508,43 @@ impl Sidecar {
     /// the turn was made by is written beside it ([`Self::written_shape`]),
     /// so every reader shows what was placed before it as this one does.
     /// A frame nothing can measure turns only when no state of it has
-    /// anything a shape is wanted for ([`Self::wants_shape`]); one that
+    /// anything a shape is wanted for on that line; one that
     /// has is not turned, and nothing changes: turned, a mask placed
     /// under the turn before would wait on a shape no reader has.
     pub fn turn_by(&mut self, quarters: i32, aspect: Option<f32>) -> Option<Option<mask::Turned>> {
+        self.turn_by_for(None, quarters, aspect)
+    }
+
+    /// [`Self::turn_by`] on a particular version, measured under its
+    /// current turn. A version never settles the original's XMP turn.
+    pub fn turn_by_for(
+        &mut self,
+        v: Option<&str>,
+        quarters: i32,
+        aspect: Option<f32>,
+    ) -> Option<Option<mask::Turned>> {
         if quarters.rem_euclid(4) == 0 {
             return None;
         }
-        if let Some(shape) = aspect.and_then(|a| Measured::new(self.turn, a)) {
-            self.shape = Some(shape);
-        }
-        let positions = match self.shape {
-            Some(shape) => Some(mask::Turned::new(quarters, shape.aspect_at(self.turn % 4))),
-            None if !self.wants_shape() => None,
+        let line = self.line(v)?;
+        let turn = self.turn_for(v);
+        let shape = aspect.and_then(|a| Measured::new(turn, a)).or(self.shape);
+        let positions = match shape {
+            Some(shape) => Some(mask::Turned::new(quarters, shape.aspect_at(turn))),
+            None if !line.edits().any(|e| e.placed() || e.needs_frame()) => None,
             None => return None,
         };
-        self.turn = (i32::from(self.turn) + quarters).rem_euclid(4) as u8;
-        // A turn made, by hand or by an XMP, is the word on the turn: one
-        // owed is not made over it at the next read.
-        if self.turn_owed.take().is_some() {
-            self.owed_taken_off();
+        let next = (turn + quarters.rem_euclid(4) as u8) % 4;
+        if let Some(id) = v {
+            self.version_mut(id)?.turn = next;
+        } else {
+            self.turn = next;
+            // A turn made by hand or by an XMP settles one still owed.
+            if self.turn_owed.take().is_some() {
+                self.owed_taken_off();
+            }
         }
+        self.shape = shape;
         self.show();
         Some(positions)
     }
@@ -1454,12 +1559,73 @@ impl Sidecar {
         quarters: i32,
         ask: impl FnOnce(u8) -> Option<f32>,
     ) -> Option<Option<mask::Turned>> {
-        let aspect = if quarters.rem_euclid(4) != 0 && self.shape.is_none() && self.wants_shape() {
-            ask(self.turn % 4)
-        } else {
-            None
-        };
+        let wanted = quarters.rem_euclid(4) != 0 && self.shape.is_none() && self.wants_shape();
+        let aspect = if wanted { ask(self.turn % 4) } else { None };
+        // Versions that inherit turn with the original, so what is placed
+        // on one holds the turn back as what is placed on it does.
+        if wanted && aspect.is_none() && self.inherited_versions != Inherited::Not {
+            return None;
+        }
         self.turn_by(quarters, aspect)
+    }
+
+    /// `change`, an adoption of what an XMP or a packet says, made to
+    /// this sidecar with the versions that inherit following: each field
+    /// a version has as the original does is as the original's after
+    /// ([`Inherited`]). A field that differs was changed here, on one of
+    /// the two, and is left.
+    pub fn adopting<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let out = self.versions_following(change);
+        if self.inherited_versions == Inherited::AsRead {
+            self.inherited_versions = Inherited::XmpMet;
+        }
+        out
+    }
+
+    /// [`Self::adopting`], not saying that the XMP was looked at.
+    fn versions_following<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        if self.inherited_versions == Inherited::Not {
+            return change(self);
+        }
+        let original = self.facts();
+        let following: Vec<(String, Vec<meta::Field>)> = self
+            .versions
+            .iter()
+            .map(|v| {
+                let own = v.facts();
+                let same = |f: &meta::Field| f.same(&own, &original);
+                let fields = meta::Field::VERSION.into_iter().filter(same).collect();
+                (v.id.clone(), fields)
+            })
+            .collect();
+        let out = change(self);
+        let original = self.facts();
+        let mut turned = false;
+        for (id, fields) in following {
+            let Some(v) = self.versions.iter_mut().find(|v| v.id == id) else {
+                continue;
+            };
+            let mut own = v.facts();
+            for f in &fields {
+                f.copy(&original, &mut own);
+                f.of_mut(&mut v.meta_at).clone_from(f.of(&self.meta_at));
+            }
+            turned |= own.turn != v.turn;
+            v.meta = own.meta;
+            v.turn = own.turn;
+            // What the next save stamps them against, too: a value laid
+            // as read is as read on both, and one adopted is set on both.
+            if let Some(base) = &self.baseline {
+                let known = self.version_baseline.entry(id).or_default();
+                for f in &fields {
+                    f.copy(base, known);
+                }
+            }
+        }
+        if turned {
+            self.show();
+        }
+        out
     }
 
     /// The turn an XMP asked for that nothing could measure the frame to
@@ -1470,14 +1636,15 @@ impl Sidecar {
     pub fn make_owed_turn(&mut self, ask: impl FnOnce(u8) -> Option<f32>) -> Option<i32> {
         let owed = self.turn_owed?;
         let by = i32::from(owed % 4) - i32::from(self.turn % 4);
-        if by == 0 {
-            self.turn_owed = None;
-            self.owed_taken_off();
-            self.as_read_knowing_the_shape();
-            return Some(0);
-        }
-        self.turn_by_asking(by, ask)?;
-        self.turn_owed = None;
+        self.versions_following(|s| {
+            if by == 0 {
+                s.owed_taken_off();
+            } else {
+                s.turn_by_asking(by, ask)?;
+            }
+            s.turn_owed = None;
+            Some(())
+        })?;
         self.as_read_knowing_the_shape();
         Some(by)
     }
@@ -1512,12 +1679,14 @@ impl Sidecar {
     /// so the `.gcd` that save writes holds them as read, and a word
     /// changed here after is stamped as set and stands.
     pub fn words_as_read(&mut self, inside: &meta::Meta) {
-        let mut moved = false;
-        self.known_as_changed(|s| moved = s.meta.fill_words(inside));
-        if moved {
-            let base = self.baseline.get_or_insert_with(meta::Facts::default);
-            base.meta.fill_words(inside);
-        }
+        self.known_as_changed(|s| {
+            s.adopting(|s| {
+                if s.meta.fill_words(inside) {
+                    let base = s.baseline.get_or_insert_with(meta::Facts::default);
+                    base.meta.fill_words(inside);
+                }
+            })
+        });
     }
 
     /// Whether any of the words a file's packet may give over a `.gcd`

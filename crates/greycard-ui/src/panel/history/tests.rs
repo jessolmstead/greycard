@@ -819,11 +819,10 @@ fn a_reject_in_cull_that_moved_the_window_is_undone_in_develop() {
     }
 }
 
-/// A version is its file's: a mark is the file's, so from a
-/// version's cell undo reaches the mark made on the file's own,
-/// and not another file's.
+/// In Develop a version reaches only its own marks, even when
+/// the original was rated more recently.
 #[test]
-fn a_version_reaches_its_file_s_marks() {
+fn a_version_reaches_its_own_marks() {
     let app = crate::testing::window(2);
     let (state, worker) = crate::testing::state_for(&app, crate::testing::folder(2));
     {
@@ -835,15 +834,20 @@ fn a_version_reaches_its_file_s_marks() {
     }
     app.invoke_select(2);
     app.invoke_meta_key("2".into());
+    app.invoke_select(1);
+    app.invoke_meta_key("4".into());
     app.invoke_select(0);
     app.invoke_meta_key("3".into());
-    app.invoke_select(2);
     app.invoke_select(1);
+    assert_eq!(state.borrow().marks_at(1).unwrap().rating, 4);
     app.invoke_undo();
-    assert_eq!(ratings(&state), [0, 2], "the file's mark");
+    assert_eq!(state.borrow().marks_at(1).unwrap().rating, 0);
     assert_eq!(state.borrow().current, Some(1));
     app.invoke_undo();
-    assert_eq!(ratings(&state), [0, 2], "not the other file's");
+    assert_eq!(ratings(&state), [3, 2]);
+    app.invoke_select(0);
+    app.invoke_undo();
+    assert_eq!(ratings(&state), [0, 2]);
 }
 
 /// The library's grid reaches a mark on any frame, as before.

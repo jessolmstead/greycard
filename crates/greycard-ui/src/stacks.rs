@@ -624,22 +624,6 @@ pub(crate) fn wanted_of_file(st: &State, file: usize) -> Vec<Option<Arc<str>>> {
         .collect()
 }
 
-/// The files a closed stack keeps out of the list, every frame of
-/// them behind a top, by file: what the filter's counts leave out, so a
-/// chip counts the frames it would show. None when no stack is listed.
-pub(crate) fn behind(st: &State) -> Option<Vec<bool>> {
-    if st.views.stacks_listed.is_empty() || st.views.collection_frames.is_some() {
-        return None;
-    }
-    let mut out = vec![true; st.files.len()];
-    for c in &st.cells {
-        if let Some(b) = out.get_mut(c.file) {
-            *b = false;
-        }
-    }
-    Some(out)
-}
-
 /// Whether `cells` stand as `versions::cells_of` makes them, some left
 /// out: the files in order, each file's cells together, its own first.
 pub(crate) fn in_order(cells: &[Cell]) -> bool {

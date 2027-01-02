@@ -611,8 +611,8 @@ pub(super) enum Peeked {
 /// first ([`Neighbor::read_first`]); as it came otherwise. The reader is
 /// the window's own (`on_disk`'s), with no Lightroom develop taken and
 /// nothing written: no sidecar, no index, no XMP, so a sidecar from an
-/// older build is brought up to date in memory alone. The line is the
-/// cell's (its version, or the file's own), the turn the file's, and the
+/// older build is brought up to date in memory alone. The cell supplies
+/// both the line and the turn (its version, or the file's own), and the
 /// seed still to come when that line was never developed, as the
 /// window's open asks once it has read the sidecar (`rows::wants_seed`).
 /// `asked` is whether anything has been asked of the worker since: asked
@@ -700,7 +700,7 @@ pub(super) fn read_first(n: &Neighbor, peeks: &mut Peeks, asked: &dyn Fn() -> bo
     let line = line.expect("a line, or a reason");
     let ready = Neighbor {
         edit: line.current().clone(),
-        turn: sidecar.turn,
+        turn: sidecar.turn_for(first.version.as_deref()),
         seed_blend: greycard_edit_io::on_disk::line_never_developed(line)
             && !greycard_core::picture::is_picture_path(&n.path),
         read_first: None,

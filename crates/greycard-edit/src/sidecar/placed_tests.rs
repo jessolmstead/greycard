@@ -130,14 +130,16 @@ fn stamp(at: u64, host: &str) -> sync::Stamp {
 /// Every state of every line: a key that names it for good (its id, or
 /// for a snapshot its line and name), the state as written, and the
 /// copy shown.
-fn states(s: &Sidecar) -> Vec<(String, Edit, Edit)> {
+fn states(s: &Sidecar) -> Vec<(String, Edit, Edit, u8)> {
     let mut out = Vec::new();
-    for (v, line) in s.lines().enumerate() {
+    let turns = std::iter::once(s.turn).chain(s.versions.iter().map(|v| v.turn));
+    for (v, (line, turn)) in s.lines().zip(turns).enumerate() {
         for step in line.history.iter().chain(line.redo.iter()) {
             out.push((
                 step.id.clone().expect("an id"),
                 step.written().into_owned(),
                 step.edit.clone(),
+                turn,
             ));
         }
         // A line nobody developed holds no state to name.
@@ -146,6 +148,7 @@ fn states(s: &Sidecar) -> Vec<(String, Edit, Edit)> {
                 line.current_id.clone().expect("an id"),
                 line.current_written().into_owned(),
                 line.current.clone(),
+                turn,
             ));
         }
         for snap in &line.snapshots {
@@ -153,6 +156,7 @@ fn states(s: &Sidecar) -> Vec<(String, Edit, Edit)> {
                 format!("{v}:{}", snap.name),
                 snap.written().into_owned(),
                 snap.edit.clone(),
+                turn,
             ));
         }
     }
@@ -241,7 +245,7 @@ fn a_turn_changes_no_written_state() {
     };
     let (first, none, no_shape) = lines(&Sidecar::path_for(&raw));
     assert_eq!((none, no_shape), (None, None));
-    let shown: Vec<Edit> = states(&s).into_iter().map(|(_, _, e)| e).collect();
+    let shown: Vec<Edit> = states(&s).into_iter().map(|(_, _, e, _)| e).collect();
     for k in 1..=4u64 {
         let mut read = Sidecar::read_as_file(&Sidecar::path_for(&raw)).unwrap();
         read.frame_known(aspect_at(1.5, read.turn));
@@ -263,7 +267,7 @@ fn a_turn_changes_no_written_state() {
         assert_eq!(shape.is_some(), k % 4 != 0, "turn {k}");
         if k == 4 {
             // Four quarters: shown as written, to the bit.
-            let back: Vec<Edit> = states(&read).into_iter().map(|(_, _, e)| e).collect();
+            let back: Vec<Edit> = states(&read).into_iter().map(|(_, _, e, _)| e).collect();
             assert_eq!(back, shown);
             assert_eq!(read.current.to_json(), s.current.to_json());
         }
@@ -496,7 +500,7 @@ fn a_join_shows_every_state_under_the_joined_turn() {
         );
         // Every state: its shown copy is its written one turned from
         // where it was placed.
-        for (_, written, shown) in states(&j) {
+        for (_, written, shown, _) in states(&j) {
             let q = 1 - i32::from(written.placed_under);
             assert_eq!(
                 shown,
@@ -803,7 +807,7 @@ fn written_states_never_change_and_each_shows_turned_from_where_it_was_placed() 
                     s.line_mut(v.as_deref()).unwrap().redo();
                 }
                 6 => {
-                    s.turn_by(rng.below(3) as i32 + 1, None);
+                    s.turn_by_for(v.as_deref(), rng.below(3) as i32 + 1, None);
                 }
                 7 => {
                     snaps += 1;
@@ -828,7 +832,7 @@ fn written_states_never_change_and_each_shows_turned_from_where_it_was_placed() 
             }
             s.fill_ids();
             assert!(!s.needs_frame(), "seed {seed} step {step}");
-            for (key, written, shown) in states(&s) {
+            for (key, written, shown, turn) in states(&s) {
                 // (a) Written the same since it was first seen.
                 match seen.get(&key) {
                     Some(was) => assert_eq!(*was, written, "seed {seed} step {step}: {key}"),
@@ -837,7 +841,7 @@ fn written_states_never_change_and_each_shows_turned_from_where_it_was_placed() 
                     }
                 }
                 // (b) Shown as written, turned from where it was placed.
-                let q = i32::from(s.turn) - i32::from(written.placed_under);
+                let q = i32::from(turn) - i32::from(written.placed_under);
                 let want = turned(&written, q, aspect_at(aspect0, written.placed_under));
                 assert_eq!(shown, want, "seed {seed} step {step}: {key}");
             }

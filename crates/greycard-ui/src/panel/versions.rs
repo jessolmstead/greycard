@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::tr;
 use slint::{ComponentHandle, Model};
 
-use crate::panel::browser::{file_name, open_row, row_of, show_badges, show_thumb, thumb_turns};
+use crate::panel::browser::{file_name, open_row, rebuild_browser, row_of};
 use crate::panel::edit::{read_edit, save_edit};
 use crate::panel::plate::Said;
 use crate::sidecars::write_file;
@@ -171,7 +171,7 @@ fn ask_name(st: &mut State, app: &App, path: &Path, id: &str, name: &str, fresh:
     );
     app.set_collection_sheet_note(
         tr!(
-            "A version of {file}, with an edit of its own; the rating, flag, label, and keywords are the file's",
+            "A version of {file} with its own edit, rating, flag, label, keywords, and turn.",
             file = file_name(path)
         )
         .into(),
@@ -293,6 +293,7 @@ pub(crate) fn swap(st: &mut State, app: &App, worker: &Worker, from_menu: bool) 
     // The Fill's strokes waiting on either go with the line they were
     // painted over.
     crate::panel::painted::swapped(st, &path, &id);
+    st.culling.tags.swapped(&path, &id);
     write_file(st, file);
     // The pictures trade places now; each is asked for again after,
     // from its line as it now is.
@@ -311,11 +312,10 @@ pub(crate) fn swap(st: &mut State, app: &App, worker: &Worker, from_menu: bool) 
         }
     }
     for g in own.into_iter().chain([c]) {
-        let (turns, flip) = thumb_turns(st, app, g);
-        show_thumb(st, app, g, turns, flip);
-        show_badges(st, app, g);
         crate::edited::refresh(st, g);
     }
+    // The marks moved too. A filter may now show the other cell.
+    let next = rebuild_browser(st, app);
     // Compare versions left on under the grid: its tiles' pictures are
     // of the lines as they were, and both edits' may be kept already,
     // with nothing made that would say so.
@@ -335,7 +335,7 @@ pub(crate) fn swap(st: &mut State, app: &App, worker: &Worker, from_menu: bool) 
         if st.culling.cull.is_none() {
             st.current = None;
         }
-        if let Some(row) = row_of(st, x) {
+        if let Some(row) = next.or_else(|| row_of(st, x)) {
             open_row(st, app, worker, row as i32, false);
         }
     }

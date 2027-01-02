@@ -1189,10 +1189,7 @@ pub(crate) fn depth_offered_now(st: &mut State, app: &App) {
 
 /// What of `edit` a depth map for the copy open is to be made for.
 pub(crate) fn depth_wanted(st: &State, edit: &Edit) -> crate::ai::DepthFor {
-    let turn = st
-        .current
-        .and_then(|c| st.sidecar_at(c))
-        .map_or(0, |s| s.turn);
+    let turn = crate::panel::edit::current_turn(st);
     let copy = st.develop.learned_version.clone().flatten();
     crate::ai::DepthFor::of(copy, edit, turn)
 }

@@ -332,8 +332,7 @@ and says so when a catalog is from another version.
   camera up in a table of its own, which greycard does not have.
 - Virtual copies, each as a
   [version](presets-and-history.md#versions-of-a-frame) of its frame,
-  named for the copy. A version shares its frame's rating, flag and
-  label, so a copy rated apart from its master takes the master's.
+  named for the copy, with its own rating, flag, color label, and keywords.
 - Stacks, as greycard [stacks](culling.md#stacks), open or closed as
   Lightroom had them.
 - Collections, in a set named for the catalog unless you change it

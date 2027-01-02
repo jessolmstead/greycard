@@ -13,7 +13,7 @@
 //! ([`marks_first`]); in Develop only those on the open frame
 //! ([`History::reach`]).
 //!
-//! Each step names its frames by path, not by row or index: the list
+//! Each step names its frames by path and version ID: the list
 //! of files changes under it (a rejects move, a filter, a root added),
 //! and a step whose frame has gone is simply passed over. A frame is
 //! put back only while it still carries what the step left on it, so
@@ -21,7 +21,7 @@
 //! is not undone by a step that never made it. A step over the stacks
 //! has its own rule of the same kind ([`Regroup::back_on`]).
 
-use std::path::{Path, PathBuf};
+use crate::version_key::Key;
 
 use greycard_edit::Order;
 use greycard_edit::meta::{Change, CopyrightStatus, Credit, Flag, Label, Meta, Place, Text};
@@ -289,7 +289,7 @@ pub fn step_notice(back: bool, landed: &[Option<Change>]) -> String {
 /// One frame's part in a step.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Moved {
-    pub path: PathBuf,
+    pub frame: Key,
     pub before: Tags,
     pub after: Tags,
 }
@@ -359,7 +359,7 @@ pub struct History {
     /// The step that carried the window off its frame, and the file it
     /// landed on: while the window stays there, Develop's undo and redo
     /// reach that step as the open frame's own ([`Self::reach`]).
-    carried: Option<(u64, PathBuf)>,
+    carried: Option<(u64, Key)>,
 }
 
 /// A step in the history: when it was last acted on, and which it is.
@@ -489,7 +489,7 @@ impl History {
     ///
     /// A step over the stacks is found by the path they keep `file` at,
     /// `kept_at`.
-    pub fn reach_kept(&self, back: bool, file: &Path, kept_at: &str) -> Option<Reach> {
+    pub fn reach_kept(&self, back: bool, file: &Key, kept_at: &str) -> Option<Reach> {
         let side = self.side(back);
         let carried = self
             .carried
@@ -512,28 +512,34 @@ impl History {
                     continue;
                 }
             };
-            let names = step.iter().any(|m| m.path == file);
-            if !names && Some(entry.id) != carried {
+            let named = step
+                .iter()
+                .find(|m| &m.frame == file || (m.frame.path == file.path && m.shared()));
+            if named.is_none() && Some(entry.id) != carried {
                 continue;
             }
-            let free: Vec<PathBuf> = step
+            let free: Vec<Key> = step
                 .iter()
-                .map(|m| &m.path)
+                .map(|m| &m.frame)
                 .filter(|p| {
                     !later
                         .iter()
-                        .any(|l| l.step.marks().iter().any(|m| &m.path == *p))
+                        .any(|l| l.step.marks().iter().any(|m| &m.frame == *p))
                 })
                 .cloned()
                 .collect();
             if free.len() == step.len() {
                 return Some(Reach { at, part: None });
             }
-            if names {
-                // No later step names `file`, or it would be found first.
+            if let Some(m) = named {
+                // A change to the file's shared fields can be blocked
+                // by a later mark on the original.
+                if !free.contains(&m.frame) {
+                    return None;
+                }
                 return Some(Reach {
                     at,
-                    part: Some(vec![file.to_path_buf()]),
+                    part: Some(vec![m.frame.clone()]),
                 });
             }
             if !free.is_empty() {
@@ -547,8 +553,8 @@ impl History {
     }
 
     /// [`Self::reach_kept`] for a file the stacks keep where it is.
-    pub fn reach(&self, back: bool, file: &Path) -> Option<Reach> {
-        self.reach_kept(back, file, &hint_of(file))
+    pub fn reach(&self, back: bool, file: &Key) -> Option<Reach> {
+        self.reach_kept(back, file, &hint_of(&file.path))
     }
 
     /// Take the step [`Self::reach`] found: undone (`back`) or redone,
@@ -571,7 +577,7 @@ impl History {
         };
         let (taken, rest): (Vec<Moved>, Vec<Moved>) = std::mem::take(step)
             .into_iter()
-            .partition(|m| part.contains(&m.path));
+            .partition(|m| part.contains(&m.frame));
         *step = rest;
         if step.is_empty() {
             side.remove(reach.at);
@@ -628,6 +634,28 @@ impl History {
         }
     }
 
+    /// Marks follow their edit through a swap. Shared words stay with the file.
+    pub fn swapped(&mut self, path: &std::path::Path, id: &str) {
+        for m in self
+            .undo
+            .iter_mut()
+            .chain(&mut self.redo)
+            .filter_map(|e| match &mut e.step {
+                Step::Marks(moved) => Some(moved),
+                Step::Stacks(_) => None,
+            })
+            .flatten()
+        {
+            if m.frame.path == path && !m.shared() {
+                m.frame.version = match m.frame.version() {
+                    None => Some(id.into()),
+                    Some(v) if v == id => None,
+                    Some(_) => continue,
+                };
+            }
+        }
+    }
+
     /// The step just acted on took the window off its frame: the next
     /// frame the window shows is where it carried it. Relies on `last`
     /// being that step: called right after it is recorded or stepped.
@@ -638,15 +666,15 @@ impl History {
     /// The window's frame changed, `file` its file now (None for no
     /// frame): where a carry lands, or a move away from where one
     /// landed, which ends it.
-    pub fn opened(&mut self, file: Option<&Path>) {
+    pub fn opened(&mut self, file: Option<&Key>) {
         if let Some(id) = self.carrying.take()
             && let Some(file) = file
         {
-            self.carried = Some((id, file.to_path_buf()));
+            self.carried = Some((id, file.clone()));
         } else if self
             .carried
             .as_ref()
-            .is_some_and(|(_, to)| Some(to.as_path()) != file)
+            .is_some_and(|(_, to)| Some(to) != file)
         {
             self.carried = None;
         }
@@ -659,7 +687,7 @@ impl History {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reach {
     pub at: usize,
-    pub part: Option<Vec<PathBuf>>,
+    pub part: Option<Vec<Key>>,
 }
 
 /// Whether an undo or a redo outside culling steps the session's
@@ -680,10 +708,18 @@ pub fn marks_first(mark: Option<Order>, edit: Option<Order>) -> bool {
 }
 
 impl Moved {
+    /// Text, credit, capture time, and location still belong to the whole file.
+    pub fn shared(&self) -> bool {
+        self.before.texts != self.after.texts
+            || self.before.credit != self.after.credit
+            || self.before.time_shift != self.after.time_shift
+            || self.before.position != self.after.position
+    }
+
     /// The same change the other way: undone becomes redone.
     fn reversed(self) -> Self {
         Self {
-            path: self.path,
+            frame: self.frame,
             before: self.after,
             after: self.before,
         }
@@ -691,18 +727,29 @@ impl Moved {
 }
 
 /// Where `step` would put each frame it still finds as it left it,
-/// as (file index, tags to put); `find` looks a path up among the
+/// as (file index, version, tags to put). `find` looks a path up among the
 /// files now listed. For an undo, `step` is as [`History::undo`] gave
 /// it; a redo's is already turned round.
 pub fn landing(
     step: &[Moved],
-    find: impl Fn(&Path) -> Option<usize>,
-    now: impl Fn(usize) -> Tags,
-) -> Vec<(usize, Tags)> {
+    find: impl Fn(&std::path::Path) -> Option<usize>,
+    now: impl Fn(usize, Option<&str>) -> Option<Tags>,
+) -> Vec<(usize, Option<&str>, Tags)> {
     step.iter()
         .filter_map(|m| {
-            let i = find(&m.path)?;
-            (now(i) == m.after).then(|| (i, m.before.clone()))
+            let i = find(&m.frame.path)?;
+            let v = m.frame.version();
+            let mut have = now(i, v)?;
+            let mut target = m.before.clone();
+            // A swap can move a mark onto a line carrying different
+            // shared words. Leave the file's fields as they are.
+            if !m.shared() {
+                std::mem::swap(&mut have.texts, &mut target.texts);
+                std::mem::swap(&mut have.credit, &mut target.credit);
+                std::mem::swap(&mut have.time_shift, &mut target.time_shift);
+                std::mem::swap(&mut have.position, &mut target.position);
+            }
+            (have == m.after).then_some((i, v, target))
         })
         .collect()
 }
@@ -710,6 +757,7 @@ pub fn landing(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
     impl std::ops::Deref for Step {
         type Target = [Moved];
@@ -733,7 +781,7 @@ mod tests {
 
     fn moved(path: &str, before: &Tags, after: &Tags) -> Moved {
         Moved {
-            path: path.into(),
+            frame: Key::file(path),
             before: before.clone(),
             after: after.clone(),
         }
@@ -764,8 +812,8 @@ mod tests {
         // A new change: the other undone step is gone for good.
         h.record(vec![moved("b", &none, &pick)]);
         assert!(h.redo().is_none());
-        assert_eq!(h.undo().unwrap()[0].path, PathBuf::from("b"));
-        assert_eq!(h.undo().unwrap()[0].path, PathBuf::from("a"));
+        assert_eq!(h.undo().unwrap()[0].frame.path, PathBuf::from("b"));
+        assert_eq!(h.undo().unwrap()[0].frame.path, PathBuf::from("a"));
         assert!(h.undo().is_none());
     }
 
@@ -784,8 +832,9 @@ mod tests {
         let files = ["kept", "rated-since"];
         let find = |p: &Path| files.iter().position(|f| Path::new(f) == p);
         // "rated-since" has five stars now, from somewhere else.
-        let now = |i: usize| if i == 0 { three.clone() } else { five.clone() };
-        assert_eq!(landing(&step, find, now), vec![(0, none)]);
+        let now =
+            |i: usize, _: Option<&str>| Some(if i == 0 { three.clone() } else { five.clone() });
+        assert_eq!(landing(&step, find, now), vec![(0, None, none)]);
     }
 
     #[test]
@@ -995,33 +1044,36 @@ mod tests {
         h.record(vec![moved("b", &none, &three)]);
         h.record(vec![moved("c", &none, &three)]);
         let whole = |at| Some(Reach { at, part: None });
-        assert_eq!(h.reach(true, Path::new("a")), whole(0));
-        assert_eq!(h.reach(true, Path::new("d")), None);
+        assert_eq!(h.reach(true, &Key::file("a")), whole(0));
+        assert_eq!(h.reach(true, &Key::file("d")), None);
         let a = h.undo_at(0).unwrap();
-        assert_eq!(a[0].path, Path::new("a"));
-        assert_eq!(h.reach(false, Path::new("a")), whole(0));
+        assert_eq!(a[0].frame.path, Path::new("a"));
+        assert_eq!(h.reach(false, &Key::file("a")), whole(0));
         // The others, as they were.
-        assert_eq!(h.undo().unwrap()[0].path, Path::new("c"));
-        assert_eq!(h.undo().unwrap()[0].path, Path::new("b"));
-        assert_eq!(h.redo().unwrap()[0].path, Path::new("b"));
+        assert_eq!(h.undo().unwrap()[0].frame.path, Path::new("c"));
+        assert_eq!(h.undo().unwrap()[0].frame.path, Path::new("b"));
+        assert_eq!(h.redo().unwrap()[0].frame.path, Path::new("b"));
 
         // "c", redone, carried the window onto "d".
-        assert_eq!(h.redo().unwrap()[0].path, Path::new("c"));
+        assert_eq!(h.redo().unwrap()[0].frame.path, Path::new("c"));
         h.carry();
-        let d = Some(Path::new("d"));
+        let d = Some(&Key::file("d"));
         h.opened(d);
-        assert_eq!(h.reach(true, Path::new("d")), h.reach(true, Path::new("c")));
+        assert_eq!(
+            h.reach(true, &Key::file("d")),
+            h.reach(true, &Key::file("c"))
+        );
         h.opened(d);
-        assert!(h.reach(true, Path::new("d")).is_some(), "still there");
-        h.opened(Some(Path::new("e")));
+        assert!(h.reach(true, &Key::file("d")).is_some(), "still there");
+        h.opened(Some(&Key::file("e")));
         h.opened(d);
-        assert_eq!(h.reach(true, Path::new("d")), None, "left");
+        assert_eq!(h.reach(true, &Key::file("d")), None, "left");
         // No frame at all ends it too.
         h.carry();
         h.opened(d);
         h.opened(None);
         h.opened(d);
-        assert_eq!(h.reach(true, Path::new("d")), None, "no frame");
+        assert_eq!(h.reach(true, &Key::file("d")), None, "no frame");
     }
 
     /// A step over two frames, one of them named by a later step even
@@ -1036,17 +1088,17 @@ mod tests {
         h.record(vec![moved("a", &none, &five), moved("b", &none, &five)]);
         h.record(vec![moved("b", &five, &none)]);
         h.record(vec![moved("b", &none, &five)]);
-        let reach = h.reach(true, Path::new("a")).unwrap();
+        let reach = h.reach(true, &Key::file("a")).unwrap();
         assert_eq!(
             reach,
             Reach {
                 at: 0,
-                part: Some(vec!["a".into()])
+                part: Some(vec![Key::file("a")])
             }
         );
         let taken = h.take(true, &reach).unwrap();
         assert_eq!(*taken, [moved("a", &none, &five)]);
-        assert_eq!(h.reach(true, Path::new("a")), None, "not stuck on it");
+        assert_eq!(h.reach(true, &Key::file("a")), None, "not stuck on it");
         // Everything undone: b's three in order, newest first.
         let order: Vec<Step> = std::iter::from_fn(|| h.undo()).collect();
         assert_eq!(
@@ -1059,7 +1111,7 @@ mod tests {
         );
         // And redone: b's, then a's share last, as it was undone first.
         let redone: Vec<PathBuf> = std::iter::from_fn(|| h.redo())
-            .map(|s| s[0].path.clone())
+            .map(|s| s[0].frame.path.clone())
             .collect();
         assert_eq!(redone, ["b", "b", "b", "a"].map(PathBuf::from));
     }
@@ -1075,7 +1127,7 @@ mod tests {
     /// the step expects, as an exact landing.
     fn put(now: &mut [u8; 3], step: &Step, log: &str) {
         for m in step.iter() {
-            let i = walked(&m.path);
+            let i = walked(&m.frame.path);
             assert_eq!(now[i], m.after.rating, "landing: {log}");
             now[i] = m.before.rating;
         }
@@ -1088,7 +1140,7 @@ mod tests {
         let ticks: Vec<u64> = h.undo.iter().map(|e| e.order.tick()).collect();
         assert!(ticks.windows(2).all(|w| w[0] < w[1]), "ticks: {log}");
         for (i, p) in WALKED.iter().enumerate() {
-            let named = |e: &&Entry| e.step.iter().any(|m| m.path == Path::new(p));
+            let named = |e: &&Entry| e.step.iter().any(|m| m.frame.path == Path::new(p));
             let mut v = 0;
             let chain = h.undo.iter().filter(named).map(|e| (e, false));
             let chain = chain.chain(h.redo.iter().rev().filter(named).map(|e| (e, true)));
@@ -1098,7 +1150,11 @@ mod tests {
                     assert_eq!(v, now[i], "{p} now: {log}");
                     at_now = true;
                 }
-                let m = e.step.iter().find(|m| m.path == Path::new(p)).unwrap();
+                let m = e
+                    .step
+                    .iter()
+                    .find(|m| m.frame.path == Path::new(p))
+                    .unwrap();
                 assert_eq!(m.before.rating, v, "{p} chain: {log}");
                 v = m.after.rating;
             }
@@ -1129,19 +1185,19 @@ mod tests {
                         .map(|i| moved(WALKED[i], &tags(now[i], Flag::None), &tags(v, Flag::None)))
                         .collect();
                     for m in &step {
-                        now[walked(&m.path)] = v;
+                        now[walked(&m.frame.path)] = v;
                     }
                     h.record(step);
                     log += &format!("mark {set}={v}; ");
                 }
                 2 | 3 => {
                     let (back, f) = (n(2) == 0, n(3) as usize);
-                    let file = Path::new(WALKED[f]);
+                    let file = &Key::file(WALKED[f]);
                     log += &format!("develop {} on {f}; ", if back { "undo" } else { "redo" });
                     if let Some(reach) = h.reach(back, file) {
                         let carried = h.carried.as_ref().is_some_and(|(_, to)| to == file);
                         let step = h.take(back, &reach).expect("a take where reach found");
-                        assert!(carried || step.iter().any(|m| m.path == file), "{log}");
+                        assert!(carried || step.iter().any(|m| &m.frame == file), "{log}");
                         put(&mut now, &step, &log);
                     }
                 }
@@ -1161,12 +1217,12 @@ mod tests {
                     let f = n(3) as usize;
                     log += &format!("carry to {f}; ");
                     h.carry();
-                    h.opened(Some(Path::new(WALKED[f])));
+                    h.opened(Some(&Key::file(WALKED[f])));
                 }
                 _ => {
                     let f = n(4) as usize;
                     log += &format!("open {f}; ");
-                    h.opened(WALKED.get(f).map(Path::new));
+                    h.opened(WALKED.get(f).map(Key::file).as_ref());
                 }
             }
             chained(&h, &now, &log);

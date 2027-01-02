@@ -158,15 +158,14 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     let cells = chosen_frames(st);
     let keys: Vec<Key> = cells.iter().filter_map(|&c| st.key_of(c)).collect();
     let files = st.files_of(&cells);
-    let metas = |read_only: bool| {
+    let keywords = meta::shared(cells.iter().filter_map(|&c| st.marks_at(c))).keywords;
+    let read = meta::shared(
         files
             .iter()
-            .filter(move |&&f| !read_only || st.from_row.get(f).is_none_or(|r| r.read))
+            .filter(|&&f| st.from_row.get(f).is_none_or(|r| r.read))
             .filter_map(|&f| st.sidecars.get(f))
-            .map(|s| &s.meta)
-    };
-    let keywords = meta::shared(metas(false)).keywords;
-    let read = meta::shared(metas(true));
+            .map(|s| &s.meta),
+    );
     let mut shown = FrameTexts::default();
     let mut mixed = FrameMarks::default();
     for field in Text::ALL {
@@ -380,7 +379,12 @@ fn read_vocabulary(st: &State) -> Vec<Word> {
     }
     let known: HashSet<String> = at.into_keys().collect();
     let mut in_hand: HashMap<String, usize> = HashMap::new();
-    for word in st.sidecars.iter().flat_map(|s| &s.meta.keywords) {
+    for word in st.sidecars.iter().flat_map(|s| {
+        s.meta
+            .keywords
+            .iter()
+            .chain(s.versions.iter().flat_map(|v| &v.meta.keywords))
+    }) {
         let folded = meta::fold(word);
         if known.contains(&folded) {
             continue;
@@ -422,11 +426,10 @@ pub(crate) fn forget_vocabulary(st: &mut State) {
 /// gone from the library.
 fn unlearn(st: &State, word: &str) {
     let folded = meta::fold(word);
-    let held = st
-        .files_of(&chosen_frames(st))
+    let held = chosen_frames(st)
         .into_iter()
-        .filter_map(|f| st.sidecars.get(f))
-        .filter(|s| s.meta.keywords.iter().any(|k| meta::fold(k) == folded))
+        .filter_map(|c| st.marks_at(c))
+        .filter(|m| m.keywords.iter().any(|k| meta::fold(k) == folded))
         .count();
     let mut kept = st.views.words.borrow_mut();
     let Some(vocabulary) = kept.vocabulary.as_mut() else {
@@ -444,17 +447,17 @@ fn unlearn(st: &State, word: &str) {
 /// so the next completion offers them without reading it again.
 /// Each is counted for the frames chosen that do not hold it yet.
 fn learn(st: &State, words: &[String]) {
-    let files = st.files_of(&chosen_frames(st));
+    let cells = chosen_frames(st);
     let mut kept = st.views.words.borrow_mut();
     let Some(vocabulary) = kept.vocabulary.as_mut() else {
         return;
     };
     for word in words {
         let folded = meta::fold(word);
-        let gaining = files
+        let gaining = cells
             .iter()
-            .filter_map(|&f| st.sidecars.get(f))
-            .filter(|s| !s.meta.keywords.iter().any(|k| meta::fold(k) == folded))
+            .filter_map(|&c| st.marks_at(c))
+            .filter(|m| !m.keywords.iter().any(|k| meta::fold(k) == folded))
             .count();
         match vocabulary.iter_mut().find(|w| w.folded == folded) {
             Some(w) => w.count += gaining,
@@ -664,6 +667,25 @@ mod tests {
         assert!(chips(&app).iter().all(|(_, all)| *all), "{:?}", chips(&app));
         assert_eq!(keywords_of(&state.borrow(), 0), ["dusk", "Boat"]);
         assert_eq!(keywords_of(&state.borrow(), 2), ["Boat", "dusk"]);
+    }
+
+    #[test]
+    fn a_keyword_on_a_version_counts_just_that_cell() {
+        let (app, state, worker) = chosen(1);
+        let mut st = state.borrow_mut();
+        st.sidecars[0].new_version(None, Some("Warm")).unwrap();
+        st.sidecars[0].versions[0].meta.add_keyword("Harbor");
+        crate::versions::settle(&mut st, &app, &worker);
+        st.views.picked = vec![0, 1];
+        show_set(&mut st, &app);
+        assert_eq!(chips(&app), [("Harbor".to_string(), false)]);
+        assert_eq!(completions(&st, "har"), ["Harbor"]);
+        let count = crate::library::facet_rows(&st)
+            .iter()
+            .flat_map(|row| row.chips.iter().collect::<Vec<_>>())
+            .find(|c| c.text == "Harbor")
+            .map(|c| c.count);
+        assert_eq!(count, Some(1));
     }
 
     /// A title typed is every frame's. Over frames whose titles

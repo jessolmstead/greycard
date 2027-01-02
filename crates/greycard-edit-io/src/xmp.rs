@@ -3328,6 +3328,37 @@ fn adopt_beside_said(
     shape: impl FnMut(u8) -> Option<f32>,
     say: bool,
 ) -> Adoption {
+    // The versions of a file from before they had marks of their own
+    // showed the original's, the XMP's word included.
+    let before = sidecar.inherited_versions;
+    let took = sidecar.adopting(|sidecar| adopt_found(found, sidecar, camera, shape, say));
+    // One not read, or not wholly, is still to be taken, for them too.
+    if before == greycard_edit::Inherited::AsRead && !own_taken(found.own.as_ref(), sidecar) {
+        sidecar.inherited_versions = before;
+    }
+    took
+}
+
+/// Whether what the frame's own XMP says is all taken: there is none, or
+/// `sidecar`'s mark is of it, with no turn left to tell. One that would
+/// not read or parse leaves no mark.
+fn own_taken(own: Option<&Own>, sidecar: &greycard_edit::Sidecar) -> bool {
+    own.is_none_or(|own| {
+        own.bytes().is_some_and(|bytes| {
+            let now = Adopted::of(&own.path, bytes);
+            let mark = sidecar.xmp.as_ref();
+            mark.is_some_and(|m| m.same_file(&now) && m.unturned.is_none())
+        })
+    })
+}
+
+fn adopt_found(
+    found: &Beside,
+    sidecar: &mut greycard_edit::Sidecar,
+    camera: impl FnOnce() -> Option<Orientation>,
+    shape: impl FnMut(u8) -> Option<f32>,
+    say: bool,
+) -> Adoption {
     let mut took = adopt_own(found.own.as_ref(), sidecar, camera, shape, say);
     if let Some(shared) = &found.shared {
         took.rated |= shared.packet.has(Prop::Rating);
@@ -3783,6 +3814,10 @@ pub fn inside_over_ours(
         return;
     }
     let Some(inside) = inside() else {
+        // Not read: still to be laid, on the versions that inherit too.
+        if sidecar.inherited_versions == greycard_edit::Inherited::XmpMet {
+            sidecar.inherited_versions = greycard_edit::Inherited::AsRead;
+        }
         return;
     };
     let open = sidecar.open_words(&inside.words);
@@ -5075,6 +5110,183 @@ mod tests {
         let took = adopt(&frame, &mut by_hand, || Some(Orientation::Normal));
         assert_eq!(took.turned, None);
         assert_eq!((by_hand.turn, by_hand.turn_owed), (3, None));
+    }
+
+    /// A frame with a `.gcd` a build from before versions had marks of
+    /// their own wrote, `file`, and an XMP beside it saying five stars,
+    /// a label, a keyword, and a quarter turn.
+    fn older_with_xmp(name: &str, file: &str) -> (greycard_core::testing::Scratch, PathBuf) {
+        let dir = greycard_core::testing::Scratch::new(name);
+        let frame = dir.join("IMG_7003.CR3");
+        std::fs::write(&frame, b"raw").unwrap();
+        std::fs::write(greycard_edit::Sidecar::path_for(&frame), file).unwrap();
+        let mut said = Meta {
+            rating: 5,
+            label: Label::Red,
+            ..Meta::default()
+        };
+        said.set_keywords(vec!["harbor".into()]);
+        let turn = Some(Turn::new(Orientation::Rotate90, 0));
+        std::fs::write(long_path(&frame), fresh(&said, turn)).unwrap();
+        (dir, frame)
+    }
+
+    /// What version `a` and the original say, each as rating, label,
+    /// keywords, and turn.
+    fn marks_of(s: &greycard_edit::Sidecar) -> [(u8, Label, Vec<String>, u8); 2] {
+        let of = |m: &Meta, turn| (m.rating, m.label, m.keywords.clone(), turn);
+        let v = s.version("a").unwrap();
+        [of(&v.meta, v.turn), of(&s.meta, s.turn)]
+    }
+
+    /// A version showed the original's marks and turn before it had its
+    /// own, the XMP's word included: it keeps them through the upgrade
+    /// and the save after it, and a later XMP is the original's alone.
+    #[test]
+    fn an_older_version_takes_what_only_the_xmp_says() {
+        let file = r#"{"versions": [{"id": "a", "line": {}}]}"#;
+        let (_dir, frame) = older_with_xmp("xmp-older-version", file);
+        let load = || {
+            let mut s = greycard_edit::Sidecar::load_as_file(&frame)
+                .unwrap()
+                .unwrap();
+            let took = adopt(&frame, &mut s, || Some(Orientation::Normal));
+            (s, took)
+        };
+        let all = (5, Label::Red, vec!["harbor".to_string()], 1);
+        let (mut s, took) = load();
+        assert!(took.moved());
+        assert_eq!(marks_of(&s), [all.clone(), all.clone()]);
+        s.save(&frame).unwrap();
+        let (mut s, took) = load();
+        assert!(!took.moved());
+        assert_eq!(marks_of(&s), [all.clone(), all.clone()]);
+        s.save(&frame).unwrap();
+
+        let one = Meta {
+            rating: 1,
+            ..Meta::default()
+        };
+        let turn = Some(Turn::new(Orientation::Rotate90, 0));
+        std::fs::write(long_path(&frame), fresh(&one, turn)).unwrap();
+        let (s, _) = load();
+        assert_eq!(s.meta.rating, 1);
+        assert_eq!(marks_of(&s)[0], all);
+    }
+
+    /// A writer that never looks at the XMP (a look renamed over a
+    /// folder) saves an older file first: its versions inherit still,
+    /// and the next read that looks gives them the XMP's word.
+    #[test]
+    fn a_save_that_never_met_the_xmp_leaves_the_versions_inheriting() {
+        let file = r#"{"meta": {"rating": 2}, "versions": [{"id": "a", "line": {}}]}"#;
+        let (_dir, frame) = older_with_xmp("xmp-older-unmet", file);
+        let read = || {
+            greycard_edit::Sidecar::load_as_file(&frame)
+                .unwrap()
+                .unwrap()
+        };
+        let mut s = read();
+        let mut edit = greycard_edit::Edit::default();
+        edit.light.exposure = 1.0;
+        assert!(s.record(edit));
+        s.save(&frame).unwrap();
+        let mut s = read();
+        adopt(&frame, &mut s, || Some(Orientation::Normal));
+        let all = (5, Label::Red, vec!["harbor".to_string()], 1);
+        assert_eq!(marks_of(&s), [all.clone(), all]);
+    }
+
+    /// An older file developed and saved while the XMP beside it would not
+    /// parse, or the camera's own orientation would not read: the versions
+    /// inherit still, and take what is taken once it does.
+    #[test]
+    fn an_xmp_that_did_not_read_is_not_met_for_the_versions() {
+        let all = (5, Label::Red, vec!["harbor".to_string()], 1);
+        let said = r#""meta": {"rating": 5, "label": "red", "keywords": ["harbor"]},"#;
+        for (name, meta, parses) in [("parse", "", false), ("camera", said, true)] {
+            let file = format!(r#"{{{meta} "versions": [{{"id": "a", "line": {{}}}}]}}"#);
+            let (_dir, frame) = older_with_xmp(&format!("xmp-older-unread-{name}"), &file);
+            let whole = std::fs::read(long_path(&frame)).unwrap();
+            if !parses {
+                std::fs::write(long_path(&frame), &whole[..whole.len() / 2]).unwrap();
+            }
+            let read = || {
+                greycard_edit::Sidecar::load_as_file(&frame)
+                    .unwrap()
+                    .unwrap()
+            };
+            let mut s = read();
+            assert_eq!(adopt(&frame, &mut s, || None).turned, None, "{name}");
+            let mut edit = greycard_edit::Edit::default();
+            edit.light.exposure = 1.0;
+            assert!(s.record(edit));
+            s.save(&frame).unwrap();
+            std::fs::write(long_path(&frame), &whole).unwrap();
+            let mut s = read();
+            adopt(&frame, &mut s, || Some(Orientation::Normal));
+            assert_eq!(marks_of(&s), [all.clone(), all.clone()], "{name}");
+        }
+    }
+
+    /// The words inside a file whose head would not read are not met
+    /// either: the versions of an older `.gcd` inherit until it does.
+    #[test]
+    fn words_that_did_not_read_are_not_met_for_the_versions() {
+        use greycard_edit::Inherited;
+        let file = r#"{"versions": [{"id": "a", "line": {}}]}"#;
+        let mut s =
+            greycard_edit::Sidecar::from_json(file, &greycard_edit::Edit::default()).unwrap();
+        let none =
+            |s: &mut greycard_edit::Sidecar| adopt_beside(&Beside::default(), s, || None, |_| None);
+        let took = none(&mut s);
+        assert_eq!(s.inherited_versions, Inherited::XmpMet, "no XMP to read");
+        inside_over_ours(&mut s, took, || None);
+        assert_eq!(s.inherited_versions, Inherited::AsRead);
+        let took = none(&mut s);
+        let mut inside = Inside::default();
+        inside.words.set_keywords(vec!["sea".into()]);
+        inside_over_ours(&mut s, took, || Some(inside));
+        assert_eq!(s.inherited_versions, Inherited::XmpMet);
+        assert_eq!(s.version("a").unwrap().meta.keywords, ["sea"]);
+    }
+
+    /// The XMP's turn on an older file whose version has a mask and
+    /// whose original has nothing placed: owed for both until the frame
+    /// is measured, then made on both.
+    #[test]
+    fn an_owed_turn_is_made_on_an_older_version_too() {
+        use greycard_edit::mask::{Component, Mask, Shape};
+        let mut placed = greycard_edit::Edit::default();
+        placed.adjustments.push(greycard_edit::Adjustment {
+            id: 1,
+            mask: Mask {
+                components: vec![Component {
+                    shape: Shape::Subject {},
+                    ..Component::default()
+                }],
+                ..Mask::default()
+            },
+            ..Default::default()
+        });
+        // The version's line is the one a sidecar of its own holds.
+        let mut line = greycard_edit::Sidecar::default();
+        assert!(line.record(placed));
+        let line = line.to_json();
+        let file = format!(r#"{{"versions": [{{"id": "a", "line": {line}}}]}}"#);
+        let (_dir, frame) = older_with_xmp("xmp-older-owed", &file);
+        let mut s = greycard_edit::Sidecar::load_as_file(&frame)
+            .unwrap()
+            .unwrap();
+        let took = adopt(&frame, &mut s, || Some(Orientation::Normal));
+        assert!(took.unmeasured);
+        assert_eq!((s.turn, s.turn_owed), (0, Some(1)));
+        assert_eq!(s.version("a").unwrap().turn, 0);
+        s.frame_known(1.5);
+        let took = adopt(&frame, &mut s, || Some(Orientation::Normal));
+        assert_eq!(took.turned, Some(1));
+        assert_eq!((s.turn, s.turn_owed), (1, None));
+        assert_eq!(s.version("a").unwrap().turn, 1);
     }
 
     #[test]

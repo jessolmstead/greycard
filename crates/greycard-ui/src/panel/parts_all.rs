@@ -345,7 +345,7 @@ pub(crate) fn used(st: &mut State, app: &App, worker: &Worker) {
                 frame: f.clone(),
                 // None of a frame whose masks wait on its shape (§724).
                 edit: st.line(c)?.ready()?.clone(),
-                turn: st.sidecar_at(c)?.turn,
+                turn: st.turn_at(c),
                 carried: carried.clone(),
                 wanted: offer.wanted.clone(),
             })

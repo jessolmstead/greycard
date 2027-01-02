@@ -695,12 +695,9 @@ pub(crate) fn refused(st: &State, c: usize, what: &str) -> Option<String> {
 /// then: what was pressed on is what is acted on.
 pub(crate) type Action = Box<dyn FnOnce(&Rc<Shared>, &App, &Rc<Worker>, Vec<Option<usize>>)>;
 
-/// What a request acts on: a frame's own line (a paste, a sync, a
-/// preset, an export, the open of a frame), or its file (a culling key,
-/// a turn, the tags' undo and redo), whose meta and turn every version
-/// shares. The scope says what a frame whose version is gone resolves
-/// to: nothing for a line, since there is no line to lay on, and the
-/// file's own cell for a file, since the file is still there.
+/// A request on a version (an edit, a culling key, a keyword, or a
+/// turn) has no target once that version is gone. A request on the
+/// file (a title or a capture time shift) can still use its own cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scope {
     Line,
@@ -2154,7 +2151,7 @@ pub(crate) fn load_frames(st: &mut State, app: &App, cells: &[usize]) -> Vec<usi
     // A sidecar that could not be read is left out: whatever the
     // caller would write, it would write over the frame's own. A
     // version's cell whose line the read found gone stays: a file action
-    // (a key, a turn) is the file's still, and a line action asks the
+    // (a title, for one) is the file's still, and a line action asks the
     // line and lays nothing on none (`State::line_mut`).
     kept.retain(|&c| st.file_at(c).is_some_and(|f| !failed.contains(&f)));
     kept
@@ -2361,8 +2358,14 @@ fn is_as_row(from: &FromRow, held: &Sidecar, row: &RowMeta) -> bool {
     from.read
         || (from.is_of(row)
             && held.meta == row.meta
-            && (held.versions.iter().map(|v| (&v.id, &v.name)))
-                .eq(row.versions.iter().map(|v| (&v.id, &v.name))))
+            && (held
+                .versions
+                .iter()
+                .map(|v| (&v.id, &v.name, &v.meta, v.turn)))
+            .eq(row
+                .versions
+                .iter()
+                .map(|v| (&v.id, &v.name, &v.meta, v.turn))))
 }
 
 /// [`take_row`] of each of `rows`, by file; whether any said so. Nearly
@@ -2458,21 +2461,16 @@ fn take_row(st: &mut State, file: usize, row: &RowMeta) -> bool {
         );
         moved |= *st.sidecars[file].line.current() != was;
     }
-    // The versions as the row lists them now, on the stand-in: a name
-    // changed shows on its cell, and one made or deleted elsewhere
-    // moves the list.
-    let named = |versions: &[greycard_edit::Version]| -> Vec<(String, String)> {
-        versions
-            .iter()
-            .map(|v| (v.id.clone(), v.name.clone()))
-            .collect()
-    };
-    let listed: Vec<(String, String)> = row
+    // A version's marks can change without a rename or a new cell.
+    let held = st.sidecars[file]
         .versions
         .iter()
-        .map(|v| (v.id.clone(), v.name.clone()))
-        .collect();
-    if named(&st.sidecars[file].versions) != listed {
+        .map(|v| (&v.id, &v.name, &v.meta, v.turn));
+    let listed = row
+        .versions
+        .iter()
+        .map(|v| (&v.id, &v.name, &v.meta, v.turn));
+    if !held.eq(listed) {
         let line = st.sidecars[file].line.clone();
         st.sidecars[file].versions = versions_of_row(row, || line.clone());
         moved = true;

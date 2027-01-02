@@ -278,14 +278,14 @@ pub(crate) fn undo_last(st: &mut State, app: &App) -> bool {
     true
 }
 
-/// The frame of `path` turned: the strokes waiting on any of its
-/// versions carried round by `t`, the map the turn carried the
+/// Only the frame being turned takes its waiting strokes around
+/// with it, by the same map that carried the
 /// sidecar's patches by ([`greycard_edit::Sidecar::turn_by`]), so the
 /// two stay together. A frame nothing could measure, with patches, is
 /// not turned, and neither are its strokes.
-pub(crate) fn turn(st: &mut State, path: &std::path::Path, t: greycard_edit::mask::Turned) {
+pub(crate) fn turn(st: &mut State, frame: &crate::versions::Key, t: greycard_edit::mask::Turned) {
     let painted = &mut st.develop.painted;
-    let on = |f: &Frame| f.as_ref().is_some_and(|k| k.path == path);
+    let on = |f: &Frame| f.as_ref() == Some(frame);
     let dropped = painted
         .dropped
         .as_mut()

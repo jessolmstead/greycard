@@ -162,7 +162,7 @@ fn close(a: &[f32], b: &[f32]) -> bool {
 }
 
 /// Invariant (i): every edit's geometry and placed work agree with the
-/// sidecar's turn. Lists where it does not.
+/// turn of its own version. Lists where it does not.
 fn geometry_bad(s: &Sidecar) -> Vec<String> {
     // A sidecar read from its file shows a state placed under another
     // turn once it knows the frame's shape, which the window's read
@@ -172,9 +172,8 @@ fn geometry_bad(s: &Sidecar) -> Vec<String> {
         s.frame_known(aspect_at(s.turn));
     }
     let s = &s;
-    let want = refs(s.turn);
     let mut bad = Vec::new();
-    let mut check = |what: String, e: &Edit| {
+    let mut check = |want: &[Vec<f32>], what: String, e: &Edit| {
         if e.geometry.crop.is_none() {
             return;
         }
@@ -197,16 +196,18 @@ fn geometry_bad(s: &Sidecar) -> Vec<String> {
             ));
         }
     };
-    for (vi, l) in s.lines().enumerate() {
+    let turns = std::iter::once(s.turn).chain(s.versions.iter().map(|v| v.turn));
+    for (vi, (l, turn)) in s.lines().zip(turns).enumerate() {
+        let want = refs(turn);
         for (i, h) in l.history.iter().enumerate() {
-            check(format!("v{vi}h{i}"), &h.edit);
+            check(&want, format!("v{vi}h{i}"), &h.edit);
         }
-        check(format!("v{vi}cur"), &l.current);
+        check(&want, format!("v{vi}cur"), &l.current);
         for (i, h) in l.redo.iter().enumerate() {
-            check(format!("v{vi}r{i}"), &h.edit);
+            check(&want, format!("v{vi}r{i}"), &h.edit);
         }
         for (i, h) in l.snapshots.iter().enumerate() {
-            check(format!("v{vi}s{i}"), &h.edit);
+            check(&want, format!("v{vi}s{i}"), &h.edit);
         }
     }
     bad

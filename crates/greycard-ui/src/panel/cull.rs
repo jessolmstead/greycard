@@ -2446,15 +2446,12 @@ fn stands_for(st: &State, app: &App, cell: usize) -> Option<(u32, u32)> {
         let line = sidecar.line(version).unwrap_or(&sidecar.line);
         line.current().geometry.clone()
     };
-    let (w, h) = if sidecar.turn % 2 == 1 {
-        (h, w)
-    } else {
-        (w, h)
-    };
+    let turn = st.turn_at(cell);
+    let (w, h) = if turn % 2 == 1 { (h, w) } else { (w, h) };
     // The develop's frame by the camera's where the edit has no crop:
     // the frame as the index's row or the thumbnails told it.
     let camera = crate::edited_pictures::camera_known(st.path_of(cell)).map(|c| {
-        let at = c.orientation.turned(i32::from(sidecar.turn % 4));
+        let at = c.orientation.turned(i32::from(turn % 4));
         greycard_edit::geometry::Crop::of(c.oriented(at))
     });
     let frame = geometry.frame(w as f32, h as f32, camera).size;
@@ -3982,7 +3979,7 @@ fn edit_keeps_frame(st: &State, cell: usize) -> bool {
     let sidecar = st.sidecar(cell);
     let line = sidecar.line(at.version.as_deref()).unwrap_or(&sidecar.line);
     let geometry = &line.current().geometry;
-    sidecar.turn.is_multiple_of(4)
+    st.turn_at(cell).is_multiple_of(4)
         && geometry.crop.is_none()
         && !geometry.resamples()
         && !geometry.frames_by_aspect()
@@ -4175,7 +4172,8 @@ fn draw_cull(st: &mut State, app: &App, state: &Rc<Shared>) {
     for (k, &row) in rows.iter().enumerate() {
         let file = st.views.shown[row];
         let rect = rects[k];
-        let meta = &st.sidecars[st.cells[file].file].meta;
+        let cell = &st.cells[file];
+        let meta = st.sidecars[cell.file].marks_for(cell.version.as_deref());
         let version = version_name_of(&st.sidecars, &st.cells, file);
         let (developing, camera_preview) =
             cull.tile_stand_in(file, tile_edits[k].edited, tile_edits[k].coming);
@@ -4599,10 +4597,10 @@ pub(crate) fn thumb_turns_of(
     if let Some(from) = from_row.get(cell.file)
         && !from.read
     {
-        return from.turns;
+        return from.shown_turns(cell.version.as_deref());
     }
     let sidecar = &sidecars[cell.file];
-    let turn = sidecar.turn;
+    let turn = sidecar.turn_for(cell.version.as_deref());
     if from_panel {
         read_geometry(app).shown_turns(turn)
     } else {
@@ -5388,15 +5386,7 @@ pub(crate) fn drop_files(
 /// would leave, are [`filter`]'s; this reads the answer onto the
 /// window.
 pub(crate) fn show_filter(st: &State, app: &App) {
-    let mut frames = filter_frames(st);
-    // A closed stack is its top: the frames behind it are not counted.
-    if let Some(behind) = crate::stacks::behind(st) {
-        let mut f = 0;
-        frames.retain(|_| {
-            f += 1;
-            !behind.get(f - 1).copied().unwrap_or(false)
-        });
-    }
+    let frames = filter_frames(st);
     let counts = filter::Counts::of(&st.views.filter, &frames);
     let exact = st.views.filter.stars.is_exact();
     let picked = st.views.filter.stars.count();

@@ -1539,6 +1539,35 @@ mod tests {
         teardown(s);
     }
 
+    /// `--filter` at launch finds a keyword only a frame behind a closed
+    /// stack's top holds, or only its version: the chip is set, though
+    /// the bar counts neither.
+    #[test]
+    fn a_filter_at_launch_finds_a_frame_behind_a_closed_stack() {
+        use crate::filter::{Facet, Wanted};
+        let s = setup("launch-filter");
+        choose(&s, 1, &[3]);
+        s.app.invoke_stack_make();
+        let mut st = s.state.borrow_mut();
+        let x3 = st.file_by_path(&s.files[3]).unwrap();
+        let sidecar = &mut st.sidecars[x3];
+        sidecar.meta.set_keywords(vec!["Heron".into()]);
+        let id = sidecar.new_version(None, None).unwrap();
+        let version = sidecar.version_mut(&id).unwrap();
+        version.meta.set_keywords(vec!["Egret".into()]);
+        for word in ["heron", "egret"] {
+            st.launch.facets_wanted = vec![Wanted {
+                facet: Facet::Keyword,
+                value: word.into(),
+                exact: true,
+            }];
+            assert!(crate::library::choose_wanted(&mut st), "{word}");
+        }
+        assert_eq!(st.views.filter.chosen(Facet::Keyword), ["heron", "egret"]);
+        drop(st);
+        teardown(s);
+    }
+
     /// A member gone from the disk is not shown or counted and stays in
     /// the file; the first member there is the top. A frame the window
     /// moves out of the folder (a rejects move, a delete) leaves its

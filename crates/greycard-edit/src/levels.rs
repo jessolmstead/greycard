@@ -94,6 +94,10 @@ pub const CREDIT_LEVEL: u32 = 42;
 /// at landing.
 pub const CONTACT_LEVEL: u32 = 46;
 
+/// The level of a version's own culling marks, keywords, and turn
+/// ([`FILE_LEVELS`]).
+pub const VERSION_MARKS_LEVEL: u32 = 44;
+
 /// The level of a lens corrected by its camera's tables: a named number,
 /// settled at landing.
 pub const CAMERA_TABLES_LEVEL: u32 = 50;
@@ -375,8 +379,8 @@ pub const LEVELS: &[Level] = &[
     },
     // 2026-12-28: a film format other than 35 mm, the film on or off. An
     // earlier build prints the frame as 35 mm and would drop it. 35 mm
-    // is what it reads, and holds nothing. 43 and 44 are promised
-    // (`PROMISED`, in the tests).
+    // is what it reads, and holds nothing. 43 is promised (`PROMISED`,
+    // in the tests).
     Level {
         level: FILM_FORMAT_LEVEL,
         name: "film.format",
@@ -468,6 +472,12 @@ pub const FILE_LEVELS: &[FileLevel] = &[
         name: "meta credit",
         holds: |s| !s.meta.credit.is_empty() || !s.meta_at.credit.is_unset(),
     },
+    // An earlier build would replace these with the original's values.
+    FileLevel {
+        level: VERSION_MARKS_LEVEL,
+        name: "version marks and turn",
+        holds: Sidecar::writes_version_marks,
+    },
     // 2026-12-29: the creator's phone and address, and whether the frame
     // may be used for data mining, in the same credit. A build at 45
     // reads the credit without them and would drop them on its next save.
@@ -538,7 +548,7 @@ mod tests {
     /// level landed ahead of. This build would take a file at one for
     /// its own, so a release waits for them or gives them up; each
     /// leaves this list as it lands.
-    const PROMISED: &[u32] = &[43, 44, 48];
+    const PROMISED: &[u32] = &[43, 48];
 
     /// The levels run strictly up from the schema's next, by one, so
     /// none is ever skipped, but for those promised, or given twice, and

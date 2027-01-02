@@ -887,33 +887,52 @@ impl Edited {
         *self.made_under.lock().expect("made under") = self.under_now();
     }
 
-    /// The key of `edit` on the file at `path` under the lens database
-    /// the develop reads now, the file's camera frame taken in as the
-    /// index takes it (`greycard_edit::key::framed_key`).
+    /// [`Edited::key_at`] on a frame that is not turned: a test's.
+    #[cfg(any(test, feature = "testing"))]
     pub fn key_of(&self, path: &Path, edit: &Edit) -> u64 {
+        self.key_at(path, edit, 0)
+    }
+
+    /// [`Edited::known_at`] on a frame that is not turned: a test's.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn key_known(&self, path: &Path, edit: &Edit) -> Option<u64> {
+        self.known_at(path, edit, 0)
+    }
+
+    /// The key of `edit` on the file at `path`, standing at `turn` (its
+    /// line's, `Sidecar::turn_for`), under the lens database the develop
+    /// reads now, the turn and the file's camera frame taken in as the
+    /// index takes them (`greycard_edit::key::turned_key`,
+    /// `greycard_edit::key::framed_key`).
+    pub fn key_at(&self, path: &Path, edit: &Edit, turn: u8) -> u64 {
         // A film that acts in the edit is keyed by the pack's read, which
         // this thread (never the window's) waits for; nothing else does.
         if edit.film.acts() {
             crate::film::pack();
         }
-        self.key_under(edit, path, camera_of(path), |edit, looks, profiles, l| {
-            Some(greycard_edit_io::key::develop_key_in(
-                edit, looks, profiles, l,
-            ))
-        })
+        self.key_under(
+            (edit, turn),
+            path,
+            camera_of(path),
+            |edit, looks, profiles, l| {
+                Some(greycard_edit_io::key::develop_key_in(
+                    edit, looks, profiles, l,
+                ))
+            },
+        )
         .expect("a key read now is always one")
     }
 
-    /// [`Edited::key_of`] with the camera's frame as known, and the look
+    /// [`Edited::key_at`] with the camera's frame as known, and the look
     /// and the profile as they were last read for a key: nothing is
     /// looked at on disk, so the window's thread may ask. A frame whose
     /// row is not read yet gets its edit's own key, and a table replaced
     /// a moment ago its old one, a hint the thumbnail's read corrects.
     /// `None` when the edit names a look or a profile no key has been
     /// made with yet.
-    pub fn key_known(&self, path: &Path, edit: &Edit) -> Option<u64> {
+    pub fn known_at(&self, path: &Path, edit: &Edit, turn: u8) -> Option<u64> {
         self.key_under(
-            edit,
+            (edit, turn),
             path,
             camera_known(path),
             greycard_edit_io::key::develop_key_kept,
@@ -933,7 +952,7 @@ impl Edited {
 
     fn key_under(
         &self,
-        edit: &Edit,
+        (edit, turn): (&Edit, u8),
         path: &Path,
         camera: Option<greycard_core::raw::CameraFrame>,
         make: impl Fn(&Edit, Option<&Path>, Option<&Path>, Option<&str>) -> Option<u64>,
@@ -960,6 +979,7 @@ impl Edited {
             }
             None => key,
         };
+        let key = greycard_edit::key::turned_key(key, edit, turn);
         Some(Self::framed(key, edit, path, camera))
     }
 
@@ -1203,7 +1223,7 @@ impl Edited {
             Want::Key(k) => Shows::Edit(k),
             Want::Unread => held.unread(),
             Want::Read => {
-                let read = read_key(frame, held.iso, |e| self.key_of(&frame.path, e));
+                let read = read_key(frame, held.iso, |e, turn| self.key_at(&frame.path, e, turn));
                 let mut wants = self.wants();
                 // A save or a keep since the read began has the last word.
                 if wants.get(frame) != Some(&held) {
@@ -1256,8 +1276,8 @@ impl Edited {
         let shows = self.shows(frame);
         match (shows, self.tile_fresh(frame)) {
             (Shows::Camera, Some(fresh)) => opening_edit(frame, &fresh)
-                .map_or(Shows::Camera, |(edit, _)| {
-                    Shows::Edit(self.key_of(&frame.path, &edit))
+                .map_or(Shows::Camera, |(edit, turn)| {
+                    Shows::Edit(self.key_at(&frame.path, &edit, turn))
                 }),
             _ => shows,
         }
@@ -1753,7 +1773,7 @@ enum Read {
 /// XMP beside it included), or why there is none: the line of the
 /// frame's version, which read as no version at all (deleted since the
 /// frame was listed) is no edit.
-fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
+fn read_key(frame: &Key, iso: Iso, key_at: impl Fn(&Edit, u8) -> u64) -> Read {
     let path = frame.path.as_path();
     let (sidecar, trouble) =
         greycard_edit_io::on_disk::read_sidecar_said(path, greycard_edit_io::on_disk::Lift::Left);
@@ -1771,7 +1791,7 @@ fn read_key(frame: &Key, iso: Iso, key_of: impl Fn(&Edit) -> u64) -> Read {
     ) {
         return Read::Default;
     }
-    Read::Key(key_of(line.current()))
+    Read::Key(key_at(line.current(), sidecar.turn_for(frame.version())))
 }
 
 /// The edit the one-frame view opens `frame` with, and its turn: its
@@ -1786,7 +1806,7 @@ pub fn opening_edit(frame: &Key, fresh: &greycard_edit_io::on_disk::Fresh) -> Op
         return None;
     }
     let line = sidecar.line(frame.version())?;
-    Some((line.current().clone(), sidecar.turn))
+    Some((line.current().clone(), sidecar.turn_for(frame.version())))
 }
 
 /// `frame`'s sidecar as the window reads it, a raw with none starting as
@@ -2547,6 +2567,40 @@ pub mod tests {
             picture
         );
         assert_eq!(edited.key_of(Path::new("not-there/a.PNG"), &edit), picture);
+    }
+
+    /// Two versions of a file with one crop's numbers under two turns
+    /// show two pictures, by their sidecar's read, a save's key, and the
+    /// window's; an edit placed by nothing keeps its key turned.
+    #[test]
+    fn versions_apart_only_in_their_turn_show_their_own_pictures() {
+        let dir = crate::testing::scratch_dir("versions-turned");
+        let raw = dir.join("IMG_0001.CR3");
+        std::fs::write(&raw, b"raw").unwrap();
+        let mut plain = Edit::default();
+        plain.light.exposure = 1.0;
+        let mut cropped = plain.clone();
+        cropped.geometry.crop = Some(greycard_edit::geometry::Crop::of([0.1, 0.2, 0.3, 0.4]));
+        let mut s = greycard_edit::Sidecar::default();
+        s.record(cropped.clone());
+        let a = s.new_version(None, None).unwrap();
+        let b = s.new_version(None, None).unwrap();
+        assert!(s.turn_by_for(Some(&b), 1, Some(1.5)).is_some());
+        assert!(s.line_mut(Some(&b)).unwrap().record(cropped.clone()));
+        s.save(&raw).unwrap();
+
+        let edited = Edited::new(Arc::new(Mutex::new(None)));
+        let (a, b) = (Key::of(&raw, Some(&a)), Key::of(&raw, Some(&b)));
+        edited.note_all([(a.clone(), true, None, None), (b.clone(), true, None, None)]);
+        let at = |turn| edited.key_at(&raw, &cropped, turn);
+        assert_ne!(at(0), at(1));
+        assert_eq!(edited.shows(&a), Shows::Edit(at(0)));
+        assert_eq!(edited.shows(&b), Shows::Edit(at(1)));
+        assert_eq!(edited.known_at(&raw, &cropped, 1), Some(at(1)));
+        assert_eq!(
+            edited.key_at(&raw, &plain, 1),
+            edited.key_at(&raw, &plain, 0)
+        );
     }
 
     /// What the camera's frames are known by: a read only where asked

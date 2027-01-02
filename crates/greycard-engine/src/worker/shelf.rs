@@ -373,8 +373,7 @@ pub(super) enum Gone {
 /// among them, and its quarter turns.
 #[derive(Clone, Debug)]
 pub struct FileNow {
-    pub edits: Vec<Edit>,
-    pub turn: u8,
+    pub edits: Vec<(Edit, u8)>,
 }
 
 impl FileNow {
@@ -398,8 +397,10 @@ impl FileNow {
             turn: turn % 4,
             ..facts.clone()
         };
-        self.turn % 4 == turn % 4
-            && self.edits.iter().any(|now| {
+        self.edits
+            .iter()
+            .filter(|(_, at)| at % 4 == facts.turn)
+            .any(|(now, _)| {
                 let mut as_made = now.clone();
                 if now.noise.tier().is_none() && edit.noise.tier().is_none() {
                     as_made.noise.learned_strength = edit.noise.learned_strength;
@@ -1913,20 +1914,17 @@ mod tests {
         let mut after = edit.clone();
         after.light.exposure += 1.0;
         after.noise.learned_strength += 0.25;
-        let now = |edits: Vec<Edit>, turn: u8| FileNow { edits, turn };
+        let mut now = FileNow {
+            edits: vec![(after, 4), (warmer(), 0)],
+        };
         assert_eq!(
-            shelf.drop_changed(
-                Path::new("a"),
-                Some(&now(vec![after.clone(), warmer()], 4)),
-                None
-            ),
+            shelf.drop_changed(Path::new("a"), Some(&now), None),
             0,
             "the main line's base and the version's both still taken"
         );
-        assert_eq!(
-            shelf.drop_changed(Path::new("a"), Some(&now(vec![after.clone()], 0)), None),
-            1
-        );
+        // Only the version turns: the file's own base stays.
+        now.edits[1].1 = 1;
+        assert_eq!(shelf.drop_changed(Path::new("a"), Some(&now), None), 1);
         assert!(
             shelf
                 .take(&file("a"), &warmer(), 0, (true, false), None)
@@ -1941,10 +1939,8 @@ mod tests {
             None
         ));
         // Turned by a paste: no open takes the unturned base.
-        assert_eq!(
-            shelf.drop_changed(Path::new("a"), Some(&now(vec![after], 1)), None),
-            1
-        );
+        now.edits[0].1 = 1;
+        assert_eq!(shelf.drop_changed(Path::new("a"), Some(&now), None), 1);
         shelf.put(file("a"), base(&edit, 0, 32, 24), false);
         assert_eq!(shelf.drop_changed(Path::new("a"), None, None), 1);
         assert_eq!(shelf.len(), 1);

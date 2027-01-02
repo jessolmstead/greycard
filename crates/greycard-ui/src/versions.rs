@@ -234,6 +234,16 @@ impl State {
         self.sidecars.get(self.cells.get(c)?.file)
     }
 
+    /// The four marks the cell owns, including on a library stand-in.
+    pub(crate) fn marks_at(&self, c: usize) -> Option<&greycard_edit::meta::Meta> {
+        Some(self.sidecar_at(c)?.marks_for(self.version_of(c)))
+    }
+
+    pub(crate) fn turn_at(&self, c: usize) -> u8 {
+        self.sidecar_at(c)
+            .map_or(0, |s| s.turn_for(self.version_of(c)))
+    }
+
     pub(crate) fn sidecar_mut(&mut self, c: usize) -> &mut Sidecar {
         &mut self.sidecars[self.cells[c].file]
     }
@@ -319,7 +329,7 @@ impl State {
     }
 
     /// A cell to stand for file `file` where what is done is the file's
-    /// (its meta, its turn): its own, else the first of its versions the
+    /// (its title or location): its own, else the first of its versions the
     /// list has.
     pub(crate) fn file_cell(&self, file: usize) -> Option<usize> {
         self.own_cell(file)
@@ -339,7 +349,7 @@ impl State {
 
     /// The files of `cells`, each once, in the order first met: for what
     /// acts on the file and not on a line of it (a move, a delete of the
-    /// file, a turn, a write to the archive, a culling key).
+    /// file, a write to the archive).
     pub(crate) fn files_of(&self, cells: &[usize]) -> Vec<usize> {
         let mut seen = std::collections::HashSet::with_capacity(cells.len());
         let mut out: Vec<usize> = Vec::new();
@@ -348,25 +358,6 @@ impl State {
                 && seen.insert(f)
             {
                 out.push(f);
-            }
-        }
-        out
-    }
-
-    /// The cells of `cells` with their files, each file once by the
-    /// first of its cells met, `prefer` standing for its file when it is
-    /// among them: for what acts on the file once but is said from a
-    /// cell (a turn from the panel's own frame).
-    pub(crate) fn once_a_file(&self, cells: &[usize], prefer: Option<usize>) -> Vec<usize> {
-        let mut out: Vec<usize> = Vec::new();
-        for &c in cells {
-            let Some(f) = self.file_at(c) else {
-                continue;
-            };
-            match out.iter().position(|&o| self.file_at(o) == Some(f)) {
-                Some(at) if Some(c) == prefer => out[at] = c,
-                Some(_) => {}
-                None => out.push(c),
             }
         }
         out
@@ -883,8 +874,6 @@ mod tests {
         assert_eq!(st.version_name(2).as_deref(), Some("Warm"));
         assert_eq!(st.file_of(3), 2);
         assert_eq!(st.files_of(&[0, 1, 2, 3, 2]), [0, 1, 2]);
-        assert_eq!(st.once_a_file(&[1, 2, 3], Some(2)), [2, 3]);
-        assert_eq!(st.once_a_file(&[1, 2, 3], None), [1, 3]);
         let key = st.key_of(2).unwrap();
         assert_eq!(key.version(), Some(id.as_str()));
         assert_eq!(st.find_cell(&key), Some(2));

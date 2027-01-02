@@ -235,11 +235,7 @@ pub(crate) fn menu_asked(state: &Rc<Shared>, app: &App, row: i32) {
 fn show_facts(st: &mut State, app: &App, file: usize) {
     show_bar_facts(st, app, file);
     let frames = chosen_frames(st);
-    let metas: Vec<&Meta> = frames
-        .iter()
-        .filter_map(|&f| st.sidecar_at(f))
-        .map(|s| &s.meta)
-        .collect();
+    let metas: Vec<&Meta> = frames.iter().filter_map(|&f| st.marks_at(f)).collect();
     app.set_menu_file(
         st.path_at(file)
             .map(|p| file_name(p))

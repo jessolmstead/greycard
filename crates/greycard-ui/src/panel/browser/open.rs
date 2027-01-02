@@ -379,7 +379,8 @@ pub(crate) fn current_moved(st: &mut State) {
     if let Some(file) = &file {
         crate::open_note::moved_to(file);
     }
-    st.culling.tags.opened(file.as_deref());
+    let open = st.current.and_then(|c| st.key_of(c));
+    st.culling.tags.opened(open.as_ref());
     crate::panel::straight::frame_moved(st);
     // The frame for the next run to come back to, however it was
     // chosen.
@@ -389,7 +390,6 @@ pub(crate) fn current_moved(st: &mut State) {
     st.develop.stood_view = None;
     // A view carried with the zoom kept between frames is for the frame
     // it was carried to (`viewport::leaving`).
-    let open = st.current.and_then(|c| st.key_of(c));
     if st
         .develop
         .arriving
@@ -888,7 +888,6 @@ pub(crate) fn open_job(st: &mut State, app: &App, i: usize, edit: Edit) -> Job {
     crate::panel::original::forget(st);
     crate::panel::beside::left_frame(st);
     let path = st.path_of(i).clone();
-    let file = st.file_of(i);
     crate::panel::mask::learned_for(st, &path);
     crate::panel::mask::learned_anew(st, st.cells[i].version.clone());
     crate::panel::mask::opened_with(st, &edit);
@@ -906,7 +905,7 @@ pub(crate) fn open_job(st: &mut State, app: &App, i: usize, edit: Edit) -> Job {
         },
         turn: match st.views.queued_open {
             Some(f) => f.turn,
-            None => st.sidecars[file].turn,
+            None => st.turn_at(i),
         },
         stance_known: known_mosaic(st, i) != OpenMosaic::Unknown,
         learned,

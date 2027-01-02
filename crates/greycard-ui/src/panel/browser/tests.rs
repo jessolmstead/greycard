@@ -3986,6 +3986,9 @@ fn unread_cell_shows_crop_and_denoise_marks_from_index_row() {
     // Version rows carry their own marks, separate from the file's.
     let row = crate::rows::FromRow {
         versions: vec![VersionRow {
+            meta: Default::default(),
+            turn: 0,
+            turns: 0,
             id: "v1".into(),
             name: "Clean".into(),
             made: 0,

@@ -80,7 +80,7 @@ pub(super) fn keep_open(
             &frame,
             true,
             keep.iso,
-            Some(edited.key_of(&path, &keep.edit)),
+            Some(edited.key_at(&path, &keep.edit, keep.turn)),
         );
         said(frame.clone());
     };
@@ -95,7 +95,7 @@ pub(super) fn keep_open(
     // reducer's own makings do.
     let failed = |why: crate::reduced::Why| {
         if let Some(r) = reducer {
-            r.left(&frame, edited.key_of(&path, &keep.edit), &why);
+            r.left(&frame, edited.key_at(&path, &keep.edit, keep.turn), &why);
         }
     };
     let hash = match greycard_library::hash_file(&path) {
@@ -106,7 +106,7 @@ pub(super) fn keep_open(
             return None;
         }
     };
-    let key = edited.key_of(&path, &keep.edit);
+    let key = edited.key_at(&path, &keep.edit, keep.turn);
     // Kept already from a develop of the frame (a save that changed
     // nothing of the picture, or a develop of an edit kept before): the
     // cells are asked again only when they were showing something else.

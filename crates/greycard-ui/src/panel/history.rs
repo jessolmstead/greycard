@@ -743,7 +743,7 @@ fn mark_to_step(
     app: &App,
     back: bool,
 ) -> Option<(Option<crate::tags::Reach>, greycard_edit::Order)> {
-    let open = st.current.and_then(|c| st.path_at(c));
+    let open = st.current.and_then(|c| st.key_of(c));
     let Some(file) = open.filter(|_| !app.get_grid_open()) else {
         let order = if back {
             st.culling.tags.undo_order()
@@ -755,7 +755,7 @@ fn mark_to_step(
     let kept_at = (st.current)
         .and_then(|c| crate::stacks::hint_of_file(st, st.file_of(c)))
         .unwrap_or_default();
-    let reach = st.culling.tags.reach_kept(back, file, &kept_at)?;
+    let reach = st.culling.tags.reach_kept(back, &file, &kept_at)?;
     let (order, _) = st.culling.tags.at(back, reach.at)?;
     Some((Some(reach), order))
 }

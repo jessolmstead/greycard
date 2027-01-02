@@ -1454,7 +1454,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         && st.views.thumb_base.get(i).is_some_and(|b| b.is_some())
                         && crate::rows::is_loaded(st, i)
                     {
-                        let (turns, flip) = panel.geometry.shown_turns(st.sidecar(i).turn);
+                        let (turns, flip) = panel.geometry.shown_turns(st.turn_at(i));
                         if st.views.thumb_shown[i] != Some((turns, flip)) {
                             show_thumb(st, &app, i, turns, flip);
                         }

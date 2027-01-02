@@ -1,7 +1,7 @@
 //! Versions of one frame: further lines of development kept in the
 //! frame's one sidecar beside its own, each with a name, an edit, a
-//! history, snapshots and export records of its own, and the file's
-//! meta and turn shared.
+//! history, snapshots, exports, culling marks, keywords, and turn of
+//! its own. The file's words, capture time, and position stay shared.
 //!
 //! Version 0 is the file's own line, the sidecar's top level
 //! (the sidecar's `line`), and has no id; it is the file. Every further
@@ -14,19 +14,18 @@ use std::hash::{BuildHasher, Hasher};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Edit, Line, Sidecar, Written, history, meta, sync};
+use crate::{Edit, Inherited, Line, Meta, Sidecar, Written, history, meta, sync};
 
 /// A version of the frame beside the file's own: a line of development
 /// under a name.
 ///
-/// Written as `{"id", "name", "made", "line": {...}}`, the line's keys
-/// and shapes those of the sidecar's own (`current`, `step`,
+/// The line has the same keys as the sidecar's own (`current`, `step`,
 /// `exported`, `handed_over`, `last_export`, `id`, `history`, `snapshots`), nested
 /// under `line` because its `id` is the current state's and the
 /// version's own id is the version's.
 // Read only as a sidecar's ([`VersionIn`]): no `Deserialize`, as a line
 // has none (§724).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Version {
     /// Sixteen hex digits, random, made when the version is: not the
     /// hash of anything, since a name changes, the edit changes, and
@@ -35,23 +34,108 @@ pub struct Version {
     pub id: String,
     /// What the user called it ("Warm"), or "Version N" as made. A
     /// label, not a key: two versions may share one.
-    #[serde(default, deserialize_with = "meta::loose")]
     pub name: String,
     /// When it was made, seconds since the Unix epoch: the order the
     /// list is kept in after a join.
-    #[serde(default, deserialize_with = "meta::loose")]
     pub made: u64,
     /// When it was last renamed, seconds since the Unix epoch, none (0)
     /// while it has the name it was made with: of two copies' names, a
     /// join keeps the later (§724).
-    #[serde(default, skip_serializing_if = "is_zero")]
     pub named: u64,
+    /// The version's rating, flag, label, and keywords only. Use
+    /// [`Sidecar::meta_for`] to include the file's shared fields.
+    pub meta: Meta,
+    /// When each of those fields and the turn was set.
+    pub meta_at: meta::Times,
+    /// Quarter turns clockwise from the camera's orientation.
+    pub turn: u8,
     /// Its line: the edit, the history, the snapshots, the exports.
     pub line: Line,
 }
 
+/// The four fields of the version's meta. Write even empty fields so
+/// clearing a value never borrows it back from the original.
+#[derive(Serialize, PartialEq)]
+struct Marks<'a> {
+    rating: u8,
+    flag: meta::Flag,
+    label: meta::Label,
+    keywords: &'a [String],
+}
+
+impl<'a> From<&'a Meta> for Marks<'a> {
+    fn from(m: &'a Meta) -> Self {
+        Self {
+            rating: m.rating,
+            flag: m.flag,
+            label: m.label,
+            keywords: &m.keywords,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(crate) struct VersionOut<'a> {
+    id: &'a str,
+    name: &'a str,
+    made: u64,
+    #[serde(skip_serializing_if = "is_zero")]
+    named: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meta: Option<Marks<'a>>,
+    #[serde(skip_serializing_if = "no_times")]
+    meta_at: Option<&'a meta::Times>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    turn: Option<u8>,
+    line: &'a Line,
+}
+
+impl Version {
+    /// Whether this version's marks and turn are `file`'s own, set when
+    /// they were.
+    fn marked_as(&self, file: &Sidecar) -> bool {
+        self.turn == file.turn
+            && Marks::from(&self.meta) == Marks::from(&file.meta)
+            && meta::Field::VERSION
+                .iter()
+                .all(|f| f.of(&self.meta_at) == f.of(&file.meta_at))
+    }
+
+    /// As written: with the marks, their times, and the turn when `own`
+    /// ([`Sidecar::writes_version_marks`]).
+    pub(crate) fn out(&self, own: bool) -> VersionOut<'_> {
+        VersionOut {
+            id: &self.id,
+            name: &self.name,
+            made: self.made,
+            named: self.named,
+            meta: own.then(|| Marks::from(&self.meta)),
+            meta_at: own.then_some(&self.meta_at),
+            turn: own.then_some(self.turn),
+            line: &self.line,
+        }
+    }
+
+    pub(crate) fn facts(&self) -> meta::Facts {
+        meta::Facts {
+            meta: self.meta.clone(),
+            turn: self.turn,
+        }
+    }
+}
+
+impl Serialize for Version {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.out(true).serialize(serializer)
+    }
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+fn no_times(t: &Option<&meta::Times>) -> bool {
+    t.is_none_or(meta::Times::is_empty)
 }
 
 /// A version as [`loose`] reads it: [`Version`], its line read as a
@@ -65,6 +149,12 @@ struct VersionIn {
     made: u64,
     #[serde(default, deserialize_with = "meta::loose")]
     named: u64,
+    #[serde(default, deserialize_with = "meta::loose_meta")]
+    meta: Meta,
+    #[serde(default, deserialize_with = "meta::loose")]
+    meta_at: meta::Times,
+    #[serde(default, deserialize_with = "meta::loose_turn")]
+    turn: u8,
     #[serde(deserialize_with = "crate::line::read_line")]
     line: Line,
 }
@@ -105,6 +195,9 @@ pub(crate) fn loose<'de, D: serde::Deserializer<'de>>(
             name,
             made,
             named,
+            meta,
+            meta_at,
+            turn,
             line,
         } = VersionIn::deserialize(item)
             .map_err(|e| serde::de::Error::custom(format!("version {id}: {e}")))?;
@@ -113,6 +206,9 @@ pub(crate) fn loose<'de, D: serde::Deserializer<'de>>(
             name,
             made,
             named,
+            meta: Meta::default().with_marks(&meta),
+            meta_at,
+            turn,
             line,
         });
     }
@@ -153,7 +249,7 @@ pub(crate) fn now() -> u64 {
 }
 
 /// A line of a sidecar, to change ([`Sidecar::line_mut`]): what it records
-/// is placed under the sidecar's turn as it stands at the call, never a
+/// is placed under the version's turn as it stands at the call, never a
 /// turn the line kept from before it was put on the sidecar (§724).
 pub struct LineMut<'a> {
     line: &'a mut Line,
@@ -161,17 +257,17 @@ pub struct LineMut<'a> {
 }
 
 impl<'a> LineMut<'a> {
-    /// [`Line::record`] under the sidecar's turn.
+    /// [`Line::record`] under the version's turn.
     pub fn record(&mut self, edit: Edit) -> bool {
         self.line.record(edit, self.turn)
     }
 
-    /// [`Line::record_as`] under the sidecar's turn.
+    /// [`Line::record_as`] under the version's turn.
     pub fn record_as(&mut self, edit: Edit, label: Option<String>) -> bool {
         self.line.record_as(edit, label, self.turn)
     }
 
-    /// [`Line::record_rested`] under the sidecar's turn.
+    /// [`Line::record_rested`] under the version's turn.
     pub fn record_rested(&mut self, edit: Edit, held: &[Edit]) -> bool {
         self.line.record_rested(edit, self.turn, held)
     }
@@ -207,6 +303,47 @@ impl Sidecar {
     /// The version `id`, to change, when the sidecar has it.
     pub fn version_mut(&mut self, id: &str) -> Option<&mut Version> {
         self.versions.iter_mut().find(|v| v.id == id)
+    }
+
+    /// Read just the fields each version owns. A missing version in a
+    /// stale selection displays the original until the view refreshes.
+    pub fn marks_for(&self, v: Option<&str>) -> &Meta {
+        v.and_then(|id| self.version(id))
+            .map_or(&self.meta, |v| &v.meta)
+    }
+
+    /// The version's marks with the words, capture time, and position
+    /// of the file as they stand now.
+    pub fn meta_for(&self, v: Option<&str>) -> Meta {
+        match v.and_then(|id| self.version(id)) {
+            Some(v) => self.meta.with_marks(&v.meta),
+            None => self.meta.clone(),
+        }
+    }
+
+    /// The four independent fields to change. A stale version id never
+    /// writes to the original. Apply shared changes with [`Self::apply_meta_for`].
+    pub fn meta_for_mut(&mut self, v: Option<&str>) -> Option<&mut Meta> {
+        match v {
+            Some(id) => Some(&mut self.version_mut(id)?.meta),
+            None => Some(&mut self.meta),
+        }
+    }
+
+    /// A settled change applied to its owner. Call once per file for
+    /// shared fields such as a capture-time shift.
+    pub fn apply_meta_for(&mut self, v: Option<&str>, change: &meta::Change) -> bool {
+        if change.is_per_version() {
+            self.meta_for_mut(v).is_some_and(|m| change.apply(m))
+        } else {
+            self.line(v).is_some() && change.apply(&mut self.meta)
+        }
+    }
+
+    /// The version's quarter turns, the original's for no version.
+    pub fn turn_for(&self, v: Option<&str>) -> u8 {
+        v.and_then(|id| self.version(id))
+            .map_or(self.turn, |v| v.turn)
     }
 
     /// The line of version `v`: the file's own for `None`, the
@@ -249,12 +386,12 @@ impl Sidecar {
         !line.current.is_plain_start() && line.current.develops_as(start)
     }
 
-    /// [`fn@Self::line`], to change: shown under the sidecar's turn
+    /// [`fn@Self::line`], to change: shown under the version's turn
     /// first ([`Self::show_if_stale`]), and recording under it
     /// ([`LineMut::record`]).
     pub fn line_mut(&mut self, v: Option<&str>) -> Option<LineMut<'_>> {
         self.show_if_stale();
-        let turn = self.turn;
+        let turn = self.turn_for(v);
         let line = match v {
             None => &mut self.line,
             Some(id) => &mut self.version_mut(id)?.line,
@@ -262,7 +399,7 @@ impl Sidecar {
         Some(LineMut { line, turn })
     }
 
-    /// A new version copying the current edit of version `from` (`None`
+    /// A new version copying the marks, turn, and current edit of `from` (`None`
     /// for the file's own) as its first and only state, labeled "From
     /// <the source's name>" or "From the original", with no history,
     /// no snapshots and no export records: a history is fifty whole
@@ -292,7 +429,14 @@ impl Sidecar {
         let (recorded, seeded) = (line.recorded, line.seeded);
         let sources = line.sources.clone();
         let at_start = self.at_preset_start(from);
-        let id = self.push_version(edit, written, label, name, (recorded, seeded), sources);
+        let id = self.push_version(
+            (edit, written),
+            label,
+            name,
+            (recorded, seeded),
+            sources,
+            from,
+        );
         // Copied from the frame's start, it is at the start too, and says
         // so itself: the line it came from may be gone.
         if at_start && let Some(v) = self.version_mut(&id) {
@@ -305,7 +449,7 @@ impl Sidecar {
     /// nobody has touched gets ([`Edit::for_picture`] for a picture
     /// file, the default with the raw's blend otherwise), labeled "From
     /// the defaults". Named as [`Self::new_version`] names; its id.
-    /// `default_edit` is as shown under the sidecar's turn, and placed
+    /// `default_edit` is as shown under the version's turn, and placed
     /// under it. None for a copy marked as waiting on the frame's shape
     /// ([`Edit::unturned`]): it would place its masks a quarter turn off
     /// (§724).
@@ -325,23 +469,23 @@ impl Sidecar {
         // Nobody developed it (§724): no state until something needs
         // one, the start seeded on its own as the original's is.
         Some(self.push_version(
-            edit,
-            written,
+            (edit, written),
             history::version_from_defaults_label(),
             name,
             (false, false),
             Default::default(),
+            None,
         ))
     }
 
     fn push_version(
         &mut self,
-        mut edit: Edit,
-        written: Written,
+        (mut edit, written): (Edit, Written),
         label: String,
         name: Option<&str>,
         (recorded, seeded): (bool, bool),
         sources: crate::line::Sources,
+        from: Option<&str>,
     ) -> String {
         let id = loop {
             let id = random_id();
@@ -380,14 +524,29 @@ impl Sidecar {
                 ..Line::default()
             }
         };
+        self.inherited_versions = Inherited::Not;
         self.versions.push(Version {
             id: id.clone(),
             name,
             made: now(),
             named: 0,
+            meta: Meta::default().with_marks(self.marks_for(from)),
+            meta_at: meta::Times::default(),
+            turn: self.turn_for(from),
             line,
         });
         id
+    }
+
+    /// Whether the file says each version's marks and turn. Not for one
+    /// read from before versions had any, while every version still says
+    /// what the original does: it keeps its spelling. All of them or
+    /// none, so that a reader never takes some from the original after
+    /// it changed.
+    pub(crate) fn writes_version_marks(&self) -> bool {
+        !self.versions.is_empty()
+            && (self.inherited_versions == Inherited::Not
+                || self.versions.iter().any(|v| !v.marked_as(self)))
     }
 
     /// The name a new version takes when given none: "Version N", N
@@ -421,7 +580,7 @@ impl Sidecar {
 
     /// Exchange version `id`'s line with the file's own, whole: the
     /// edit, the history, the snapshots, the export records, the last
-    /// export and what was undone. The version keeps its id and its
+    /// export, what was undone, the marks, and the turn. The version keeps its id and its
     /// name, and nothing else in the file moves. False when there is
     /// no such version.
     ///
@@ -433,6 +592,15 @@ impl Sidecar {
         match self.versions.iter_mut().find(|v| v.id == id) {
             Some(v) => {
                 std::mem::swap(&mut self.line, &mut v.line);
+                self.meta.swap_marks(&mut v.meta);
+                std::mem::swap(&mut self.turn, &mut v.turn);
+                // A swap isn't a fresh rating. Keep each field's clock
+                // and the value the next save compares it against.
+                self.meta_at.swap_marks(&mut v.meta_at);
+                let file = self.baseline.get_or_insert_default();
+                let copy = self.version_baseline.entry(id.to_string()).or_default();
+                file.meta.swap_marks(&mut copy.meta);
+                std::mem::swap(&mut file.turn, &mut copy.turn);
                 self.original_at = now().max(self.original_at + 1);
                 true
             }
@@ -450,6 +618,7 @@ impl Sidecar {
     pub fn delete_version(&mut self, id: &str) -> Option<Version> {
         let at = self.versions.iter().position(|v| v.id == id)?;
         let gone = self.versions.remove(at);
+        self.version_baseline.remove(id);
         self.removed.insert(gone.id.clone(), now());
         crate::line::cap_tombstones(&mut self.removed);
         Some(gone)
@@ -589,7 +758,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_version_copies_the_sources_current_edit_and_nothing_else() {
+    fn a_new_version_copies_the_sources_current_edit_without_its_history() {
         let mut s = developed();
         let id = s.new_version(None, None).unwrap();
         assert!(is_id(&id));
@@ -746,6 +915,36 @@ mod tests {
     }
 
     #[test]
+    fn a_concurrent_rating_and_turn_follow_the_swapped_line_in_a_join() {
+        let stamp = |at| sync::Stamp {
+            at,
+            host: "desk".into(),
+        };
+        for initial in [2, 3] {
+            let mut saved = developed();
+            saved.meta.rating = 3;
+            let id = saved.new_version(None, Some("Warm")).unwrap();
+            saved.version_mut(&id).unwrap().meta.rating = initial;
+            saved.line_mut(Some(&id)).unwrap().record(exposed(3.0));
+            saved.advance(&stamp(100));
+            let mut swapped = saved.clone();
+            assert!(swapped.swap_with_original(&id));
+            swapped.advance(&stamp(300));
+            let mut rated = saved;
+            rated.version_mut(&id).unwrap().meta.rating = 5;
+            rated.turn_by_for(Some(&id), 1, None).unwrap();
+            rated.advance(&stamp(200));
+            for joined in [sync::join(&swapped, &rated), sync::join(&rated, &swapped)] {
+                assert_eq!(joined.current.light.exposure, 3.0);
+                assert_eq!((joined.meta.rating, joined.turn), (5, 1));
+                let version = joined.version(&id).unwrap();
+                assert_eq!(version.line.current.light.exposure, 1.0);
+                assert_eq!((version.meta.rating, version.turn), (3, 0));
+            }
+        }
+    }
+
+    #[test]
     fn a_swap_exchanges_the_lines_whole_and_the_version_keeps_its_id_and_name() {
         let mut s = developed();
         s.meta.rating = 4;
@@ -763,12 +962,122 @@ mod tests {
         assert_eq!((v.id.as_str(), v.name.as_str()), (id.as_str(), "Warm"));
         assert_eq!(v.line, original);
         assert_eq!(v.line.last_export, original.last_export);
-        // The file's own facts do not move.
+        // Both versions began with the same rating and turn.
         assert_eq!((s.meta.rating, s.turn), (4, 1));
         // Swapped back, it is as it was.
         assert!(s.swap_with_original(&id));
         assert_eq!(s.line, original);
         assert!(!s.swap_with_original("ffffffffffffffff"));
+    }
+
+    #[test]
+    fn each_version_keeps_its_own_marks_and_turn_and_shares_the_files_words() {
+        use meta::{Change, Flag, Label, Text};
+
+        let mut s = developed();
+        s.meta.rating = 4;
+        s.meta.label = Label::Red;
+        s.meta.flag = Flag::Pick;
+        s.meta.add_keyword("source");
+        s.meta.set_title("Before");
+        s.turn_by(1, None).unwrap();
+        let id = s.new_version(None, None).unwrap();
+        let v = Some(id.as_str());
+        assert_eq!(s.meta_for(v), s.meta);
+        assert_eq!(s.turn_for(v), 1);
+        for change in [
+            Change::Rating(0),
+            Change::Flag(Flag::Reject),
+            Change::Label(Label::None),
+            Change::RemoveKeyword("source".into()),
+            Change::AddKeywords(vec!["variant".into()]),
+            Change::Text(Text::Title, "After".into()),
+        ] {
+            assert!(s.apply_meta_for(v, &change));
+        }
+        s.turn_by_for(v, -1, None).unwrap();
+        let original = s.meta.clone();
+        assert_eq!(original.rating, 4);
+        assert_eq!(original.flag, Flag::Pick);
+        assert_eq!(original.label, Label::Red);
+        assert_eq!(original.keywords, ["source"]);
+        assert_eq!(original.title, "After");
+        assert_eq!(s.turn, 1);
+
+        let copy = s.new_version(v, None).unwrap();
+        let fresh = s.new_version_from_original(Edit::default(), None).unwrap();
+        assert!(s.apply_meta_for(v, &Change::Rating(5)));
+        let mut back = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        assert_eq!(back.meta_for(Some(&fresh)), original);
+        assert_eq!(back.turn_for(Some(&fresh)), 1);
+        let copied = back.meta_for(Some(&copy));
+        assert_eq!(copied.rating, 0);
+        assert_eq!(copied.flag, Flag::Reject);
+        assert_eq!(copied.label, Label::None);
+        assert_eq!(copied.keywords, ["variant"]);
+        assert_eq!(copied.title, "After");
+        assert_eq!(back.turn_for(Some(&copy)), 0);
+        assert!(back.swap_with_original(&copy));
+        assert_eq!(back.meta, copied);
+        assert_eq!(back.turn, 0);
+        assert_eq!(back.meta_for(Some(&copy)), original);
+        assert_eq!(back.turn_for(Some(&copy)), 1);
+        assert_eq!(back.marks_for(v).rating, 5);
+        assert!(!back.apply_meta_for(Some("gone"), &Change::Rating(3)));
+        assert!(back.turn_by_for(Some("gone"), 1, None).is_none());
+        assert_eq!(back.meta, copied);
+    }
+
+    #[test]
+    fn older_versions_take_the_originals_marks_and_turn_only_once() {
+        let old = r#"{"meta":{"rating":4, "keywords":["old"]},"turn":1,
+            "versions":[{"id":"a","line":{}},{"id":"b","line":{}}]}"#;
+        let mut s = Sidecar::from_json(old, &Edit::default()).unwrap();
+        assert_eq!(s.floors().write, VERSION);
+        s.meta.rating = 2;
+        s.meta.keywords.clear();
+        s.turn_by(-1, None).unwrap();
+        assert_eq!(s.floors().write, crate::levels::VERSION_MARKS_LEVEL);
+        let back = Sidecar::from_json(&s.to_json(), &Edit::default()).unwrap();
+        for v in &back.versions {
+            assert_eq!(v.meta.rating, 4);
+            assert_eq!(v.meta.keywords, ["old"]);
+            assert_eq!(v.turn, 1);
+        }
+        assert_eq!(back.meta.rating, 2);
+        assert_eq!(back.turn, 0);
+    }
+
+    /// What is adopted for the original of an older file is its
+    /// versions' too, but where one of the two was changed here since
+    /// the read; and once saved, the versions' marks are their own.
+    #[test]
+    fn versions_that_inherit_follow_an_adoption_until_a_save() {
+        let old = r#"{"meta":{"rating":4},"versions":[{"id":"a","line":{}},{"id":"b","line":{}}]}"#;
+        let mut s = Sidecar::from_json(old, &Edit::default()).unwrap();
+        s.remember_facts();
+        s.version_mut("b").unwrap().meta.rating = 1;
+        s.adopting(|s| {
+            s.meta.rating = 5;
+            s.meta.set_keywords(vec!["sea".into()]);
+        });
+        let marks = |s: &Sidecar, id| {
+            let m = &s.version(id).unwrap().meta;
+            (m.rating, m.keywords.clone())
+        };
+        let sea = vec!["sea".to_string()];
+        assert_eq!(marks(&s, "a"), (5, sea.clone()));
+        assert_eq!(marks(&s, "b"), (1, sea.clone()), "changed here");
+
+        s.advance(&sync::Stamp {
+            at: 100,
+            host: "desk".into(),
+        });
+        // Set by this save on both, as the original's was.
+        assert_eq!(s.version("a").unwrap().meta_at.rating, s.meta_at.rating);
+        s.adopting(|s| s.meta.rating = 2);
+        assert_eq!(s.meta.rating, 2);
+        assert_eq!(marks(&s, "a"), (5, sea));
     }
 
     #[test]
@@ -1019,7 +1328,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_a_rename_and_the_frames_shape_reach_every_version() {
+    fn a_turn_affects_one_line_and_a_rename_and_the_shape_reach_every_version() {
         let named = |n: &str| LookLut {
             enabled: true,
             lut: LutChoice::Named(n.into()),
@@ -1046,12 +1355,16 @@ mod tests {
         );
         assert_eq!(s.looks_named().into_iter().collect::<Vec<_>>(), ["Glow"]);
 
-        let mut turned = s.version(&id).unwrap().line.current.clone();
+        let before = s.version(&id).unwrap().line.current.clone();
+        let mut turned = before.clone();
         turned.turn(1, None);
         s.turn_by(1, Some(1.5));
         assert_eq!(s.turn, 1);
-        assert_eq!(s.version(&id).unwrap().line.current, turned);
+        assert_eq!(s.version(&id).unwrap().line.current, before);
         assert_eq!(s.current, turned);
+        assert_eq!(s.turn_for(Some(&id)), 0);
+        s.turn_by_for(Some(&id), 1, None).unwrap();
+        assert_eq!(s.version(&id).unwrap().line.current, turned);
 
         let mut waiting = Edit {
             version: 3,

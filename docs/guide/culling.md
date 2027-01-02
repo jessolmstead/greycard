@@ -46,9 +46,10 @@ it again to clear it from all. A rating key does the same once **Clear
 a rating by pressing its key again** is on, in **Settings** ›
 **Library** under **CULLING**.
 
-A rating, flag and label belong to the file, so a frame and its
-[versions](presets-and-history.md#versions-of-a-frame) share them: set
-one on a version and every cell of that file follows.
+You can rate, flag, label, or turn a [version](presets-and-history.md#versions-of-a-frame)
+on its own. **Move rejects** moves a file and its versions together
+only when the original is rejected. Rejecting just a version leaves
+the file in place.
 
 ### Shift capture time
 
@@ -135,8 +136,8 @@ first sidecar. A rating in an XMP beside the raw stands over the
 camera's, and a rating you give stands over both.
 
 Ratings, flags and labels are saved in the frame's `.gcd`. With
-**Write XMP sidecars** on in Settings, ratings and labels go into the
-XMP too, for Lightroom or darktable. A reject with no stars is written
+**Write XMP sidecars** on in Settings, only the original's metadata
+goes into the XMP. A reject with no stars is written
 as a rating of -1, as Bridge and darktable spell it; a pick is written
 in a field of greycard's own that other apps do not read.
 

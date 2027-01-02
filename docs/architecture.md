@@ -358,7 +358,7 @@ version in `readers.rs` and leaves the schema alone. Its tables:
 - `files`: one row a file: path, size, mtime, content hash, EXIF, and
   the sidecar's meta.
 - `keywords`: a file's keywords, one row each.
-- `versions`: a file's versions with their develop keys.
+- `versions` holds the develop key, marks, keywords, and turns of each version.
 - `meta`: the index's facts about itself by name.
 - `archive_writes`: the sidecar last written to each archive copy.
 - `pending`: archive writes waiting on the archive.

@@ -523,12 +523,11 @@ picture is the file's.
 
 ### What a version shares
 
-Everything in the edit is the version's own: the crop, the white
-balance, every slider, every mask. The rating, the flag, the label,
-the keywords and the quarter turn belong to the file, so the frame
-and all its versions share them. Choose between versions by deleting
-the ones you don't want, or by swapping the one you like into the
-frame's own place, not by rating them.
+A new version starts with its source's rating, flag, color label,
+keywords, and quarter turn. You can then change any of them on the
+version or the original independently. Older versions start with
+the values they shared. The file's title, caption, location, and
+capture time still apply to every version.
 
 ### The version's menu
 
@@ -536,8 +535,8 @@ Right-click a version's cell for:
 
 - **Rename version...**
 - **Swap with the original** trades the two edits whole, each with
-  its history and snapshots. The version keeps its name, and now holds
-  what the frame held.
+  its history, snapshots, rating, flag, label, keywords, and turn.
+  The version keeps its name.
 - **Delete version...** asks first ("Delete the version Warm of
   IMG_0001.CR3?"), then removes that version alone. It can't be
   undone. **Delete** over a selection of versions does the same; over

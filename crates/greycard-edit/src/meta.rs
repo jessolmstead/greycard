@@ -816,6 +816,25 @@ pub fn typed(field: Text, text: &str) -> String {
 }
 
 impl Meta {
+    /// The file's words, time, and position with one version's own
+    /// rating, flag, label, and keywords.
+    pub fn with_marks(&self, marks: &Meta) -> Meta {
+        Meta {
+            rating: marks.rating,
+            flag: marks.flag,
+            label: marks.label,
+            keywords: marks.keywords.clone(),
+            ..self.clone()
+        }
+    }
+
+    pub(crate) fn swap_marks(&mut self, other: &mut Meta) {
+        std::mem::swap(&mut self.rating, &mut other.rating);
+        std::mem::swap(&mut self.flag, &mut other.flag);
+        std::mem::swap(&mut self.label, &mut other.label);
+        std::mem::swap(&mut self.keywords, &mut other.keywords);
+    }
+
     /// Nothing said about this frame at all.
     pub fn is_empty(&self) -> bool {
         *self == Meta::default()
@@ -1171,6 +1190,15 @@ impl Field {
         Field::Credit,
     ];
 
+    /// The fields a version has of its own: its marks and its turn.
+    pub(crate) const VERSION: [Field; 5] = [
+        Field::Rating,
+        Field::Flag,
+        Field::Label,
+        Field::Keywords,
+        Field::Turn,
+    ];
+
     /// Whether `a` and `b` say the same for this field.
     pub(crate) fn same(self, a: &Facts, b: &Facts) -> bool {
         match self {
@@ -1197,7 +1225,7 @@ impl Field {
     }
 
     /// Put `from`'s value of this field into `into`.
-    fn copy(self, from: &Facts, into: &mut Facts) {
+    pub(crate) fn copy(self, from: &Facts, into: &mut Facts) {
         match self {
             Field::Rating => into.meta.rating = from.meta.rating,
             Field::Flag => into.meta.flag = from.meta.flag,
@@ -1262,7 +1290,7 @@ impl Field {
         }
     }
 
-    fn of_mut(self, times: &mut Times) -> &mut Set {
+    pub(crate) fn of_mut(self, times: &mut Times) -> &mut Set {
         match self {
             Field::Rating => &mut times.rating,
             Field::Flag => &mut times.flag,
@@ -1283,6 +1311,24 @@ impl Field {
 }
 
 impl Times {
+    /// The stamps move with their values when a line trades places
+    /// with the original or a join puts it back under another name.
+    pub(crate) fn swap_marks(&mut self, other: &mut Times) {
+        for field in Field::VERSION {
+            std::mem::swap(field.of_mut(self), field.of_mut(other));
+        }
+    }
+
+    /// The original's time for `field`, `from`, where this version has
+    /// none of its own: a value taken from the original was set when
+    /// the original's was.
+    pub(crate) fn inherit(&mut self, field: Field, from: &Times) {
+        let set = field.of_mut(self);
+        if set.is_unset() {
+            set.clone_from(field.of(from));
+        }
+    }
+
     /// When one of the frame's words was last set.
     pub fn text(&self, field: Text) -> &Set {
         let field = match field {
@@ -1474,6 +1520,19 @@ pub enum Change {
 }
 
 impl Change {
+    /// Whether the change belongs to the selected version alone.
+    pub fn is_per_version(&self) -> bool {
+        matches!(
+            self,
+            Self::Rating(_)
+                | Self::RatingToggle(_)
+                | Self::Flag(_)
+                | Self::Label(_)
+                | Self::AddKeywords(_)
+                | Self::RemoveKeyword(_)
+        )
+    }
+
     /// The change a key stands for: 1 to 5 the stars and 0 none of
     /// them, P a pick, X a reject, U neither, 6 to 9 red, yellow,
     /// green and blue.

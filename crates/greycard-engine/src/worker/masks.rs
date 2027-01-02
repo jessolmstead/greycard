@@ -478,7 +478,7 @@ pub(super) fn masks_for(
         return MasksMade::Short;
     }
     let edit = line.current().clone();
-    let turn = sidecar.turn;
+    let turn = sidecar.turn_for(frame.version());
     if !crate::reduced::draws_learned(&edit) {
         return MasksMade::All;
     }

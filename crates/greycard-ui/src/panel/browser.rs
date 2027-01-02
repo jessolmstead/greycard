@@ -17,7 +17,6 @@ use crate::panel::crop::read_geometry;
 use crate::panel::cull::{cull_select, say_if_empty, show_filter};
 use crate::panel::edit::{current_turn, edit_to_develop, read_edit, save_edit, show_edit};
 use crate::panel::history::show_history;
-use crate::sidecars::write_sidecar;
 use crate::tags::{self, Tags};
 use crate::toast::{Kind, Slot};
 use crate::worker::{Job, Worker};
@@ -682,15 +681,13 @@ pub(crate) fn show_set(st: &mut State, app: &App) {
 }
 
 /// Put cell `c`'s meta and marks on its row in the strip and the grid,
-/// leaving whatever picture the row already holds. The meta is the
-/// file's: a change to it is shown on every cell of the file
-/// ([`show_badges_of_file`]).
+/// leaving whatever picture the row already holds.
 ///
 /// The row and the cell are two different numbers whenever a filter
 /// is on — `row_of` is what maps one to the other — and both the
 /// read and the write are the row's, as `show_thumb` has it.
 pub(crate) fn show_badges(st: &State, app: &App, c: usize) {
-    let Some(meta) = st.sidecar_at(c).map(|s| &s.meta) else {
+    let Some(meta) = st.marks_at(c) else {
         return;
     };
     let Some(row) = row_of(st, c) else {
@@ -800,7 +797,7 @@ pub(crate) fn show_badges_of_file(st: &State, app: &App, file: usize) {
 /// are put out with them, over the whole selection.
 pub(crate) fn show_frame_tags(st: &State, app: &App) {
     crate::panel::words::show_frame_words(st, app);
-    let Some(meta) = st.current.and_then(|c| st.sidecar_at(c)).map(|s| &s.meta) else {
+    let Some(meta) = st.current.and_then(|c| st.marks_at(c)) else {
         return;
     };
     app.set_frame_rating(meta.rating.min(meta::STARS) as i32);
@@ -852,15 +849,35 @@ pub(crate) fn set_meta(
 ) -> (meta::Change, Option<usize>) {
     // A change is written to the whole sidecar, so each frame's is
     // read first where it stands in from its row; one under a root
-    // that is offline is left out, and the status line says so. The
-    // meta is the file's: a key over a file and a version of it sets
-    // it once, and every cell of the file follows.
+    // that is offline is left out, and the status line says so.
     let cells = &crate::rows::writable_frames(st, app, frames);
-    let files = st.files_of(cells);
     let was_shown: Vec<bool> = cells.iter().map(|&c| row_of(st, c).is_some()).collect();
-    let before = tags_before(st, &files);
-    let (settled, moved) = greycard_edit::meta_into(st.sidecars.as_mut_slice(), &files, change);
-    record_tags(st, before, &moved);
+    let settled = change.settled(cells.iter().filter_map(|&c| st.marks_at(c)));
+    let per_version = settled.is_per_version();
+    let mut step = Vec::new();
+    let mut changed = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &c in cells {
+        let file = st.file_of(c);
+        if !per_version && !seen.insert(file) {
+            continue;
+        }
+        let version = if per_version { st.version_of(c) } else { None };
+        let frame = crate::versions::Key::of(&st.files[file], version);
+        let s = &mut st.sidecars[file];
+        let before = Tags::of(s.marks_for(frame.version()));
+        if s.apply_meta_for(frame.version(), &settled) {
+            let after = Tags::of(s.marks_for(frame.version()));
+            step.push(tags::Moved {
+                frame,
+                before,
+                after,
+            });
+            changed.push(c);
+        }
+    }
+    st.culling.tags.record(step);
+    let moved = st.files_of(&changed);
     let next = tags_shown(st, app, cells, &was_shown, &moved);
     match settled {
         meta::Change::TimeShift(_) | meta::Change::ClearTimeShift => {
@@ -915,7 +932,7 @@ fn record_tags(st: &mut State, before: Vec<(usize, Tags)>, moved: &[usize]) {
         .into_iter()
         .filter(|(f, _)| moved.contains(f))
         .map(|(f, before)| tags::Moved {
-            path: st.files[f].clone(),
+            frame: crate::versions::Key::file(&st.files[f]),
             before,
             after: Tags::of(&st.sidecars[f].meta),
         })
@@ -1010,9 +1027,7 @@ pub(crate) fn turn_frames(
     // while culling, where the panel still holds the last-opened
     // frame's edit and the sidecars are the truth.
     let panel_frame = st.current.filter(|_| st.culling.cull.is_none());
-    // The turn is the file's and turns every line of it: a file once,
-    // from the panel's own cell when that is one of its.
-    let frames = &st.once_a_file(frames, panel_frame);
+    let mut turned = Vec::new();
     if let Some(cull) = st.culling.cull.as_mut() {
         cull.turned = Some(std::time::Instant::now());
     }
@@ -1021,9 +1036,7 @@ pub(crate) fn turn_frames(
     // develop's (§724).
     let mut refused: Option<String> = None;
     for &f in frames {
-        if st.sidecar_at(f).is_none() {
-            continue;
-        }
+        let Some(frame) = st.key_of(f) else { continue };
         // The frame's shape, measured for this turn as the frame stands
         // (the open develop's, failing that its file's): what is placed
         // on the picture is shown under the new turn by it (§724), and
@@ -1031,10 +1044,10 @@ pub(crate) fn turn_frames(
         // is not turned.
         migrate_frame(st, f);
         let aspect = frame_aspect(st, f);
-        // The panel's own cell, while its line is there: a version a
-        // read found gone has no line to record on or to show, and its
-        // file turns as any other's does until the cells follow.
-        if Some(f) == panel_frame && st.line(f).is_some() {
+        if st.line(f).is_none() {
+            continue;
+        }
+        if Some(f) == panel_frame {
             // The panel owns the open frame's edit, so what it is
             // holding is recorded first and the sidecar's states are
             // then turned together; the turn itself records nothing.
@@ -1047,18 +1060,20 @@ pub(crate) fn turn_frames(
             let quarters = quarters + owed_quarters(st, f);
             if quarters.rem_euclid(4) == 0 {
                 st.sidecar_mut(f).turn_owed = None;
-                write_sidecar(st, f);
+                turned.push(f);
                 continue;
             }
-            let Some(positions) = st.sidecar_mut(f).turn_by(quarters, aspect) else {
+            let Some(positions) = st
+                .sidecar_mut(f)
+                .turn_by_for(frame.version(), quarters, aspect)
+            else {
                 refused = Some(not_measured(st, app, f));
                 continue;
             };
             // The Fill's strokes waiting on it turn with its patches, by
             // the same map.
             if let Some(positions) = positions {
-                let path = st.path_of(f).clone();
-                crate::panel::painted::turn(st, &path, positions);
+                crate::panel::painted::turn(st, &frame, positions);
             }
             let edit = st.line(f).map(|l| l.current().clone()).unwrap_or_default();
             // The whole panel, since a turn moves masks and patches
@@ -1081,20 +1096,22 @@ pub(crate) fn turn_frames(
             }
             developing = true;
         } else {
-            let Some(positions) = st.sidecar_mut(f).turn_by(quarters, aspect) else {
+            let Some(positions) = st
+                .sidecar_mut(f)
+                .turn_by_for(frame.version(), quarters, aspect)
+            else {
                 refused = Some(not_measured(st, app, f));
                 continue;
             };
             if let Some(positions) = positions {
-                let path = st.path_of(f).clone();
-                crate::panel::painted::turn(st, &path, positions);
+                crate::panel::painted::turn(st, &frame, positions);
             }
         }
-        write_sidecar(st, f);
-        for g in st.cells_of_file(st.file_of(f)) {
-            show_turned(st, app, g);
-        }
+        turned.push(f);
+        show_turned(st, app, f);
     }
+    let files = st.files_of(&turned);
+    crate::sidecars::write_files(st, &files);
     // The rasters are keyed by adjustment and component and know
     // nothing of a turn: a brush's is only brought up to its strokes
     // rather than remade, and a subject's shape does not change at
@@ -1431,7 +1448,7 @@ pub(crate) fn camera_tag(st: &mut State, c: usize) -> Option<Orientation> {
 /// `None` when nothing can say, which is the one case where a turn
 /// cannot carry placed work with it.
 pub(crate) fn frame_aspect(st: &mut State, cell: usize) -> Option<f32> {
-    let turn = st.sidecar_at(cell).map_or(0, |s| s.turn);
+    let turn = st.turn_at(cell);
     let aspect = |(w, h): (u32, u32)| (w > 0 && h > 0).then_some(w as f32 / h as f32);
     if let Some(a) = stance(st, cell)
         .and_then(|s| s.shown_size(turn))
@@ -1526,6 +1543,9 @@ pub(crate) fn show_turned(st: &mut State, app: &App, c: usize) {
 /// The XMP's turn still owed on cell `c`, in quarters from where the
 /// frame stands: 0 when none is, or it stands there already.
 fn owed_quarters(st: &State, c: usize) -> i32 {
+    if st.version_of(c).is_some() {
+        return 0;
+    }
     st.sidecar_at(c)
         .and_then(|s| Some(i32::from(s.turn_owed? % 4) - i32::from(s.turn % 4)))
         .unwrap_or(0)
@@ -1535,6 +1555,8 @@ fn migrate(st: &mut State, c: usize, owed: bool) {
     if crate::panel::queue_view::refused(st, "a sidecar's migration") {
         return;
     }
+    let version = st.cell(c).and_then(|cell| cell.version.clone());
+    let owed = owed && version.is_none();
     let wanted = st
         .sidecar_at(c)
         .is_some_and(|s| s.needs_frame() || (owed && s.turn_owed.is_some()));
@@ -1552,7 +1574,7 @@ fn migrate(st: &mut State, c: usize, owed: bool) {
         return;
     };
     let sidecar = st.sidecar_mut(c);
-    sidecar.frame_known(aspect);
+    sidecar.frame_known_for(version.as_deref(), aspect);
     // The XMP's turn, owed for want of the shape, made by it as a read
     // that knew the shape would have made it: the frame stands as the
     // library's row has it.
@@ -1713,20 +1735,22 @@ pub(crate) fn row_of(st: &State, cell: usize) -> Option<usize> {
 /// the sidecars of the open folder are already in hand, and the
 /// index's answer is asked once a list, in `rebuild_browser`.
 pub(crate) fn filter_frames(st: &State) -> Vec<filter::Frame<'_>> {
-    st.files
+    st.cells
         .iter()
-        .zip(st.sidecars.iter())
-        .enumerate()
-        .map(|(i, (path, s))| filter::Frame {
-            path,
-            meta: &s.meta,
-            index: st.views.index_passed.get(i).copied().unwrap_or(true),
+        .map(|cell| filter::Frame {
+            path: &st.files[cell.file],
+            meta: st.sidecars[cell.file].marks_for(cell.version.as_deref()),
+            index: st
+                .views
+                .index_passed
+                .get(cell.file)
+                .copied()
+                .unwrap_or(true),
         })
         .collect()
 }
 
-/// Whether the filter shows one cell, as it stands now: the filter is
-/// over files, and a file that passes brings its versions with it.
+/// Whether the filter shows one cell, as it stands now.
 pub(crate) fn filter_shows(st: &State, c: usize) -> bool {
     let Some(file) = st.file_at(c) else {
         return false;
@@ -1734,7 +1758,7 @@ pub(crate) fn filter_shows(st: &State, c: usize) -> bool {
     match (st.files.get(file), st.sidecars.get(file)) {
         (Some(path), Some(s)) => st.views.filter.shows(filter::Frame {
             path,
-            meta: &s.meta,
+            meta: s.marks_for(st.version_of(c)),
             index: st.views.index_passed.get(file).copied().unwrap_or(true),
         }),
         _ => false,
@@ -1751,16 +1775,14 @@ pub(crate) fn filter_shows(st: &State, c: usize) -> bool {
 /// [`Geometry::shown_turns`]. That is what makes a turn cost a
 /// redraw here and not a decode.
 pub(crate) fn thumb_turns(st: &State, app: &App, c: usize) -> (u8, bool) {
-    // A frame whose sidecar stands in from its row: the row says (the
-    // file's, for a version too, whose own geometry the row does not
-    // have).
+    // Before a read the row has the cell's combined turn and mirror.
     let file = st.file_of(c);
     if let Some(from) = st.from_row.get(file)
         && !from.read
     {
-        return from.turns;
+        return from.shown_turns(st.version_of(c));
     }
-    let turn = st.sidecars[file].turn;
+    let turn = st.turn_at(c);
     if st.current == Some(c) && st.culling.cull.is_none() {
         read_geometry(app).shown_turns(turn)
     } else {
@@ -2371,16 +2393,7 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
     if !std::mem::take(&mut st.views.index_pass_ready) {
         st.views.index_passed = crate::library::index_pass(st);
     }
-    // The filter is over files; a file that passes brings every cell
-    // of it, its own and its versions, in the list's order.
-    let passing = st.views.filter.apply(&filter_frames(st));
-    let mut passes = vec![false; st.files.len()];
-    for f in passing {
-        passes[f] = true;
-    }
-    st.views.shown = (0..st.cells.len())
-        .filter(|&c| passes[st.cells[c].file])
-        .collect();
+    st.views.shown = st.views.filter.apply(&filter_frames(st));
     // Other rows under the ones on screen: other cells near them.
     if let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) {
         send_near(st, &worker);
@@ -2428,7 +2441,11 @@ pub(crate) fn rebuild_browser(st: &mut State, app: &App) -> Option<usize> {
                 version: st.version_name(c).unwrap_or_default().into(),
                 cropped: edit_marks.cropped,
                 denoised: edit_marks.denoised,
-                ..thumb_for(title, &st.sidecars[file].meta, frame_marks(st, c))
+                ..thumb_for(
+                    title,
+                    st.sidecars[file].marks_for(st.version_of(c)),
+                    frame_marks(st, c),
+                )
             }
         })
         .collect();
@@ -3452,7 +3469,7 @@ fn neighbors_said(st: &State, i: usize, say: bool) -> Vec<crate::worker::Neighbo
                 return None;
             }
             let turn = if crate::rows::is_loaded(st, c) {
-                Some(st.sidecar_at(c)?.turn)
+                Some(st.turn_at(c))
             } else if let Some(turn) = unedited_stand_in(st, c) {
                 Some(turn)
             } else if let Some(why) = not_read_first(st, c) {
@@ -3903,29 +3920,42 @@ pub(crate) fn step_tags_at(
     let landing = tags::landing(
         &step,
         |p| st.file_by_path(p),
-        |f| Tags::of(&st.sidecars[f].meta),
+        |f, v| {
+            let s = &st.sidecars[f];
+            s.line(v)?;
+            Some(Tags::of(s.marks_for(v)))
+        },
     );
-    let files: Vec<usize> = landing.iter().map(|&(f, _)| f).collect();
-    // The files' cells, every one, since the meta is shared.
-    let cells: Vec<usize> = files.iter().flat_map(|&f| st.cells_of_file(f)).collect();
+    let mut files: Vec<_> = landing.iter().map(|&(f, _, _)| f).collect();
+    files.sort_unstable();
+    files.dedup();
+    let cells: Vec<_> = landing
+        .iter()
+        .filter_map(|&(f, v, _)| match v {
+            Some(_) => st.cell_of(f, v),
+            None if step[0].shared() => st
+                .current
+                .filter(|&c| st.file_at(c) == Some(f))
+                .or_else(|| st.file_cell(f)),
+            None => st.file_cell(f),
+        })
+        .collect();
     let was_shown: Vec<bool> = cells.iter().map(|&c| row_of(st, c).is_some()).collect();
-    // What the step does to each frame, in the key's terms, for
-    // the word; read before the frames are put back.
-    let landed: Vec<Option<meta::Change>> = landing
-        .iter()
-        .map(|(f, tags)| tags::between(&Tags::of(&st.sidecars[*f].meta), tags))
-        .collect();
-    let shifted: Vec<usize> = landing
-        .iter()
-        .filter(|(f, tags)| st.sidecars[*f].meta.time_shift != tags.time_shift)
-        .map(|(f, _)| *f)
-        .collect();
-    for (f, tags) in landing {
+    let mut landed = Vec::new();
+    let mut shifted = Vec::new();
+    for (f, v, tags) in landing {
         if st.sidecars[f].read_only() {
             say_newer(st);
             continue;
         }
-        tags.put(&mut st.sidecars[f].meta);
+        let Some(meta) = st.sidecars[f].meta_for_mut(v) else {
+            continue;
+        };
+        landed.push(tags::between(&Tags::of(meta), &tags));
+        if meta.time_shift != tags.time_shift {
+            shifted.push(f);
+        }
+        tags.put(meta);
     }
     let next = tags_shown(st, app, &cells, &was_shown, &files);
     if !shifted.is_empty() {
@@ -3945,10 +3975,7 @@ pub(crate) fn step_tags_at(
     // Over to the frame that changed, if it is not the one on
     // screen and the filter still shows it.
     if !cells.iter().any(|&c| Some(c) == st.current)
-        && let Some(row) = files
-            .first()
-            .and_then(|&f| st.file_cell(f))
-            .and_then(|c| row_of(st, c))
+        && let Some(row) = cells.iter().find_map(|&c| row_of(st, c))
     {
         return Some(row);
     }
@@ -4078,14 +4105,18 @@ pub(crate) fn meta_on_frames(
         }
         meta::Change::Position(_) => crate::rows::Request::Position,
     };
-    // The meta is the file's: a key on a version's cell whose line a
-    // read just found gone still rates the file.
+    // A version that disappeared while loading must never rate the original.
+    let scope = if change.is_per_version() {
+        crate::rows::Scope::Line
+    } else {
+        crate::rows::Scope::File
+    };
     let ran = crate::rows::request(
         state,
         app,
         worker,
         paths,
-        crate::rows::Scope::File,
+        scope,
         what,
         Box::new(move |state, app, _, at| {
             let frames: Vec<usize> = at.into_iter().flatten().collect();
@@ -4156,12 +4187,9 @@ fn meta_on(
         && settled.is_key()
         && !app.get_grid_open()
         && !app.get_lightbox()
-        && st.current.is_some_and(|c| {
-            row_of(&st, c).is_some()
-                && st
-                    .file_at(c)
-                    .is_some_and(|f| st.files_of(frames).contains(&f))
-        })
+        && st
+            .current
+            .is_some_and(|c| row_of(&st, c).is_some() && frames.contains(&c))
     {
         // The develop view: the frame on screen's badge over the
         // picture for a moment, the strip tile's being small or put
@@ -4291,7 +4319,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 &app,
                 &worker,
                 paths,
-                crate::rows::Scope::File,
+                crate::rows::Scope::Line,
                 crate::rows::Request::Turn,
                 Box::new(move |state, app, worker, at| {
                     let frames: Vec<usize> = at.into_iter().flatten().collect();

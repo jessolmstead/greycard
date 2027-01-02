@@ -419,8 +419,14 @@ pub fn plan(
                 (held.sidecar, unread_of(found, held.trouble))
             }
         };
-        // `--filter` first, on the file's meta, which its versions
-        // share: a frame it leaves out is not asked about its version.
+        // Filter on the named version's marks. If it is missing, use
+        // the file's marks before reporting the missing version.
+        let matching: Vec<_> = sidecar
+            .versions
+            .iter()
+            .filter(|v| Some(&v.name) == req.version_name.as_ref())
+            .collect();
+        let meta = sidecar.meta_for(matching.first().map(|v| v.id.as_str()));
         // A file named on its own is left out too, as the filter bar
         // would hide it; only the count says so, since most of a
         // shoot is usually left out.
@@ -436,7 +442,7 @@ pub fn plan(
             );
         }
         if let Some(filter) = &filter
-            && !passes(filter, &source, &sidecar.meta)
+            && !passes(filter, &source, &meta)
         {
             tracing::info!(
                 "{}: left out by the filter",
@@ -451,11 +457,6 @@ pub fn plan(
         let frame_version = match &req.version_name {
             None => None,
             Some(name) => {
-                let matching: Vec<_> = sidecar
-                    .versions
-                    .iter()
-                    .filter(|v| v.name == *name)
-                    .collect();
                 if matching.is_empty() {
                     // A sidecar that would not read has no versions to
                     // look in, which is not a frame without the
@@ -567,11 +568,11 @@ pub fn plan(
         frames.push(queue::Frame {
             source,
             edit,
+            turn: sidecar.turn_for(version),
             // The version `--version-name` named, none without it.
             version: frame_version,
-            turn: sidecar.turn,
-            time_shift: sidecar.meta.time_shift,
-            said: Box::new(req.said_of(&sidecar.meta)),
+            time_shift: meta.time_shift,
+            said: Box::new(req.said_of(&meta)),
             // The position a geotagger put in the XMP, read by the
             // worker as the sidecars are, or not at all.
             read_position: write_sidecars,
@@ -2095,6 +2096,8 @@ mod tests {
             sidecar.record(e);
         }
         let id = sidecar.new_version(None, Some("Warm")).unwrap();
+        sidecar.versions[0].meta.rating = 4;
+        sidecar.turn_by_for(Some(&id), 1, None).unwrap();
         sidecar.line_mut(Some(&id)).unwrap().record(Edit {
             light: greycard_edit::Light {
                 exposure: 0.7,
@@ -2112,7 +2115,11 @@ mod tests {
             version_name: Some(name.into()),
             ..to(&[&source], &out)
         };
-        let planned = plan(&named("Warm"), &remembered, None, None).unwrap();
+        let mut warm = named("Warm");
+        warm.filter = Some("rating=4".into());
+        let planned = plan(&warm, &remembered, None, None).unwrap();
+        assert_eq!(planned.frames[0].turn, 1);
+        assert_eq!(planned.frames[0].said.rating, Some(4));
         assert_eq!(planned.frames[0].edit.light.exposure, 0.7);
         assert_eq!(
             planned.frames[0].version.as_ref().map(|v| v.name.as_str()),

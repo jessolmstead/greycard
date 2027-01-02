@@ -1806,6 +1806,25 @@ mod tests {
         let after = std::fs::read(Sidecar::path_in(&ours, Placement::Beside)).unwrap();
         assert_eq!(before, after, "nothing written");
 
+        // A version from before versions had marks of their own showed
+        // the original's, these words included, and keeps them.
+        let older = dir.join("e.jpg");
+        std::fs::write(&older, jpeg_holding(THEIR_WORDS.as_bytes())).unwrap();
+        std::fs::write(
+            Sidecar::path_for(&older),
+            r#"{"versions": [{"id": "a", "line": {}}]}"#,
+        )
+        .unwrap();
+        let mut s = load(&older);
+        for _ in 0..2 {
+            let v = &s.version("a").unwrap().meta;
+            assert_eq!(v.keywords, ["sea", "rocks"]);
+            assert_eq!(v.label, greycard_edit::meta::Label::Green);
+            assert_eq!(v.rating, 0, "the .gcd's rating, none included");
+            s.save(&older).unwrap();
+            s = load(&older);
+        }
+
         let cut = dir.join("d.jpg");
         let whole = jpeg_holding(THEIR_WORDS.as_bytes());
         std::fs::write(&cut, &whole[..whole.len() / 2]).unwrap();

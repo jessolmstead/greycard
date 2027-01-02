@@ -26,7 +26,9 @@ use std::collections::BTreeSet;
 use serde_json::Value;
 
 use super::*;
-use crate::levels::{CREDIT_LEVEL, FILE_LEVELS, KNOWN, POSITION_LEVEL, START_LEVEL};
+use crate::levels::{
+    CREDIT_LEVEL, FILE_LEVELS, KNOWN, POSITION_LEVEL, START_LEVEL, VERSION_MARKS_LEVEL,
+};
 use crate::line::{HeadAt, LineOut, Snapshot, SnapshotOut, Step, StepOut};
 use crate::meta::{Flag, Label, Laid, Set, Times};
 use crate::sync::Revision;
@@ -163,6 +165,8 @@ fn census() -> Vec<(&'static str, &'static str)> {
         line,
         newer,
         baseline,
+        version_baseline,
+        inherited_versions,
         xmp_read,
         modified,
         on_disk,
@@ -225,6 +229,9 @@ fn census() -> Vec<(&'static str, &'static str)> {
             name,
             made,
             named,
+            meta,
+            meta_at,
+            turn,
             line,
         }
     ));
@@ -474,6 +481,9 @@ const LATER: &[(&str, &str, Since)] = &[
     // 0.16.0: the state a default preset started the line at: what the
     // edited mark and Reset go by, and in no other file.
     ("Line", "start", Since::Level(START_LEVEL)),
+    ("Version", "meta", Since::Level(VERSION_MARKS_LEVEL)),
+    ("Version", "meta_at", Since::Level(VERSION_MARKS_LEVEL)),
+    ("Version", "turn", Since::Level(VERSION_MARKS_LEVEL)),
     // 0.14.0: an export's proofs.
     ("Exported", "fingerprint", Since::Dropped(PROOF)),
     ("Exported", "bytes", Since::Dropped(PROOF)),
@@ -587,6 +597,12 @@ fn full() -> Value {
     ] {
         meta_at.insert(k.into(), set(100));
     }
+    let versions = serde_json::json!([{
+        "id": "v", "name": "V", "made": 2, "named": 3,
+        "meta": {"rating": 2, "flag": "pick", "label": "green", "keywords": ["v"]},
+        "meta_at": {"rating": set(103)}, "turn": 3,
+        "line": {"current": {"version": 10}, "id": "vc", "line_id": "v"}
+    }]);
     serde_json::json!({
         "floors": {"read": 10, "write": 10},
         "current": {"version": 10, "light": {"exposure": 0.5}},
@@ -626,8 +642,7 @@ fn full() -> Value {
         "revisions": ["0123456789abcdef0123456789abcdef 1 host"],
         "absorbed": ["00112233445566778899aabbccddeeff"],
         "set_aside": ["ffeeddccbbaa99887766554433221100"],
-        "versions": [{"id": "v", "name": "V", "made": 2, "named": 3,
-                      "line": {"current": {"version": 10}, "id": "vc", "line_id": "v"}}],
+        "versions": versions,
         "removed": {"w": 5},
         "original_at": 6
     })
@@ -751,7 +766,12 @@ fn the_full_sidecar_is_written_at_its_fields_highest_level() {
 /// Where a type with a field at a level sits in the file, for
 /// [`each_later_field_alone_raises_its_level`]; the file's own line is
 /// the top of it, "".
-const PLACES: &[(&str, &str)] = &[("Meta", "meta"), ("Times", "meta_at"), ("Line", "")];
+const PLACES: &[(&str, &str)] = &[
+    ("Meta", "meta"),
+    ("Times", "meta_at"),
+    ("Line", ""),
+    ("Version", "versions"),
+];
 
 /// Each field [`LATER`] gives a level, set alone on a sidecar that holds
 /// nothing else (a time alone too), with a state and without, is written
@@ -780,10 +800,14 @@ fn each_later_field_alone_raises_its_level() {
             let mut v: Value = serde_json::from_str(&plain.to_json()).unwrap();
             assert_eq!(v["floors"]["write"], crate::VERSION, "{t}.{k}");
             let at = |v: &Value| match place {
+                "versions" => v["versions"][0][*k].clone(),
                 "" => v[*k].clone(),
                 place => v[place][*k].clone(),
             };
             match place {
+                "versions" => {
+                    v["versions"] = serde_json::json!([{"id":"v","line":{}, *k: at(&full)}])
+                }
                 "" => v[*k] = at(&full),
                 place => v[place] = serde_json::json!({ *k: at(&full) }),
             }

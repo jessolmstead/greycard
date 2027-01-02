@@ -291,7 +291,7 @@ pub(crate) fn taken_from_disk(st: &mut State, file: usize) {
 /// measured first (`browser::migrate_frame`).
 pub(crate) fn took_xmp(st: &mut State, file: usize) {
     let panel = st.current.filter(|_| st.culling.cull.is_none());
-    let held = panel.is_some_and(|c| st.file_at(c) == Some(file));
+    let held = panel.is_some_and(|c| st.file_at(c) == Some(file) && st.version_of(c).is_none());
     let made = !held
         && st.sidecars[file]
             .make_owed_turn(|_| None)
